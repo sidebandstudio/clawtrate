@@ -17,6 +17,7 @@
 // one picture.
 
 import { fromBase64, toBase64, utf8Bytes } from "./bytes.ts";
+import { vncResponse } from "./des.ts";
 import type { KeyValueStore, WebSocketLike } from "./host.ts";
 import { asRecord } from "./mapping.ts";
 
@@ -41,10 +42,14 @@ export const DESKTOP_READ_WAIT_MS = 15_000;
 const READ_BACK_MS = 10_000;
 const READ_BACK_EVERY_MS = 250;
 /**
- * The gateway's part of the handshake it gives the viewer once it has signed in on the computer:
- * its version (12 bytes), one security type (2), and success (4). Past them the stream is live.
+ * The handshake the viewer gets once the computer has signed it in: the version (12 bytes), one
+ * security type, none (2), and success (4); then the computer's size and name (24 bytes, the
+ * name's length in the last four, then the name), then its first update. The stream is live there.
  */
 const SIGNED_IN_BYTES = 18;
+const NAME_LENGTH_AT = 38;
+const SERVER_INIT_END = 42;
+const RFB_VERSION_BYTES = utf8Bytes("RFB 003.008\n");
 /** The longest account name and password the gateway passes on (the rest is cut). */
 export const MAX_SIGN_IN_BYTES = 63;
 
@@ -72,6 +77,11 @@ export type DesktopStatus =
 
 export type DesktopPane = {
   status: DesktopStatus;
+  /**
+   * What the computer's sign-in asks for, while `status` is `sign-in`: an Apple account's name and
+   * password (the gateway signs in), or a VNC password alone (this host signs in).
+   */
+  asks: "account" | "password" | null;
   /** The open observer passes keyboard and pointer (Take control). */
   control: boolean;
   /** The computer refused the last sign-in: it was forgotten, and the form shows again. */
@@ -80,7 +90,13 @@ export type DesktopPane = {
   n: number;
 };
 
-export const noDesktop: DesktopPane = { status: "unknown", control: false, refused: false, n: 0 };
+export const noDesktop: DesktopPane = {
+  status: "unknown",
+  asks: null,
+  control: false,
+  refused: false,
+  n: 0,
+};
 
 export type DesktopSignIn = { username: string; password: string };
 
@@ -312,6 +328,58 @@ function bytesOf(data: unknown): Uint8Array | null {
   return null;
 }
 
+// A VNC password sign-in ---------------------------------------------------------------------------
+
+type VncStep = {
+  send: Uint8Array[];
+  outcome: "ok" | "refused" | "failed" | null;
+  rest: Uint8Array;
+};
+
+/**
+ * The viewer's side of a computer's VNC password sign-in, done here so the password never leaves
+ * this host: the version, the password's security type, the answer to its challenge
+ * (`vncResponse`), then its result. The gateway relays such a stream as the computer sends it.
+ */
+function vncSignIn(password: string): (chunk: Uint8Array) => VncStep {
+  let phase: "version" | "types" | "challenge" | "result" | "done" = "version";
+  let held: Uint8Array = new Uint8Array(0);
+  return (chunk) => {
+    held = concat([held, chunk]);
+    const send: Uint8Array[] = [];
+    const take = (n: number) => {
+      const out = held.subarray(0, n);
+      held = held.subarray(n);
+      return out;
+    };
+    for (;;) {
+      if (phase === "version") {
+        if (held.length < 12) break;
+        take(12);
+        send.push(RFB_VERSION_BYTES);
+        phase = "types";
+      } else if (phase === "types") {
+        if (held.length < 1 || held.length < 1 + held[0]!) break;
+        const types = take(1 + held[0]!).subarray(1);
+        if (!types.includes(2)) return { send, outcome: "failed", rest: new Uint8Array(0) };
+        send.push(Uint8Array.of(2));
+        phase = "challenge";
+      } else if (phase === "challenge") {
+        if (held.length < 16) break;
+        send.push(vncResponse(utf8Bytes(password), take(16)));
+        phase = "result";
+      } else if (phase === "result") {
+        if (held.length < 4) break;
+        const result = take(4);
+        phase = "done";
+        const ok = result.every((byte) => byte === 0);
+        return { send, outcome: ok ? "ok" : "refused", rest: held };
+      } else break;
+    }
+    return { send, outcome: null, rest: new Uint8Array(0) };
+  };
+}
+
 // One viewer's observer --------------------------------------------------------------------------
 
 export type DesktopContext = {
@@ -348,7 +416,14 @@ export class DesktopView {
   private buffered = 0;
   private pending: Uint8Array[] = [];
   private pendingBytes = 0;
-  private received = 0;
+  /** Bytes given to the viewer, read until its first update makes the stream live. */
+  private seen = 0;
+  private nameLength = 0;
+  private live = false;
+  /** This host's VNC password sign-in, until it is done; the viewer's bytes wait for it. */
+  private signing: ((chunk: Uint8Array) => VncStep) | null = null;
+  /** The viewer's version and choice of no sign-in, answered here, not passed on. */
+  private swallow = 0;
   private ended = false;
   private waiter: {
     resolve: (read: DesktopRead) => void;
@@ -444,7 +519,7 @@ export class DesktopView {
     if (!this.shown || this.status() !== "sign-in") return;
     this.close();
     const turn = this.turn;
-    this.patch({ status: "connecting", refused: false });
+    this.patch({ status: "connecting", asks: null, refused: false });
     await this.ctx.signIns.save(signIn).catch(() => undefined);
     if (turn !== this.turn) return;
     await this.observe(false, signIn);
@@ -464,7 +539,7 @@ export class DesktopView {
     const turn = this.turn;
     const n = ++DesktopView.next;
     this.ended = false;
-    this.patch({ status: "connecting", control, n });
+    this.patch({ status: "connecting", asks: null, control, n });
     const signIn = given ?? (await this.ctx.signIns.load().catch(() => null));
     if (turn !== this.turn) return;
     let answer: unknown;
@@ -472,7 +547,8 @@ export class DesktopView {
       answer = await this.ctx.request(DESKTOP_OBSERVE_METHOD, {
         source: { kind: "host" },
         control,
-        ...(signIn
+        // An Apple account's sign-in, which the gateway does; a VNC password stays here.
+        ...(signIn?.username
           ? { credentials: { username: signIn.username, password: signIn.password } }
           : {}),
       });
@@ -482,7 +558,7 @@ export class DesktopView {
       const details = asRecord(record?.details);
       const message = typeof record?.message === "string" ? record.message : "";
       if (details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
-        return this.patch({ status: "sign-in", control: false });
+        return this.patch({ status: "sign-in", asks: "account", control: false });
       if (/desktop is disabled/i.test(message))
         return this.patch({ status: "off", control: false });
       const code = record?.gatewayCode ?? record?.code;
@@ -501,11 +577,38 @@ export class DesktopView {
       if (wsPath) this.release(wsPath);
       return this.patch({ status: "unreachable", control: false });
     }
+    // A computer that signs in with a VNC password the gateway doesn't hold: this host signs in,
+    // with the gateway's own password file's, or the one the person gave.
+    const record = asRecord(answer);
+    let password: string | null = null;
+    if (record?.auth === "vnc-password" && record.preauthenticated !== true) {
+      password =
+        typeof record.vncPassword === "string" ? record.vncPassword : (signIn?.password ?? null);
+      if (!password) {
+        this.release(wsPath);
+        return this.patch({ status: "sign-in", asks: "password", control: false });
+      }
+    }
     this.unused = wsPath;
-    this.open(url, control, turn);
+    this.open(url, control, turn, password);
   }
 
-  private open(url: string, control: boolean, turn: number): void {
+  /** Bytes for the viewer; the first update after the computer's name makes the stream live. */
+  private toViewer(bytes: Uint8Array): void {
+    this.buffered += bytes.length;
+    this.chunks.push(bytes);
+    for (let i = 0; !this.live && i < bytes.length; i++, this.seen++) {
+      if (this.seen >= NAME_LENGTH_AT && this.seen < SERVER_INIT_END)
+        this.nameLength = this.nameLength * 256 + bytes[i]!;
+      else if (this.seen >= SERVER_INIT_END && this.seen === SERVER_INIT_END + this.nameLength) {
+        this.live = true;
+        if (this.status() === "connecting") this.patch({ status: "live", refused: false });
+      }
+    }
+    this.give();
+  }
+
+  private open(url: string, control: boolean, turn: number, password: string | null): void {
     let socket: WebSocketLike;
     try {
       socket = this.ctx.openStream(url);
@@ -514,35 +617,63 @@ export class DesktopView {
     }
     this.socket = socket;
     this.filter = control ? null : viewOnlyFilter();
-    this.received = 0;
+    this.seen = 0;
+    this.nameLength = 0;
+    this.live = false;
+    this.signing = password === null ? null : vncSignIn(password);
+    this.swallow = 0;
     this.ended = false;
     const mine = () => this.socket === socket && turn === this.turn;
     socket.onopen = () => {
       if (!mine()) return;
       this.unused = null;
+      // Signing in here: the viewer gets the handshake of a stream that needs no sign-in, as the
+      // gateway gives one, and its own version and choice stop here.
+      if (this.signing) {
+        this.swallow = RFB_VERSION_BYTES.length + 1;
+        this.toViewer(concat([RFB_VERSION_BYTES, Uint8Array.of(1, 1)]));
+        return;
+      }
       for (const bytes of this.pending) sendBytes(socket, bytes);
       this.pending = [];
       this.pendingBytes = 0;
     };
     socket.onmessage = (event) => {
       if (!mine()) return;
-      const bytes = bytesOf(event.data);
-      if (!bytes) return;
-      this.received += bytes.length;
-      this.buffered += bytes.length;
-      if (this.buffered > MAX_DESKTOP_BUFFER) {
+      const data = bytesOf(event.data);
+      if (!data) return;
+      // Copied: a socket may reuse what it handed over.
+      let bytes: Uint8Array = data.slice();
+      if (this.signing) {
+        const step = this.signing(bytes);
+        for (const each of step.send) sendBytes(socket, each);
+        if (step.outcome === "refused") {
+          this.close();
+          void this.ctx.signIns.clear().catch(() => undefined);
+          return this.patch({ status: "sign-in", asks: "password", control: false, refused: true });
+        }
+        if (step.outcome === "failed") {
+          this.close();
+          return this.patch({ status: "unreachable", control: false });
+        }
+        if (step.outcome === null) return;
+        this.signing = null;
+        this.toViewer(new Uint8Array(4));
+        for (const held of this.pending) sendBytes(socket, held);
+        this.pending = [];
+        this.pendingBytes = 0;
+        bytes = step.rest;
+        if (bytes.length === 0) return;
+      }
+      if (this.buffered + bytes.length > MAX_DESKTOP_BUFFER) {
         this.close();
         return this.patch({ status: "unreachable", control: false });
       }
-      // Copied: a socket may reuse what it handed over.
-      this.chunks.push(bytes.slice());
-      if (this.received >= SIGNED_IN_BYTES && this.status() === "connecting")
-        this.patch({ status: "live", refused: false });
-      this.give();
+      this.toViewer(bytes);
     };
     socket.onclose = (event) => {
       if (!mine()) return;
-      const signedIn = this.received >= SIGNED_IN_BYTES;
+      const signedIn = this.seen >= SIGNED_IN_BYTES;
       this.socket = null;
       // An upgrade refused before it opened (by a proxy, say) leaves its ticket unused: given back.
       if (this.unused) this.release(this.unused);
@@ -554,7 +685,7 @@ export class DesktopView {
       // The computer refused the sign-in: it is forgotten, and the form shows again.
       if (event.code === 1008 && !signedIn && /denied|authentication/i.test(event.reason)) {
         void this.ctx.signIns.clear().catch(() => undefined);
-        return this.patch({ status: "sign-in", control: false, refused: true });
+        return this.patch({ status: "sign-in", asks: "account", control: false, refused: true });
       }
       this.patch({ status: "unreachable", control: false });
     };
@@ -575,8 +706,14 @@ export class DesktopView {
       }
       if (bytes.length === 0) return;
     }
+    if (this.swallow > 0) {
+      const dropped = Math.min(this.swallow, bytes.length);
+      this.swallow -= dropped;
+      bytes = bytes.subarray(dropped);
+      if (bytes.length === 0) return;
+    }
     const socket = this.socket;
-    if (socket && socket.readyState === 1) sendBytes(socket, bytes);
+    if (socket && socket.readyState === 1 && !this.signing) sendBytes(socket, bytes);
     else if (socket && this.pendingBytes + bytes.length <= MAX_DESKTOP_PENDING) {
       this.pending.push(bytes);
       this.pendingBytes += bytes.length;

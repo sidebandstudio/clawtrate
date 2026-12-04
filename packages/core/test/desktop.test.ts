@@ -3,7 +3,7 @@
 // observer sends, and where the computer's sign-in goes.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { fromBase64, toBase64 } from "../src/bytes.ts";
+import { fromBase64, toBase64, utf8Bytes } from "../src/bytes.ts";
 import { ComputerViews, initialComputerState, type ComputerState } from "../src/computer.ts";
 import {
   DESKTOP_READ_BYTES,
@@ -12,6 +12,7 @@ import {
   HOST_DESKTOP_PATCH,
   type DesktopSignIn,
 } from "../src/desktop.ts";
+import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
 import { openTask } from "./client-harness.ts";
 import { memoryStorage } from "./fake-gateway.ts";
@@ -73,7 +74,14 @@ afterEach(() => {
 });
 
 function harness(
-  options: { admin?: boolean; write?: boolean; same?: boolean; enabled?: boolean } = {},
+  options: {
+    admin?: boolean;
+    write?: boolean;
+    same?: boolean;
+    enabled?: boolean;
+    /** A computer that signs in with a VNC password the gateway doesn't hold. */
+    vnc?: boolean;
+  } = {},
 ) {
   let state: ComputerState = initialComputerState;
   let enabled = options.enabled ?? true;
@@ -100,6 +108,14 @@ function harness(
     },
     "desktop.observe": (p) => {
       const credentials = p.credentials as DesktopSignIn | undefined;
+      if (options.vnc)
+        return {
+          transport: "rfb",
+          wsPath: `/desktop/observe?token=${TOKEN}`,
+          expiresAtMs: Date.now() + 60_000,
+          control: p.control,
+          auth: "vnc-password",
+        };
       if (!credentials)
         throw Object.assign(new Error("macOS account credentials are required"), {
           gatewayCode: "INVALID_REQUEST",
@@ -183,7 +199,13 @@ function harness(
 
 const VERSION = [..."RFB 003.008\n"].map((c) => c.charCodeAt(0));
 /** The gateway's side once it signed in on the computer: version, security None, success. */
-const SIGNED_IN = [...VERSION, 1, 1, 0, 0, 0, 0];
+const SIGNED = [...VERSION, 1, 1, 0, 0, 0, 0];
+/** The computer's size, pixel format and name ("Desk"). */
+const SERVER_INIT = [5, 0, 3, 32, ...Array(16).fill(0), 0, 0, 0, 4, 68, 101, 115, 107];
+/** The first update's header. */
+const UPDATE = [0, 0, 0, 0];
+/** Signed in, the computer's name, and its first update: the stream is live. */
+const SIGNED_IN = [...SIGNED, ...SERVER_INIT, ...UPDATE];
 const KEY_EVENT = [4, 1, 0, 0, 0, 0, 0, 0x61];
 const POINTER_EVENT = [5, 1, 0, 10, 0, 20];
 const UPDATE_REQUEST = [3, 0, 0, 0, 0, 0, 0, 100, 0, 100];
@@ -437,5 +459,72 @@ describe("the gateway's own computer", () => {
     // Opened, the ticket was used: nothing more is given back.
     expect(h.calls("desktop.release")).toHaveLength(1);
     await expect(h.engine.desktopRead(h.viewer, h.desktop().n)).resolves.toEqual({ end: true });
+  });
+
+  it("says live only once the first update arrives", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server([...SIGNED, ...SERVER_INIT]);
+    expect(h.desktop().status).toBe("connecting");
+    stream.server(UPDATE);
+    expect(h.desktop().status).toBe("live");
+  });
+
+  it("signs in to a VNC password computer on this host, and the viewer never sees the password", async () => {
+    const h = harness({ vnc: true });
+    h.show();
+    await flush();
+    // No password yet: the ticket goes back, and the form asks for the password alone.
+    expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password" });
+    expect(h.calls("desktop.release")).toHaveLength(1);
+    const typed = { username: "", password: SIGN_IN.password };
+    await h.engine.desktopSignIn(h.viewer, typed);
+    await flush();
+    expect(h.calls("desktop.observe").at(-1)!.params.credentials).toBeUndefined();
+    const stream = h.streams[0]!;
+    stream.open();
+    // The viewer is given a stream that needs no sign-in, and its own answers stop here.
+    const read = async () => {
+      const got = await h.engine.desktopRead(h.viewer, h.desktop().n);
+      return got && "data" in got ? [...fromBase64(got.data)!] : [];
+    };
+    expect(await read()).toEqual([...VERSION, 1, 1]);
+    h.write([...VERSION, 1]);
+    expect(stream.sent).toEqual([]);
+    // The computer's handshake, answered here.
+    stream.server(VERSION);
+    expect(stream.sent).toEqual(VERSION);
+    stream.server([1, 2]);
+    expect(stream.sent).toEqual([...VERSION, 2]);
+    const challenge = Array.from({ length: 16 }, (_, i) => i * 7);
+    stream.server(challenge);
+    const answer = vncResponse(utf8Bytes(typed.password), Uint8Array.from(challenge));
+    expect(stream.sent).toEqual([...VERSION, 2, ...answer]);
+    stream.server([0, 0, 0, 0, ...SERVER_INIT, ...UPDATE]);
+    expect(await read()).toEqual([0, 0, 0, 0, ...SERVER_INIT, ...UPDATE]);
+    expect(h.desktop().status).toBe("live");
+    // The viewer's first message goes on, shared, as watching always is.
+    h.write([0]);
+    expect(stream.sent.slice(-1)).toEqual([1]);
+    for (const text of [JSON.stringify(h.state()), ...h.logs, stream.url])
+      expect(text).not.toContain(typed.password);
+  });
+
+  it("forgets a refused VNC password and asks for it again", async () => {
+    const h = harness({ vnc: true });
+    h.keep({ username: "", password: "wrong" });
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server([...VERSION, 1, 2, ...Array(16).fill(1), 0, 0, 0, 1]);
+    await flush();
+    expect(stream.closed).toBe(1000);
+    expect(h.store.clears).toBe(1);
+    expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
   });
 });

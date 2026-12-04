@@ -2848,10 +2848,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "desktopSetUp":
       return { type: command.type };
     case "desktopSignIn": {
-      const field = (value: unknown, what: string) => {
+      // The account name is empty for a computer that asks for a VNC password alone.
+      const field = (value: unknown, what: string, empty = false) => {
         if (
           typeof value !== "string" ||
-          value.trim() === "" ||
+          (!empty && value.trim() === "") ||
           utf8Length(value) > MAX_SIGN_IN_BYTES
         )
           throw new Error(`invalid ${what}`);
@@ -2859,7 +2860,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
       return {
         type: "desktopSignIn",
-        username: field(command.username, "account name"),
+        username: field(command.username, "account name", true),
         password: field(command.password, "password"),
       };
     }

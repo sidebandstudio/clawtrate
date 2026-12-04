@@ -1441,7 +1441,13 @@ const computerPane = object<ComputerPane>()({
     aborted: FLAG,
     error: COMPUTER_TEXT,
   }),
-  desktop: object<DesktopPane>()({ status: ENUM, control: FLAG, refused: FLAG, n: NUMBER }),
+  desktop: object<DesktopPane>()({
+    status: ENUM,
+    asks: ENUM,
+    control: FLAG,
+    refused: FLAG,
+    n: NUMBER,
+  }),
 });
 const controlRecord = object<ControlRecord>()({
   agentId: ID,
