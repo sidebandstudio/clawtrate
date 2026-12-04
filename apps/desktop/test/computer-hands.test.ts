@@ -13,6 +13,17 @@ describe("the helper's end", () => {
     await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
   });
 
+  it("fails calls at once when the helper has stopped reading, before it ends", async () => {
+    // It closes its input and lives on: a write after that fails with EPIPE.
+    const hands = helperHands("/bin/sh", ["-c", "exec 0<&-; sleep 10"]);
+    const first = hands.status().catch((error: Error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const second = hands.displays().catch((error: Error) => error.message);
+    expect(await second).toBe("the computer helper ended");
+    expect(await first).toBe("the computer helper ended");
+    hands.close();
+  });
+
   it("is not told when the app closed it on purpose", async () => {
     const hands = helperHands("/bin/sh", ["-c", "cat > /dev/null"]);
     const gone = vi.fn();
