@@ -46,6 +46,8 @@ export const PROVIDER_PORT_OFFSET = 10;
  */
 export const PAGES_PORT_OFFSET = 1;
 export const BROWSER_PORT_OFFSET = 12;
+/** An instance started with `--with-t3-code-sign-in` serves T3 Code's stand-in here, in its block. */
+export const T3_CODE_PORT_OFFSET = 9;
 /** Ports a named instance never uses, whatever the range says. */
 export const RESERVED_PORTS: ReadonlySet<number> = new Set([
   DEFAULT_GATEWAY_PORT,
