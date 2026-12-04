@@ -928,7 +928,11 @@ test("a read-only connection sees the figures and every budget, and cannot set o
   await reader.keyboard.press("ControlOrMeta+,");
   const settings = reader.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
-  await expect(settings.getByTestId("budgets")).toContainText("Otto · weekly");
+  // Read-only, a budget is a row with no form: its whole line is its name.
+  await expect(settings.locator('[data-budget="bot:otto"]')).toHaveAttribute(
+    "aria-label",
+    /^Otto · weekly/,
+  );
   await expect(settings.getByTestId("budget-add")).toHaveCount(0);
   // The host refuses the command even when a viewer sends it, because it only reads.
   await expect(
