@@ -1807,6 +1807,13 @@ function withLive(transcript: Transcript): Transcript {
   return same ? transcript : { ...transcript, live };
 }
 
+/** The T3 Code steps' requests that change nothing: every other one counts as sent. */
+const isT3Read = (method: string) =>
+  method === "config.get" ||
+  method === "users.prefs.get" ||
+  method === "agent.wait" ||
+  method === "tools.effective";
+
 export class ClawtrateClient {
   /**
    * The state, brought within its bounds (`state-bounds.ts`) every time it is
@@ -10337,14 +10344,6 @@ export class ClawtrateClient {
     return bot ? proveT3SignIn(gateway, bot.id, this.randomId()) : Promise.resolve(false);
   }
 
-  /** The T3 Code steps' requests that change nothing: every other one counts as sent. */
-  private static readonly T3_READS = new Set([
-    "config.get",
-    "users.prefs.get",
-    "agent.wait",
-    "tools.effective",
-  ]);
-
   /**
    * The gateway a T3 Code step goes to: the one the screen's read was made on (`stamp`), on the
    * connection open now. Every request of the step, its reads, its patch and its receipt, is
@@ -10367,7 +10366,7 @@ export class ClawtrateClient {
     return {
       request: async (method, params) => {
         check();
-        if (!ClawtrateClient.T3_READS.has(method)) sent = true;
+        if (!isT3Read(method)) sent = true;
         const answer = await this.request(method, params);
         check();
         return answer;
