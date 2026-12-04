@@ -40,16 +40,21 @@ textarea {
   background: var(--accent-soft);
 }
 
-/* Window dragging is inherited, so whatever opens over the window takes the pointer, wherever it
-   is mounted. A modal dialog's backdrop inherits from the dialog. */
-dialog,
-[popover],
-[role="dialog"],
-[role="alertdialog"],
-[role="menu"],
-[role="listbox"],
-[role="tooltip"] {
-  -webkit-app-region: no-drag;
+/* While anything is open over the window (a dialog, a menu, a popover, a modal drawer, or a view
+   marked data-covers-window), nothing in the window drags it. Electron lays its drag regions
+   over the no-drag ones in its own order, so a drag band under an overlay could otherwise take
+   a press meant for the overlay. */
+:root:has(
+    dialog[open],
+    :popover-open,
+    [role="dialog"],
+    [role="alertdialog"],
+    [role="menu"],
+    [role="listbox"],
+    [data-covers-window]
+  )
+  * {
+  -webkit-app-region: no-drag !important;
 }
 
 .visually-hidden {
