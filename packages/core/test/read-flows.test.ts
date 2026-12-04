@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import { mapHistory, mapSessionRow } from "../src/mapping.ts";
+import { runningRunId } from "../src/runs.ts";
 import { FakeGateway, memoryStorage, testHost, until } from "./fake-gateway.ts";
 
 const URL = "ws://127.0.0.1:19001";
@@ -81,6 +82,88 @@ describe("task rows", () => {
 });
 
 describe("transcripts", () => {
+  it("F-059: a finished task row catches up a live reply when its end frame is missing", async () => {
+    const gateway = new FakeGateway();
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [row], hasMore: false },
+    });
+    const user = { role: "user", content: "How is the disk?", __openclaw: { id: "u" } };
+    const reply = {
+      role: "assistant",
+      content: "It is at 61%.",
+      stopReason: "stop",
+      __openclaw: { id: "a", runId: "r" },
+    };
+    let messages = [user];
+    gateway.handlers["chat.history"] = () => ({ messages });
+    const client = await connected(gateway);
+    client.openSession(row.key);
+    await until(() => client.state.transcripts[row.key]?.status === "ready");
+    gateway.emit("chat", { sessionKey: row.key, runId: "r", state: "delta", message: reply });
+    await until(() => client.state.transcripts[row.key]?.live?.runId === "r");
+
+    messages = [user, reply];
+    gateway.emit("sessions.changed", {
+      sessionKey: row.key,
+      session: { ...row, updatedAt: row.updatedAt + 1, hasActiveRun: false },
+    });
+    await until(() => client.state.transcripts[row.key]?.live === null);
+    expect(client.state.transcripts[row.key]?.items.at(-1)?.blocks).toContainEqual({
+      kind: "text",
+      messageId: "a",
+      text: reply.content,
+    });
+    client.stop();
+  });
+
+  it("F-059 F-097: a catch-up read keeps the next run live and stoppable when history's session row says it is active", async () => {
+    const gateway = new FakeGateway();
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [row], hasMore: false },
+    });
+    const reply = (id: string, runId: string, content: string) => ({
+      role: "assistant",
+      content,
+      stopReason: "stop",
+      __openclaw: { id, runId },
+    });
+    const first = reply("a", "run-a", "It is at 61%.");
+    const second = reply("b", "run-b", "Checking the backup.");
+    let messages: unknown[] = [];
+    let hasActiveRun = true;
+    gateway.handlers["chat.history"] = () => ({ messages, sessionInfo: { hasActiveRun } });
+    const client = await connected(gateway);
+    const transcript = () => client.state.transcripts[row.key]!;
+    const run = (id: string) => transcript().runs.find((each) => each.id === id);
+    client.openSession(row.key);
+    await until(() => transcript().status === "ready");
+    gateway.emit("chat", { sessionKey: row.key, runId: "run-a", state: "delta", message: first });
+    await until(() => transcript().live?.runId === "run-a");
+
+    messages = [first];
+    gateway.emit("sessions.changed", {
+      sessionKey: row.key,
+      session: { ...row, updatedAt: row.updatedAt + 1, hasActiveRun: false },
+    });
+    // The second run starts before the finished row's debounced read. History names it
+    // only in the session's activity flag and still has no message from it.
+    gateway.emit("chat", { sessionKey: row.key, runId: "run-b", state: "delta", message: second });
+    await until(() => run("run-b")?.state === "running");
+    await until(() => run("run-a")?.state === "completed");
+    expect(transcript().live).toEqual({ runId: "run-b", text: second.content });
+    expect(runningRunId(transcript(), "run-b")).toBe("run-b");
+
+    messages = [first, second];
+    hasActiveRun = false;
+    gateway.emit("chat", { sessionKey: row.key, runId: "run-b", state: "final", message: second });
+    await until(() => run("run-b")?.state === "completed");
+    expect(transcript().live).toBeNull();
+    expect(runningRunId(transcript(), "run-b")).toBeNull();
+    client.stop();
+  });
+
   it("F-088: a bot that narrates between tool calls gets one bubble for each thing it says", () => {
     // One run, as chat.history returns it: text and a tool call in one
     // message, the tool's result, then the next round.

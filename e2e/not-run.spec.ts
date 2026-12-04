@@ -231,8 +231,21 @@ test("F-480 #663 #664: a message the gateway couldn't run says why, after a relo
   await expect(botRow()).not.toHaveAccessibleName(/a run failed/, { timeout: 20_000 });
   // On the other device too, without a reload.
   await expect(botRow(other)).not.toHaveAccessibleName(/a run failed/, { timeout: 20_000 });
-  // The first message keeps its line: it still wasn't run.
-  await expect(line).toContainText("The gateway couldn't run this message");
+  // The message was sent again, so it shows once: the copy that failed and its line give way to
+  // the one that ran, here and on the other device, and after a reload.
+  const sentOnce = async (on: Page) => {
+    await expect(on.getByTestId("turn-error")).toHaveCount(0, { timeout: 30_000 });
+    await expect(on.locator('.msg[data-role="user"]').filter({ hasText: "hello" })).toHaveCount(1);
+  };
+  await sentOnce(page);
+  await sentOnce(other);
+  await page.reload();
+  await botRow().click();
+  await page.getByRole("list", { name: "Wren's tasks" }).getByTestId("task").first().click();
+  await expect(page.getByTestId("message").filter({ hasText: "scripted" }).first()).toBeVisible({
+    timeout: 60_000,
+  });
+  await sentOnce(page);
 });
 
 test("F-480 #988: after the same pre-run failure, the card leads with recovery and resends the picture", async () => {
