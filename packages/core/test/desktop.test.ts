@@ -143,6 +143,9 @@ function harness(
     "desktop.release": () => ({ released: true }),
   };
   const engine = new ComputerViews({
+    sign: async () => {
+      throw new Error("Desktop observation unexpectedly requested a browser stream signature");
+    },
     request: async (method, params) => {
       const p = (params ?? {}) as Record<string, unknown>;
       requests.push({ method, params: p });
