@@ -64,6 +64,13 @@ const PICTURES = [
     press: true,
   },
   {
+    name: "elsewhere",
+    query: `${ADMIN}&t3=elsewhere`,
+    state: "Couldn't reach T3 Code at this address",
+    title: "on another computer, the field with its line",
+    press: true,
+  },
+  {
     name: "update",
     query: `${ADMIN}&t3=old`,
     state: "OpenClaw needs an update for this",
@@ -75,7 +82,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
     for (const picture of PICTURES)
-      test(`F-482: T3 Code ${picture.state.toLowerCase()}`, async ({ page }) => {
+      test(`F-482: T3 Code ${picture.title ?? picture.state.toLowerCase()}`, async ({ page }) => {
         await keepOpened(page);
         await openFixture(page, picture.query, "dark");
         const part = await t3Part(page);
@@ -173,6 +180,25 @@ test.describe("behaviour", () => {
     );
     await expect(field).toBeFocused();
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
+  });
+
+  test("F-482: a gateway on another computer where the address tried didn't connect: the field holds it, one line, and a typed address connects", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't reach T3 Code at this address");
+    await expect(
+      part.getByText("Enter the address of T3 Code on the gateway's computer."),
+    ).toBeVisible();
+    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    await expect(field).toHaveValue("https://gateway.example.net/mcp");
+    expect(await opened(page)).toEqual([]);
+    await field.fill(ADDRESS);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect.poll(() => opened(page)).toEqual([LINK]);
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
   });
 
   test("F-482: a Connect that fails keeps the address the person typed", async ({ page }) => {

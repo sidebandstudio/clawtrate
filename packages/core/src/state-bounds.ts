@@ -1897,6 +1897,7 @@ const T3_CODE = object<T3CodeState>()({
   waiting: FLAG,
   ended: ENUM,
   tried: text(MAX_T3_ADDRESS_CHARS),
+  away: FLAG,
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */
