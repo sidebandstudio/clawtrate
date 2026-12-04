@@ -445,6 +445,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
+    "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":
     "static, the first line of each section a build has written (two)",
   "packages/core/src/guides.ts:SECTION_LAST_LINES":

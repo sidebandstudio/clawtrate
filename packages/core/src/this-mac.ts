@@ -9,7 +9,7 @@
 // permissions are granted, and "Working" while a bot is using the computer. A host that has no
 // helper (a development build, or not a Mac) leaves the row as it was: `unavailable`.
 
-import type { ComputerUse, Hands } from "./computer-node.ts";
+import type { ComputerUse, Hands, NodeClose } from "./computer-node.ts";
 import { startComputerNode, ThisComputer } from "./computer-node.ts";
 import type { DeviceSigner, KeyValueStore, WebSocketFactory } from "./host.ts";
 import type { ClawtrateState } from "./types.ts";
@@ -92,8 +92,9 @@ export type ThisMacContext = {
 };
 
 /**
- * Every note the set-up writes to the app's log: fixed words, never a code, key or address. The
- * packaged walk (e2e-packaged/first-run/this-mac.ts) publishes those it finds, and nothing else.
+ * Every note the set-up writes to the app's log: fixed words, never a key, address or the
+ * gateway's own text; the one number is a socket's close code (`closeNote`). The packaged walk
+ * (e2e-packaged/first-run/this-mac.ts) publishes those it finds (`isThisMacNote`), nothing else.
  */
 export const THIS_MAC_NOTES = [
   "the row's press starts the set-up",
@@ -115,14 +116,29 @@ export const THIS_MAC_NOTES = [
   "the node starts on its saved pairing",
   "the node has no proved socket",
   "the node's socket opened",
+  "the node could not make its connect",
   "the gateway confirmed the node's pairing",
   "the gateway waits for an approval of the node's pairing",
   "the gateway refused the node's pairing",
-  "the node's socket closed before the gateway answered",
   "the node's connection closed",
   "the gateway did not confirm the node's pairing in 30 seconds",
 ] as const;
-export type ThisMacNote = (typeof THIS_MAC_NOTES)[number];
+type CloseNote =
+  `the node's socket closed before the gateway answered: by ${NodeClose["by"]}, code ${number}, its connect ${"sent" | "not sent"}`;
+export type ThisMacNote = (typeof THIS_MAC_NOTES)[number] | CloseNote;
+
+const closeNote = ({ by, code, connectSent }: NodeClose): CloseNote =>
+  `the node's socket closed before the gateway answered: by ${by}, code ${Math.trunc(code)}, its connect ${connectSent ? "sent" : "not sent"}`;
+
+/** One of the set-up's notes, word for word. */
+export function isThisMacNote(words: string): boolean {
+  return (
+    (THIS_MAC_NOTES as readonly string[]).includes(words) ||
+    /^the node's socket closed before the gateway answered: by the (node|gateway), code \d{1,4}, its connect (sent|not sent)$/.test(
+      words,
+    )
+  );
+}
 
 /** Saved once the node first paired: the node then starts with the app. Not a credential. */
 export const THIS_MAC_SET_UP_KEY = "thisMac:setUp";
@@ -324,10 +340,12 @@ export class ThisMac {
       computer: this.computer,
       generation: `${Date.now()}`,
       ...(setupCode ? { setupCode } : {}),
-      onState: (state) => {
+      onState: (state, closed) => {
         if (state === "socket-open") {
           answered = false;
           this.note("the node's socket opened");
+        } else if (state === "connect-unmade") {
+          this.note("the node could not make its connect");
         } else if (state === "connected") {
           answered = true;
           this.note("the gateway confirmed the node's pairing");
@@ -336,11 +354,7 @@ export class ThisMac {
           void this.ctx.storage.set(THIS_MAC_SET_UP_KEY, "1");
           this.patch({ status: this.readyWord() });
         } else if (state === "closed") {
-          this.note(
-            answered
-              ? "the node's connection closed"
-              : "the node's socket closed before the gateway answered",
-          );
+          this.note(answered || !closed ? "the node's connection closed" : closeNote(closed));
           this.connected = false;
           if (this.node) this.patch({ status: "setting-up" });
         } else {
