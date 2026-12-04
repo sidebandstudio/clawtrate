@@ -350,7 +350,7 @@ export class DesktopUpdateService {
       await this.clearDownloads();
       if (this.closed) return this.reply("superseded");
       issue = "track-not-saved";
-      await this.options.store.set("selectedTrack", track);
+      await this.write("selectedTrack", track);
       issue = null;
     } catch {
       // The phase identifies the failed local operation.
@@ -490,7 +490,10 @@ export class DesktopUpdateService {
     return engine;
   }
 
-  /** One write to the preferences file at a time: each replaces the whole file. */
+  /**
+   * One write to the preferences file at a time: each reads the whole file and replaces it, so
+   * two at once could undo each other. Every write of it goes through here.
+   */
   private writes: Promise<unknown> = Promise.resolve();
   private write(key: string, value: string): Promise<void> {
     const write = this.writes.then(() => this.options.store.set(key, value));
@@ -833,7 +836,7 @@ export class DesktopUpdateService {
     const time = new Date().toISOString();
     const attempt = { target: version, track: selectedTrack, from: runningVersion, time };
     try {
-      await this.options.store.set(
+      await this.write(
         "attempt",
         JSON.stringify({
           ...attempt,
@@ -847,9 +850,7 @@ export class DesktopUpdateService {
     // A failure before anything reached the system owes no quit: the attempt is kept without
     // that mark, so the next start doesn't report a quit that never had to happen.
     const failBeforeHandoff = async (reason: Parameters<typeof fail>[0]) => {
-      await this.options.store
-        .set("attempt", JSON.stringify({ ...attempt, phase: "handoff" }))
-        .catch(() => {});
+      await this.write("attempt", JSON.stringify({ ...attempt, phase: "handoff" })).catch(() => {});
       return fail(reason);
     };
     if (this.closed) return this.reply("superseded");

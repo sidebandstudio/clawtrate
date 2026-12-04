@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 const updates = () => join(dir.path, "updates");
 const requests = () => server.requests.filter((path) => path !== "/whats-new.json");
-const start = () =>
+const start = (overrides: Partial<Parameters<typeof DesktopUpdateService.start>[0]> = {}) =>
   DesktopUpdateService.start({
     packaged: true,
     version: "1.0.0",
@@ -52,6 +52,7 @@ const start = () =>
     changed: (s) => snapshots.push(s),
     feeds: { stable: server.origin + "/stable", nightly: null },
     loopbackHttpForTests: { port: server.port },
+    ...overrides,
   });
 const state = (service: DesktopUpdateService) => service.get().state;
 /** Long enough for a loaded machine; a pass is still as quick as the service. */
@@ -183,4 +184,23 @@ it("reads the feed once at a time: a press while it reads waits for it, then rea
   // The press read after the first read ended, and its answer stands.
   expect(requests()).toEqual(["/stable", "/stable"]);
   expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" });
+});
+
+it("writes the preferences one at a time, so a track change and the switch both stay", async () => {
+  // Like the real file: each write reads what is there, then replaces it.
+  let saved: Record<string, string> = {};
+  const store = {
+    get: async (key: string) => saved[key] ?? null,
+    set: async (key: string, value: string) => {
+      const read = { ...saved };
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      saved = { ...read, [key]: value };
+    },
+  };
+  const service = await start({
+    store,
+    feeds: { stable: server.origin + "/stable", nightly: server.origin + "/nightly" },
+  });
+  await Promise.all([service.setBackgroundDownload(true), service.chooseTrack("nightly")]);
+  expect(saved).toEqual({ backgroundDownload: "true", selectedTrack: "nightly" });
 });
