@@ -408,6 +408,7 @@ import {
   computerUseHash,
   type ComputerUseChange,
   type ComputerUseUndo,
+  MAX_NOT_RUN_FILE_EVIDENCE,
   neverRan,
   neverStarted,
   notRunCause,
@@ -416,6 +417,7 @@ import {
   NotRunFiles,
   readComputerUse,
   repeatedNotRun,
+  resendsByItself,
   retryPlan,
   settingUpByRow,
   startSeen,
@@ -2270,6 +2272,8 @@ export class ClawtrateClient {
   >();
   private attachmentBytes = 0;
   private readonly notRunFiles = new NotRunFiles();
+  /** Runs sent again by themselves for a passing fault (`resendPassing`), by task and run. */
+  private readonly resentPassing = new Set<string>();
   private notRunGatewayId: string | null = null;
   private changingComputerUse = false;
   private computerUseWrite: {
@@ -5663,6 +5667,37 @@ export class ClawtrateClient {
     );
     if (kept) kept.retriedAs = id;
     return sent;
+  }
+
+  /**
+   * The one automatic send for a message the gateway couldn't run for a passing fault
+   * (`resendsByItself`): Try again's own send, under its key. Once per run, and only while no send
+   * of that key is here or recorded; a refused one leaves the card with its Try again.
+   */
+  private resendPassing(key: string, runId: string): boolean {
+    const once = JSON.stringify([key, runId]);
+    const transcript = this.state.transcripts[key];
+    const id = notRunRetryKey(key, runId);
+    if (
+      this.resentPassing.has(once) ||
+      !transcript ||
+      this.outgoing(key, id) ||
+      notRunRetryRecorded(transcript, id) ||
+      this.options.readOnly ||
+      !this.state.connection.canWrite
+    )
+      return false;
+    this.resentPassing.add(once);
+    for (const oldest of this.resentPassing) {
+      if (this.resentPassing.size <= MAX_NOT_RUN_FILE_EVIDENCE) break;
+      this.resentPassing.delete(oldest);
+    }
+    try {
+      this.retryNotRun(key, runId);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Dismissing a card gives up its local retry copy. History and the original message stay. */
@@ -12323,6 +12358,10 @@ export class ClawtrateClient {
     // The turn the gateway starts by itself after a recipient this client stopped (#645).
     // Read after `refreshLinkedRuns`: a recipient it has just seen finish keeps its reply running.
     this.stopFollowUps(key, this.state.transcripts[key] ?? transcript);
+    // A message the gateway couldn't run for a passing fault goes once more by itself; the change
+    // that makes runs this pass again with the transcript as it is now.
+    if (transcript.runs.some((run) => resendsByItself(run) && this.resendPassing(key, run.id)))
+      return;
     for (const run of transcript.runs) {
       // A run this client stopped has ended as stopped: stop what its messages started (F-296).
       if (
