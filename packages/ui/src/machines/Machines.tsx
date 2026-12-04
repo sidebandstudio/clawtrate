@@ -467,7 +467,7 @@ export function useMachinesSection({
           </div>
         </div>
       );
-    return { title: "Machines", back: toNav, body, foot };
+    return { title: "Computer", back: toNav, body, foot };
   }
 
   const { view } = read;

@@ -1,45 +1,15 @@
 - status
 - dialog "Settings":
-  - region "Computer":
+  - region "media-box":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Computer" [level=3]
-    - heading "Machines" [level=4]
-    - term: The gateway's machine
-    - definition: Connected · No matching stored host setting
-    - term: media-box
-    - definition:
-      - text: Connected · Node ID stored in the settings of Otto and Pip
-      - button "Rename"
-      - button "Remove media-box…"
-    - term: studio-mac
-    - definition:
-      - text: Not connected · Last seen Sat, Nov 14 5:40 PM (connect) · No matching stored node ID
-      - button "Rename"
-      - button "Remove studio-mac…"
-    - region "The gateway's machine's approvals file":
-      - heading "The gateway's machine's approvals file" [level=4]
-      - paragraph: File defaults
-      - radiogroup "File defaults":
-        - radio "Ask every time"
-        - radio "Ask for commands not on the allowlist"
-        - radio "Allow every command"
-        - radio "Never allow"
-      - paragraph: "Not set in this file. The gateway reports the defaults it resolved: Allow every command."
-      - paragraph: Entries
-      - term: main
-      - definition: No entry of its own
-      - term: Juniper
-      - definition: No entry of its own
-      - term: Marlow
-      - definition: No entry of its own
-      - term: Otto
-      - definition: No entry of its own
-      - term: Pip
-      - definition: No entry of its own
-      - term: Quartermaster of the Family Calendar and Errands
-      - definition: No entry of its own
-      - paragraph: The file's settings, as stored. Set on the gateway
+    - button "Back to Computer"
+    - heading "media-box" [level=3]
+    - term: State
+    - definition: Connected
+    - term: Bots
+    - definition: Node ID stored in the settings of Otto and Pip
+    - button "Rename"
+    - button "Remove media-box…"
     - region "media-box's approvals file":
       - heading "media-box's approvals file" [level=4]
       - paragraph: File defaults
@@ -63,19 +33,6 @@
       - definition: No entry of its own
       - paragraph: "Other file entries: 1."
       - paragraph: The file's settings, as stored. Set on the gateway
-    - region "studio-mac's approvals file":
-      - heading "studio-mac's approvals file" [level=4]
-      - paragraph: studio-mac isn't connected, so its file can't be read now.
-    - heading "Paired devices" [level=4]
-    - term: This device
-    - definition:
-      - text: Clawtrate on this Mac · Connected
-      - button "Rename"
-    - term: Clawtrate on iPhone
-    - definition:
-      - text: Last seen Today 4:57 PM (connect)
-      - button "Rename"
-      - button "Remove"
     - paragraph: As the gateway reported them at 5:40 PM.
   - status
 - region "Conversation":

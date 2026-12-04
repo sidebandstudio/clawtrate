@@ -278,8 +278,10 @@ test("a read-only connection sees every figure and budget, and is offered no bud
   );
   await expect(page.getByTestId("raise-from-composer")).toHaveCount(0);
   const settings = await settingsUsage(page);
-  await expect(settings.getByTestId("budgets")).toContainText(
-    "Otto · weekly · 1,640,000 of 1,600,000 tokens this week",
+  // Read-only, a row is a value: its whole line is its name.
+  await expect(settings.locator('[data-budget="bot:otto"]')).toHaveAttribute(
+    "aria-label",
+    /^Otto · weekly · 1,640,000 of 1,600,000 tokens this week/,
   );
   await expect(settings.getByTestId("budget-add")).toHaveCount(0);
 });
@@ -322,8 +324,8 @@ test("F-234: a saved routine budget whose routine now shares a task says its cou
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=retargeted`, "light");
   const settings = await settingsUsage(page);
   const row = settings.locator('[data-budget="routine:weekly-cleanup"]');
-  await expect(row).toContainText(
-    "Routine Weekly cleanup (Otto) · daily · 200,000 tokens today, count unavailable",
+  await expect(row.getByRole("button")).toHaveAccessibleName(
+    /^Routine Weekly cleanup \(Otto\) · daily · 200,000 tokens today, count unavailable/,
   );
   await row.getByRole("button").click();
   const form = settings.getByTestId("budget-edit-form");
@@ -345,11 +347,12 @@ test("F-237: each settled bar names its own time, and each saved budget its own 
   await expect(
     bots.getByRole("listitem", { name: "Otto: 1,640,000 tokens, as of 5:39 PM" }),
   ).toHaveCount(1);
-  await expect(settings.locator('[data-budget="routine:weekly-cleanup"]')).toContainText(
-    "200,000 tokens today · Asia/Tokyo",
-  );
-  await expect(settings.locator('[data-budget="bot:otto"]')).toContainText(
-    "2,500,000 tokens this week · your time",
+  // The time zone is in each row's whole line, and on its form.
+  await expect(
+    settings.locator('[data-budget="routine:weekly-cleanup"] button'),
+  ).toHaveAccessibleName(/200,000 tokens today · Asia\/Tokyo/);
+  await expect(settings.locator('[data-budget="bot:otto"] button')).toHaveAccessibleName(
+    /2,500,000 tokens this week · your time/,
   );
 });
 
@@ -413,10 +416,13 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
   await expect(limit.locator(".c-limit-which")).toHaveText("OpenAI · Weekly · as of 5:38 PM");
   await expect(limit.locator(".c-limit-share")).toHaveText("62% used");
   await expect(limit.locator(".c-limit-reset")).toHaveText("resets Nov 17");
-  await expect(settings.getByTestId("limits")).toContainText("xAI: no limits reported.");
-  await expect(settings.getByTestId("limits")).toContainText(
-    "The gateway doesn't say which of your accounts a limit is about",
-  );
+  const silent = settings.getByTestId("limits-silent");
+  await expect(silent.locator("dt")).toHaveText("xAI");
+  await expect(silent.locator("dd")).toHaveText("No limits reported");
+  // Which account a limit is about is behind the heading's "i".
+  await expect(
+    settings.getByRole("button", { name: "About Provider limits" }),
+  ).toHaveAccessibleDescription(/The gateway doesn't say which of your accounts a limit is about/);
   await expect(
     settings.getByRole("meter", { name: "OpenAI's Weekly limit: 62% used, as of 5:38 PM" }),
   ).toHaveCount(1);
@@ -871,7 +877,7 @@ test("F-237: through a switch of host, Settings drops the old gateway's figures 
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
   const settings = await settingsUsage(page);
-  await expect(settings.getByTestId("usage-all-total")).toContainText("Every bot:");
+  await expect(settings.getByTestId("usage-all-total")).toContainText("tokens");
   const before = await usageReads(page);
   const setConnection = (change: Record<string, unknown>) =>
     page.evaluate(
@@ -923,7 +929,7 @@ test("F-237: through a switch of host, Settings drops the old gateway's figures 
   // While the new host's report is read, the old gateway's total stays hidden.
   await expect(settings.getByTestId("usage-all")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { releaseReport: () => void }).releaseReport());
-  await expect(settings.getByTestId("usage-all-total")).toContainText("Every bot: 9,999 tokens");
+  await expect(settings.getByTestId("usage-all-total")).toContainText("9,999 tokens");
 });
 
 test("F-237: a period whose figures couldn't be read says so, and never shows another period's (fixture)", async ({

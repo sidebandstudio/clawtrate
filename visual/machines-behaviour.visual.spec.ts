@@ -48,12 +48,31 @@ async function copiedFolder(page: Page): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
-async function openMachines(page: Page) {
+/** Settings › Computer, and from there a machine's page by its name, or "devices". */
+async function openMachines(page: Page, to?: string) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Computer", exact: true }).click();
-  await expect(page.getByTestId("machine-list")).toBeVisible();
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  if (to) await machinePage(page, to);
 }
+
+/** From Computer's first level, a machine's page by its name, or the paired devices. */
+async function machinePage(page: Page, to: string) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await (
+    to === "devices"
+      ? settings.getByTestId("paired-devices")
+      : settings.locator(`[data-machine="${to}"] button`)
+  ).click();
+  await expect(settings.locator("#b-section-title")).toHaveText(
+    to === "devices" ? "Paired devices" : to,
+  );
+}
+
+/** Back from a machine's page or the paired devices to Computer's first level. */
+const backToComputer = (page: Page) =>
+  page.getByRole("button", { name: "Back to Computer" }).click();
 
 test("F-046: choosing where Otto's commands run is announced only once the answer comes back, and the page reads again", async ({
   page,
@@ -254,7 +273,7 @@ test("#450: a Remove confirmation sends the target of the read its row came from
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await page.getByRole("button", { name: "Remove media-box…" }).click();
   // The host is pointed at a gateway anew while the confirmation is open.
   const before = await moveTarget(page);
@@ -266,7 +285,7 @@ test("F-157: a removal that completes after the connection's access changed leav
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -281,7 +300,8 @@ test("F-157: a removal that completes after the connection's access changed leav
   await page.getByRole("button", { name: "Remove media-box…" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   await reconnect(page, false);
-  await expect(page.getByTestId("devices-unavailable")).toBeVisible();
+  // The connection changed: Computer is back at its first level.
+  await expect(page.getByTestId("paired-devices")).toBeVisible();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { finishRemove: () => void }).finishRemove());
   await page.waitForTimeout(300);
@@ -557,7 +577,7 @@ test("F-156: a machine's defaults are one radio group: one tab stop, arrows move
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const file = page.locator('[data-testid="approvals-file"][data-machine="media-box"]');
   const group = file.getByRole("radiogroup");
   await expect(group).toHaveAccessibleName("File defaults");
@@ -589,7 +609,7 @@ test("F-156: a second choice waits until the file the first one wrote is shown",
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const group = page
     .locator('[data-testid="approvals-file"][data-machine="media-box"]')
     .getByRole("radiogroup");
@@ -612,7 +632,7 @@ test("F-156: an approvals file is shown only with admin, and a machine not conne
   );
   await expect(page.getByRole("radiogroup")).toHaveCount(0);
   await page.goto(page.url().replace("access=write", "access=admin"));
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await expect(page.locator('[data-machine="media-box"]').first()).toContainText(
     "Not connected · Last seen",
   );
@@ -625,7 +645,7 @@ test("F-157: device access is asked for by name only; with it alone, only this d
   page,
 }) => {
   await openFixture(page, `${PANE}&access=write&devices=noscope&pairing=grant`, "light");
-  await openMachines(page);
+  await openMachines(page, "devices");
   await expect(page.getByTestId("devices-unavailable")).toHaveText(
     "Seeing paired devices needs device access.",
   );
@@ -637,6 +657,8 @@ test("F-157: device access is asked for by name only; with it alone, only this d
     { type: "requestAccess", tier: "pairing" },
   ]);
   await release(page);
+  // The new access reads Computer again, at its first level.
+  await machinePage(page, "devices");
   const list = page.getByTestId("device-list");
   await expect(list).toBeVisible();
   await expect(list.locator("dt").first()).toHaveText("This device");
@@ -673,7 +695,7 @@ test("F-157: a paired-device list cut to its bound says how many it leaves out",
         : result;
     };
   });
-  await openMachines(page);
+  await openMachines(page, "devices");
   await expect(page.getByTestId("devices-omitted")).toHaveText(
     "3 more paired devices aren't listed.",
   );
@@ -683,7 +705,7 @@ test("F-157: a rename that completes after its form was cancelled leaves another
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "devices");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -728,9 +750,11 @@ test("F-157: with admin, another device is renamed and a machine removed after a
       };
     };
   });
-  await openMachines(page);
+  await openMachines(page, "media-box");
   // The gateway removes only a paired record: no Remove for the unpaired one.
   await expect(page.getByRole("button", { name: "Remove media-box…" })).toHaveCount(0);
+  await backToComputer(page);
+  await machinePage(page, "devices");
   const list = page.getByTestId("device-list");
   // A paired client's last-seen reason, as the gateway gives it.
   await expect(list).toContainText(/Last seen .+ \(connect\)/);
@@ -740,13 +764,17 @@ test("F-157: with admin, another device is renamed and a machine removed after a
   await page.keyboard.press("Enter");
   await expect(settingsAnnouncer(page)).toHaveText("Renamed");
   await expect(list).toContainText("Phone");
+  await backToComputer(page);
+  await machinePage(page, "studio-mac");
   await page.getByRole("button", { name: "Remove studio-mac…" }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Asks the gateway to remove studio-mac's pairing.");
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(settingsAnnouncer(page)).toHaveText("Removed");
-  await expect(page.getByTestId("machine-list")).not.toContainText("studio-mac");
+  // Its page is gone with it: Computer's rows, without it.
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });
 
 const patchConnection = (page: Page, change: Partial<ClawtrateState["connection"]>) =>
@@ -1458,7 +1486,7 @@ test("F-156: Home or End onto the checked choice saves nothing and leaves the ch
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const group = page
     .locator('[data-testid="approvals-file"][data-machine="media-box"]')
     .getByRole("radiogroup");
@@ -1491,7 +1519,7 @@ test("F-156: one machine's pending save keeps its choices waiting while another 
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   // media-box's write is held until the test lets it go.
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
@@ -1516,12 +1544,17 @@ test("F-156: one machine's pending save keeps its choices waiting while another 
     "aria-disabled",
     "true",
   );
+  // Each file is on its machine's page.
+  await backToComputer(page);
+  await machinePage(page, "The gateway's machine");
   await gatewayGroup.getByRole("radio", { name: "Ask every time" }).click();
   await expect(settingsAnnouncer(page)).toHaveText(/^Saved\. .*: Ask every time$/);
   await expect(gatewayGroup.getByRole("radio", { checked: true })).toHaveAccessibleName(
     "Ask every time",
   );
   // media-box's file is still the one its pending write was made over.
+  await backToComputer(page);
+  await machinePage(page, "media-box");
   await expect(mediaGroup.getByRole("radio", { name: "Ask every time" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -1540,7 +1573,7 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "studio-mac");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -1557,6 +1590,8 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(confirm.getByRole("button", { name: "Remove…" })).toBeDisabled();
   await confirm.getByRole("button", { name: "Cancel" }).click();
+  await backToComputer(page);
+  await machinePage(page, "devices");
   await page
     .getByTestId("device-list")
     .getByRole("button", { name: "Remove", exact: true })
@@ -1568,7 +1603,7 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
   await page.evaluate(() => (window as unknown as { finishRemove: () => void }).finishRemove());
   await expect(settingsAnnouncer(page)).toHaveText("Removed");
-  await expect(page.getByTestId("machine-list")).not.toContainText("studio-mac");
+  await expect(page.locator('[data-machine="studio-mac"]')).toHaveCount(0);
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
 });

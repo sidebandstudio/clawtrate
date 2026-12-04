@@ -418,9 +418,9 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
             rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
           />
           <dl className="facts c-total">
-            <div data-testid="usage-all-total">
+            <div>
               <dt>Every bot</dt>
-              <dd>
+              <dd data-testid="usage-all-total">
                 {figureLine(r.figure)}
                 {/* Said in full to a screen reader; the row shows the figure. */}
                 {left > 0 && (
