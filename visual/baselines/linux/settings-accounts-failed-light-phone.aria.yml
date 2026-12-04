@@ -5,8 +5,9 @@
     - button "Back to settings"
     - heading "Accounts" [level=3]
     - button "Default model"
-    - heading "Couldn't load the gateway's accounts" [level=4]
+    - paragraph: Couldn't load the gateway's accounts.
     - button "Try again"
+    - button "Connect an account"
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -360,13 +360,13 @@ describe("Accounts' Default model row", () => {
     };
     expect(defaultModelName(unlabeled)).toBe("Swift 1, Acme");
     expect(defaultModelName(unlabeled)).not.toContain("acme:work");
-    // A reference the catalog doesn't know shows no value rather than the reference.
+    // A model the catalog doesn't know is named by its model, still without the account's id.
     expect(
       defaultModelName({
         ...accounts,
         defaults: { ...accounts.defaults!, primary: "initech/unlisted@initech:lab" },
-      }),
-    ).toBeNull();
+      }) ?? "",
+    ).not.toContain("initech:lab");
     expect(defaultModelName({ ...accounts, defaults: null })).toBeNull();
   });
 });

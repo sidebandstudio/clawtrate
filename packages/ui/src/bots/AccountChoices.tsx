@@ -211,7 +211,8 @@ export function AccountRow({
   const twin = accounts.accounts.some(
     (other) => other.id !== account.id && reads(other) === reads(account),
   );
-  const part = label ?? (twin ? account.id.slice(account.id.indexOf(":") + 1) : null);
+  const end = twin ? account.id.slice(account.id.indexOf(":") + 1) : null;
+  const part = label && end ? `${label} · ${end}` : (label ?? end);
   const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
   // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);

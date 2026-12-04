@@ -111,7 +111,12 @@ function rowRule(view: Element) {
     .flatMap((each) =>
       ["aria-label", "title", "alt"].map((name) => each.getAttribute(name)).filter(Boolean),
     ) as string[];
-  return { crowded, prose, mono, names, text: (view as HTMLElement).innerText };
+  // What failed says where it failed, in the words the connection gave: that is the task, and it
+  // is left out of the words checked here.
+  let text = (view as HTMLElement).innerText;
+  for (const alert of view.querySelectorAll("[role=alert]"))
+    text = text.replace((alert as HTMLElement).innerText, "");
+  return { crowded, prose, mono, names, text };
 }
 
 test.describe("settings sections, how they move and where they open", () => {

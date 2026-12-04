@@ -4,7 +4,7 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Accounts" [level=3]
-    - button "Default model gpt-5.5, OpenAI"
+    - button "Default model"
     - heading "Subscriptions About Accounts" [level=4]:
       - text: Subscriptions
       - button "About Accounts"
@@ -16,7 +16,7 @@
       - listitem:
         - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
+        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:

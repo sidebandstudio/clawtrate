@@ -2899,17 +2899,17 @@ for (const size of [WIDE, PHONE]) {
         { text: "openai:work", inside: true },
         { text: "openai:home", inside: true },
       ]);
-      // Settings → Accounts reads them the same way.
+      // Settings → Accounts tells them apart by the plain end of each id, never the id.
       await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       if (await settings.getByRole("button", { name: "Accounts", exact: true }).isVisible())
         await settings.getByRole("button", { name: "Accounts", exact: true }).click();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · My plan openai:home, / }),
+        settings.getByRole("button", { name: /^OpenAI · My plan · home, / }),
       ).toBeVisible();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · my plan openai:work, / }),
+        settings.getByRole("button", { name: /^OpenAI · my plan · work, / }),
       ).toBeVisible();
     });
 

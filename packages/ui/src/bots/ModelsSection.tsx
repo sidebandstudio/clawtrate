@@ -44,8 +44,8 @@ export function modelWords(ref: string | null, accounts: AccountsState, backup =
 
 /**
  * Accounts' "Default model" row, once the defaults are read: the model's name, with its account's
- * label when that has one, else its provider. Never an id: an unlabeled account's id, or a
- * reference the catalog doesn't know, stays on the Default model page.
+ * label when that has one, else its provider. Never an account's id: an unlabeled account's id
+ * stays on the Default model page.
  */
 export function defaultModelName(accounts: AccountsState): string | null {
   if (!accounts.defaults) return null;
@@ -55,10 +55,9 @@ export function defaultModelName(accounts: AccountsState): string | null {
   const model = accounts.models.find(
     (m) => m.provider === parsed.provider && m.id === parsed.model,
   );
-  if (!model?.name) return null;
   const account = parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
   const label = account ? accountParts(account, accounts).label : null;
-  return `${model.name}, ${label ? `on ${label}` : providerName(parsed.provider)}`;
+  return `${model?.name ?? parsed.model}, ${label ? `on ${label}` : providerName(parsed.provider)}`;
 }
 
 /** Why an indirect backup list can't be changed here, by where OpenClaw takes it from. */
