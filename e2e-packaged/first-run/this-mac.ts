@@ -41,6 +41,13 @@ export type ThisMacDriver = {
   appPid: number;
   /** The packaged app's bundle, the one the walk started. */
   appPath: string;
+  /**
+   * How this Mac is set up: through first run's offer ("Set up" in it), or through the Computer
+   * row's press after the offer was skipped. Both ways are each a run of the job's matrix.
+   */
+  way: "offer" | "row";
+  /** First run offered this Mac once its first bot was made. */
+  offered: boolean;
   /** The scripted provider's address, whose last-image route says what the model was sent. */
   providerUrl: string;
   testWindowLog: string;
@@ -831,22 +838,30 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     const row = async () =>
       (await d.read()).find(({ role, text }) => role === "AXButton" && /, not set up$/.test(text));
     await step("open the Computer tab", async () => {
+      // A new person meets first run's offer of this Mac once the first bot is made.
+      need("first run offered this Mac after the first bot", d.offered, "first run's offer");
       if (!(await d.read()).some(({ text }) => text === "Hide work panel"))
         await press("Show work panel");
       await press("Computer");
-      need(
-        "the Computer row says Not set up",
-        await until(async () => !!(await row()), 30),
-        "the row saying Not set up",
-      );
+      if (d.way === "row")
+        need(
+          "the Computer row says Not set up after the offer was skipped",
+          await until(async () => !!(await row()), 30),
+          "the row saying Not set up",
+        );
     });
 
-    // Its press and Continue pair the node with the gateway the app set up: Awake.
+    // Set up by first run's offer, its "Set up" pressed then; else by the row's press and
+    // Continue. Either pairs the node with the gateway the app set up: Awake.
     await step("set this Mac up", async () => {
-      await press((await row())!.text, "the row");
-      await press("Continue");
+      if (d.way === "row") {
+        await press((await row())!.text, "the row");
+        await press("Continue");
+      }
       need(
-        "the row's press pairs the node and the row says Awake",
+        d.way === "offer"
+          ? "the offer's Set up pairs the node and the row says Awake"
+          : "the row's press pairs the node and the row says Awake",
         // The row's button is named "<name>, awake" (ThisMacRow.tsx): its word is read from there.
         await until(async () => rowWordOf(await d.read()) === "awake", 90),
         "the row saying Awake",

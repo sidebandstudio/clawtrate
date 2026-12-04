@@ -164,6 +164,10 @@ let saveTries: number | null = null;
 let installLogWatch: ReturnType<typeof setInterval> | undefined;
 let active = stepResults[0]!;
 let latest: Element[] = [];
+/** How the this-Mac job's phase sets this Mac up: through first run's offer, or the row's press. */
+const thisMacWay = process.env.FIRST_RUN_THIS_MAC_WAY === "offer" ? "offer" : "row";
+/** First run offered this Mac after the first bot was made. */
+let offered = false;
 let child: ChildProcess | undefined;
 let appData: string | undefined;
 let launchError: Error | undefined;
@@ -751,9 +755,25 @@ try {
       const label = composerLabel(latest);
       return !hasText(/^Make your first bot$/) && label !== null && label !== composerBefore;
     };
-    await waitFor("account-check-or-conversation", () => checking() || newConversation(), 60);
+    // On the gateway's own computer with this Mac not set up, the first bot's creation offers
+    // this Mac (BotComputer.tsx, #1803) over the new conversation: a person answers it first.
+    const offer = () =>
+      latest.some(({ role, text }) => role === "AXHeading" && /^Where .+ works$/.test(text)) &&
+      latest.some(({ role, text }) => role === "AXButton" && text === "Set up");
+    await waitFor(
+      "account-check-or-conversation",
+      () => checking() || newConversation() || offer(),
+      60,
+    );
     const checkingScreenObserved = checking();
     if (checkingScreenObserved) await capture("06-checking-account.png");
+    if (!offer()) await waitFor("new-conversation", () => newConversation() || offer(), 60);
+    if (offer()) {
+      offered = true;
+      // The this-Mac job's "offer" way sets this Mac up through it; every other run skips it.
+      await press(thisMacWay === "offer" ? "Set up" : "Skip");
+      await waitFor("the-offer-closes", () => !offer(), 30);
+    }
     await waitFor("new-conversation", newConversation, 60);
     const conversation = composerLabel(latest);
     accountProbe = {
@@ -923,6 +943,8 @@ try {
       const phase = await thisMacPhase({
         appPid: child!.pid!,
         appPath: app,
+        way: thisMacWay,
+        offered,
         providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
         testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
         testWindowPid: Number(process.env.TEST_WINDOW_PID),

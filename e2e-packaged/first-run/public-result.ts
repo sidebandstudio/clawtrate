@@ -70,6 +70,7 @@ export const WAITS = [
   "first-bot-form",
   "account-check-or-conversation",
   "new-conversation",
+  "the-offer-closes",
   "scripted-reply",
   "gateway-settings",
   "granted-scopes",
@@ -116,6 +117,9 @@ const PRESSES: readonly [string, RegExp][] = [
   ["set-up-openclaw-here", /^Set up OpenClaw here$/],
   ["confirm-install", /^Set up OpenClaw$/i],
   ["create-first-bot", /^(?:Create bot|(?:Make|Create|Start) (?:your )?first bot)[.…]?$/i],
+  // First run's offer of this Mac (BotComputer.tsx): its consent, and its way past.
+  ["set-up-this-mac", /^Set up$/],
+  ["skip-this-mac", /^Skip$/],
   ["return", /^Return$/],
   ["settings", /^Settings$/],
   ["gateway", /^Gateway$/],
