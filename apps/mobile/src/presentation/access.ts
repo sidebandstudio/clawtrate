@@ -136,12 +136,23 @@ export function accessWords(
   connection: ConnectionState,
   botName?: string,
   need: Need = "write",
+  adminFor?: string,
 ): AccessWords | null {
-  const words = wordsFor(connection, botName ? `${botName}'s work` : "your bots' work", need);
+  const words = wordsFor(
+    connection,
+    botName ? `${botName}'s work` : "your bots' work",
+    need,
+    adminFor,
+  );
   return words && connection.status !== "connected" ? { ...words, action: null } : words;
 }
 
-function wordsFor(connection: ConnectionState, work: string, need: Need): AccessWords | null {
+function wordsFor(
+  connection: ConnectionState,
+  work: string,
+  need: Need,
+  adminFor?: string,
+): AccessWords | null {
   const state = phoneAccess(connection, need);
   // Answering, before anything is asked: the desktop card's words, and its one request.
   if (need === "answer" && (state === "reads" || state === "granted-less"))
@@ -162,6 +173,12 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
       if (need === "admin") {
         // Core asks for admin only at a protected address (its approval carries the credential).
         const encrypted = protectedGatewayUrl(connection.gatewayUrl ?? "");
+        if (adminFor)
+          return {
+            lead: encrypted ? `${adminFor} needs admin access.` : ADMIN_NEEDS_PROTECTED,
+            rest: "",
+            action: canWrite(connection) && encrypted ? "Request admin access" : null,
+          };
         return {
           lead: canWrite(connection) ? "Admin access needed." : "Read-only.",
           rest: encrypted
@@ -220,7 +237,7 @@ function wordsFor(connection: ConnectionState, work: string, need: Need): Access
       if (need === "admin")
         return {
           lead: `OpenClaw granted ${grantedOfFour(connection)}.`,
-          rest: " Creating a bot needs admin access.",
+          rest: ` ${adminFor ?? "Creating a bot"} needs admin access.`,
           action: ACCESS_WORDS.again,
         };
       return {

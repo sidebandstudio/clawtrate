@@ -735,7 +735,7 @@ export type SimctlResult = {
 };
 
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
-export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+export type SimctlRunner = (args: string[], limitMs: number, input?: string) => SimctlResult;
 
 /** The most a run may print, the app's log included (`runWithin`). */
 const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
@@ -1510,11 +1510,48 @@ export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
 }
 
-/** Put text on the device's pasteboard. simctl reads it from stdin. */
-export function setPasteboard(text: string) {
-  const args = ["pbcopy", env.device];
-  const limit = simctlLimit(args);
-  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
+/** Put text on the pasteboard and verify it before the named step uses it. */
+export function setPasteboard(
+  step: string,
+  text: string,
+  run: SimctlRunner = xcrunSimctl,
+  pause: (ms: number) => void = sleepSync,
+) {
+  const device = env.device;
+  const attempts = 3;
+  const limit = 15_000;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // A timed-out write may have taken effect. The read-back decides whether to try again.
+    run(["pbcopy", device], limit, text);
+    const read = run(["pbpaste", device], limit);
+    if (exited(read) && read.status === 0 && read.stdout === text) return;
+    if (attempt < attempts) pause(1_000);
+  }
+  // The command output can hold a setup token.
+  throw new Error(
+    `Clipboard step "${step}": simctl pbpaste could not confirm the write after ${attempts} attempts.`,
+  );
+}
+
+/** Clear setup codes even if the write landed but its read-back failed. */
+export async function withSetupCode(
+  step: string,
+  code: string,
+  use: () => Promise<unknown>,
+  write: (step: string, text: string) => void = setPasteboard,
+): Promise<void> {
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    write(step, code);
+    await use();
+  } finally {
+    try {
+      write(`clear ${step}`, "");
+    } catch (error) {
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
@@ -3251,29 +3288,8 @@ function ownAddress(): string {
   return chosen.address;
 }
 
-/**
- * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
- * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
- * the check's own, listening on that address alone and taking connections from this Mac alone.
- * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
- * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
- * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
- * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
- */
-export async function protectedFront(
-  gatewayPort: number,
-  answer: FrontAnswer = () => null,
-  readGatewayLog: () => string | null = gatewayLog,
-  {
-    trust = true,
-    redirectUpgrade,
-    fromPhone,
-  }: {
-    trust?: boolean;
-    redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-  } = {},
-): Promise<Omit<Front, "port"> & { url: string }> {
+/** A throwaway CA and a leaf certificate for this Mac's non-loopback address. */
+export function protectedCertificate() {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
   const file = (name: string) => join(dir, name);
@@ -3317,22 +3333,58 @@ export async function protectedFront(
     ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
     ...["-out", file("cert.pem")],
   ]);
-  if (trust) simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  return {
+    address,
+    ca: file("ca.pem"),
+    server: { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
+    close: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
+ * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
+ * the check's own, listening on that address alone and taking connections from this Mac alone.
+ * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
+ * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
+ * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
+ * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
+ */
+export async function protectedFront(
+  gatewayPort: number,
+  answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = gatewayLog,
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+    fromGateway,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromGateway?: (frame: RelayFrame) => void;
+  } = {},
+): Promise<Omit<Front, "port"> & { url: string }> {
+  const tls = protectedCertificate();
+  const { address } = tls;
+  if (trust) simctl("keychain", env.device, "add-root-cert", tls.ca);
   const front = await serveFront(
-    createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
+    createHttpsServer(tls.server),
     address,
     gatewayPort,
     answer,
     readGatewayLog,
     redirectUpgrade,
     fromPhone,
+    fromGateway,
   );
   return {
     ...front,
     url: `wss://${address}:${front.port}`,
     close: async () => {
       await front.close();
-      rmSync(dir, { recursive: true, force: true });
+      tls.close();
     },
   };
 }
@@ -3383,6 +3435,7 @@ export async function serveFront(
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
   fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3466,8 +3519,9 @@ export async function serveFront(
         const text = String(data);
         record.trace.reply(text);
         try {
-          const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
-          const token = frame.payload?.auth?.deviceToken;
+          const frame = JSON.parse(text) as RelayFrame;
+          fromGateway?.(frame);
+          const token = (frame.payload?.auth as { deviceToken?: unknown } | undefined)?.deviceToken;
           if (typeof token === "string") issued.push(token);
         } catch {
           // Not a frame of the gateway's protocol: passed on as it is.

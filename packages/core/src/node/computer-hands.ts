@@ -1,0 +1,97 @@
+// The native helper (apps/desktop/packaging/mac/computer.swift) as the computer node's `Hands`: one
+// process, started on first use and again after it ends, so a release after the helper died goes
+// to a fresh one; one JSON request per line and its answer on the line it writes back. `stop` is
+// answered by the helper at once, ahead of anything queued.
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { Hands } from "../computer-node.ts";
+
+/** Each request's limit; a post's own waits are capped by the helper (a held key, 10 s). */
+const REQUEST_MS = 30_000;
+
+export type HelperHands = Hands & {
+  /** macOS's Screen Recording prompt, from the helper so that it names the app that started it. */
+  ask(): Promise<{ screen: boolean }>;
+  close(): void;
+};
+
+export function helperHands(path: string): HelperHands {
+  let child: ChildProcess | null = null;
+  let next = 1;
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+
+  const failAll = (why: string) => {
+    for (const { reject } of pending.values()) reject(new Error(why));
+    pending.clear();
+  };
+  const started = () => {
+    if (child) return child;
+    const made = spawn(path, [], { stdio: ["pipe", "pipe", "ignore"] });
+    made.on("exit", () => {
+      if (child === made) child = null;
+      failAll("the computer helper ended");
+    });
+    made.on("error", () => {
+      if (child === made) child = null;
+      failAll("the computer helper could not start");
+    });
+    createInterface({ input: made.stdout! }).on("line", (line) => {
+      let answer: { id?: unknown; result?: unknown; error?: unknown };
+      try {
+        answer = JSON.parse(line) as typeof answer;
+      } catch {
+        return;
+      }
+      const waiting = pending.get(Number(answer.id));
+      if (!waiting) return;
+      pending.delete(Number(answer.id));
+      if (typeof answer.error === "string") waiting.reject(new Error(answer.error));
+      else waiting.resolve(answer.result);
+    });
+    child = made;
+    return made;
+  };
+  const call = <T>(op: string, fields: Record<string, unknown> = {}): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const id = next++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`the computer helper did not answer ${op}`));
+      }, REQUEST_MS);
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value as T);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      started().stdin!.write(`${JSON.stringify({ id, op, ...fields })}\n`);
+    });
+
+  return {
+    status: () => call("status"),
+    displays: () => call("displays"),
+    capture: (request) => call("capture", request),
+    cursor: () => call("cursor"),
+    post: (event, guard) => call("post", { event, ...guard }),
+    release: async (events) => {
+      await call("release", { events });
+    },
+    stop: async (use) => {
+      await call("stop", { use });
+    },
+    ask: () => call("ask"),
+    close: () => {
+      // Its stdin closing ends it; nothing is signalled.
+      child?.stdin?.end();
+      child = null;
+    },
+  };
+}

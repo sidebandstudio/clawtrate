@@ -1082,19 +1082,32 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
     expect(html).not.toContain("odel");
   });
 
-  it("no card while its send again is on its way or recorded; the card when that send failed to go", () => {
+  it("no card while its send again is on its way or in history; the card when that send failed to go", () => {
     expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sending")]))).toBe("");
     expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sent")]))).toBe("");
-    // Its own run speaks for it now, failed or not.
+    // Its own message in history speaks for it now, its run failed or not; its run alone doesn't.
     const recorded = transcriptOf(UNAVAILABLE);
-    expect(
-      card({
-        ...recorded,
-        runs: [...recorded.runs, { ...failed(UNAVAILABLE), id: retry, messageId: retry }],
-      }),
-    ).toBe("");
+    const runOnly = {
+      ...recorded,
+      runs: [...recorded.runs, { ...failed(UNAVAILABLE), id: retry, messageId: retry }],
+    };
+    expect(card(runOnly)).toContain("passing fault");
+    const row = {
+      id: "u-again:0",
+      role: "user",
+      timestamp: NOW,
+      blocks: [{ kind: "text", text: "Check the disk." }],
+      model: null,
+      idempotencyKey: `${retry}:user`,
+    } as Transcript["items"][number];
+    expect(card({ ...runOnly, items: [row] })).toBe("");
     for (const status of ["failed", "unknown", "not-sent", "cancelled"] as const)
       expect(card(transcriptOf(UNAVAILABLE, [sent(retry, status)]))).toContain("passing fault");
+    // Any message the gateway couldn't run gives way to its Try again's send the same way.
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "failed")]))).toContain(
+      ">Try again</button>",
+    );
   });
 
   it("a second passing fault says the same, never that sending again is unlikely to help", () => {

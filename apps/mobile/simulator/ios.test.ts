@@ -6,7 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import {
@@ -39,6 +39,9 @@ import {
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
+  loadT3Code,
+  openClawAtLeast,
+  T3_SERVER,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -67,6 +70,9 @@ import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
+import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
+import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
@@ -78,7 +84,13 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
+import {
+  instanceForm,
+  instancePorts,
+  mustApprove,
+  openInstance,
+} from "../../../tools/dev-gateway/src/cli.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -89,6 +101,7 @@ import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
+import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-accounts.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -181,7 +194,9 @@ import {
   waitFor,
   waitGone,
   whereAre,
+  withSetupCode,
   workspaceFor,
+  type Device,
   type FrontRequest,
   type RelayFrame,
   type ReportLine,
@@ -1502,7 +1517,7 @@ describe("the iOS app", () => {
     ];
     try {
       await inject(long.key, message);
-      setPasteboard("Before Copy");
+      setPasteboard("read-long", "Before Copy");
       await steps("read-long", [
         ...openBotTasks(MAIN_BOT),
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
@@ -1522,7 +1537,7 @@ describe("the iOS app", () => {
         tap("Copy"),
       ]);
       await until("Copy has the whole message", async () => pasteboard() === message);
-      setPasteboard("Before Select Text Copy");
+      setPasteboard("select-long", "Before Select Text Copy");
       await steps("select-long", [
         ...openMenu,
         tap("Select Text"),
@@ -1744,8 +1759,7 @@ describe("the iOS app", () => {
     await shoot("transcript-link-address");
     // The pasteboard may already hold the address from an earlier step. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate link check: before Copy");
-    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
+    setPasteboard("hidden-link-copy", "Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
@@ -2056,9 +2070,8 @@ describe("the iOS app", () => {
           expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
-      setPasteboard(raw);
-      try {
-        await steps(`code-${label}`, [
+      await withSetupCode(`code-${label}`, raw, () =>
+        steps(`code-${label}`, [
           waitFor({ id: "paste-setup-code" }),
           tap({ id: "paste-setup-code" }),
           { longPressOn: { id: "setup-code-field" } },
@@ -2073,10 +2086,8 @@ describe("the iOS app", () => {
             90_000,
           ),
           tap({ id: "setup-back" }),
-        ]);
-      } finally {
-        setPasteboard("");
-      }
+        ]),
+      );
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
@@ -2104,9 +2115,8 @@ describe("the iOS app", () => {
       throw new Error("The development gateway returned no setup code");
     const before = new Set((await devices()).pending.map((entry) => entry.requestId));
     launch({ fresh: true, devGateway: front.url });
-    setPasteboard(issued.setupCode);
-    try {
-      await steps("paste-code", [
+    await withSetupCode("paste-code", issued.setupCode, () =>
+      steps("paste-code", [
         waitFor({ id: "paste-setup-code" }),
         tap({ id: "paste-setup-code" }),
         { longPressOn: { id: "setup-code-field" } },
@@ -2119,10 +2129,8 @@ describe("the iOS app", () => {
           text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
         }),
         see({ id: "setup-code-expiry" }),
-      ]);
-    } finally {
-      setPasteboard("");
-    }
+      ]),
+    );
     expect(
       (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
     ).toEqual([]);
@@ -3075,9 +3083,8 @@ describe("the iOS app", () => {
         expiresAtMs: Date.now() + 540_000,
       }),
     ).toString("base64url");
-    setPasteboard(raw);
-    try {
-      await steps("add-gateway-code", [
+    await withSetupCode("add-gateway-code", raw, () =>
+      steps("add-gateway-code", [
         tap({ id: "settings-button" }),
         waitFor({ id: "settings" }, 20_000),
         scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
@@ -3098,10 +3105,8 @@ describe("the iOS app", () => {
         notSee({ id: "saved-gateway-1" }),
         tap({ id: "gateways-back" }),
         waitFor({ id: "home" }),
-      ]);
-    } finally {
-      setPasteboard("");
-    }
+      ]),
+    );
   });
 
   it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
@@ -4673,29 +4678,260 @@ describe("the iOS app", () => {
     },
   );
 
+  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code requires a reachable address, returns through the sheet, cancels and disconnects", async ({
+    skip,
+  }) => {
+    const admin = await operator("Clawtrate T3 Code check", [
+      "operator.admin",
+      "operator.read",
+      "operator.pairing",
+    ]);
+    onTestFinished(() => admin.close());
+    skip(
+      !openClawAtLeast(admin.serverVersion, 2026, 12, 1),
+      "Sign-in by link needs OpenClaw 2026.12.1",
+    );
+    const loopback = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
+    const standIn = process.env.CLAWTRATE_IOS_T3_HTTPS;
+    if (!loopback || !standIn)
+      throw new Error("Start the iPhone development gateway with the T3 Code sign-in fixtures.");
+    const observed = join(openInstance(env.instance).stateDir, "t3-http-callbacks");
+    const callbacks = () => readFileSync(observed, "utf8");
+    // Prove the counter is on the gateway's own HTTP listener. This probe has no query.
+    const httpGateway = new URL(env.gateway);
+    httpGateway.protocol = "http:";
+    await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
+    expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
+    writeFileSync(observed, "");
+    const read = () => loadT3Code((method, params) => admin.request(method, params));
+    const standInLog = async (): Promise<T3HttpLog> =>
+      (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
+    const before = await standInLog();
+
+    let waitingForUpgrade: unknown;
+    let configWrites = 0;
+    const returns = new Map<string, boolean>();
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "device.scopes.waitUpgrade")
+          waitingForUpgrade = frame.params?.requestId;
+        if (frame.method === "config.patch") configWrites += 1;
+        // Keep only the RPC id. The callback URL and its code never enter a test record.
+        if (
+          frame.id &&
+          frame.method === "mcp.authLogin" &&
+          frame.params?.serverName === T3_SERVER &&
+          typeof frame.params?.callbackUrl === "string"
+        )
+          returns.set(frame.id, false);
+        return null;
+      },
+      fromGateway(frame) {
+        if (frame.id && returns.has(frame.id))
+          returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    const row = { id: "t3-code-row" };
+    const connect = { id: "t3-code-connect" };
+    const disconnect = { id: "t3-code-disconnect" };
+    const sheet = { id: "t3-code-approval" };
+    const status = (text: string) => ({ id: "t3-code-state", text: lit(text) });
+    const access = { id: "t3-code-access-ask" };
+    const approve = lit(T3_APPROVE_LABEL);
+    const settings = [
+      waitFor({ id: "home" }, 120_000),
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo(row, "DOWN"),
+    ];
+
+    await steps("t3-code-open-access", [
+      ...settings,
+      waitFor(connect, 120_000),
+      tap(connect),
+      waitGone(connect),
+      {
+        scrollUntilVisible: {
+          element: access,
+          direction: "DOWN",
+          timeout: 120_000,
+          centerElement: true,
+        },
+      },
+      still,
+    ]);
+    await steps("t3-code-request-admin", [
+      ...tapUntilShown(access, { id: "t3-code-access-wait" }, "Request admin access", {
+        ms: 20_000,
+      }),
+    ]);
+    const requestId = await until("the phone's live admin request", async () => {
+      const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+      return pending.find(
+        (request) =>
+          request.deviceId === phone.deviceId &&
+          request.requestId === waitingForUpgrade &&
+          request.scopes?.includes("operator.admin"),
+      )?.requestId;
+    });
+    await admin.request("device.pair.approve", { requestId });
+    const writesBefore = configWrites;
+    await steps("t3-code-loopback", [
+      scrollTo(connect, "UP", 120_000),
+      waitFor(status(T3_STATE_WORDS["not-connected"])),
+      tap(connect),
+      waitFor({ id: "t3-code-address" }),
+      typeInto("t3-code-address", loopback),
+      { pressKey: "Enter" },
+      waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
+      notSee(sheet),
+    ]);
+    expect(configWrites).toBe(writesBefore);
+    expect(await read()).toMatchObject({ entry: "none", on: false });
+    await steps("t3-code-address", [
+      typeInto("t3-code-address", standIn),
+      { pressKey: "Enter" },
+      waitFor(sheet, 90_000),
+      waitFor(approve, 90_000),
+    ]);
+    expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
+    await shoot("t3-code-approval");
+    await steps("t3-code-cancel", [
+      tap({ id: "t3-code-cancel" }),
+      waitGone(sheet),
+      waitFor(connect, 90_000),
+      see(status(T3_STATE_WORDS["not-connected"])),
+    ]);
+    expect(returns.size).toBe(0);
+    expect(await read()).toMatchObject({
+      entry: "ours",
+      on: false,
+      windowAt: null,
+      signedInAt: null,
+    });
+    await shoot("t3-code-cancelled");
+
+    await steps("t3-code-approve", [
+      tap(connect),
+      waitFor(sheet, 90_000),
+      waitFor(approve, 90_000),
+      tap(approve),
+      waitGone(sheet, 120_000),
+      waitFor(disconnect, 120_000),
+      see(status(T3_STATE_WORDS.connected)),
+    ]);
+    // The gateway accepts the callback URL only while its OAuth state is pending. A browser
+    // completing the gateway's HTTP callback would consume that state and this RPC would expire.
+    expect([...returns.values()]).toEqual([true]);
+    expect(callbacks()).toBe("");
+    expect((await standInLog()).tokens - before.tokens).toBe(1);
+    expect(await read()).toMatchObject({
+      entry: "ours",
+      on: false,
+      windowAt: null,
+      signedInAt: expect.any(Number),
+    });
+    await shoot("t3-code-connected");
+
+    await steps("t3-code-disconnect", [
+      tap(disconnect),
+      waitFor(connect, 120_000),
+      see(status(T3_STATE_WORDS["not-connected"])),
+    ]);
+    expect(await read()).toMatchObject({ entry: "none", on: false, signedInAt: null });
+  });
+
+  it("F-658: on iPhone, an older gateway shows that OpenClaw needs an update for T3 Code", async ({
+    skip,
+  }) => {
+    const reader = await operator("Clawtrate T3 Code version check", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    skip(
+      openClawAtLeast(reader.serverVersion, 2026, 12, 1),
+      "Use an OpenClaw version before 2026.12.1",
+    );
+    const update = { id: "t3-code-state", text: lit(T3_STATE_WORDS["needs-update"]) };
+    await steps("t3-code-update", [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo({ id: "t3-code-row" }, "DOWN", 120_000),
+      waitFor(update, 120_000),
+      notSee({ id: "t3-code-connect" }),
+    ]);
+    await shoot("t3-code-update");
+    await steps("t3-code-update-back", [tap({ id: "settings-close" }), waitFor({ id: "home" })]);
+  });
+
   it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
     annotate,
   }) => {
     const name = "Laurel";
+    const provider = "effortcheck";
+    const modelRef = `${provider}/dev-1`;
+    const { providerPort } = instancePorts(openInstance(env.instance));
     const admin = await operator("Clawtrate effort check", ["operator.admin"]);
     onTestFinished(() => admin.close());
-    // The gateway chooses the shared account's ID on this job's scripted provider.
+    const config = () =>
+      admin.request<{
+        hash: string;
+        config: {
+          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+          models: { providers: Record<string, unknown> };
+        };
+      }>("config.get", {});
+    // Hooks run in reverse order. Verify the seeded provider once Laurel's account is gone.
+    onTestFinished(async () => {
+      const key = `agent:${MAIN_BOT}:ios-effort-provider-${randomBytes(4).toString("hex")}`;
+      try {
+        const { runId } = await admin.send(key, "#text");
+        if (typeof runId !== "string")
+          throw new Error("The shared provider probe returned no run ID.");
+        const end = await admin.terminal(runId, 120_000);
+        const response = await fetch(`http://127.0.0.1:${providerPort}/scripted/requests`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        expect(response.ok).toBe(true);
+        const { requests } = (await response.json()) as { requests: RequestRecord[] };
+        expect(requests.findLast((row) => row.session === key)).toMatchObject({
+          status: 200,
+          credential: "other",
+        });
+        expect(end.state).toBe("final");
+        console.log("The shared scripted provider returned HTTP 200 after cleanup.");
+      } finally {
+        await admin.request("sessions.delete", { key, deleteTranscript: true });
+      }
+    });
+    // Signing out can remove a provider's configured key. Give Laurel a provider of its own.
+    const initial = await config();
+    expect(initial.config.models.providers[provider] === undefined).toBe(true);
+    const patchProvider = (baseHash: string, entry: unknown) =>
+      admin.request("config.patch", {
+        baseHash,
+        raw: JSON.stringify({ models: { providers: { [provider]: entry } } }),
+        ...(entry === null ? { replacePaths: [`models.providers.${provider}.models`] } : {}),
+      });
+    onTestFinished(async () => {
+      const current = await config();
+      if (current.config.models.providers[provider]) await patchProvider(current.hash, null);
+    });
+    await patchProvider(initial.hash, accountProviders(providerPort).globex!);
+    onTestFinished(async () => {
+      await admin.request("models.authLogout", {
+        provider,
+        credentialType: "api_key",
+        agentId: "main",
+      });
+    });
     const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
-      provider: "scripted",
-      apiKey: "scripted-dev-provider",
+      provider,
+      apiKey: credentialFor("api_key", provider, "laurel"),
       agentId: "main",
     });
-    expect(profileId).toMatch(/^scripted:.+/);
-    const boundModel = `scripted/dev-1@${profileId}`;
-    onTestFinished(() =>
-      admin
-        .request("models.authLogout", {
-          provider: "scripted",
-          profileIds: [profileId],
-          agentId: "main",
-        })
-        .then(() => {}),
-    );
+    expect(profileId).toMatch(/^effortcheck:.+/);
+    const boundModel = `${modelRef}@${profileId}`;
     const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
       name,
       workspace: workspaceFor("profile-laurel"),
@@ -4704,12 +4940,6 @@ describe("the iOS app", () => {
     onTestFinished(() =>
       admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
     );
-    const config = () =>
-      admin.request<{
-        config: {
-          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
-        };
-      }>("config.get", {});
     const before = (await config()).config.agents.entries[agentId]!;
     expect(readModelConfig(before.model).primary).toBe(boundModel);
     const catalog = await admin.request<{
@@ -4719,8 +4949,8 @@ describe("the iOS app", () => {
         available?: boolean;
         thinkingLevels?: (string | { id: string })[];
       }[];
-    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
-    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    }>("models.list", { agentId, provider, includeDetails: true });
+    const model = catalog.models.find((row) => `${row.provider}/${row.id}` === modelRef);
     await annotate(
       `Configured model catalogue availability: ${String(model?.available)}.`,
       "notice",
@@ -4729,10 +4959,13 @@ describe("the iOS app", () => {
       model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
     ).toContain("high");
     const writes: unknown[] = [];
+    let waitingForUpgrade: string | undefined;
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
         if (frame.method === "config.patch")
           writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        if (frame.method === "device.scopes.waitUpgrade")
+          waitingForUpgrade = (frame.params as { requestId: string } | undefined)?.requestId;
         return null;
       },
     });
@@ -4743,7 +4976,7 @@ describe("the iOS app", () => {
     // carry the model above the fixed header before the change button appears.
     const showModel = {
       scrollUntilVisible: {
-        element: { text: lit("scripted/dev-1") },
+        element: { text: lit(modelRef) },
         direction: "DOWN",
         timeout: 30_000,
         centerElement: true,
@@ -4763,12 +4996,21 @@ describe("the iOS app", () => {
         scrollTo({ id: "bot-job-access-ask" }, "UP"),
         tap({ id: "bot-job-access-ask" }),
       ]);
-      await until("the phone's admin request", async () =>
-        (await devices()).pending.find(
-          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-        ),
+      // Use the open admin connection so the phone's live upgrade is not waiting on CLI startup.
+      const requestId = await until(
+        "the phone waiting for approval of its admin request",
+        async () => {
+          if (!waitingForUpgrade) return undefined;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === waitingForUpgrade &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
       );
-      devGateway("approve");
+      await admin.request("device.pair.approve", { requestId });
       await steps("effort-admin", [
         scrollTo({ id: "profile-edit" }, "UP", 120_000),
         showModel,
@@ -4881,7 +5123,7 @@ describe("the iOS app", () => {
     const name = "Morning notes";
     const sessionKey = "agent:pip:ios-morning-notes";
     const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine(name, "pip", "Read the morning notes. #slow 35"),
+      ...scriptedRoutine(name, "pip", "Please reply in plain text about the morning notes."),
       sessionTarget: `session:${sessionKey}`,
       enabled: false,
     });
@@ -4903,31 +5145,52 @@ describe("the iOS app", () => {
       scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
       tap({ id: "bot-job-access-ask" }),
     ]);
-    await until("the phone's admin request", async () =>
+    const admin = await until("the phone's admin request", async () =>
       (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
       ),
     );
-    devGateway("approve");
+    await mustApprove(openInstance(env.instance), "devices", admin.requestId!, admin.deviceId!);
     const row = { id: `routine-${lit(id)}` };
     await steps("routine-paused", [
-      scrollTo({ id: "profile-edit" }, "UP", 120_000),
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
       scrollTo({ id: "bot-routines" }, "DOWN"),
       tap({ id: "bot-routines" }),
       waitFor(row),
       tap(row),
       waitFor({ id: "routines-title", text: name }),
-      see({ id: "routine-active" }),
+      waitFor({ id: "routine-active" }, 120_000),
     ]);
     await shoot("routine-paused");
-    const run = { id: "routine-run-now", text: "Run once now" };
-    const release = holdStreamCompletion(sessionKey);
-    onTestFinished(release);
+    const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
+    const hold = async (action: "hold" | "release") => {
+      const response = await fetch(model, {
+        method: "POST",
+        body: JSON.stringify({ session: sessionKey, action }),
+      });
+      expect(response.ok, `the scripted model can ${action} the routine's reply`).toBe(true);
+    };
+    await hold("hold");
+    onTestFinished(() => hold("release"));
     await steps("routine-run-once", [
       see(run),
       tap(run),
-      waitFor(lit("Running once. It stays paused.")),
+      waitFor(lit("Running once. It stays paused."), 120_000),
+    ]);
+    // Let admission and model startup finish before making the second request. The held
+    // stream keeps the run in progress while Maestro starts the next flow.
+    await until(
+      "the routine's model stream waiting to finish",
+      async () => {
+        const response = await fetch(`${model}?session=${encodeURIComponent(sessionKey)}`);
+        expect(response.ok).toBe(true);
+        return ((await response.json()) as { waiting: number }).waiting === 1;
+      },
+      180_000,
+    );
+    await steps("routine-already-running", [
+      waitFor(run),
       tap(run),
       waitFor(lit("It's already running.")),
     ]);
@@ -4936,7 +5199,7 @@ describe("the iOS app", () => {
       enabled: false,
       state: { runningAtMs: expect.any(Number) },
     });
-    release();
+    await hold("release");
     await steps("routine-finished", [
       scrollTo({ text: "Run history" }, "DOWN"),
       scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
@@ -4983,6 +5246,34 @@ describe("the iOS app", () => {
     }
   });
 
+  async function attachReviewFiles(key: string) {
+    // The gateway writes attachment blocks after the reply. Check when each file is in history.
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#attach",
+      idempotencyKey: `attach-${key}`,
+    });
+    await until(
+      "the review PDF and note on the bot's reply in history",
+      async () => {
+        const { messages } = await gatewayCall<{
+          messages: {
+            role: string;
+            content?: { type: string; attachment?: { label?: string; artifactId?: string } }[];
+          }[];
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        return messages.some(({ role, content }) => {
+          if (role !== "assistant" || !Array.isArray(content)) return false;
+          const names = content.flatMap(({ type, attachment }) =>
+            type === "attachment" && attachment?.artifactId ? [attachment.label] : [],
+          );
+          return names.includes("reviews-draft.pdf") && names.includes("reviews.txt");
+        });
+      },
+      300_000,
+    );
+  }
+
   it("F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {
@@ -4992,26 +5283,7 @@ describe("the iOS app", () => {
     // A line the PDF holds, and nothing else the app keeps: where the shared file is.
     const inPdf = "Lake loop review";
     try {
-      // Sent as a person's message from another client, as the desktop's end-to-end check does:
-      // the gateway stages the files of a chat run's answer.
-      await gatewayCall("chat.send", {
-        sessionKey: own.key,
-        message: "#attach",
-        idempotencyKey: `ios-attach-${Date.now().toString(36)}`,
-      });
-      // The gateway writes the files into the row just after the run ends.
-      await until(
-        "the reply's files in history",
-        async () => {
-          const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-            sessionKey: own.key,
-            limit: 20,
-          });
-          const text = JSON.stringify(history.messages ?? []);
-          return text.includes('"type":"attachment"') && text.includes("reviews.txt");
-        },
-        180_000,
-      );
+      await attachReviewFiles(own.key);
       // Files load only from a protected address, as a person's pictures do (F-557).
       front = await protectedFront(Number(new URL(env.gateway).port));
       launch({ fresh: true, devGateway: front.url });
@@ -5165,16 +5437,14 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async () => {
+  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async ({
+    annotate,
+  }) => {
     const own = await gatewayTask("pip", "Preview check");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
     const info = { id: "document-preview-info" };
-    const ask = (directive: string): Step[] => [
-      typeInto("composer-field", directive),
-      tap({ id: "send" }),
-    ];
     try {
       launch({ fresh: true, devGateway: front.url });
       await steps("preview-connect", [
@@ -5184,7 +5454,7 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       devGateway("approve");
-      await steps("preview-pdf", [
+      await steps("preview-open-chat", [
         waitFor({ id: "bot-pip" }, 120_000),
         // Just after pairing, a tap on a slow runner can land while Home is still settling and
         // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
@@ -5195,10 +5465,19 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        ...ask("#attach"),
-        waitFor(lit(ATTACH_TEXT), 120_000),
-        scrollTo(pdf, "DOWN"),
-        still,
+        waitFor({ id: "chat-empty" }),
+        notSee({ id: "bot-file-info" }),
+      ]);
+      await attachReviewFiles(own.key);
+      await annotate(
+        "Both attachment records are in gateway history. The phone has kept the chat open.",
+      );
+      await steps("preview-live-files", [
+        see(lit(ATTACH_TEXT)),
+        see(pdf),
+        see({ id: "bot-file-info", text: "reviews\\.txt.*" }),
+      ]);
+      await steps("preview-pdf", [
         tap(pdf),
         waitFor(close, 60_000),
         waitFor("PDF.*"),
@@ -6192,8 +6471,7 @@ describe("the iOS app", () => {
         tap("Cancel"),
         waitGone("Select Text", 10_000),
       ]);
-      setPasteboard("Clawtrate held message check: before Copy");
-      expect(pasteboard()).toBe("Clawtrate held message check: before Copy");
+      setPasteboard("held-copy", "Clawtrate held message check: before Copy");
       await holdAnswer("held-copy", "Copy");
       await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
       expect(pasteboard()).toBe(answer);
@@ -6660,14 +6938,16 @@ describe("the iOS app", () => {
         await answered(`context-${name}-reply`, key, [
           typeInto("composer-field", message),
           tap({ id: "send" }),
-          waitFor({ text: `${lit(reply)}.*` }, 180_000),
-          waitGone({ id: "stop" }),
+          waitFor({ text: `${lit(reply)}.*` }, 300_000),
         ]);
+        // The reply prefix can appear while the gateway is still streaming. Verify Stop
+        // disappears once the gateway says the run ended and has reported both counts.
         const words = await until("the completed task's context counts", async () => {
           const reported = await row();
           if (
-            reported?.hasActiveRun ||
-            reported?.totalTokens === undefined ||
+            reported?.status !== "done" ||
+            reported.hasActiveRun ||
+            reported.totalTokens === undefined ||
             !reported.contextTokens
           )
             return null;
@@ -6676,7 +6956,8 @@ describe("the iOS app", () => {
           return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
         });
         await annotate(`The gateway reported "${words}" after the ${name} run.`);
-        await steps(`context-${name}-header`, [
+        await answered(`context-${name}-header`, key, [
+          waitGone({ id: "stop" }),
           scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
           // A row under the floating controls counts as visible to Maestro. Drag the
           // transcript to its top to dismiss the keyboard and uncover the whole heading.
@@ -7010,8 +7291,7 @@ describe("the iOS app", () => {
 
     // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate action check: before Copy result");
-    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    setPasteboard("action-copied", "Clawtrate action check: before Copy result");
     await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
     await shoot("action-hold");
     await steps("action-copied", [
@@ -7306,8 +7586,7 @@ describe("the iOS app", () => {
       expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
       expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
       // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
-      setPasteboard("Clawtrate messaged check: before Copy message");
-      expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
+      setPasteboard("messaged-hold", "Clawtrate messaged check: before Copy message");
       await steps("messaged-hold", [
         { longPressOn: card },
         waitFor("Copy message", 10_000),

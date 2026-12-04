@@ -113,6 +113,7 @@ import {
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
+import { FIND_MS, readFound, SETUP_DETECT } from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
@@ -465,6 +466,8 @@ export class AccountsEngine {
   /** The partial creation a Finish has claimed while its gateway may still be identifying itself. */
   private finishing: AccountsState["creation"] = null;
   private loading: Promise<void> | null = null;
+  /** The connection the gateway's finder was last asked on: it is asked once a connection. */
+  private findAsked: string | null = null;
   /**
    * The engine's reads of an order and its sends of a clear, numbered as each begins: what orders
    * them (`LockEvidence.readSeq`, `OrderClear.sentSeq`), since the clock can give two the same
@@ -541,6 +544,39 @@ export class AccountsEngine {
       }
     })();
     return this.loading;
+  }
+
+  /**
+   * Ask the gateway's finder what model accounts its computer already has (`found-accounts.ts`):
+   * only with admin, only when the hello lists the method, and once a connection. A finder that
+   * fails or doesn't answer in time leaves nothing found and says nothing.
+   */
+  async findAccounts(): Promise<void> {
+    const { ctx } = this;
+    if (!ctx.connected() || !ctx.admin() || !ctx.offers(SETUP_DETECT)) return;
+    const resets = this.resets;
+    const asked = ctx.readStamp();
+    const key = `${asked.target} ${asked.connectedAt}`;
+    if (this.findAsked === key) return;
+    this.findAsked = key;
+    try {
+      const answer = await ctx.request(SETUP_DETECT, {}, { timeoutMs: FIND_MS });
+      // Rows are kept for the gateway that found them, by its identity, on this connection only.
+      const gatewayId = ctx.gatewayNow() ?? (await ctx.gateway());
+      const now = ctx.readStamp();
+      if (
+        resets !== this.resets ||
+        gatewayId === null ||
+        now.target !== asked.target ||
+        now.connectedAt !== asked.connectedAt ||
+        (asked.gatewayId !== null && asked.gatewayId !== gatewayId)
+      )
+        return;
+      const rows = readFound(answer);
+      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows } }));
+    } catch {
+      // Slow, refused or failed: nothing found, nothing said.
+    }
   }
 
   private async readAll(): Promise<void> {
@@ -5011,6 +5047,7 @@ export class AccountsEngine {
     this.signInCancel = null;
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.
     this.resets += 1;
+    this.findAsked = null;
     // An Unlock's line is about the gateway it was pressed for.
     if (this.ctx.get().clear) this.ctx.update((a) => ({ ...a, clear: null }));
     // A model list's line and its refusals are the gateway's they were read from (#799).
