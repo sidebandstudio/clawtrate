@@ -7606,45 +7606,39 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-662: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
-    annotate,
-  }) => {
-    await firstRun("otto", annotate);
-    const { key } = await gatewayTask("otto", "Activity check");
+  it("F-662: iPhone chat keeps one closed activity line per run and shows a waiting question", async () => {
+    const completedTask = { id: `task-${lit(`agent:${MAIN_BOT}:show-your-work`)}` };
+    const { key } = await gatewayTask("pip", "Activity question");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     onTestFinished(async () => {
       await front.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     });
     await pairWritingPhone(front.url);
-    await steps("activity-chat", [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("otto"),
-      waitFor({ id: `task-${lit(key)}` }, 60_000),
-      tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "composer-field" }, 120_000),
-    ]);
 
-    const prompt = "#steps";
+    // Let Pip's live run get to its question while the phone checks the saved scripted run.
+    const sender = await operator("Activity question", [
+      "operator.read",
+      "operator.write",
+      "operator.questions",
+    ]);
+    onTestFinished(() => sender.close());
+    const { runId } = await sender.request<{ runId: string }>("chat.send", {
+      sessionKey: key,
+      message: "#read #ask #read",
+      idempotencyKey: key,
+    });
+
     const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
     const reply = {
       text: lit("I listed my workspace and read my instructions. Both steps are shown above."),
     };
-    await answered("activity-reply", key, [
-      typeInto("composer-field", prompt),
-      tap({ id: "send" }),
-      waitFor(reply, 300_000),
-    ]);
-    await until(
-      "the activity run to finish on the gateway",
-      async () => {
-        const row = (await sessions()).find((each) => each.key === key);
-        return row?.status === "done" && !row.hasActiveRun;
-      },
-      90_000,
-    );
-    await answered("activity-closed", key, [
-      waitFor(line, 90_000),
+    await steps("activity-closed", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks(MAIN_BOT),
+      waitFor(completedTask, 60_000),
+      tap(completedTask),
+      waitFor(reply, 120_000),
       scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
       still,
       see(reply),
@@ -7660,11 +7654,10 @@ describe("the iOS app", () => {
     await shoot("activity");
     const viewport = closed.get("transcript")?.[0];
     if (viewport && viewport.x2 - viewport.x1 === 375) {
-      const task = { id: `task-${lit(key)}` };
       await steps("activity-reopen", [
         tap({ id: "back" }),
-        waitFor(task, 60_000),
-        tap(task),
+        waitFor(completedTask, 60_000),
+        tap(completedTask),
         waitFor(reply, 120_000),
       ]);
       textSize("accessibility-extra-extra-extra-large");
@@ -7682,11 +7675,27 @@ describe("the iOS app", () => {
     await shoot("activity-open");
     await steps("activity-reclose", [tap(line), waitGone({ id: "action-line" }), see(line)]);
 
-    // One action before the question and another after it.
+    await sender.waitFor(
+      "the question from the live activity run",
+      (event) => {
+        const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
+        return (
+          event.event === "question.requested" &&
+          question?.sessionKey === key &&
+          question.runId === runId
+        );
+      },
+      300_000,
+    );
     await answered("activity-question", key, [
-      typeInto("composer-field", "#read #ask #read"),
-      tap({ id: "send" }),
-      waitFor({ id: "question-card" }, 300_000),
+      tap({ id: "back" }),
+      waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 60_000),
+      ...backToBots(),
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "question-card" }, 120_000),
       scrollTo(
         { id: "question-title", text: lit("Which route should I plan for Saturday?") },
         "DOWN",
