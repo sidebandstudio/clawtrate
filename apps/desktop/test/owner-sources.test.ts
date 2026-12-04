@@ -449,6 +449,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/computer-node.ts:REFUSAL_KINDS":
+    "static, the fixed words of each kind of refusal the computer node gives",
+  "packages/core/src/computer-node.ts:KIND_BY_MESSAGE":
+    "static, each of the node's own refusals by its message, to its fixed kind",
   "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
     "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":

@@ -1077,17 +1077,78 @@ export type ComputerNodeOptions = {
     closed?: NodeClose,
   ) => void;
   /**
-   * Each call the gateway sends the node: as it arrives (`null`), and as it is answered
-   * (`"answered"`) or refused, with the refusal's own code (`COMPUTER_REFUSED`, …), never its words.
+   * Each call the gateway sends the node, with its act's action name: as it arrives (`null`), and
+   * as it is answered (`"answered"`) or refused, with the refusal's own code (`COMPUTER_REFUSED`,
+   * …) and its fixed kind (`REFUSAL_KINDS`), never its words.
    */
-  onInvoke?: (command: InvokedCommand, answer: null | "answered" | string) => void;
+  onInvoke?: (call: InvokedCall, answer: null | "answered" | NodeRefusal) => void;
 };
 
 export type InvokedCommand = "screen.snapshot" | "computer.act" | "another command";
+/** A call as the node names it: its command, and an act's action ("another action" if unknown). */
+export type InvokedCall = { command: InvokedCommand; action: string | null };
+export type NodeRefusal = { code: string; kind: RefusalKind };
 
-/** A refusal's own code: the word its text starts with, else its kind. */
-function refusalCodeOf(refusal: ComputerRefusal): string {
-  return /^([A-Z][A-Z_]{2,40}):/.exec(refusal.message)?.[1] ?? refusal.code;
+/** Every kind of refusal the node gives, in fixed words: its own, the helper's, a bad request. */
+export const REFUSAL_KINDS = [
+  "the desktop is locked",
+  "the desktop session could not be verified",
+  "another use holds the computer",
+  "the person stopped the use",
+  "Screen Recording is missing",
+  "Accessibility is missing",
+  "posting events is missing",
+  "the point is on Clawtrate's own window",
+  "Clawtrate is in front for typing",
+  "the point could not be checked against Clawtrate's windows",
+  "a point off the captured screen",
+  "the pointer off the selected screen",
+  "an invalid request",
+  "the action failed",
+] as const;
+export type RefusalKind = (typeof REFUSAL_KINDS)[number];
+
+const KIND_OF: Record<keyof typeof REFUSALS, RefusalKind> = {
+  locked: "the desktop is locked",
+  unknown: "the desktop session could not be verified",
+  busy: "another use holds the computer",
+  stopped: "the person stopped the use",
+  screen: "Screen Recording is missing",
+  accessibility: "Accessibility is missing",
+  postEvent: "posting events is missing",
+  ownWindow: "the point is on Clawtrate's own window",
+  ownFocus: "Clawtrate is in front for typing",
+  unchecked: "the point could not be checked against Clawtrate's windows",
+};
+const KIND_BY_MESSAGE = new Map<string, RefusalKind>([
+  ...Object.entries(REFUSALS).map(
+    ([key, make]) => [make().message, KIND_OF[key as keyof typeof REFUSALS]] as const,
+  ),
+  ["INVALID_REQUEST: coordinate is outside the captured screen", "a point off the captured screen"],
+  [
+    "INVALID_REQUEST: the pointer is not on the selected screen",
+    "the pointer off the selected screen",
+  ],
+]);
+
+/** A refusal's own code (the word its text starts with, else its kind) and its fixed kind. */
+export function refusalOf(refusal: ComputerRefusal): NodeRefusal {
+  return {
+    code: /^([A-Z][A-Z_]{2,40}):/.exec(refusal.message)?.[1] ?? refusal.code,
+    kind:
+      KIND_BY_MESSAGE.get(refusal.message) ??
+      (refusal.code === "INVALID_REQUEST" ? "an invalid request" : "the action failed"),
+  };
+}
+
+/** An act's action name, when it is one this node knows; else "another action". */
+function actionOf(paramsJSON: string | null): string {
+  try {
+    const action = (JSON.parse(paramsJSON ?? "") as { action?: unknown }).action;
+    return typeof action === "string" && Object.hasOwn(FIELDS, action) ? action : "another action";
+  } catch {
+    return "another action";
+  }
 }
 
 /** A close of the node's socket: which side closed it, its code, and whether the connect went. */
@@ -1142,10 +1203,14 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
     const nodeId = String(frame.nodeId);
     const sessionKey = typeof frame.sessionKey === "string" ? frame.sessionKey : null;
     const paramsJSON = typeof frame.paramsJSON === "string" ? frame.paramsJSON : null;
-    const invoked: InvokedCommand =
+    const command: InvokedCommand =
       frame.command === "screen.snapshot" || frame.command === "computer.act"
         ? frame.command
         : "another command";
+    const invoked: InvokedCall = {
+      command,
+      action: command === "computer.act" ? actionOf(paramsJSON) : null,
+    };
     options.onInvoke?.(invoked, null);
     let result: Record<string, unknown>;
     try {
@@ -1165,7 +1230,7 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
           ? error
           : unavailable("UNAVAILABLE: computer action failed");
       result = { ok: false, error: { code: refusal.code, message: refusal.message } };
-      options.onInvoke?.(invoked, refusalCodeOf(refusal));
+      options.onInvoke?.(invoked, refusalOf(refusal));
     }
     // A request's connection that closed took the request with it: its answer is dropped.
     if (asked !== connection) return;
