@@ -4881,7 +4881,7 @@ describe("the iOS app", () => {
     const name = "Morning notes";
     const sessionKey = "agent:pip:ios-morning-notes";
     const { id } = await gatewayCall<{ id: string }>("cron.add", {
-      ...scriptedRoutine(name, "pip", "Read the morning notes. #slow 35"),
+      ...scriptedRoutine(name, "pip", "Please reply in plain text about the morning notes."),
       sessionTarget: `session:${sessionKey}`,
       enabled: false,
     });
@@ -4903,31 +4903,52 @@ describe("the iOS app", () => {
       scrollTo({ id: "bot-job-access-ask" }, "DOWN"),
       tap({ id: "bot-job-access-ask" }),
     ]);
-    await until("the phone's admin request", async () =>
+    const admin = await until("the phone's admin request", async () =>
       (await devices()).pending.find(
-        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+        (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
       ),
     );
-    devGateway("approve");
+    await openclaw(["devices", "approve", admin.requestId!, "--json"]);
     const row = { id: `routine-${lit(id)}` };
     await steps("routine-paused", [
-      scrollTo({ id: "profile-edit" }, "UP", 120_000),
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
       scrollTo({ id: "bot-routines" }, "DOWN"),
       tap({ id: "bot-routines" }),
       waitFor(row),
       tap(row),
       waitFor({ id: "routines-title", text: name }),
-      see({ id: "routine-active" }),
+      waitFor({ id: "routine-active" }, 120_000),
     ]);
     await shoot("routine-paused");
-    const run = { id: "routine-run-now", text: "Run once now" };
-    const release = holdStreamCompletion(sessionKey);
-    onTestFinished(release);
+    const run = { id: "routine-run-now", text: "Run once now", enabled: true };
+    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
+    const hold = async (action: "hold" | "release") => {
+      const response = await fetch(model, {
+        method: "POST",
+        body: JSON.stringify({ session: sessionKey, action }),
+      });
+      expect(response.ok, `the scripted model can ${action} the routine's reply`).toBe(true);
+    };
+    await hold("hold");
+    onTestFinished(() => hold("release"));
     await steps("routine-run-once", [
       see(run),
       tap(run),
-      waitFor(lit("Running once. It stays paused.")),
+      waitFor(lit("Running once. It stays paused."), 120_000),
+    ]);
+    // Let admission and model startup finish before making the second request. The held
+    // stream keeps the run in progress while Maestro starts the next flow.
+    await until(
+      "the routine's model stream waiting to finish",
+      async () => {
+        const response = await fetch(`${model}?session=${encodeURIComponent(sessionKey)}`);
+        expect(response.ok).toBe(true);
+        return ((await response.json()) as { waiting: number }).waiting === 1;
+      },
+      180_000,
+    );
+    await steps("routine-already-running", [
+      waitFor(run),
       tap(run),
       waitFor(lit("It's already running.")),
     ]);
@@ -4936,7 +4957,7 @@ describe("the iOS app", () => {
       enabled: false,
       state: { runningAtMs: expect.any(Number) },
     });
-    release();
+    await hold("release");
     await steps("routine-finished", [
       scrollTo({ text: "Run history" }, "DOWN"),
       scrollTo({ id: "routine-run-.*", text: ".*started by hand, Succeeded.*" }, "DOWN", 120_000),
@@ -4983,6 +5004,35 @@ describe("the iOS app", () => {
     }
   });
 
+  async function attachReviewFiles(key: string) {
+    // The gateway writes attachment blocks after the reply. Both file checks start with
+    // the same completed reply, with the files confirmed by history before opening it.
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#attach",
+      idempotencyKey: `attach-${key}`,
+    });
+    await until(
+      "the review PDF and note on the bot's reply in history",
+      async () => {
+        const { messages } = await gatewayCall<{
+          messages: {
+            role: string;
+            content?: { type: string; attachment?: { label?: string; artifactId?: string } }[];
+          }[];
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        return messages.some(({ role, content }) => {
+          if (role !== "assistant" || !Array.isArray(content)) return false;
+          const names = content.flatMap(({ type, attachment }) =>
+            type === "attachment" && attachment?.artifactId ? [attachment.label] : [],
+          );
+          return names.includes("reviews-draft.pdf") && names.includes("reviews.txt");
+        });
+      },
+      300_000,
+    );
+  }
+
   it("F-115: on iPhone, a file a bot attaches shows under its message with its name and size, and Save opens the share sheet for it at once, from a file of the app's own that is gone once the sheet closes", async ({
     annotate,
   }) => {
@@ -4992,26 +5042,7 @@ describe("the iOS app", () => {
     // A line the PDF holds, and nothing else the app keeps: where the shared file is.
     const inPdf = "Lake loop review";
     try {
-      // Sent as a person's message from another client, as the desktop's end-to-end check does:
-      // the gateway stages the files of a chat run's answer.
-      await gatewayCall("chat.send", {
-        sessionKey: own.key,
-        message: "#attach",
-        idempotencyKey: `ios-attach-${Date.now().toString(36)}`,
-      });
-      // The gateway writes the files into the row just after the run ends.
-      await until(
-        "the reply's files in history",
-        async () => {
-          const history = await gatewayCall<{ messages?: unknown[] }>("chat.history", {
-            sessionKey: own.key,
-            limit: 20,
-          });
-          const text = JSON.stringify(history.messages ?? []);
-          return text.includes('"type":"attachment"') && text.includes("reviews.txt");
-        },
-        180_000,
-      );
+      await attachReviewFiles(own.key);
       // Files load only from a protected address, as a person's pictures do (F-557).
       front = await protectedFront(Number(new URL(env.gateway).port));
       launch({ fresh: true, devGateway: front.url });
@@ -5171,11 +5202,8 @@ describe("the iOS app", () => {
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
     const info = { id: "document-preview-info" };
-    const ask = (directive: string): Step[] => [
-      typeInto("composer-field", directive),
-      tap({ id: "send" }),
-    ];
     try {
+      await attachReviewFiles(own.key);
       launch({ fresh: true, devGateway: front.url });
       await steps("preview-connect", [
         waitFor({ id: "welcome" }),
@@ -5195,7 +5223,6 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        ...ask("#attach"),
         waitFor(lit(ATTACH_TEXT), 120_000),
         scrollTo(pdf, "DOWN"),
         still,
@@ -6660,7 +6687,7 @@ describe("the iOS app", () => {
         await answered(`context-${name}-reply`, key, [
           typeInto("composer-field", message),
           tap({ id: "send" }),
-          waitFor({ text: `${lit(reply)}.*` }, 180_000),
+          waitFor({ text: `${lit(reply)}.*` }, 300_000),
           waitGone({ id: "stop" }),
         ]);
         const words = await until("the completed task's context counts", async () => {

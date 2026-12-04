@@ -15024,6 +15024,15 @@ export class ClawtrateClient {
       if (this.rows.delete(key)) this.publishTasks();
       return;
     }
+    // The session row can report completion without the run's terminal frame or id.
+    // Read history to settle the live run and get its reply. The row alone cannot
+    // tell which run ended, and a newer run may already be in flight.
+    if (
+      row.hasActiveRun === false &&
+      (row.status === "done" || row.status === "failed" || row.status === "aborted") &&
+      this.state.transcripts[key]?.live
+    )
+      this.scheduleHistory(key);
     // Rows read on an earlier connection are not merged with this one's events: another gateway
     // may answer at the same address with the same keys. The list is read again instead.
     if (!this.rowsReadHere()) {

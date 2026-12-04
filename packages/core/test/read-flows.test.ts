@@ -81,6 +81,41 @@ describe("task rows", () => {
 });
 
 describe("transcripts", () => {
+  it("F-059: a finished task row catches up a live reply when its end frame is missing", async () => {
+    const gateway = new FakeGateway();
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [row], hasMore: false },
+    });
+    const user = { role: "user", content: "How is the disk?", __openclaw: { id: "u" } };
+    const reply = {
+      role: "assistant",
+      content: "It is at 61%.",
+      stopReason: "stop",
+      __openclaw: { id: "a", runId: "r" },
+    };
+    let messages = [user];
+    gateway.handlers["chat.history"] = () => ({ messages });
+    const client = await connected(gateway);
+    client.openSession(row.key);
+    await until(() => client.state.transcripts[row.key]?.status === "ready");
+    gateway.emit("chat", { sessionKey: row.key, runId: "r", state: "delta", message: reply });
+    await until(() => client.state.transcripts[row.key]?.live?.runId === "r");
+
+    messages = [user, reply];
+    gateway.emit("sessions.changed", {
+      sessionKey: row.key,
+      session: { ...row, updatedAt: row.updatedAt + 1, hasActiveRun: false },
+    });
+    await until(() => client.state.transcripts[row.key]?.live === null);
+    expect(client.state.transcripts[row.key]?.items.at(-1)?.blocks).toContainEqual({
+      kind: "text",
+      messageId: "a",
+      text: reply.content,
+    });
+    client.stop();
+  });
+
   it("F-088: a bot that narrates between tool calls gets one bubble for each thing it says", () => {
     // One run, as chat.history returns it: text and a tool call in one
     // message, the tool's result, then the next round.

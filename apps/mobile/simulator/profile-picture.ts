@@ -30,11 +30,11 @@ const sha = (value: string | Buffer) => createHash("sha256").update(value).diges
 export async function pictureRelay(bot: string) {
   const names = renameTraffic(bot);
   const traffic = {
-    next: null as "missing" | "config-changed" | "delay-request" | "delay-reply" | null,
+    next: null as "missing" | "config-changed" | "delay-reply" | null,
+    beforeRequest: undefined as (() => Promise<void>) | undefined,
     identityReads: 0,
     requests: [] as RelayFrame[],
     replies: [] as RelayFrame[],
-    releaseRequest: Promise.withResolvers<void>(),
     releaseReply: Promise.withResolvers<void>(),
     replyReleased: false,
   };
@@ -54,7 +54,9 @@ export async function pictureRelay(bot: string) {
             : { code: "INVALID_REQUEST", message: "Settings changed.", details: { reason: next } };
         return { type: "res", id: frame.id, ok: false, error };
       }
-      if (next === "delay-request") await traffic.releaseRequest.promise;
+      const beforeRequest = traffic.beforeRequest;
+      traffic.beforeRequest = undefined;
+      if (beforeRequest) await beforeRequest();
       if (next === "delay-reply") heldReply = frame.id;
       return null;
     },
@@ -73,7 +75,6 @@ export async function pictureRelay(bot: string) {
     names,
     traffic,
     async close() {
-      traffic.releaseRequest.resolve();
       traffic.releaseReply.resolve();
       await proxy.close();
     },
@@ -174,28 +175,28 @@ export async function checkPictureSaves(
   await readback("Phone save confirmed", original);
   await shoot("profile-after");
 
-  // Hold the phone's actual frame on its authenticated connection. The independent
-  // admin's save finishes before that frame reaches the plugin.
-  traffic.next = "delay-request";
-  await steps("profile-earlier-save", [tap(change), tap({ id: "creature-lantern" }), tap(save)]);
-  await until(
-    "the phone's earlier save reached the relay",
-    async () => traffic.requests.length === 4,
-  );
-  const delayed = submitted(3, original);
   const competing = `data:image/png;base64,${creaturePng}`;
-  expect(new Set([original, delayed, competing]).size).toBe(3);
   const otherSave = (before: string, avatar: string) =>
     admin.requestOnce(METHOD, { bot, expected: sha(before.trim()), avatar });
-  expect(await otherSave(original, competing)).toEqual({ bot, avatar: sha(competing) });
-  await readback("Competing admin accepted before earlier request", competing);
-  traffic.releaseRequest.resolve();
-  await steps("profile-earlier-refused", [
-    waitFor(
-      errorText("This bot's picture changed since you opened it. Look at it again, then choose."),
-    ),
-    see(save),
+  // Forward the pending phone request as soon as the competing save is accepted. Maestro
+  // and the separate readback can take longer than the phone's connection stays open.
+  const competition = Promise.withResolvers<unknown>();
+  traffic.beforeRequest = () =>
+    otherSave(original, competing).then(competition.resolve, competition.reject);
+  const [competingReply] = await Promise.all([
+    competition.promise,
+    steps("profile-earlier-refused", [
+      tap(change),
+      tap({ id: "creature-lantern" }),
+      tap(save),
+      waitFor(
+        errorText("This bot's picture changed since you opened it. Look at it again, then choose."),
+      ),
+      see(save),
+    ]),
   ]);
+  expect(competingReply).toEqual({ bot, avatar: sha(competing) });
+  expect(new Set([original, submitted(3, original), competing]).size).toBe(3);
   expect(traffic.replies.find((r) => r.id === traffic.requests[3]!.id)).toMatchObject({
     ok: false,
     error: { details: { reason: "picture-changed" } },
