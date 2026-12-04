@@ -75,6 +75,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
       });
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+      await page.mouse.move(0, 0);
       await expect(taskRow(page, "Certificate renewal")).toHaveAttribute("aria-busy", "true");
     },
   },
@@ -124,6 +125,8 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await showList(page);
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
+      // The closed menu leaves the pointer over another row; its title would show.
+      await page.mouse.move(0, 0);
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
     },
   },
