@@ -370,6 +370,8 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: 6 * ID + SHORT,
     row: "notRunFiles",
   },
+  // Runs sent again by themselves for a passing fault, once each: their task and run.
+  resentPassing: { max: MAX_NOT_RUN_FILE_EVIDENCE, each: 2 * ID + SHORT, row: "bookkeeping" },
   // Pictures of messages history holds, kept to show: their content is in `outboxFiles`'s budget.
   sentPictures: {
     max: MAX_SENT_PICTURE_MESSAGES,
