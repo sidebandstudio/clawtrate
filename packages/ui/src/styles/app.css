@@ -41,16 +41,13 @@ textarea {
 }
 
 /* While anything is open over the window (a dialog, a menu, a popover, a modal drawer, or a view
-   marked data-covers-window), nothing in the window drags it. Electron lays its drag regions
-   over the no-drag ones in its own order, so a drag band under an overlay could otherwise take
-   a press meant for the overlay. */
+   marked data-covers-window), nothing in the window drags it; a popover counts only while open.
+   Electron lays its drag regions over the no-drag ones in its own order, so a drag band under an
+   overlay could otherwise take a press meant for the overlay. */
 :root:has(
     dialog[open],
     :popover-open,
-    [role="dialog"],
-    [role="alertdialog"],
-    [role="menu"],
-    [role="listbox"],
+    :is([role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([popover]),
     [data-covers-window]
   )
   * {
