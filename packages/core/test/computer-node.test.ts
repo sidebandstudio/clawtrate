@@ -395,6 +395,22 @@ describe("the frame and geometry checks", () => {
     expect(h.posts).toEqual([]);
   });
 
+  it("refuses a press or a scroll without a point while the pointer is on another display", async () => {
+    const h = hands({ cursor: { x: 2000, y: 400 } });
+    const c = computer(h);
+    for (const params of [
+      { action: "left_mouse_down", executionId: A },
+      { action: "scroll", executionId: A, scrollDirection: "down" },
+    ]) {
+      const refused = await refusal(c.act(act(params), null));
+      expect([refused.code, refused.message]).toEqual([
+        "INVALID_REQUEST",
+        "INVALID_REQUEST: the pointer is not on the selected screen",
+      ]);
+    }
+    expect(h.posts).toEqual([]);
+  });
+
   it("refuses what it doesn't do with the contract's codes, never guessing", async () => {
     const c = computer(hands());
     expect((await refusal(c.act(act({ action: "zoom", executionId: A }), null))).message).toBe(

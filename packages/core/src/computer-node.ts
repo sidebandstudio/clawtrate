@@ -860,6 +860,19 @@ export class ThisComputer {
     return { display, index };
   }
 
+  /** The pointer, refused unless it is on the selected display (OpenClaw's validatedCurrentCursorPoint). */
+  private async cursorOn(display: Display): Promise<{ x: number; y: number }> {
+    const at = await this.options.hands.cursor();
+    if (
+      at.x < display.x ||
+      at.x >= display.x + display.width ||
+      at.y < display.y ||
+      at.y >= display.y + display.height
+    )
+      throw invalid("INVALID_REQUEST: the pointer is not on the selected screen");
+    return at;
+  }
+
   /** A left button held between a `left_mouse_down` and its `left_mouse_up`. */
   private heldButton(): { flags: number } | undefined {
     const up = this.held.get("b:left");
@@ -949,7 +962,11 @@ export class ThisComputer {
       case "left_mouse_up": {
         if (params.action === "left_mouse_up" && !held)
           throw invalid("INVALID_REQUEST: left button is not held by computer control");
-        const at = point(params.x, params.y) ?? (await this.options.hands.cursor());
+        const at =
+          point(params.x, params.y) ??
+          (params.action === "left_mouse_down"
+            ? await this.cursorOn(pointer!.display)
+            : await this.options.hands.cursor());
         const type = params.action === "left_mouse_down" ? "down" : "up";
         return [{ type, ...at, button: "left", flags: flags | (held?.flags ?? 0) }];
       }
@@ -966,6 +983,8 @@ export class ThisComputer {
               ? -lines
               : 0;
         const at = point(params.x, params.y);
+        // Without a point it scrolls where the pointer is, which must be on the selected display.
+        if (!at) await this.cursorOn(pointer!.display);
         return [
           ...(at ? [{ type: "move" as const, ...at }] : []),
           { type: "scroll", dx, dy, flags },
