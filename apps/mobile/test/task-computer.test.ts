@@ -1,4 +1,5 @@
 import { type BridgeCommand, type ClawtrateState, type DesktopPane } from "@clawtrate/core";
+import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
 import { initialState } from "../../../packages/core/src/types.ts";
 import { createElement, Fragment, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
@@ -91,12 +92,12 @@ async function mount(desktop: DesktopPane) {
         status: "connected",
         connectedAt: 1,
       },
-      discovery: { ...initialState.discovery, tasksRead: stamp },
+      discovery: { ...initialState.discovery, tasksRead: { ...stamp, connectedAt: 1 } },
       computer: {
-        ...initialState.computer,
+        ...initialComputerState,
         desktop: true,
-        panes: { [viewer]: { key: taskKey, desktop: pane } },
-      } as ClawtrateState["computer"],
+        panes: { [viewer]: { key: taskKey, desktop: pane } as ComputerPane },
+      },
     };
     const props = { state, opened: stamp, taskKey, onExpanded, children };
     await act(async () => {
@@ -115,7 +116,9 @@ async function mount(desktop: DesktopPane) {
     });
     const stage = drawn!.root.find(
       (node) =>
-        node.type === "View" && node.props.collapsable === false && node.props.style.flex === 1,
+        String(node.type) === "View" &&
+        node.props.collapsable === false &&
+        node.props.style.flex === 1,
     );
     await act(async () =>
       stage.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 375, height: 667 } } }),
@@ -123,7 +126,7 @@ async function mount(desktop: DesktopPane) {
   };
   await update(desktop);
   const picture = () =>
-    drawn!.root.findAll((node) => node.type === "DesktopPicture")[0]?.props as
+    drawn!.root.findAll((node) => String(node.type) === "DesktopPicture")[0]?.props as
       ComponentProps<typeof DesktopPicture> | undefined;
   return {
     send,
