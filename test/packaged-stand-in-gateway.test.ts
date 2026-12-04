@@ -195,7 +195,10 @@ describe("what the launch check reads of a copy once it has quit", () => {
     expect(result).toEqual({ left: [4242], problem: null });
     expect(took, "the whole wait, each look's own time included").toBeLessThan(1_250);
     expect(looks.length).toBeGreaterThan(1);
-    for (const { timeout, left } of looks) expect(timeout).toBeLessThanOrEqual(left);
+    // Each look is given what was left as it was asked; `left` is read a moment later, inside the
+    // look, so a loaded runner may put a few milliseconds between them. A look not counted
+    // (300 ms) or a pause not counted (200 ms) is far beyond that.
+    for (const { timeout, left } of looks) expect(timeout).toBeLessThanOrEqual(left + 20);
     expect(kill).not.toHaveBeenCalled();
   });
 
