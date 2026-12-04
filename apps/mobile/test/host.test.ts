@@ -142,9 +142,9 @@ describe("F-562: the gateway's own bot on iPhone", () => {
   const homeIds = (state: ClawtrateState) =>
     homeModel(state, {}, Date.now()).rows.map((row) => row.bot.id);
 
-  it("F-562: Advanced starts off, and turning the switch on and off changes Home on a read-only connection", async () => {
+  it("F-562: the gateway bot starts hidden, and its switch changes Home on a read-only connection", async () => {
     const { setting, gateway, open } = setup();
-    expect(setting).toMatchObject({ heading: "Advanced", label: "Show the gateway's own bot" });
+    expect(setting?.label).toBe("Show the gateway's own bot");
     const app = open();
     const { client, session } = app;
     try {

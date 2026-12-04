@@ -3603,10 +3603,11 @@ export class ClawtrateClient {
    * The user's retry. While connected it reloads bots and tasks; otherwise it
    * reconnects at once, keeping what is already on screen.
    */
-  async retryNow(): Promise<void> {
+  async retryNow(stamp?: GatewayStamp): Promise<void> {
     let reload: number | null = null;
     // The reload runs outside the queue: it changes nothing saved.
     await this.connectionCommand(async (stops) => {
+      this.requireSelectedGateway(stamp);
       if (!this.settings) return;
       if (this.setupIntent?.refusal === "pairing-changed") return;
       if (this.setupIntent?.external && !this.setupCode && !this.setupIntent.external.committed)
@@ -3919,8 +3920,9 @@ export class ClawtrateClient {
    * Close the connection and keep everything else: the gateway, the device's
    * pairing and what is on screen. `retryNow` reconnects.
    */
-  async suspend(): Promise<void> {
+  async suspend(stamp?: GatewayStamp): Promise<void> {
     return this.connectionCommand(async (stops) => {
+      this.requireSelectedGateway(stamp);
       if (!this.settings) return;
       if (this.t3Open()) await this.t3.leaving();
       // Saved, so a restart does not reconnect by itself; a token typed for this attempt ends with it.
@@ -4413,7 +4415,9 @@ export class ClawtrateClient {
   async requestAccess(
     tier: "interactive" | "admin" | "pairing" = "interactive",
     forWaiter = false,
+    stamp?: GatewayStamp,
   ): Promise<void> {
+    this.requireSelectedGateway(stamp);
     if (this.options.readOnly)
       throw new Error("This host only reads; it does not ask for more access.");
     if (this.options.interactiveOnly && tier !== "interactive")
@@ -10355,6 +10359,14 @@ export class ClawtrateClient {
       if (this.target !== stamp.target || this.epoch !== epoch)
         throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
     };
+  }
+
+  /** The selected route also has a target when the gateway is offline or has no known identity. */
+  private requireSelectedGateway(stamp: GatewayStamp | undefined): void {
+    if (!stamp) return;
+    this.requireSameTarget(stamp);
+    if (stamp.gatewayId !== null && this.state.connection.gatewayId !== stamp.gatewayId)
+      throw new Error(CONNECTION_CHANGED);
   }
 
   /** Refuse a write whose screen was read before the host was last pointed at a gateway anew. */
