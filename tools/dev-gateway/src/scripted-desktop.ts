@@ -97,6 +97,34 @@ function encode(rgb: Uint8Array, format: PixelFormat): Uint8Array {
   return out;
 }
 
+/**
+ * A ZRLE rectangle's data: its length, then its tiles (64 by 64, each raw: subencoding 0 and
+ * 3-byte pixels) in one zlib stream across the session, written as stored deflate blocks, so no
+ * compressor is needed here or in the browser.
+ */
+function zrleRect(rgb: Uint8Array, format: PixelFormat, first: boolean): Uint8Array {
+  const tiles: number[] = [];
+  for (let ty = 0; ty < SCREEN_HEIGHT; ty += 64)
+    for (let tx = 0; tx < SCREEN_WIDTH; tx += 64) {
+      tiles.push(0);
+      for (let y = ty; y < Math.min(ty + 64, SCREEN_HEIGHT); y++)
+        for (let x = tx; x < Math.min(tx + 64, SCREEN_WIDTH); x++) {
+          const p = (y * SCREEN_WIDTH + x) * 3;
+          let value = 0;
+          for (let c = 0; c < 3; c++)
+            value |= Math.round((rgb[p + c]! * format.max[c]!) / 255) << format.shift[c]!;
+          tiles.push(value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff);
+        }
+    }
+  const zlib: number[] = first ? [0x78, 0x01] : [];
+  for (let at = 0; at < tiles.length; at += 65535) {
+    const length = Math.min(65535, tiles.length - at);
+    zlib.push(0, length & 0xff, length >> 8, ~length & 0xff, (~length >> 8) & 0xff);
+    for (let i = at; i < at + length; i++) zlib.push(tiles[i]!);
+  }
+  return Uint8Array.from([...u32(zlib.length), ...zlib]);
+}
+
 const u16 = (value: number) => [(value >> 8) & 0xff, value & 0xff];
 const u32 = (value: number) => [...u16(value >>> 16), ...u16(value & 0xffff)];
 
@@ -126,15 +154,22 @@ export function desktopSession(options: {
   let waiting = false;
   const send = (bytes: number[] | Uint8Array) =>
     options.send(bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes));
+  /** ZRLE, as real servers send when the viewer offers it; its zlib stream has begun. */
+  let zrle = false;
+  let zlibStarted = false;
   const update = () => {
     waiting = false;
     sentTick = tick;
-    const pixels = encode(drawScreen(tick), format);
+    const rgb = drawScreen(tick);
+    const compact =
+      zrle && format.bytes === 4 && !format.bigEndian && format.max.every((m) => m <= 255);
+    const body = compact ? zrleRect(rgb, format, !zlibStarted) : encode(rgb, format);
+    if (compact) zlibStarted = true;
     const header = [0, 0, ...u16(1), ...u16(0), ...u16(0)];
-    header.push(...u16(SCREEN_WIDTH), ...u16(SCREEN_HEIGHT), ...u32(0));
-    const out = new Uint8Array(header.length + pixels.length);
+    header.push(...u16(SCREEN_WIDTH), ...u16(SCREEN_HEIGHT), ...u32(compact ? 16 : 0));
+    const out = new Uint8Array(header.length + body.length);
     out.set(header);
-    out.set(pixels, header.length);
+    out.set(body, header.length);
     send(out);
   };
   if (phase === "version") send([...VERSION].map((c) => c.charCodeAt(0)));
@@ -191,6 +226,7 @@ export function desktopSession(options: {
         if (!need(4)) return false;
         const length = 4 + view.getUint16(2) * 4;
         if (!need(length)) return false;
+        for (let at = 4; at < length; at += 4) if (view.getInt32(at) === 16) zrle = true;
         drop(length);
         return true;
       }

@@ -35,6 +35,7 @@ const desktop =
     ? startScriptedDesktop({
         port: desktopPort,
         account: DESKTOP_ACCOUNT,
+        kind: process.env.SCRIPTED_DESKTOP_KIND === "password" ? "password" : "account",
         record: process.env.SCRIPTED_DESKTOP_RECORD,
       })
     : null;

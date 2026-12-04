@@ -192,6 +192,25 @@ pnpm dev-gateway start --instance t3s --with-t3-code-sign-in
 
 `--with-t3-code-sign-in` (named instances only, not with `--with-t3-code`) runs T3 Code's sign-in instead, over HTTP: `tools/dev-gateway/src/t3-code-http.ts`, a stand-in for T3 Code's discovery documents, dynamic registration, approve page, token exchange with PKCE and `/mcp`, following T3 Code's source. It listens on loopback on a port of the instance's own block (printed as `T3 Code` by `start`, and kept in the instance's run folder as `t3-code-address` until the run stops; any other port is refused). No server entry is written: the app writes `mcp.servers.t3code` at that address, and the instance's contract takes that entry, switched off or on, at that address only. Its tools are offered to every bot. Its approve page is one button and always grants full access, so it stands in for a T3 Code browser that is already signed in. `GET /stand-in/log` gives what happened (counts and tool names, never a code, a token or what a call carried), and `POST /stand-in/revoke` withdraws every sign-in.
 
+## The gateway's computer
+
+Every instance's config sets `desktop.host.port` to a port of its own block (the gateway's port plus 8), with Host Desktop off until the app turns it on, so the gateway never looks at this computer's own screen sharing on 5900. What listens there is chosen at `start`:
+
+```bash
+pnpm dev-gateway start --instance desk                       # signs in with an Apple account
+pnpm dev-gateway start --instance desk --desktop password    # signs in with a VNC password
+pnpm dev-gateway start --instance desk --desktop none        # nothing: your own VNC server
+```
+
+The first two run the scripted desktop (`tools/dev-gateway/src/scripted-desktop-server.ts`): a changing picture, sent raw or as ZRLE as the viewer asks, behind either sign-in, with the made-up account in `scripted-desktop.ts`, and a record of the keys and pointer events it receives in the run folder's `desktop-input.jsonl`. With `--desktop none`, put a real VNC server with a password on that port, on loopback only, for example in a container:
+
+```bash
+pnpm dev-gateway status --instance desk     # its "desktop" line is the port
+docker run --rm -p 127.0.0.1:<port>:5900 <an image with x11vnc -passwd or TigerVNC, and a desktop>
+```
+
+The scripted desktop refuses port 5900 and any port below 1024.
+
 ## Another tool's sessions
 
 ```bash

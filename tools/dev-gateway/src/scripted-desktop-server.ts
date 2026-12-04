@@ -1,11 +1,17 @@
 // The scripted desktop (`scripted-desktop.ts`) on a loopback TCP port, for a development
 // gateway's Host Desktop (`desktop.host.port`, set to the instance's own `DESKTOP_PORT_OFFSET`
-// port in every config the tool writes). It signs viewers in with an Apple account name and
-// password (RFB security type 30, as a Mac's Screen Sharing offers), so the gateway does the
-// sign-in and the app sees the stream already signed in. The keys and pointer events it receives
+// port in every config the tool writes). It signs viewers in as real servers do: with an Apple
+// account name and password (RFB security type 30, as a Mac's Screen Sharing offers), which the
+// gateway does, or with a VNC password alone (type 2), which the app does. The keys and pointer events it receives
 // are appended to `record`, one JSON line each. Development and tests only; never shipped.
 
-import { createDecipheriv, createHash, getDiffieHellman } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  getDiffieHellman,
+  randomBytes,
+} from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { desktopSession, type DesktopSession } from "./scripted-desktop.ts";
@@ -13,6 +19,42 @@ import { desktopSession, type DesktopSession } from "./scripted-desktop.ts";
 /** The port this tool never serves on: a Mac's own Screen Sharing. */
 const SCREEN_SHARING_PORT = 5900;
 const ARD = 30;
+const VNC_PASSWORD = 2;
+
+const refuse = (socket: Socket) => {
+  const reason = Buffer.from("Authentication failed");
+  const failed = Buffer.alloc(8);
+  failed.writeUInt32BE(1, 0);
+  failed.writeUInt32BE(reason.length, 4);
+  socket.end(Buffer.concat([failed, reason]));
+};
+
+/** The VNC password sign-in, server side: a random challenge, answered with the password as DES key. */
+async function passwordSignIn(socket: Socket, read: ReturnType<typeof reader>, password: string) {
+  socket.write("RFB 003.008\n");
+  await read.take(12);
+  socket.write(Buffer.from([1, VNC_PASSWORD]));
+  if ((await read.take(1))[0] !== VNC_PASSWORD) throw new Error("no sign-in chosen");
+  const challenge = randomBytes(16);
+  socket.write(challenge);
+  const answer = await read.take(16);
+  const key = Buffer.alloc(8);
+  Buffer.from(password, "utf8").copy(key, 0, 0, 8);
+  for (let i = 0; i < 8; i++) {
+    let byte = key[i]!;
+    let reversed = 0;
+    for (let b = 0; b < 8; b++) {
+      reversed = (reversed << 1) | (byte & 1);
+      byte >>= 1;
+    }
+    key[i] = reversed;
+  }
+  const cipher = createCipheriv("des-ede", Buffer.concat([key, key]), null).setAutoPadding(false);
+  const ok = Buffer.concat([cipher.update(challenge), cipher.final()]).equals(answer);
+  if (ok) socket.write(Buffer.alloc(4));
+  else refuse(socket);
+  return ok;
+}
 
 export type ScriptedDesktop = { port: number; close(): Promise<void> };
 
@@ -86,13 +128,7 @@ async function signIn(socket: Socket, read: ReturnType<typeof reader>, account: 
     cString(block.subarray(0, 64)) === account.username &&
     cString(block.subarray(64, 128)) === account.password;
   if (ok) socket.write(Buffer.alloc(4));
-  else {
-    const reason = Buffer.from("Authentication failed");
-    const failed = Buffer.alloc(8);
-    failed.writeUInt32BE(1, 0);
-    failed.writeUInt32BE(reason.length, 4);
-    socket.end(Buffer.concat([failed, reason]));
-  }
+  else refuse(socket);
   return ok;
 }
 
@@ -101,6 +137,11 @@ type Account = { username: string; password: string };
 export async function startScriptedDesktop(options: {
   port: number;
   account: Account;
+  /**
+   * How it signs viewers in: an Apple account's name and password (as a Mac's Screen Sharing),
+   * or a VNC password alone (as most VNC servers), which is `account.password`.
+   */
+  kind?: "account" | "password";
   /** A file the received keys and pointer events are appended to. */
   record: string;
   /** How often the picture changes. */
@@ -121,7 +162,11 @@ export async function startScriptedDesktop(options: {
     socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
     const read = reader(socket);
-    void signIn(socket, read, options.account).then(
+    const signedIn =
+      options.kind === "password"
+        ? passwordSignIn(socket, read, options.account.password)
+        : signIn(socket, read, options.account);
+    void signedIn.then(
       (ok) => {
         if (!ok) return;
         const session = desktopSession({

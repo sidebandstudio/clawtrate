@@ -6,6 +6,8 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { utf8Bytes } from "../../../packages/core/src/bytes.ts";
+import { vncResponse } from "../../../packages/core/src/des.ts";
 import { devConfig, sandboxProblems } from "../src/cli.ts";
 import { padded, startScriptedDesktop } from "../src/scripted-desktop-server.ts";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../src/scripted-desktop.ts";
@@ -115,5 +117,40 @@ describe("the scripted desktop", () => {
     expect(sandboxProblems(screenSharing, ports, "/state")).toEqual([
       "desktop.host.port must be 19228, found 5900",
     ]);
+  });
+
+  it("signs in with a VNC password as most servers do, and sends ZRLE when asked", async () => {
+    const desktop = await startScriptedDesktop({
+      port: 0,
+      account: ACCOUNT,
+      record: "/dev/null",
+      kind: "password",
+    });
+    cleanups.push(() => desktop.close());
+    const answer = async (password: string) => {
+      const socket = connect(desktop.port, "127.0.0.1");
+      cleanups.push(() => void socket.destroy());
+      const take = bytes(socket);
+      expect((await take(12)).toString()).toBe("RFB 003.008\n");
+      socket.write("RFB 003.008\n");
+      expect([...(await take(2))]).toEqual([1, 2]);
+      socket.write(Buffer.from([2]));
+      const challenge = await take(16);
+      socket.write(vncResponse(utf8Bytes(password), challenge));
+      return { result: (await take(4)).readUInt32BE(0), socket, take };
+    };
+    expect((await answer("wrong")).result).toBe(1);
+    const { result, socket, take } = await answer(ACCOUNT.password);
+    expect(result).toBe(0);
+    socket.write(Buffer.from([1]));
+    const init = await take(24);
+    await take(init.readUInt32BE(20));
+    // ZRLE offered: the update is one ZRLE rectangle, its zlib stream starting.
+    socket.write(Buffer.from([2, 0, 0, 1, 0, 0, 0, 16, 3, 0, 0, 0, 0, 0, 0, 10, 0, 10]));
+    const header = await take(16);
+    expect(header.readInt32BE(12)).toBe(16);
+    const length = (await take(4)).readUInt32BE(0);
+    expect([...(await take(2))]).toEqual([0x78, 0x01]);
+    await take(length - 2);
   });
 });
