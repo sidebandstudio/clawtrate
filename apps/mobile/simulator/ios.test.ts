@@ -7661,7 +7661,8 @@ describe("the iOS app", () => {
       ]);
       textSize("accessibility-extra-extra-extra-large");
       await steps("activity-largest-text", [
-        scrollTo(line, "UP", LARGEST_TEXT_SCROLL_MS),
+        scrollTo({ id: "task-line" }, "UP", LARGEST_TEXT_SCROLL_MS),
+        scrollTo(line, "DOWN", LARGEST_TEXT_SCROLL_MS),
         still,
         see(line),
       ]);
