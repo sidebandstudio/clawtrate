@@ -2,18 +2,23 @@
 // the gateway menu, to checks that need no bot and no account. Each check is one line of fixed
 // words; its reason, where it came from and what the gateway said are behind its "i". The one
 // repair reconnects on the route already chosen and reads again. Nothing here reaches a provider.
+// Opened from a bot's failure (step 2, F-654), it adds that bot's account, sign-in, model, last
+// attempt and routine, each with the app's own repair opened for the person: Change model, Change
+// account, Connect an account (the gateway's own sign-in), or reading the accounts again.
 
-import type { HelpCheck, HelpRepair, HelpState } from "@clawtrate/core";
+import type { HelpCheck, HelpFix, HelpRepair, HelpState, HelpSubject } from "@clawtrate/core";
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
+import { requestBotSettings } from "./bots/settings-request.ts";
 import { CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 
-/** Opens Get help, where the app offers it; null outside the app (a page that can't). */
-const OpenHelp = createContext<(() => void) | null>(null);
+/** Opens Get help, about a bot's failure when given one; null outside the app (a page that can't). */
+type OpenHelpFn = (subject?: HelpSubject) => void;
+const OpenHelp = createContext<OpenHelpFn | null>(null);
 
-export function HelpProvider({ open, children }: { open: () => void; children: ReactNode }) {
+export function HelpProvider({ open, children }: { open: OpenHelpFn; children: ReactNode }) {
   return <OpenHelp.Provider value={open}>{children}</OpenHelp.Provider>;
 }
 
@@ -21,7 +26,14 @@ export function HelpProvider({ open, children }: { open: () => void; children: R
 export const useOpenHelp = () => useContext(OpenHelp);
 
 /** "Get help", beside a failure's own Try again. Nothing where the app offers no Help. */
-export function GetHelpButton({ size = "sm" }: { size?: "sm" | "lg" }) {
+export function GetHelpButton({
+  size = "sm",
+  subject,
+}: {
+  size?: "sm" | "lg";
+  /** The bot whose failure this button is under, with that run or routine. */
+  subject?: HelpSubject;
+}) {
   const open = useOpenHelp();
   if (!open) return null;
   return (
@@ -31,7 +43,7 @@ export function GetHelpButton({ size = "sm" }: { size?: "sm" | "lg" }) {
       data-size={size}
       data-variant="quiet"
       data-testid="get-help"
-      onClick={open}
+      onClick={() => open(subject)}
     >
       Get help
     </button>
@@ -51,6 +63,10 @@ const REPAIR_WORDS: Record<HelpRepair, string> = {
   restored: "Your gateway answers again.",
   "not-restored": "Clawtrate couldn't reach your gateway again.",
   "other-gateway": "A different gateway answered, so Clawtrate doesn't count this as fixed.",
+  unconfirmed:
+    "A gateway answers, but Clawtrate couldn't tell whether it's the one you asked about.",
+  disconnected:
+    "You disconnected from this gateway, so Help didn't reconnect. Choose Reconnect in Settings to connect again.",
 };
 
 /** Whether the repair has something to do: the connection, or a restart, isn't fine. */
@@ -69,8 +85,24 @@ function statusWords(help: HelpState | null): string {
   return help.repair ? REPAIR_WORDS[help.repair] : "";
 }
 
-function CheckRow({ check }: { check: HelpCheck }) {
+/** Each repair's button, as the app's own pickers are named. */
+function fixLabel(check: HelpCheck, fix: HelpFix): string {
+  if (fix === "model") return "Change model";
+  if (fix === "account") return "Change account";
+  if (fix === "connect") return check.id === "sign-in" ? "Sign in again" : "Connect an account";
+  return "Read again";
+}
+
+function CheckRow({
+  check,
+  onFix,
+}: {
+  check: HelpCheck;
+  /** Opens the check's repair; absent where the panel offers none. */
+  onFix?: ((fix: HelpFix) => void) | undefined;
+}) {
   const id = `help-${check.id}`;
+  const fix = check.fix;
   return (
     <li className="help-check" data-outcome={check.outcome} data-testid={id}>
       <span className="help-mark" aria-hidden="true" />
@@ -79,6 +111,19 @@ function CheckRow({ check }: { check: HelpCheck }) {
         {check.line}
         <InfoTip id={`${id}-why`} about={check.line} describes={false} />
       </span>
+      {fix && onFix && (
+        <span className="help-fix">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-testid={`${id}-fix`}
+            onClick={() => onFix(fix)}
+          >
+            {fixLabel(check, fix)}
+          </button>
+        </span>
+      )}
       <InfoCard id={`${id}-why`} block>
         <p>{check.reason}</p>
         <p className="help-source">From: {check.source}</p>
@@ -93,10 +138,18 @@ function CheckRow({ check }: { check: HelpCheck }) {
 }
 
 /** The panel itself, over either screen. Opening it checks; closing it drops what it found. */
-export function GetHelp({ onClose }: { onClose: () => void }) {
+export function GetHelp({
+  onClose,
+  subject,
+}: {
+  onClose: () => void;
+  subject?: HelpSubject | undefined;
+}) {
   const send = useCommand();
   useEffect(() => {
-    void send({ type: "helpCheck" }).catch(() => {});
+    void send(subject ? { type: "helpCheck", subject } : { type: "helpCheck" }).catch(() => {});
+    // The subject is the one the panel opened with: a later one opens a new panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [send]);
   const close = () => {
     void send({ type: "helpClose" }).catch(() => {});
@@ -115,6 +168,22 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
   const help = useClawtrateState().help ?? null;
   const busy = !help || help.status !== "ready";
   const said = statusWords(help);
+  const botId = help?.subject?.botId ?? null;
+  // A picker opens in the bot's settings, once the panel is out of the way; reading again reads
+  // the bot's accounts with the app's own read, then checks.
+  const onFix = (fix: HelpFix) => {
+    if (busy) return;
+    if (fix === "read-again") {
+      void send({ type: "refreshAccounts" })
+        .catch(() => {})
+        .then(() => send({ type: "helpCheck" }))
+        .catch(() => {});
+      return;
+    }
+    if (botId === null) return;
+    onClose();
+    requestBotSettings(botId, fix);
+  };
   return (
     <div className="b-sheet get-help" aria-busy={busy}>
       <header className="b-head">
@@ -134,13 +203,18 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
       </header>
       <div className="b-body">
         <p className="help-lead">
-          These checks look at this device and your gateway. They use no bot and no account, and
-          send nothing anywhere else.
+          {botId === null
+            ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
+            : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
         {help && help.checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
             {help.checks.map((check) => (
-              <CheckRow key={check.id} check={check} />
+              <CheckRow
+                key={check.id}
+                check={check}
+                onFix={botId === null && check.fix !== "read-again" ? undefined : onFix}
+              />
             ))}
           </ul>
         )}

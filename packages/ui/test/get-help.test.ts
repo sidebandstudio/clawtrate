@@ -2,7 +2,9 @@
 // words behind its "i" only; the repair offered only while the connection or a restart isn't
 // fine; and "Get help" beside a connection failure's Try again.
 import {
+  botChecks,
   helpChecks,
+  initialAccountsState,
   initialState,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -43,6 +45,7 @@ const helpFor = (connection: ConnectionState, answered: boolean): HelpState => (
   }),
   repair: null,
   checkedAt: 1,
+  subject: null,
 });
 
 /** The markup of `element` under a bridge whose state holds `help`. */
@@ -108,6 +111,23 @@ describe("F-653: the Get help panel", () => {
     );
   });
 
+  it("#1738: a gateway that answers without saying which isn't said to answer again, and a connection disconnected in Settings is pointed to Reconnect there", () => {
+    const says = (help: HelpState) =>
+      /data-testid="help-status">(.*?)<\/p>/.exec(
+        render(createElement(HelpSheet, { onClose: () => {} }), help),
+      )?.[1];
+    const unconfirmed = says({ ...helpFor(up, true), repair: "unconfirmed" });
+    expect(unconfirmed).toBe(
+      "A gateway answers, but Clawtrate couldn&#x27;t tell whether it&#x27;s the one you asked about.",
+    );
+    expect(unconfirmed).not.toContain("answers again");
+    expect(
+      says({ ...helpFor({ ...down, status: "disconnected" }, false), repair: "disconnected" }),
+    ).toBe(
+      "You disconnected from this gateway, so Help didn&#x27;t reconnect. Choose Reconnect in Settings to connect again.",
+    );
+  });
+
   it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
     const screen = createElement(ConnectScreen, {
       info,
@@ -122,5 +142,45 @@ describe("F-653: the Get help panel", () => {
     expect(withHelp).toContain("Try again");
     expect(withHelp).toContain('data-testid="get-help"');
     expect(render(screen, null)).not.toContain('data-testid="get-help"');
+  });
+});
+
+describe("F-654: Get help on a bot's failure", () => {
+  /** The panel about Otto, its account's sign-in refused on the last attempt. */
+  const aboutOtto = (): HelpState => ({
+    ...helpFor(up, true),
+    subject: { botId: "otto", run: { key: "agent:otto:main", runId: "run-1" } },
+    checks: [
+      ...helpFor(up, true).checks,
+      ...botChecks({
+        botId: "otto",
+        accounts: { ...initialAccountsState, status: "error" },
+        attempt: {
+          state: "failed",
+          beforeReply: true,
+          cause: "other",
+          reason: "auth",
+          timedOut: false,
+          words: "Couldn't sign in to the AI service.",
+        },
+      }),
+    ],
+  });
+
+  it("F-654: each repair is the app's own, named as the app names it, one button a check", () => {
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), aboutOtto());
+    expect(html).toContain('data-testid="help-sign-in-fix"');
+    expect(html).toMatch(/data-testid="help-sign-in-fix"[^>]*>Sign in again</);
+    expect(html).toMatch(/data-testid="help-account-fix"[^>]*>Read again</);
+    expect(html).toMatch(/data-testid="help-model-fix"[^>]*>Read again</);
+    expect(html).not.toContain('data-testid="help-attempt-fix"');
+    expect(html).toContain("They send nothing to the bot&#x27;s provider");
+  });
+
+  it("F-654: opened from the menu, no bot's repair is offered", () => {
+    const menu = { ...aboutOtto(), subject: null };
+    const html = render(createElement(HelpSheet, { onClose: () => {} }), menu);
+    expect(html).not.toContain('data-testid="help-sign-in-fix"');
+    expect(html).toContain("They use no bot and no account");
   });
 });

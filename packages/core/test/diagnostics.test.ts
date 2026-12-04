@@ -9,14 +9,16 @@ import {
   HELP_READ_MS,
   HELP_RECONNECT_MS,
   helpChecks,
+  repairOutcome,
   type HelpCheck,
   type HelpInput,
   type HelpRead,
 } from "../src/diagnostics.ts";
 import { initialSetupState, type SetupLook, type SetupState } from "../src/setup.ts";
 import { initialState, type ConnectionState } from "../src/types.ts";
+import { accountsClient } from "./accounts-fake.ts";
 import { openTask } from "./client-harness.ts";
-import { deferred, until } from "./fake-gateway.ts";
+import { deferred, sleep, until } from "./fake-gateway.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -426,6 +428,128 @@ describe("F-653: through the client", () => {
     hold.resolve({ deviceId: "gateway-test" });
     await check;
     expect(client.state.help).toBeNull();
+    client.stop();
+  });
+
+  it("#1738: a gateway that answers without a usable id, or Help opened before any gateway named itself, isn't counted as restored", async () => {
+    expect(repairOutcome(input())).toBe("restored");
+    expect(repairOutcome(input({ read: { kind: "answered", gatewayId: null } }))).toBe(
+      "unconfirmed",
+    );
+    expect(repairOutcome(input({ origin: { gatewayId: null, target: 1 } }))).toBe("unconfirmed");
+    expect(repairOutcome(input({ read: { kind: "answered", gatewayId: "gw-b" } }))).toBe(
+      "other-gateway",
+    );
+    const { client, gateway } = await openTask();
+    await until(() => client.state.connection.gatewayId === "gateway-test");
+    await client.checkHelp();
+    gateway.handlers["gateway.identity.get"] = () => ({});
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "unconfirmed" });
+    client.stop();
+  });
+
+  it("#1738: after Disconnect in Settings, the repair reconnects nothing and keeps that choice saved", async () => {
+    const { client, gateway, storage } = await openTask();
+    await client.suspend();
+    await until(() => client.state.connection.status === "disconnected");
+    const saved = () => JSON.parse(storage.data.get("connection")!) as { suspended?: boolean };
+    expect(saved().suspended).toBe(true);
+    await client.checkHelp();
+    const sockets = gateway.sockets.length;
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "disconnected" });
+    expect(saved().suspended).toBe(true);
+    expect(gateway.sockets.length).toBe(sockets);
+    expect(client.state.connection.status).toBe("disconnected");
+    client.stop();
+  });
+
+  it("#1738: the repair's reconnect writes no guide and doesn't read the accounts or the model list again; an ordinary reconnect does both", async () => {
+    const { client, fake } = await accountsClient({ guides: true });
+    const gateway = fake.gateway;
+    const keepGuides = vi.spyOn(
+      client as unknown as { keepGuides: () => Promise<void> },
+      "keepGuides",
+    );
+    // Open, but the check's read gets no answer: the repair opens the same route again.
+    const hang = deferred<unknown>();
+    const identity = gateway.handlers["gateway.identity.get"]!;
+    gateway.handlers["gateway.identity.get"] = () => hang.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = client.checkHelp();
+    await vi.advanceTimersByTimeAsync(HELP_READ_MS);
+    await first;
+    vi.useRealTimers();
+    gateway.handlers["gateway.identity.get"] = identity;
+    const before = gateway.requests.length;
+    const connects = gateway.connects.length;
+    await client.repairHelp();
+    expect(gateway.connects.length).toBe(connects + 1);
+    expect(client.state.help).toMatchObject({ repair: "restored" });
+    await until(() => gateway.requests.slice(before).some((each) => each.method === "cron.status"));
+    await sleep(200);
+    const sent = gateway.requests.slice(before).map((each) => each.method);
+    for (const method of [
+      "agents.files.set",
+      "agents.files.get",
+      "models.list",
+      "models.authStatus",
+    ])
+      expect(sent, method).not.toContain(method);
+    expect(keepGuides).not.toHaveBeenCalled();
+    // An ordinary reconnect afterwards does its usual work.
+    const after = gateway.requests.length;
+    const was = client.state.connection.connectedAt;
+    gateway.dropAll();
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== was,
+    );
+    await until(() => gateway.requests.slice(after).some((each) => each.method === "models.list"));
+    await until(() => keepGuides.mock.calls.length > 0);
+    client.stop();
+  });
+
+  it("#1738: Help opened again while a repair it closed on is still finishing checks once that repair ends", async () => {
+    const { client, gateway } = await openTask();
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const repairing = client.repairHelp();
+    await until(() => client.state.help?.status === "repairing");
+    client.closeHelp();
+    const reopened = client.checkHelp();
+    // Open at once, and busy until the repair it waits for has ended.
+    expect(client.state.help).toMatchObject({ status: "checking", repair: null });
+    await vi.advanceTimersByTimeAsync(HELP_RECONNECT_MS);
+    await repairing;
+    await reopened;
+    vi.useRealTimers();
+    expect(client.state.help).toMatchObject({ status: "ready", repair: null });
+    expect(byId(client.state.help!.checks, "connection").line).toBe(
+      "This device can't reach your gateway.",
+    );
+    client.stop();
+  });
+
+  it("#1738: a repair whose reconnect throws ends ready, not restored, and isn't left repairing", async () => {
+    const { client, gateway } = await openTask();
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await until(() => client.state.connection.status === "reconnecting");
+    await client.checkHelp();
+    vi.spyOn(client, "retryNow").mockRejectedValue(
+      new Error("The saved settings couldn't be read."),
+    );
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "not-restored" });
+    // And a second press works again.
+    await client.repairHelp();
+    expect(client.state.help).toMatchObject({ status: "ready", repair: "not-restored" });
     client.stop();
   });
 });

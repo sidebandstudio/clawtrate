@@ -770,7 +770,7 @@ async function arrangementDevice(name: string) {
     });
     expect(answer.status).toBe("ok");
   };
-  return { read, keep };
+  return { read, keep, other };
 }
 
 /** Pair a fresh phone with write access to the check's protected gateway. */
@@ -874,7 +874,7 @@ describe("the iOS app", () => {
       ...anotherGateway(),
       ...typeAddress(echo.url, env.token),
       waitFor(
-        { id: "connect-error-message", text: `.*${lit('"token":"[credential]"')}.*` },
+        { id: "connect-error-message", text: `.*${lit('"token":[removed]')}.*` }, // The refusal shows the marker unquoted.
         90_000,
       ),
       notSee(`.*${lit(env.token)}.*`),
@@ -2412,6 +2412,138 @@ describe("the iOS app", () => {
       // The gateway's record as it was before (none deletes it), so the next read-only session
       // keeps its arrangement on the phone, as this one did.
       await keep(before, now);
+    }
+  });
+
+  it("F-027: iPhone Home hides and restores bots while a hidden bot finishes its task", async ({
+    annotate,
+  }) => {
+    const { read, keep, other } = await arrangementDevice("Clawtrate hidden bot reader");
+    const before = await read();
+    const others = ["otto", "pip", MAIN_BOT];
+    const seeded = {
+      pins: [],
+      sections: [],
+      hidden: [],
+      order: ["marlow", ...others],
+      rev: (parseSidebar(before).rev ?? 0) + 1,
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const { key } = await gatewayTask("marlow", "While hidden");
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    const history = () =>
+      other.request<{
+        inFlightRun?: { runId: string } | null;
+        messages: Array<{ role: string; content: unknown }>;
+      }>("chat.history", { sessionKey: key, limit: 10 });
+    const expectKept = async (hidden: string[], rev: number) => {
+      const value = await until("the hidden bots on the reader's connection", async () => {
+        const prefs = await read();
+        return parseSidebar(prefs).rev === rev ? prefs : undefined;
+      });
+      expect(value).toEqual({ ...seeded, hidden, rev });
+    };
+    const row = (bot: string) => ({ id: `bot-${bot}` });
+    const hide = (bot: string): Step[] => [
+      { longPressOn: row(bot) },
+      waitFor("Hide from sidebar"),
+      notSee("This device only"),
+      tap("Hide from sidebar"),
+      waitGone(row(bot)),
+    ];
+    const toggle = { id: "hidden-toggle" };
+    const unhide = { id: "unhide-marlow", text: "Unhide Marlow" };
+    const working = { ...row("marlow"), text: "Marlow, working, .*" };
+    const reply = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+
+    await keep(seeded, before);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("hidden-home", [
+        waitFor(row("marlow"), 120_000),
+        ...others.map((bot) => see(row(bot))),
+        notSee(toggle),
+      ]);
+      const release = holdStreamCompletion(key);
+      onTestFinished(release);
+      const runId = `hidden-${Date.now().toString(36)}`;
+      await gatewayCall("chat.send", { sessionKey: key, message: "#text", idempotencyKey: runId });
+      await until(
+        "Marlow's run before hiding",
+        async () => (await history()).inFlightRun?.runId === runId,
+      );
+      await steps("hidden-folded", [
+        waitFor(working, 90_000),
+        ...hide("marlow"),
+        waitFor({ ...toggle, text: "Hidden bots, 1" }),
+        notSee(unhide),
+      ]);
+      await expectKept(["marlow"], seeded.rev + 1);
+      await shoot("hidden-folded");
+      await steps("hidden-working", [tap(toggle), waitFor(working), see(unhide)]);
+      const at = await layout();
+      const box = (id: string) => {
+        const found = at.get(id)?.[0];
+        expect(found, id).toBeDefined();
+        return found!;
+      };
+      for (const bot of others) expect(box(row(bot).id).y2).toBeLessThanOrEqual(box(toggle.id).y1);
+      expect(box(toggle.id).y2).toBeLessThanOrEqual(box(row("marlow").id).y1);
+      expect((await history()).inFlightRun?.runId).toBe(runId);
+      await shoot("hidden-working");
+      release();
+      await until(
+        "the same hidden task's finished reply",
+        async () => {
+          const saved = await history();
+          return (
+            !saved.inFlightRun &&
+            saved.messages.some((m) => m.role === "assistant" && contentText(m.content) === reply)
+          );
+        },
+        90_000,
+      );
+      await steps("hidden-reply", [
+        waitFor({ id: "bot-preview-marlow", text: lit(reply) }, 90_000),
+        notSee(working),
+        see(unhide),
+      ]);
+      await expectKept(["marlow"], seeded.rev + 1);
+      await shoot("hidden-reply");
+      await annotate(
+        `A separate operator read run ${runId} on ${key} before Hide and while hidden, then read its completed assistant reply while the same hidden preference revision was still stored.`,
+        "notice",
+      );
+
+      await steps("hidden-all-folded", [
+        tap(toggle),
+        waitGone(unhide),
+        notSee(row("marlow")),
+        ...others.flatMap(hide),
+        waitFor({ ...toggle, text: "Show hidden bots, 4" }),
+        ...seeded.order.map((bot) => notSee(row(bot))),
+      ]);
+      await expectKept(seeded.order, seeded.rev + 4);
+      await shoot("hidden-all-folded");
+      await steps("hidden-all-open", [
+        tap(toggle),
+        waitFor({ ...toggle, text: "Hidden bots, 4" }),
+        ...seeded.order.map((bot) => see({ id: `unhide-${bot}` })),
+      ]);
+      await shoot("hidden-all-open");
+      await steps("hidden-restored", [
+        tap(unhide),
+        waitGone(unhide),
+        tap(toggle),
+        waitFor(row("marlow")),
+        see({ ...toggle, text: "Hidden bots, 3" }),
+        ...others.map((bot) => notSee(row(bot))),
+      ]);
+      await expectKept(others, seeded.rev + 5);
+      await shoot("hidden-restored");
+    } finally {
+      await keep(before, await read());
     }
   });
 

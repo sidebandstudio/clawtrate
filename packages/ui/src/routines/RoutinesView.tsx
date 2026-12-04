@@ -6,6 +6,7 @@
 // without it nothing that writes is offered, and the access bar at the foot
 // says how to ask for admin.
 
+import { GetHelpButton } from "../GetHelp.tsx";
 import {
   botIdFromSessionKey,
   mainTaskKey,
@@ -864,6 +865,12 @@ function RunView({
         routine.{" "}
         <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
         {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
+        {/* A failed run's Get help (#1649, F-654): the routine's bot, and its recorded outcome. */}
+        {outcome.mark === "failed" && (
+          <span className="r-run-help">
+            <GetHelpButton subject={{ botId: routine.botId, routine: routine.id }} />
+          </span>
+        )}
       </div>
     </div>
   );

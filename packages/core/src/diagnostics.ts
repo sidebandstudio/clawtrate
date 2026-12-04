@@ -8,10 +8,14 @@
 // computer (`SetupState`, fixed facts). The one repair, reconnecting on the route already chosen
 // and reading again, is the client's (`ClawtrateClient.repairHelp`).
 
+import { botChecks, type BotFacts, type HelpSubject } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
 import type { ConnectionState } from "./types.ts";
 
-/** The checks, in the order they are shown. The two `local-` ones only where the host looks here. */
+/**
+ * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
+ * the last five only when Help was opened from a bot's failure (`diagnostics-bot.ts`).
+ */
 export const HELP_CHECK_IDS = [
   "connection",
   "restart",
@@ -19,8 +23,20 @@ export const HELP_CHECK_IDS = [
   "version",
   "local-service",
   "local-install",
+  "account",
+  "sign-in",
+  "model",
+  "attempt",
+  "routine",
 ] as const;
 export type HelpCheckId = (typeof HELP_CHECK_IDS)[number];
+
+/**
+ * The app's own repair a check offers, opened for the person and never done by Help: the bot's
+ * model menu, its Change account page, the Connect page (the gateway's own sign-in), or reading
+ * the bot's accounts again.
+ */
+export type HelpFix = "model" | "account" | "connect" | "read-again";
 
 /** How a check came out: fine, worth knowing, wrong, still in progress, or not known. */
 export type HelpOutcome = "ok" | "note" | "problem" | "waiting" | "unknown";
@@ -36,6 +52,8 @@ export type HelpCheck = {
   source: string;
   /** The gateway's own words, scrubbed and cut (`gatewayWords`), or null. Never a line. */
   words: string | null;
+  /** The app's repair this check offers, when there is one. */
+  fix?: HelpFix;
 };
 
 /**
@@ -55,8 +73,13 @@ export type HelpRead =
   /** Not connected: nothing was sent. */
   | { kind: "not-sent" };
 
-/** Where a repair ended: the read worked again on the gateway asked about, or not. */
-export type HelpRepair = "restored" | "not-restored" | "other-gateway";
+/**
+ * Where a repair ended: the read worked again on the gateway asked about, or not; a gateway
+ * answered but Clawtrate can't tell which (`unconfirmed`); or nothing was reconnected because the
+ * person disconnected in Settings (`disconnected`, #1738).
+ */
+export type HelpRepair =
+  "restored" | "not-restored" | "other-gateway" | "unconfirmed" | "disconnected";
 
 /** Get help's panel as the host publishes it (`ClawtrateState.help`). */
 export type HelpState = {
@@ -68,6 +91,8 @@ export type HelpState = {
   repair: HelpRepair | null;
   /** When the checks shown were made (epoch ms), or null before the first. */
   checkedAt: number | null;
+  /** The bot and failure Help was opened from, or null when opened from the menu. */
+  subject: HelpSubject | null;
 };
 
 /** How long the check's read may take before the gateway is said not to have answered it. */
@@ -149,6 +174,8 @@ export type HelpInput = {
   setup: SetupState | undefined;
   /** The credentials the client holds, for `gatewayWords`. */
   secrets?: readonly string[];
+  /** The bot Help was opened about, with its failure; absent from the menu. */
+  bot?: BotFacts;
 };
 
 const check = (
@@ -476,23 +503,20 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
   ];
   if (input.setup !== undefined)
     checks.push(localServiceCheck(input.setup), localInstallCheck(input.setup));
+  if (input.bot) checks.push(...botChecks(input.bot, input.secrets));
   return checks;
 }
 
 /**
  * Whether a repair restored what Help was opened about: the connection is up, the check's read
- * worked again, and it was the same gateway (an unknown identity on either side isn't refused,
- * but a different one is).
+ * worked again, and it named the same gateway. Restored only when both ids are known and match: a
+ * gateway that answers without a usable id, or one asked about before any named itself, is
+ * `unconfirmed` (#1738); a different id is another gateway.
  */
 export function repairOutcome(input: HelpInput): HelpRepair {
   if (input.connection.target !== input.origin.target) return "other-gateway";
   if (input.read.kind !== "answered" || input.connection.status !== "connected")
     return "not-restored";
-  if (
-    input.origin.gatewayId !== null &&
-    input.read.gatewayId !== null &&
-    input.read.gatewayId !== input.origin.gatewayId
-  )
-    return "other-gateway";
-  return "restored";
+  if (input.origin.gatewayId === null || input.read.gatewayId === null) return "unconfirmed";
+  return input.read.gatewayId === input.origin.gatewayId ? "restored" : "other-gateway";
 }

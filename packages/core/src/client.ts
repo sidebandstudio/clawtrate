@@ -603,6 +603,7 @@ import {
   type HelpRepair,
   type HelpState,
 } from "./diagnostics.ts";
+import type { AttemptFacts, BotFacts, HelpSubject } from "./diagnostics-bot.ts";
 import {
   isLoopbackOnlyRefusal,
   phoneCodeOf,
@@ -2179,8 +2180,16 @@ export class ClawtrateClient {
   private quietReconnect = false;
   /** Get help's read on its way, by connection: never two at once (`helpRead`). */
   private helpRequest: { generation: number; answer: Promise<HelpRead> } | null = null;
-  /** A Get help repair under way: a second press waits for nothing and sends nothing. */
-  private helpRepairing = false;
+  /**
+   * A Get help repair under way: a second press sends nothing, and Help opened again meanwhile
+   * checks once it has ended (#1738).
+   */
+  private helpRepairing: Promise<void> | null = null;
+  /**
+   * Set while a Get help repair reconnects: the hello it brings skips the ordinary reconnect's own
+   * work, the guides' upkeep and the accounts' read again (#1738).
+   */
+  private helpReconnect = false;
   /** Moves on with each check, repair and close: only the latest one's answer is shown. */
   private helpEpoch = 0;
   /** The user asked for write access and it is not settled yet. */
@@ -3523,13 +3532,18 @@ export class ClawtrateClient {
    * reaches a provider, writes a setting or dials an address. The first open stamps the gateway
    * it is about (`HelpState.origin`); checking again keeps it.
    */
-  async checkHelp(): Promise<void> {
-    if (this.helpRepairing) return;
+  async checkHelp(subject?: HelpSubject): Promise<void> {
     const shown = this.state.help ?? null;
+    // A repair the panel shows is what it is doing; one left running when Help closed is waited
+    // for below, so the reopened panel checks what it left.
+    if (this.helpRepairing && shown) return;
+    const repairing = this.helpRepairing;
     const origin = shown?.origin ?? {
       gatewayId: this.state.connection.gatewayId,
       target: this.state.connection.target,
     };
+    // Opened from a failure, Help is about that bot; checking again keeps it.
+    const about = shown ? shown.subject : (subject ?? null);
     const epoch = (this.helpEpoch += 1);
     this.setHelp({
       status: "checking",
@@ -3537,10 +3551,58 @@ export class ClawtrateClient {
       checks: shown?.checks ?? [],
       repair: null,
       checkedAt: shown?.checkedAt ?? null,
+      subject: about,
     });
+    if (repairing) await repairing;
+    if (epoch !== this.helpEpoch || !this.state.help) return;
+    // The bot's accounts, read with the app's own read when they aren't held, or were read
+    // before this bot was on the gateway: the gateway's records only, never a request to a
+    // provider. A connection that isn't up reads nothing.
+    if (
+      about &&
+      (this.state.accounts.status !== "ready" ||
+        !this.state.accounts.bindings.some((each) => each.botId === about.botId)) &&
+      this.state.connection.status === "connected"
+    )
+      await this.refreshAccounts().catch(() => {});
     const read = await this.helpRead();
     if (epoch !== this.helpEpoch || !this.state.help) return;
     this.showHelpChecks(origin, read, null);
+  }
+
+  /** What the client holds of the bot Help was opened about: its accounts, run and routine. */
+  private botFacts(subject: HelpSubject): BotFacts {
+    const run = subject.run
+      ? this.state.transcripts[subject.run.key]?.runs.find((each) => each.id === subject.run!.runId)
+      : undefined;
+    const attempt: AttemptFacts | null = !subject.run
+      ? null
+      : run
+        ? {
+            state:
+              run.state === "completed" || run.state === "failed" || run.state === "stopped"
+                ? run.state
+                : "running",
+            beforeReply: run.error?.beforeReply === true,
+            cause: run.state === "failed" ? (notRunCause(run.error?.message)?.kind ?? null) : null,
+            reason: run.error?.reason ?? null,
+            timedOut: Boolean(run.ending?.timeoutPhase),
+            words: run.state === "failed" ? (run.error?.message ?? null) : null,
+          }
+        : null;
+    const routine = subject.routine
+      ? this.state.routines.routines.find((each) => each.id === subject.routine)
+      : undefined;
+    return {
+      botId: subject.botId,
+      accounts: this.state.accounts,
+      attempt,
+      ...(subject.routine
+        ? {
+            routine: routine ? { status: routine.lastStatus, error: routine.lastError } : null,
+          }
+        : {}),
+    };
   }
 
   /**
@@ -3548,17 +3610,35 @@ export class ClawtrateClient {
    * again. Restored only once that read works on the gateway Help was opened about
    * (`repairOutcome`). Pointed at another gateway since, or with no gateway chosen, nothing is
    * reconnected. Waits at most `HELP_RECONNECT_MS` for the greeting, then says where it stands.
+   * A connection the person disconnected in Settings stays as they chose: Help points to
+   * Reconnect there (#1738).
    */
   async repairHelp(): Promise<void> {
     const shown = this.state.help ?? null;
     if (this.helpRepairing || !shown) return;
-    this.helpRepairing = true;
+    const repair = this.runHelpRepair(shown);
+    this.helpRepairing = repair;
+    try {
+      await repair;
+    } finally {
+      if (this.helpRepairing === repair) this.helpRepairing = null;
+    }
+  }
+
+  private async runHelpRepair(shown: HelpState): Promise<void> {
     const origin = shown.origin;
     const epoch = (this.helpEpoch += 1);
+    if (this.settings?.suspended) {
+      const read = await this.helpRead();
+      if (epoch === this.helpEpoch && this.state.help)
+        this.showHelpChecks(origin, read, "disconnected");
+      return;
+    }
+    this.setHelp({ ...shown, status: "repairing", repair: null });
     try {
-      this.setHelp({ ...shown, status: "repairing", repair: null });
       if (this.state.connection.target === origin.target && this.settings) {
         const before = this.state.connection.hello;
+        this.helpReconnect = true;
         if (this.state.connection.status === "connected" && this.protocol?.connected) {
           // Open, but not answering: the same route, opened again.
           this.quietReconnect = true;
@@ -3566,24 +3646,24 @@ export class ClawtrateClient {
         } else await this.retryNow();
         await this.helpGreeting(before, origin.target);
       }
-      const read: HelpRead =
-        this.state.connection.target === origin.target
-          ? await this.helpRead()
-          : { kind: "not-sent" };
-      if (epoch !== this.helpEpoch || !this.state.help) return;
-      this.showHelpChecks(
+    } catch {
+      // The reconnect itself failed: the checks below say where the connection stands.
+    } finally {
+      this.helpReconnect = false;
+    }
+    const read: HelpRead =
+      this.state.connection.target === origin.target ? await this.helpRead() : { kind: "not-sent" };
+    if (epoch !== this.helpEpoch || !this.state.help) return;
+    this.showHelpChecks(
+      origin,
+      read,
+      repairOutcome({
+        connection: this.state.connection,
         origin,
         read,
-        repairOutcome({
-          connection: this.state.connection,
-          origin,
-          read,
-          setup: this.state.setup,
-        }),
-      );
-    } finally {
-      this.helpRepairing = false;
-    }
+        setup: this.state.setup,
+      }),
+    );
   }
 
   /** Close Get help: what it held goes, and a check still on its way changes nothing. */
@@ -3594,6 +3674,7 @@ export class ClawtrateClient {
 
   /** Each check from what is known now and the read just made, published with `repair`. */
   private showHelpChecks(origin: HelpOrigin, read: HelpRead, repair: HelpRepair | null): void {
+    const subject = this.state.help?.subject ?? null;
     this.setHelp({
       status: "ready",
       origin,
@@ -3603,9 +3684,11 @@ export class ClawtrateClient {
         read,
         setup: this.state.setup,
         secrets: this.secrets(),
+        ...(subject ? { bot: this.botFacts(subject) } : {}),
       }),
       repair,
       checkedAt: this.now(),
+      subject,
     });
   }
 
@@ -4613,7 +4696,14 @@ export class ClawtrateClient {
             return;
           }
           settled();
-          this.failAccess(new AccessRequestError("error", this.scrub(errorMessage(error))));
+          // The gateway's words, shown and handed to every waiting send only as Get help shows
+          // them (#1738): a send copies its error into the outbox.
+          this.failAccess(
+            new AccessRequestError(
+              "error",
+              gatewayWords(errorMessage(error), this.secrets()) ?? undefined,
+            ),
+          );
         },
       );
   }
@@ -4768,7 +4858,12 @@ export class ClawtrateClient {
       this.state.connection.status === "connected"
     ) {
       this.requestAccess("interactive", true).catch((error: unknown) => {
-        this.failAccess(new AccessRequestError("error", errorMessage(error)));
+        this.failAccess(
+          new AccessRequestError(
+            "error",
+            gatewayWords(errorMessage(error), this.secrets()) ?? undefined,
+          ),
+        );
       });
     }
     return waiting;
@@ -14000,17 +14095,21 @@ export class ClawtrateClient {
       this.pendingResync ?? (wasConnected && !this.quietReconnect ? "reconnect" : null);
     this.pendingResync = null;
     this.quietReconnect = false;
+    // Get help's repair reconnects only to check again: no guide is written and the accounts
+    // aren't read again on its account (#1738).
+    const forHelp = this.helpReconnect;
+    this.helpReconnect = false;
     const epoch = this.epoch;
     void this.bootstrap(generation, reason)
       .then(() => {
         if (generation !== this.generation || epoch !== this.epoch) return;
-        this.accounts.onHello();
+        this.accounts.onHello({ reload: !forHelp });
         this.gatewaySettings.onHello();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
         if (!this.isSetup(this.settings?.url)) void this.openclawUpdates.onHello();
-        void this.keepGuides(generation, epoch);
+        if (!forHelp) void this.keepGuides(generation, epoch);
       })
       // The change is in line by now (keepGuides puts it there before its first await), or won't be.
       .finally(passQueued);
