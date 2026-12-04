@@ -6,7 +6,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_ID, builderConfig, fuses, macSigningRequested } from "../packaging/config.ts";
+import { execFileSync } from "node:child_process";
+import {
+  APP_ID,
+  builderConfig,
+  computerBuild,
+  fuses,
+  macSigningRequested,
+} from "../packaging/config.ts";
 import { fuseMismatches } from "../packaging/fuse-check.ts";
 
 const APP = join(import.meta.dirname, "..");
@@ -226,4 +233,34 @@ it("manual NSIS setup leaves app-close handling to the stock template", () => {
   expect(include).not.toMatch(
     /customCheckAppRunning|getProcessInfo\.nsh|CLAWTRATE_EXITED_INSTALL_DIR/,
   );
+});
+
+describe("the computer helper", () => {
+  it("is built for shipping with fixed arguments that never define the proof-only flag", () => {
+    for (const arch of ["arm64", "x86_64"] as const) {
+      const args = computerBuild("/out/ClawtrateComputer", arch);
+      expect(args.some((arg) => arg.startsWith("-D"))).toBe(false);
+      expect(args).toContain(`${arch}-apple-macos13.0`);
+    }
+  });
+
+  it("is asked for its proof-only build in two files only: the helper and the hosted proof", () => {
+    const root = join(APP, "..", "..");
+    const files = execFileSync("git", ["grep", "-l", "CLAWTRATE_COMPUTER_PROOF"], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .filter((file) => file !== "apps/desktop/test/packaging.test.ts");
+    expect(files.sort()).toEqual([
+      ".github/workflows/computer.yml",
+      "apps/desktop/packaging/mac/computer.swift",
+    ]);
+  });
+
+  it("serves the app whose id the packaging gives it", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
+  });
 });

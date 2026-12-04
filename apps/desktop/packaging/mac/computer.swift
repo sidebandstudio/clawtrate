@@ -19,7 +19,9 @@
 // not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
 // window under a pointer event's point, the scroll's at the cursor; the app in front for a key or
 // a character going down). A lookup that fails refuses ("unchecked"): it never counts as finding
-// nothing. A capture is refused while the screen is locked. A failure answers
+// nothing. A capture is refused while the screen is locked. It serves only the app that started
+// it: its parent process, checked once at start by code signature (`callerAllowed`), never by a
+// name or a path; any other caller gets "caller-refused" for every request. A failure answers
 // {"id","error":"<words>"}. Nothing is written anywhere; the only state kept is the stopped uses.
 //
 // Capture, the console's lock state and the input events are ported from OpenClaw's macOS
@@ -55,6 +57,7 @@ import CoreImage
 import CoreMedia
 import Foundation
 import IOKit
+import Security
 @preconcurrency import ScreenCaptureKit
 
 /// The uses stopped, set by `stop` on the reading thread and read before every post. A later post
@@ -74,6 +77,52 @@ final class StoppedUses: @unchecked Sendable {
 struct Failure: Error { let words: String }
 
 let stoppedUses = StoppedUses()
+
+/// The app this helper serves: packaging/config.ts signs it into this bundle id's Contents/Helpers.
+let appIdentifier = "dev.clawtrate.desktop"
+
+/// The code signing requirement the parent must meet. A shipped helper is signed with the app's
+/// Developer ID, so its own team is the app's: the parent must be that team's `appIdentifier`,
+/// anchored at Apple. A helper with no team (ad hoc, a development build) serves no one. The proof
+/// build (`-D CLAWTRATE_COMPUTER_PROOF`, made only by .github/workflows/computer.yml for its own
+/// ad-hoc packaged app; packaging/config.ts `computerBuild` never passes it) asks for the
+/// identifier alone.
+func parentRequirement() -> String? {
+    #if CLAWTRATE_COMPUTER_PROOF
+    return "identifier \"\(appIdentifier)\""
+    #else
+    var me: SecCode?
+    var staticMe: SecStaticCode?
+    var info: CFDictionary?
+    guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
+          SecCodeCopyStaticCode(me, [], &staticMe) == errSecSuccess, let staticMe,
+          SecCodeCopySigningInformation(staticMe, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+          == errSecSuccess,
+          let team = (info as NSDictionary?)?[kSecCodeInfoTeamIdentifier as String] as? String,
+          team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil
+    else { return nil }
+    return "anchor apple generic and identifier \"\(appIdentifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    #endif
+}
+
+/// Whether the process that started this one meets `parentRequirement`, read once, at start. A
+/// parent that ends leaves this helper to launchd (pid 1), which never passes; stdin closing then
+/// ends it.
+func callerAllowed() -> Bool {
+    let parent = getppid()
+    guard parent > 1, let text = parentRequirement() else { return false }
+    var requirement: SecRequirement?
+    var guest: SecCode?
+    guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
+          SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: parent] as CFDictionary, [], &guest)
+          == errSecSuccess, let guest,
+          SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+    else { return false }
+    // The pid checked is still this helper's parent.
+    return getppid() == parent
+}
+
+let serving = callerAllowed()
 let output = FileHandle.standardOutput
 let outputLock = NSLock()
 
@@ -345,6 +394,7 @@ func release(_ request: [String: Any]) throws -> [String: Any] {
 }
 
 func handle(_ request: [String: Any]) async throws -> Any {
+    guard serving else { throw Failure(words: "caller-refused") }
     switch request["op"] as? String {
     case "status": return status()
     case "ask": return ["screen": CGRequestScreenCaptureAccess()]
