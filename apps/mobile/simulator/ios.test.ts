@@ -185,6 +185,7 @@ import {
   whereAre,
   withSetupCode,
   workspaceFor,
+  type Device,
   type FrontRequest,
   type RelayFrame,
   type ReportLine,
@@ -4701,7 +4702,7 @@ describe("the iOS app", () => {
           credential: "other",
         });
         expect(end.state).toBe("final");
-        await annotate("The shared scripted provider returned HTTP 200 after cleanup.", "notice");
+        console.log("The shared scripted provider returned HTTP 200 after cleanup.");
       } finally {
         await admin.request("sessions.delete", { key, deleteTranscript: true });
       }
@@ -4761,10 +4762,13 @@ describe("the iOS app", () => {
       model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
     ).toContain("high");
     const writes: unknown[] = [];
+    let waitingForUpgrade: string | undefined;
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
         if (frame.method === "config.patch")
           writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        if (frame.method === "device.scopes.waitUpgrade")
+          waitingForUpgrade = (frame.params as { requestId: string } | undefined)?.requestId;
         return null;
       },
     });
@@ -4795,12 +4799,21 @@ describe("the iOS app", () => {
         scrollTo({ id: "bot-job-access-ask" }, "UP"),
         tap({ id: "bot-job-access-ask" }),
       ]);
-      await until("the phone's admin request", async () =>
-        (await devices()).pending.find(
-          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-        ),
+      // Use the open admin connection so the phone's live upgrade is not waiting on CLI startup.
+      const requestId = await until(
+        "the phone waiting for approval of its admin request",
+        async () => {
+          if (!waitingForUpgrade) return undefined;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === waitingForUpgrade &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
       );
-      devGateway("approve");
+      await admin.request("device.pair.approve", { requestId });
       await steps("effort-admin", [
         scrollTo({ id: "profile-edit" }, "UP", 120_000),
         showModel,
