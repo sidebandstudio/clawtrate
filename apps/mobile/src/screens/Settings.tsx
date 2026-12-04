@@ -296,7 +296,13 @@ export function Settings({
           <BackIcon color={c.text} />
         </RoundButton>
       )}
-      <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
+      <Txt
+        size={22}
+        weight="strong"
+        accessibilityRole="header"
+        maxFontSizeMultiplier={3}
+        style={{ flex: 1 }}
+      >
         {title}
       </Txt>
       {!usesBar && canClose && (
