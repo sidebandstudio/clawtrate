@@ -906,18 +906,12 @@ export function turnErrorOf(
         ? `${bot}'s turn reached the gateway's time limit`
         : failedTurnTitle(bot, earlier);
   const retry = retryPlan(run, transcript);
-  const retryId = notRun ? notRunRetryKey(taskKey, run.id) : null;
-  const retried = retryId ? transcript.outbox.find((message) => message.id === retryId) : undefined;
-  const retryRecorded = !retried && retryId !== null && notRunRetryRecorded(transcript, retryId);
+  const sentAgain = notRun ? resendOf(run, transcript, taskKey) : null;
   const resend: Resend | null =
-    !retryRecorded &&
+    !sentAgain?.recorded &&
     (retry?.kind === "again" || retry?.kind === "retained" || retry?.kind === "text")
       ? retry
       : null;
-  // A not-run retry that left and has not settled as a failure.
-  const sending =
-    retried !== undefined &&
-    !["failed", "unknown", "not-sent", "cancelled"].includes(retried.status);
   const reason = notRun
     ? cause?.kind === "other" &&
       namesModel(cause) &&
@@ -934,10 +928,56 @@ export function turnErrorOf(
         : ending.kind === "failed"
           ? ending.reason
           : null;
-  // A passing fault's message is on its way again, or its send is recorded and speaks for itself:
-  // the conversation shows that send, and no card.
-  const resentAway = cause?.kind === "passing-fault" && (sending || retryRecorded);
-  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason, resentAway };
+  // The message is on its way again, or its send is recorded and speaks for itself: the
+  // conversation shows that send, and no card (`resentCopies`).
+  const resentAway = sentAgain?.away === true;
+  return { earlier, notRun, repeated, cause, title, retry, resend, reason, resentAway };
+}
+
+/**
+ * The send again of a message the gateway couldn't run, under its key (`notRunRetryKey`): its
+ * copy here, whether history or a run of it is recorded, and whether it is on its way or recorded
+ * (`away`). Null for a run whose message ran.
+ */
+function resendOf(run: Run, transcript: Transcript, taskKey: string) {
+  const ending = endingOf(run);
+  if (ending?.kind !== "not-run" && ending?.kind !== "not-started") return null;
+  const id = notRunRetryKey(taskKey, run.id);
+  const copy = transcript.outbox.find((message) => message.id === id);
+  const recorded = !copy && notRunRetryRecorded(transcript, id);
+  // A copy that left and has not settled as a failure.
+  const sending =
+    copy !== undefined && !["failed", "unknown", "not-sent", "cancelled"].includes(copy.status);
+  return { id, copy, recorded, away: sending || recorded };
+}
+
+/**
+ * A message sent again for one the gateway couldn't run is drawn once. While the send again is on
+ * its way or recorded, it stands for the message: the failed run draws nothing (`runs`), and its
+ * message, the copy held here (`messages`) and history's row keyed to it (`items`), is left out.
+ * The one kept is the send again's: the gateway ran it, its reply and files are its own, and it
+ * sits where and when it went. When it failed to go, the failed message and its card are back,
+ * and the send again's copy is left out instead. A message the person sent twice is two.
+ */
+export function resentCopies(transcript: Transcript, taskKey: string) {
+  const runs = new Set<string>();
+  const messages = new Set<string>();
+  const items = new Set<string>();
+  for (const run of transcript.runs) {
+    const sent = resendOf(run, transcript, taskKey);
+    if (!sent) continue;
+    if (!sent.away) {
+      if (sent.copy) messages.add(sent.copy.id);
+      continue;
+    }
+    runs.add(run.id);
+    if (run.messageId) messages.add(run.messageId);
+    const anchor = run.anchorKeyed
+      ? transcript.items.find((item) => item.id === run.anchorItemId)
+      : undefined;
+    if (anchor?.role === "user") items.add(anchor.id);
+  }
+  return { runs, messages, items };
 }
 
 /**
@@ -949,8 +989,15 @@ export function saidErrorRow(run: Run): string | undefined {
   return endingOf(run)?.kind === "failed" ? run.errorItemId : undefined;
 }
 
-/** The transcript without the rows its failed runs' cards say (`saidErrorRow`), for search. */
+/**
+ * The transcript without the rows its failed runs' cards say (`saidErrorRow`), nor a message's
+ * failed copy its send again stands for (`resentCopies`), for search.
+ */
 export function withoutSaidErrors(transcript: Transcript): Transcript {
   const said = new Set(transcript.runs.map(saidErrorRow));
-  return { ...transcript, items: transcript.items.filter((item) => !said.has(item.id)) };
+  const resent = resentCopies(transcript, transcript.sessionKey).items;
+  return {
+    ...transcript,
+    items: transcript.items.filter((item) => !said.has(item.id) && !resent.has(item.id)),
+  };
 }

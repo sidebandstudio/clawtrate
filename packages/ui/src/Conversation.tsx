@@ -70,6 +70,7 @@ import {
   historyEnding,
   lifecycleWords,
   outgoingBubbles,
+  resentCopies,
   saidErrorRow,
   statusLineFor,
   steersOutside,
@@ -701,6 +702,8 @@ function TranscriptView({
       // that introduces this message, which is not when that turn's work happened.
       const before = endingsBefore.get(item.id);
       if (before) rows.push(...before);
+      // Its send again is drawn for it, where and when that went.
+      if (live.resent.has(item.id)) continue;
     }
     const at = item.timestamp;
     if (at !== null) changeLines(at);
@@ -899,6 +902,8 @@ type LiveParts = {
   folded: Set<string>;
   /** Runs whose cards the foot draws under their message, so the trailing cards leave them out. */
   drawsCards: Set<string>;
+  /** History rows of messages sent again: their send again is drawn for them (`resentCopies`). */
+  resent: Set<string>;
   /** Runs drawn from the engine's state rather than from history. */
   engineRuns: Run[];
   /** Changes whenever the foot's content does, for following the end. */
@@ -963,6 +968,7 @@ export function buildLive(
   };
   const shown = new Set(transcript.items.map((item) => item.id));
   const signature: string[] = [];
+  const resent = resentCopies(transcript, task.key);
 
   // Which user message comes after a run's anchor, to place an ending under its turn.
   const nextUser = (anchor: string): string | null => userMessageAfter(transcript.items, anchor);
@@ -971,6 +977,7 @@ export function buildLive(
     (run) =>
       run.state !== "queued" &&
       run.state !== "cancelled" &&
+      !resent.runs.has(run.id) &&
       (run === active || heldByEngine(run, transcript) || run.anchorItemId === null),
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
@@ -979,7 +986,7 @@ export function buildLive(
     // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
     const said = saidErrorRow(run);
     if (said) echoes.add(said);
-    if (footRuns.includes(run) || run.anchorItemId === null) continue;
+    if (footRuns.includes(run) || run.anchorItemId === null || resent.runs.has(run.id)) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
     const { at, foot: outside, cut } = historyEnding(run, transcript);
@@ -1013,7 +1020,7 @@ export function buildLive(
 
   const bubble = (id: string) => {
     const message = transcript.outbox.find((each) => each.id === id);
-    if (!message || placed.has(id)) return;
+    if (!message || placed.has(id) || resent.messages.has(id)) return;
     if (!outgoingBubbles(transcript).includes(message)) return;
     placed.add(id);
     signature.push(`${id}:${message.status}`);
@@ -1162,6 +1169,7 @@ export function buildLive(
     echoes,
     folded,
     drawsCards,
+    resent: resent.items,
     engineRuns,
     signature: signature.join("|"),
     status,

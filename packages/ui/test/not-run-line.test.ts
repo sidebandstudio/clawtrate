@@ -1095,6 +1095,11 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
     ).toBe("");
     for (const status of ["failed", "unknown", "not-sent", "cancelled"] as const)
       expect(card(transcriptOf(UNAVAILABLE, [sent(retry, status)]))).toContain("passing fault");
+    // Any message the gateway couldn't run gives way to its Try again's send the same way.
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "failed")]))).toContain(
+      ">Try again</button>",
+    );
   });
 
   it("a second passing fault says the same, never that sending again is unlikely to help", () => {
