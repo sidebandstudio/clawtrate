@@ -1146,6 +1146,7 @@ export function createFixtureBridge(
   // Juniper's research run that uses the browser, and the engine answered by a scripted plugin.
   const computerParams = options.computer ?? {
     mode: null,
+    desktop: null,
     firstWatch: false,
     takeRace: false,
     readOnly: false,
@@ -1546,6 +1547,24 @@ export function createFixtureBridge(
           return e.dismiss(v);
         case "computerStopTask":
           return e.stopTask(v);
+      }
+    }
+    if (computer && command.type.startsWith("desktop")) {
+      const e = computer.engine;
+      const v = FIXTURE_VIEWER;
+      switch (command.type) {
+        case "desktopRetry":
+          return e.desktopRetry(v);
+        case "desktopSetUp":
+          return e.desktopSetUp(v);
+        case "desktopSignIn":
+          return e.desktopSignIn(v, { username: command.username, password: command.password });
+        case "desktopControl":
+          return e.desktopControl(v, command.control);
+        case "desktopRead":
+          return e.desktopRead(v, command.n);
+        case "desktopWrite":
+          return e.desktopWrite(v, command.n, command.data);
       }
     }
     if (command.type === "readMachine") {

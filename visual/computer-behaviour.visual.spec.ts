@@ -1293,21 +1293,20 @@ test.describe("closing edits", () => {
     await expect.poll(async () => (await sentOf(page, "computerTabs")).length).toBeGreaterThan(0);
 
     await page.goto("about:blank");
-    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    await openFixture(page, `${COMPUTER}&computer=noplugin&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toBeVisible();
+    await expect(tab.getByTestId("desktop-row")).toBeVisible();
     await expect(tab).not.toContainText("installs");
     await expect(tab.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
   });
 
-  test("F-141: without the plugin, watching isn't offered or explained: the tab says in one line that there is no computer to show", async ({
+  test("F-141: without the plugin, watching the browser isn't offered or explained, and no sentence says there is no computer", async ({
     page,
   }) => {
-    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    await openFixture(page, `${COMPUTER}&computer=noplugin&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toHaveText(
-      "Juniper has no computer to show.",
-    );
+    await expect(tab.getByTestId("desktop-row")).toBeVisible();
+    await expect(tab).not.toContainText("no computer to show");
     await expect(tab.getByRole("heading", { name: "Screen" })).toHaveCount(0);
     await expect(tab.getByRole("button", { name: /Watch/ })).toHaveCount(0);
     for (const words of ["Watching", "development gateway", "Not reported", "not set", "plugin"])
@@ -1435,14 +1434,48 @@ test.describe("the gateway's desktop, where Otto runs (F-150)", () => {
 test.describe("the Computer tab shows the computer and nothing else (#1440)", () => {
   test.use(contextFor(WIDE));
 
-  test("F-141: without the plugin, a task with no browser action says the bot has no computer to show, in one line, and nothing else", async ({
+  test("F-141: without the plugin, a task with no browser action shows the gateway's computer as one row, and nothing else", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty`, "light");
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toHaveText("Otto has no computer to show.");
+    await expect(tab.getByTestId("desktop-word")).toHaveText("Not set up");
+    await expect(tab).not.toContainText("no computer to show");
     await expect(tab.getByRole("heading")).toHaveCount(0);
-    await expect(tab.getByRole("button")).toHaveCount(0);
+    await expect(tab.getByRole("button")).toHaveCount(1);
+  });
+
+  test("F-141: the row's one press turns Host Desktop on, and the computer's sign-in shows once", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await row.getByRole("button", { name: /not set up/ }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Sign in");
+    const form = row.getByRole("form", { name: /^Sign in to / });
+    await form.getByPlaceholder("Account name").fill("scripted");
+    await form.getByPlaceholder("Password").fill("not-real");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
+    await expect(form).toHaveCount(0);
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+  });
+
+  test("F-142: Watching is the computer's view only; leaving the tab closes it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=live`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    await row.getByRole("button", { name: /awake/ }).click();
+    const full = page.getByRole("dialog");
+    await expect(full.getByRole("button", { name: "Back" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(full).toHaveCount(0);
+    await expect(row.getByRole("button", { name: /awake/ })).toBeFocused();
+    await page.getByRole("tab", { name: /^Settings/ }).click();
+    await expect(row).toBeHidden();
+    await expect.poll(async () => (await sentOf(page, "computerLeave")).length).toBeGreaterThan(0);
   });
 
   test("the tab has no Machine, Recent actions or Commands, and asks nothing about the machine", async ({
