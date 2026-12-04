@@ -1190,6 +1190,12 @@ export type HostInfo = {
    * address-and-token form as its first screen, as the web preview does by default.
    */
   setup?: SetupOffer;
+  /**
+   * Where Connect first tries T3 Code when the gateway has no address saved: T3 Code's usual one
+   * (`T3_USUAL_ADDRESS`) in the packaged app; on a development host only its own instance's
+   * stand-in, or none. The app never fetches it; the gateway does.
+   */
+  t3CodeAddress?: string;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
