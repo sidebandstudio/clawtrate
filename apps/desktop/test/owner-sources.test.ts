@@ -73,8 +73,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/computer.ts:PILL_FADE": "static, the pill's four fade steps",
   "packages/core/src/node/computer-hands.ts:helperHands>listeners":
     "who is told of the helper's end: the one running node, removed when it stops",
-  "packages/core/src/node/computer-hands.ts:helperHands>pending":
-    "the helper's unanswered requests, each removed on its answer, its 30 s limit or the helper's end",
+  "packages/core/src/node/computer-hands.ts:helperHands>waitingOn":
+    "each helper process's own unanswered requests, weakly, gone with the process",
+  "packages/core/src/node/computer-hands.ts:started>pending":
+    "one helper process's unanswered requests, each removed on its answer, its 30 s limit or that process's end",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "packages/core/src/openclaw-update.ts:RUN_STATUSES": "static, the gateway's five run statuses",
   "packages/core/src/openclaw-update.ts:UPDATE_ASK_WAITS_MS":

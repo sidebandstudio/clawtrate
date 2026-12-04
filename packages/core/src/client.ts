@@ -16356,6 +16356,7 @@ export class ClawtrateClient {
             const url = this.state.connection.gatewayUrl;
             return url !== null && this.socketsProved(url) ? url : null;
           },
+          gatewayId: () => this.state.connection.gatewayId,
           createSocket: (url) => this.provedSockets(url),
           canAdmin: () =>
             this.state.connection.status === "connected" && this.state.connection.canAdmin,

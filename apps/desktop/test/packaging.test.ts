@@ -264,6 +264,15 @@ describe("the computer helper", () => {
     expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
   });
 
+  it("takes a screenshot of other processes' windows only, as listed before the frame", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const capture = /func capture\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    // Built from what may be in it: a window of the app's shown after the list is in none.
+    expect(capture).toContain("SCContentFilter(display: display, including: shown)");
+    expect(capture).not.toContain("excludingApplications");
+    expect(capture).toMatch(/return !exclude\.contains\(Int\(owner\.processID\)\)/);
+  });
+
   it("sends a key only to the process it checked, asked of Accessibility for each event", () => {
     const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
     const code = source

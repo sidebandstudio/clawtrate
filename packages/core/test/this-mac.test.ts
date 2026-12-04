@@ -15,7 +15,7 @@ import type { KeyValueStore } from "../src/host.ts";
 import {
   noThisMac,
   isThisMacNote,
-  THIS_MAC_SET_UP_KEY,
+  thisMacSetUpKey,
   ThisMac,
   tiedTaskOf,
   type ThisMacContext,
@@ -76,12 +76,12 @@ function world(
     },
   } satisfies Hands & { ask(): Promise<{ screen: boolean }>; close(): void };
   const storage = memory();
-  if (options.setUp) storage.data.set(THIS_MAC_SET_UP_KEY, "1");
+  if (options.setUp) storage.data.set(thisMacSetUpKey(URL), "1");
   let pane: ThisMacPane = noThisMac;
   const nodes: ComputerNodeOptions[] = [];
   const pills: ({ bot: string | null } | null)[] = [];
   /** Running tasks, each with the node its latest `computer` call was sent to. */
-  const tasks: { key: string; bot: string; node: string }[] = [];
+  const tasks: { key: string; bot: string; node: string; endedAt?: number }[] = [];
   const stoppedTasks: string[] = [];
   const notes: string[] = [];
   const ctx: ThisMacContext = {
@@ -119,7 +119,13 @@ function world(
                 runs: [
                   {
                     state: "running",
-                    steps: [{ toolName: "computer", details: { node: t.node } }],
+                    steps: [
+                      {
+                        toolName: "computer",
+                        details: { node: t.node },
+                        endedAt: t.endedAt ?? Number.MAX_SAFE_INTEGER,
+                      },
+                    ],
                   },
                 ],
               },
@@ -202,7 +208,7 @@ describe("the node starts", () => {
     expect(w.nodes[0]!.setupCode).toBe("code");
     w.connect();
     expect(w.pane().status).toBe("awake");
-    expect(w.storage.data.get(THIS_MAC_SET_UP_KEY)).toBe("1");
+    expect(w.storage.data.get(thisMacSetUpKey(URL))).toBe("1");
   });
 });
 
@@ -343,8 +349,8 @@ describe("Stop", () => {
 });
 
 describe("what ties a use to its task", () => {
-  const running = (node: string) => ({
-    runs: [{ state: "running", steps: [{ toolName: "computer", details: { node } }] }],
+  const running = (node: string, endedAt = 200) => ({
+    runs: [{ state: "running", steps: [{ toolName: "computer", details: { node }, endedAt }] }],
   });
   const bots = [
     { id: "marlow", name: "Marlow" },
@@ -358,7 +364,7 @@ describe("what ties a use to its task", () => {
 
   it("is the task the call named, before anything else", () => {
     const s = state({ "agent:pip:x": running("another"), "agent:marlow:y": running("node") });
-    expect(tiedTaskOf(s, { sessionKey: "agent:pip:x", nodeId: "node" })).toEqual({
+    expect(tiedTaskOf(s, { sessionKey: "agent:pip:x", nodeId: "node", since: 100 })).toEqual({
       key: "agent:pip:x",
       bot: "Pip",
     });
@@ -369,20 +375,38 @@ describe("what ties a use to its task", () => {
       tiedTaskOf(state({ "agent:marlow:y": running("node") }), {
         sessionKey: null,
         nodeId: "node",
+        since: 100,
       }),
     ).toEqual({ key: "agent:marlow:y", bot: "Marlow" });
     expect(
       tiedTaskOf(state({ "agent:pip:b": running("another") }), {
         sessionKey: null,
         nodeId: "node",
+        since: 100,
       }),
     ).toBeNull();
     expect(
       tiedTaskOf(state({ "agent:marlow:y": running("node"), "agent:pip:z": running("node") }), {
         sessionKey: null,
         nodeId: "node",
+        since: 100,
       }),
     ).toBeNull();
+  });
+
+  it("is never a task whose computer call was answered before this use began", () => {
+    // A task that used this node earlier, still running; a second task's use begins at 100.
+    const earlier = state({ "agent:marlow:y": running("node", 50) });
+    expect(tiedTaskOf(earlier, { sessionKey: null, nodeId: "node", since: 100 })).toBeNull();
+    // Once the second task's own call is answered, it is that task.
+    const both = state({
+      "agent:marlow:y": running("node", 50),
+      "agent:pip:z": running("node", 150),
+    });
+    expect(tiedTaskOf(both, { sessionKey: null, nodeId: "node", since: 100 })).toEqual({
+      key: "agent:pip:z",
+      bot: "Pip",
+    });
   });
 });
 
@@ -567,5 +591,131 @@ describe("the set-up's notes", () => {
       expect(w.notes.at(-1)).toBe(said);
       expect(w.pane().status).toBe("failed");
     }
+  });
+});
+
+describe("one node, and only while the person is here (review A2)", () => {
+  /** Holds every storage read until the test lets it go, in order. */
+  const held = (w: ReturnType<typeof world>) => {
+    const waiting: (() => void)[] = [];
+    const get = w.storage.get;
+    w.ctx.storage = {
+      ...w.storage,
+      get: (key) => new Promise((resolve) => waiting.push(() => resolve(get(key)))),
+    };
+    return {
+      count: () => waiting.length,
+      next: async (n: number) => {
+        await vi.waitFor(() => expect(waiting.length).toBeGreaterThanOrEqual(n));
+        waiting[n - 1]!();
+      },
+    };
+  };
+
+  it("starts nothing when the app leaves the gateway during a saved set-up's read", async () => {
+    const w = world({ setUp: true });
+    const reads = held(w);
+    const mac = new ThisMac(w.ctx);
+    const refreshed = mac.refresh();
+    await reads.next(1); // refresh's read of the saved set-up
+    await vi.waitFor(() => expect(reads.count()).toBe(2)); // pair's read, under way
+    mac.leave();
+    await reads.next(2);
+    await refreshed;
+    expect(w.nodes).toEqual([]);
+  });
+
+  it("starts one node for two refreshes that overlap, and Stop reaches it", async () => {
+    const w = world({ setUp: true });
+    const reads = held(w);
+    const mac = new ThisMac(w.ctx);
+    const first = mac.refresh();
+    await reads.next(1);
+    await vi.waitFor(() => expect(reads.count()).toBe(2)); // the first is pairing
+    const second = mac.refresh(); // the app brought to the front meanwhile
+    await reads.next(3);
+    await reads.next(2);
+    for (let n = 4; n <= 6; n++) if (reads.count() >= n) await reads.next(n);
+    await Promise.all([first, second]);
+    expect(w.nodes).toHaveLength(1);
+    w.connect();
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    await mac.stop();
+    expect(w.stops).toContain(USE);
+  });
+});
+
+describe("one setup code for one set-up (review A2)", () => {
+  it("asks the gateway once though the row is read again while the code is on its way", async () => {
+    const w = world();
+    let give: (code: string) => void = () => {};
+    w.ctx.nodeCode = vi.fn(() => new Promise<string | null>((resolve) => (give = resolve)));
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    const pressed = mac.press();
+    await vi.waitFor(() => expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1));
+    const again = mac.refresh(); // the app brought to the front meanwhile
+    // Long enough for that read to reach its own pairing, were it to start one.
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
+    give("code");
+    await Promise.all([pressed, again]);
+    expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1);
+    expect(w.nodes).toHaveLength(1);
+  });
+});
+
+describe("the person's yes is for one gateway (review A3)", () => {
+  const OTHER = "ws://127.0.0.1:18790";
+
+  it("set up on one gateway asks another for nothing, and a refusal asks again only on a press", async () => {
+    const w = world();
+    let here = URL;
+    let id = "gw-a";
+    w.ctx.gatewayHere = () => here;
+    w.ctx.gatewayId = () => id;
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    await mac.press();
+    w.connect();
+    expect(w.pane().status).toBe("awake");
+    expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1);
+    // Another local gateway: its row is Not set up, and nothing is asked of it.
+    mac.leave();
+    here = OTHER;
+    id = "gw-b";
+    await mac.refresh();
+    expect(w.pane().status).toBe("off");
+    expect(w.nodes).toHaveLength(1);
+    expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1);
+    // Back on the first, which refuses its saved node: no new code without a press there.
+    mac.leave();
+    here = URL;
+    id = "gw-a";
+    await mac.refresh();
+    expect(w.nodes).toHaveLength(2);
+    w.nodes[1]!.onState?.("pairing-refused");
+    expect(w.pane().status).toBe("failed");
+    await mac.refresh();
+    expect(w.ctx.nodeCode).toHaveBeenCalledTimes(1);
+    expect(w.pane().status).toBe("failed");
+    expect(w.nodes).toHaveLength(2);
+    await mac.press();
+    expect(w.ctx.nodeCode).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Stop never aborts another task (review A4)", () => {
+  it("a task that used the node before this use began is not this use's task", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    // Marlow's task used this node earlier and is still running; another task takes it now.
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node", endedAt: 0 });
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    expect(w.pills.at(-1)).toEqual({ bot: null });
+    expect(await mac.stop()).toBeNull();
+    expect(w.stoppedTasks).toEqual([]);
+    expect(w.stops).toContain(USE);
   });
 });
