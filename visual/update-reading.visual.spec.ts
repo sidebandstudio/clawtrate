@@ -192,9 +192,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   await expect(page.locator(".updates-section")).not.toContainText("Saving");
   const check = page.getByRole("button", { name: "Check for Updates" });
   await expect(check).toBeVisible();
-  await expect(check).toHaveAccessibleDescription(
-    "Checks beta.example for a newer build.",
-  );
+  await expect(check).toHaveAccessibleDescription("Checks beta.example for a newer build.");
   await radio.click();
   await expect(status).toHaveText("Changing the update track…");
   await page.evaluate(() =>
