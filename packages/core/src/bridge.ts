@@ -48,6 +48,7 @@ import {
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
+import type { T3StartAnswer } from "./t3-sign-in.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -809,7 +810,12 @@ export type BridgeCommand =
   // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
   // gateway and connection the screen's read was made on, and are read back.
   | { type: "readT3Code" }
+  // Connect starts a sign-in on the person's press; the engine runs its window from there
+  // (`t3-sign-in.ts`). The screen asks it to look at once when the app comes back to the front
+  // (`checkT3SignIn`), and Cancel or Turn off ends it (`endT3SignIn`).
   | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "checkT3SignIn"; stamp: GatewayStamp }
+  | { type: "endT3SignIn"; stamp: GatewayStamp }
   | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
@@ -1119,7 +1125,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
   readT3Code: T3CodeView;
-  connectT3Code: T3Outcome;
+  connectT3Code: T3StartAnswer;
+  checkT3SignIn: void;
+  endT3SignIn: T3Outcome;
   disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
@@ -1177,6 +1185,12 @@ export type HostInfo = {
    * address-and-token form as its first screen, as the web preview does by default.
    */
   setup?: SetupOffer;
+  /**
+   * Where Connect first tries T3 Code when the gateway has no address saved: T3 Code's usual one
+   * (`T3_USUAL_ADDRESS`) in the packaged app; on a development host only its own instance's
+   * stand-in, or none. The app never fetches it; the gateway does.
+   */
+  t3CodeAddress?: string;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
@@ -2989,6 +3003,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readT3Code":
       return { type: command.type };
     case "disconnectT3Code":
+    case "endT3SignIn":
+    case "checkT3SignIn":
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "connectT3Code": {
       const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
@@ -3919,7 +3935,11 @@ class ViewerSession implements BridgeSession {
       case "readT3Code":
         return client.readT3Code();
       case "connectT3Code":
-        return client.connectT3Code(command.address, command.stamp);
+        return client.startT3SignIn(command.address, command.stamp);
+      case "checkT3SignIn":
+        return client.checkT3SignIn(command.stamp);
+      case "endT3SignIn":
+        return client.endT3SignIn(command.stamp);
       case "disconnectT3Code":
         return client.disconnectT3Code(command.stamp);
       case "readBotCopy":

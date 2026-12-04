@@ -257,14 +257,8 @@ import type {
 } from "./host.ts";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
-import {
-  connectT3Code,
-  disconnectT3Code,
-  loadT3Code,
-  type T3CodeView,
-  type T3Gateway,
-  type T3Outcome,
-} from "./t3-code.ts";
+import { type T3CodeView, type T3Gateway, type T3Outcome } from "./t3-code.ts";
+import { initialT3Code, T3SignInEngine, type T3StartAnswer } from "./t3-sign-in.ts";
 import {
   asRecord,
   botIdFromSessionKey,
@@ -1139,6 +1133,8 @@ export type ClientOptions = {
   supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
+  /** A development build: T3 Code's own port on this machine is never used, whoever typed it. */
+  devBuild?: boolean;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -1801,6 +1797,13 @@ function withLive(transcript: Transcript): Transcript {
       live.text === transcript.live.text);
   return same ? transcript : { ...transcript, live };
 }
+
+/** The T3 Code steps' requests that change nothing: every other one counts as sent. */
+const isT3Read = (method: string) =>
+  method === "config.get" ||
+  method === "users.prefs.get" ||
+  method === "agent.wait" ||
+  method === "tools.effective";
 
 export class ClawtrateClient {
   /**
@@ -2681,6 +2684,20 @@ export class ClawtrateClient {
     randomId: () => this.randomId(),
     scrub: (text) => this.scrub(text),
     waits: () => this.options.settingsWaits,
+  });
+  /** T3 Code's sign-in window (`t3-sign-in.ts`); its state is `t3Code`. */
+  private readonly t3 = new T3SignInEngine({
+    get: () => this.state.t3Code ?? initialT3Code,
+    set: (next) => this.store.update((state) => ({ ...state, t3Code: next })),
+    request: (method, params) => this.request(method, params),
+    gateway: (what, stamp) => this.t3Gateway(what, stamp),
+    canWrite: () =>
+      !this.options.readOnly &&
+      this.holds(ADMIN_SCOPE) &&
+      this.state.connection.scopes.includes(ADMIN_SCOPE),
+    linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
+    devBuild: () => this.options.devBuild === true,
+    now: () => this.now(),
   });
   /**
    * Where a bot runs and the gateway's machines (`machines.ts`): read when a page
@@ -10306,28 +10323,44 @@ export class ClawtrateClient {
 
   // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
 
-  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
+  /** What T3 Code is on the gateway, read now; the state (`t3Code`) shows it. */
   readT3Code(): Promise<T3CodeView> {
-    return loadT3Code((method, params) => this.request(method, params));
-  }
-
-  /** Save T3 Code's address on the gateway, switched off: one patch, read back, then its receipt. */
-  async connectT3Code(address: string, stamp: GatewayStamp): Promise<T3Outcome> {
-    return connectT3Code(await this.t3Gateway("Connecting T3 Code", stamp), address);
+    return this.t3.read();
   }
 
   /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
-  async disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
-    return disconnectT3Code(await this.t3Gateway("Disconnecting T3 Code", stamp));
+  disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
+    return this.t3.disconnect(stamp);
   }
 
   /**
-   * The gateway a T3 Code write goes to: the one the screen's read was made on (`stamp`), on the
+   * The person's press on Connect: the address saved, the sign-in window recorded and opened (the
+   * server on for every bot), and the gateway's link to open in their browser. The engine runs the
+   * window from there (`t3-sign-in.ts`).
+   */
+  startT3SignIn(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
+    return this.t3.start(address, stamp);
+  }
+
+  /** The app came back to the front: the open window asks at once whether its link was used. */
+  async checkT3SignIn(stamp: GatewayStamp): Promise<void> {
+    this.requireSameTarget(stamp);
+    await this.t3.check();
+  }
+
+  /** Cancel, or Turn off: the server switched off, read back. */
+  endT3SignIn(stamp: GatewayStamp): Promise<T3Outcome> {
+    return this.t3.end(stamp);
+  }
+
+  /**
+   * The gateway a T3 Code step goes to: the one the screen's read was made on (`stamp`), on the
    * connection open now. Every request of the step, its reads, its patch and its receipt, is
    * checked against both before it goes and again when it is answered: another gateway or
    * connection meanwhile ends the step there, and nothing more is sent.
    */
-  private async t3Gateway(what: string, stamp: GatewayStamp): Promise<T3Gateway> {
+  private async t3Gateway(what: string, stamp: GatewayStamp | null): Promise<T3Gateway> {
+    if (stamp === null) stamp = gatewayStamp(this.state.connection);
     if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
     if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
       throw new Error(`${what} needs admin access.`);
@@ -10343,7 +10376,7 @@ export class ClawtrateClient {
     return {
       request: async (method, params) => {
         check();
-        if (method === "config.patch" || method === "users.prefs.set") sent = true;
+        if (!isT3Read(method)) sent = true;
         const answer = await this.request(method, params);
         check();
         return answer;
@@ -14127,6 +14160,7 @@ export class ClawtrateClient {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello({ reload: !forHelp });
         this.gatewaySettings.onHello();
+        void this.t3.connected();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
@@ -15791,6 +15825,7 @@ export class ClawtrateClient {
       case "config.changed":
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
+        this.t3.configChanged();
         return;
       case "plugins.changed":
         // Tool-server tools come from the gateway's bundle-mcp plugin: read each task's map again.
