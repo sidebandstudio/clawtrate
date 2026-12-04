@@ -516,14 +516,15 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute(mainRoute(state, botId));
   };
-  const openFromPane = (target: { botId: string; key: string }, at: typeof searchAt = null) => {
+  const openFromPane = (target: SearchTarget | { botId: string; key: string }) => {
+    setPaneSearching(false);
     setSearching(false);
-    setSearchAt(at);
+    setSearchAt("kind" in target && target.kind === "message" ? target : null);
     setArrive(null);
     setUnder(null);
     setListMain(null);
     setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-    setRoute(conversationRoute(state, target));
+    setRoute("key" in target ? conversationRoute(state, target) : mainRoute(state, target.botId));
   };
   const newForBot = (botId: string) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
@@ -576,17 +577,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={(target) => {
-            setPaneSearching(false);
-            if (target.kind === "bot") {
-              setSearchAt(null);
-              setUnder(null);
-              setArrive(null);
-              openBot(target.botId);
-            } else {
-              openFromPane(target, target.kind === "message" ? target : null);
-            }
-          }}
+          onOpen={openFromPane}
         />
       )}
     </>

@@ -21,7 +21,10 @@ export async function duoPosture(posture: DuoPosture) {
   );
   const id = folded ? 1 : 3;
   const rotation = posture === "wide" ? "rot90" : "rot0";
-  await until(`the ${posture} display is active and on`, async () =>
-    displays(5_000).find((d) => d.id === id && d.active && d.on && d.rotation === rotation) ?? null,
+  await until(
+    `the ${posture} display is active and on`,
+    async () =>
+      displays(5_000).find((d) => d.id === id && d.active && d.on && d.rotation === rotation) ??
+      null,
   );
 }
