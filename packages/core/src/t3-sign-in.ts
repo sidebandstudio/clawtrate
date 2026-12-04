@@ -346,13 +346,8 @@ export class T3SignInEngine {
     // On a gateway on another computer, a link elsewhere than the address asked at (its loopback,
     // above all) is never opened: the entry moves to the next address, in the same window.
     for (const next of tries.slice(1)) {
-      if (
-        shutMeanwhile() ||
-        !remote ||
-        (login && ("authorized" in login || t3LinkAt(login.link, live.url)))
-      )
+      if (shutMeanwhile() || (login && ("authorized" in login || t3LinkAt(login.link, live.url))))
         break;
-      login = null;
       const moved = await moveT3Code(gateway, next, { signedInAt: null }, (seen) =>
         sameAttempt(seen, live),
       );
