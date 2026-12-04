@@ -362,19 +362,23 @@ export class T3SignInEngine {
     }, T3_CHECK_MS);
   }
 
-  /** Cancel, or Turn off: the server switched off, read back. */
+  /**
+   * Cancel, or Turn off: the server switched off, read back. The attempt ends only once the
+   * gateway has admitted the call; a refused one leaves it and its timers as they were.
+   */
   async end(stamp: GatewayStamp): Promise<T3Outcome> {
+    const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
     this.drop();
     this.patch({ ended: null, tried: null });
-    const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
     return this.close(gateway, { windowAt: null });
   }
 
-  /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. */
+  /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. As `end`. */
   async disconnect(stamp: GatewayStamp): Promise<T3Outcome> {
+    const gateway = await this.deps.gateway("Disconnecting T3 Code", stamp);
     this.drop();
     this.patch({ ended: null, tried: null });
-    const outcome = await disconnectT3Code(await this.deps.gateway("Disconnecting T3 Code", stamp));
+    const outcome = await disconnectT3Code(gateway);
     if ("view" in outcome) this.show(outcome.view);
     else await this.read().catch(() => {});
     return outcome;

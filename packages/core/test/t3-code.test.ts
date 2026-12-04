@@ -702,6 +702,23 @@ describe("signing in to T3 Code", () => {
     expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
   });
 
+  it("Cancel, Turn off and Disconnect refused for their stamp leave the attempt and its timers as they were", async () => {
+    let refuse = false;
+    const gw = signingGateway();
+    const { engine, state, pass, timers } = engineOn(gw, { refused: () => refuse });
+    await engine.start(ADDRESS, STAMP);
+    const waiting = timers();
+    refuse = true;
+    await expect(engine.end(STAMP)).rejects.toThrow("The connection changed.");
+    await expect(engine.disconnect(STAMP)).rejects.toThrow("The connection changed.");
+    expect(timers()).toBe(waiting);
+    expect(state()).toMatchObject({ waiting: true, view: { on: true } });
+    // Its bound still closes it.
+    refuse = false;
+    await pass(T3_WINDOW_MS);
+    expect(gw.on()).toBe(false);
+  });
+
   it("the engine waits on its own timer while the link is the same, then proves the sign-in and closes the window: connected", async () => {
     const gw = signingGateway({ links: [LINK, LINK, LINK_2], signedIn: () => true });
     const { engine, state, pass, timers } = engineOn(gw);
