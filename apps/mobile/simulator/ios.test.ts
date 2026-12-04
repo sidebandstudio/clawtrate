@@ -7422,7 +7422,7 @@ describe("the iOS app", () => {
       const name = { id: "phone-computer-name" };
       const signIn = { pressKey: "Enter" };
       const privateSteps = { discardArtifacts: true };
-      const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const info = [...chatAction("Task details"), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
       const observerClosed = () =>
         until("the phone's desktop observer to close", async () => front.desktopObservers() === 0);
