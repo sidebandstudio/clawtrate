@@ -624,7 +624,7 @@ describe("iPhone gateways", () => {
     expect(store.identitiesToErase(URL_A)).toEqual(["shared"]);
   });
 
-  it("F-390 F-655: erases a saved computer sign-in after removing its last inactive address", async () => {
+  it("F-390 F-660: erases a saved computer sign-in after removing its last inactive address", async () => {
     const alias = "wss://studio-alias.example.test";
     const keychain = phoneStorage();
     const store = createGatewayStore(keychain);

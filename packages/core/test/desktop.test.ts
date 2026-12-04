@@ -630,7 +630,7 @@ describe("the gateway's own computer", () => {
     expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
   });
 
-  it("F-655: has no observer to read while a VNC sign-in is being saved securely", async () => {
+  it("F-660: has no observer to read while a VNC sign-in is being saved securely", async () => {
     const saved = deferred<void>();
     const { engine, viewer, desktop, calls, streams } = harness({
       vnc: true,

@@ -69,7 +69,7 @@ describe("per-viewer bounds", () => {
     await expect(viewer.apply({ type: "retry" })).rejects.toThrow(/Too many requests/);
   });
 
-  it("F-656: gives back control and leaves even when all command slots are occupied", async () => {
+  it("F-661: gives back control and leaves even when all command slots are occupied", async () => {
     const changes: Array<boolean | "leave"> = [];
     const { client } = stubClient({
       computerViewer: () => "viewer",

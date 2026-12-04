@@ -55,6 +55,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-230 F-507:",
     "F-230 F-389 F-390:",
     "F-526:",
+    "F-658:",
     "F-064:", // with the job's read-only pairing
     "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
     "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
@@ -70,11 +71,12 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
     "F-115: on iPhone, tapping a PDF",
     "F-043:", // pairs and requests admin for the effort change
+    "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
     "F-034 F-035 F-472 F-520 F-627:",
-    "F-655 F-656:",
+    "F-660 F-661:",
   ],
   [
     "F-520:", // pairs with write and checks both first runs
@@ -134,7 +136,8 @@ export const OWN_START: readonly string[] = [
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-043:", // pairs and requests admin from the profile
-  "F-655 F-656:", // pairs, requests admin and changes the scripted computer's sign-in
+  "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
+  "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
   "F-351:", // pairs and requests admin before running a routine
@@ -174,6 +177,16 @@ export type VersionSensitive = {
  * should do the same on every version the development gateway runs.
  */
 export const VERSION_SENSITIVE: readonly VersionSensitive[] = [
+  {
+    check: "F-655 F-656 F-657 F-659:",
+    versions: "2026.12.1 and later",
+    why: "mcp.authLogin starts and completes sign-in by link on these gateways",
+  },
+  {
+    check: "F-658:",
+    versions: "before 2026.12.1",
+    why: "the gateway lacks mcp.authLogin by link, so Settings shows the update state",
+  },
   {
     check: "F-015 F-017 F-019 F-562:",
     versions: "2026.11.10 and later",

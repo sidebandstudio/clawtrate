@@ -6,7 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +40,9 @@ import {
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
+  loadT3Code,
+  openClawAtLeast,
+  T3_SERVER,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -68,6 +71,9 @@ import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
+import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
+import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { costValue, deviceTimeZone, full } from "../../../packages/ui/src/usage/words.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
@@ -4679,6 +4685,192 @@ describe("the iOS app", () => {
     },
   );
 
+  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code requires a reachable address, returns through the sheet, cancels and disconnects", async ({
+    skip,
+  }) => {
+    const admin = await operator("Clawtrate T3 Code check", [
+      "operator.admin",
+      "operator.read",
+      "operator.pairing",
+    ]);
+    onTestFinished(() => admin.close());
+    skip(
+      !openClawAtLeast(admin.serverVersion, 2026, 12, 1),
+      "Sign-in by link needs OpenClaw 2026.12.1",
+    );
+    const loopback = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
+    const standIn = process.env.CLAWTRATE_IOS_T3_HTTPS;
+    if (!loopback || !standIn)
+      throw new Error("Start the iPhone development gateway with the T3 Code sign-in fixtures.");
+    const observed = join(openInstance(env.instance).stateDir, "t3-http-callbacks");
+    const callbacks = () => readFileSync(observed, "utf8");
+    // Prove the counter is on the gateway's own HTTP listener. This probe has no query.
+    const httpGateway = new URL(env.gateway);
+    httpGateway.protocol = "http:";
+    await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
+    expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
+    writeFileSync(observed, "");
+    const read = () => loadT3Code((method, params) => admin.request(method, params));
+    const standInLog = async (): Promise<T3HttpLog> =>
+      (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
+    const before = await standInLog();
+
+    let waitingForUpgrade: unknown;
+    let configWrites = 0;
+    const returns = new Map<string, boolean>();
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "device.scopes.waitUpgrade")
+          waitingForUpgrade = frame.params?.requestId;
+        if (frame.method === "config.patch") configWrites += 1;
+        // Keep only the RPC id. The callback URL and its code never enter a test record.
+        if (
+          frame.id &&
+          frame.method === "mcp.authLogin" &&
+          frame.params?.serverName === T3_SERVER &&
+          typeof frame.params?.callbackUrl === "string"
+        )
+          returns.set(frame.id, false);
+        return null;
+      },
+      fromGateway(frame) {
+        if (frame.id && returns.has(frame.id))
+          returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    const row = { id: "t3-code-row" };
+    const connect = { id: "t3-code-connect" };
+    const disconnect = { id: "t3-code-disconnect" };
+    const sheet = { id: "t3-code-approval" };
+    const status = (text: string) => ({ id: "t3-code-state", text: lit(text) });
+    const access = { id: "t3-code-access-ask" };
+    const approve = lit(T3_APPROVE_LABEL);
+    const settings = [
+      waitFor({ id: "home" }, 120_000),
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo(row, "DOWN"),
+    ];
+
+    await steps("t3-code-open-access", [
+      ...settings,
+      waitFor(connect, 120_000),
+      tap(connect),
+      waitGone(connect),
+      {
+        scrollUntilVisible: {
+          element: access,
+          direction: "DOWN",
+          timeout: 120_000,
+          centerElement: true,
+        },
+      },
+      still,
+    ]);
+    await steps("t3-code-request-admin", [
+      ...tapUntilShown(access, { id: "t3-code-access-wait" }, "Request admin access", {
+        ms: 20_000,
+      }),
+    ]);
+    const requestId = await until("the phone's live admin request", async () => {
+      const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+      return pending.find(
+        (request) =>
+          request.deviceId === phone.deviceId &&
+          request.requestId === waitingForUpgrade &&
+          request.scopes?.includes("operator.admin"),
+      )?.requestId;
+    });
+    await admin.request("device.pair.approve", { requestId });
+    const writesBefore = configWrites;
+    await steps("t3-code-loopback", [
+      scrollTo(connect, "UP", 120_000),
+      waitFor(status(T3_STATE_WORDS["not-connected"])),
+      tap(connect),
+      waitFor({ id: "t3-code-address" }),
+      typeInto("t3-code-address", loopback),
+      { pressKey: "Enter" },
+      waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
+      notSee(sheet),
+    ]);
+    expect(configWrites).toBe(writesBefore);
+    expect(await read()).toMatchObject({ entry: "none", on: false });
+    await steps("t3-code-address", [
+      typeInto("t3-code-address", standIn),
+      { pressKey: "Enter" },
+      waitFor(sheet, 90_000),
+      waitFor(approve, 90_000),
+    ]);
+    expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
+    await shoot("t3-code-approval");
+    await steps("t3-code-cancel", [
+      tap({ id: "t3-code-cancel" }),
+      waitGone(sheet),
+      waitFor(connect, 90_000),
+      see(status(T3_STATE_WORDS["not-connected"])),
+    ]);
+    expect(returns.size).toBe(0);
+    expect(await read()).toMatchObject({
+      entry: "ours",
+      on: false,
+      windowAt: null,
+      signedInAt: null,
+    });
+    await shoot("t3-code-cancelled");
+
+    await steps("t3-code-approve", [
+      tap(connect),
+      waitFor(sheet, 90_000),
+      waitFor(approve, 90_000),
+      tap(approve),
+      waitGone(sheet, 120_000),
+      waitFor(disconnect, 120_000),
+      see(status(T3_STATE_WORDS.connected)),
+    ]);
+    // The gateway accepts the callback URL only while its OAuth state is pending. A browser
+    // completing the gateway's HTTP callback would consume that state and this RPC would expire.
+    expect([...returns.values()]).toEqual([true]);
+    expect(callbacks()).toBe("");
+    expect((await standInLog()).tokens - before.tokens).toBe(1);
+    expect(await read()).toMatchObject({
+      entry: "ours",
+      on: false,
+      windowAt: null,
+      signedInAt: expect.any(Number),
+    });
+    await shoot("t3-code-connected");
+
+    await steps("t3-code-disconnect", [
+      tap(disconnect),
+      waitFor(connect, 120_000),
+      see(status(T3_STATE_WORDS["not-connected"])),
+    ]);
+    expect(await read()).toMatchObject({ entry: "none", on: false, signedInAt: null });
+  });
+
+  it("F-658: on iPhone, an older gateway shows that OpenClaw needs an update for T3 Code", async ({
+    skip,
+  }) => {
+    const reader = await operator("Clawtrate T3 Code version check", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    skip(
+      openClawAtLeast(reader.serverVersion, 2026, 12, 1),
+      "Use an OpenClaw version before 2026.12.1",
+    );
+    const update = { id: "t3-code-state", text: lit(T3_STATE_WORDS["needs-update"]) };
+    await steps("t3-code-update", [
+      tap({ id: "settings-button" }),
+      waitFor({ id: "settings" }),
+      scrollTo({ id: "t3-code-row" }, "DOWN", 120_000),
+      waitFor(update, 120_000),
+      notSee({ id: "t3-code-connect" }),
+    ]);
+    await shoot("t3-code-update");
+    await steps("t3-code-update-back", [tap({ id: "settings-close" }), waitFor({ id: "home" })]);
+  });
+
   it("F-043: on iPhone, only an admin changes a bot's effort and its profile reads it back", async ({
     annotate,
   }) => {
@@ -6903,7 +7095,7 @@ describe("the iOS app", () => {
   });
 
   it(
-    "F-655 F-656: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
+    "F-660 F-661: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
     {
       tags: ["host-desktop"],
     },

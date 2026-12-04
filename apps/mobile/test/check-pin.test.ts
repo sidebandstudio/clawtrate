@@ -190,7 +190,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
         "F-535: pictures",
         "F-037 F-038: profile",
         "F-059: context use",
-        "F-655 F-656: desktop",
+        "F-660 F-661: desktop",
       ],
       flags: [
         [],

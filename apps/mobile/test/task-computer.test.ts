@@ -146,7 +146,7 @@ const connecting = {
 const live = { ...connecting, status: "live", n: 1 } as const;
 const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
-it("F-655: a silent observer has its own first-frame deadline and can be retried", async () => {
+it("F-660: a silent observer has its own first-frame deadline and can be retried", async () => {
   vi.useFakeTimers();
   const view = await mount(connecting);
   await advance(15_000);
@@ -172,7 +172,7 @@ it("F-655: a silent observer has its own first-frame deadline and can be retried
 });
 
 it.each(["watching", "back", "background"])(
-  "F-656: %s stops input as it happens, before the host confirms",
+  "F-661: %s stops input as it happens, before the host confirms",
   async (action) => {
     const view = await mount(live);
     await act(() => view.picture()!.onFrame(1));

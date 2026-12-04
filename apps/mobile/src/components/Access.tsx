@@ -32,6 +32,7 @@ export function Access({
   style,
   cleartextShown = false,
   compact = false,
+  adminFor,
 }: {
   connection: ConnectionState;
   botName?: string;
@@ -42,10 +43,12 @@ export function Access({
   cleartextShown?: boolean;
   /** A nearby state word already says why access is needed. */
   compact?: boolean;
+  /** The action this screen asks for admin to perform. */
+  adminFor?: string;
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
-  const words = accessWords(connection, botName, need);
+  const words = accessWords(connection, botName, need, adminFor);
   if (!words) return null;
   const upgrade = connection.upgrade;
   const showStatus = !compact || phoneAccess(connection, need) !== "reads";
