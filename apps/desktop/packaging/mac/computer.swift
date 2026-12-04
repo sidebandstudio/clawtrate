@@ -1,0 +1,345 @@
+// The bot's hands and eyes on this Mac: the few things only native code can do,
+// for the app's computer node (packages/core/src/node/computer-node.ts), which
+// decides everything else. Spawned by the app, so macOS asks for, and counts,
+// Screen Recording and Accessibility as the app's. One JSON request per line
+// on stdin, one JSON answer per line on stdout, in order:
+//
+//   {"id":1,"op":"status"}    -> {"screen":b,"accessibility":b,"postEvent":b,"desktop":"unlocked"|"locked"|"unknown"}
+//   {"id":2,"op":"ask"}       -> macOS's Screen Recording prompt, then {"screen":b}
+//   {"id":3,"op":"displays"}  -> [{"id","x","y","width","height","sourceWidth","sourceHeight"}]
+//   {"id":4,"op":"capture","display":n,"width":w,"height":h,"format":"jpeg"|"png","quality":q,"exclude":[pid]}
+//                             -> {"base64"}, with every window of the excluded processes left out
+//   {"id":5,"op":"windows"}   -> {"frontmost":pid|null,"windows":[{"pid","x","y","width","height"}]}, front to back
+//   {"id":6,"op":"cursor"}    -> {"x","y"}
+//   {"id":7,"op":"post","events":[...]} -> {"posted":n,"cancelled":b}
+//   {"id":8,"op":"cancel"}    -> {}; answered at once, and a post under way stops before its next event
+//
+// A failure answers {"id","error":"<words>"}. Nothing here keeps state between requests
+// but the cancel mark, and nothing is written anywhere.
+//
+// Capture, the console's lock state and the input events are ported from OpenClaw's macOS
+// app (ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift,
+// ComputerScreenActionExecutor.swift at v2026.10.6), under its licence:
+//
+//   MIT License
+//
+//   Copyright (c) 2026 OpenClaw Foundation
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy
+//   of this software and associated documentation files (the "Software"), to deal
+//   in the Software without restriction, including without limitation the rights
+//   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//   copies of the Software, and to permit persons to whom the Software is
+//   furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all
+//   copies or substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+//   SOFTWARE.
+
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import CoreImage
+import CoreMedia
+import Foundation
+import IOKit
+@preconcurrency import ScreenCaptureKit
+
+/// Set by `cancel` on the reading thread; read between posted events.
+final class CancelMark: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    func set(_ value: Bool) { lock.lock(); cancelled = value; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+}
+
+struct Failure: Error { let words: String }
+
+let cancelMark = CancelMark()
+let output = FileHandle.standardOutput
+let outputLock = NSLock()
+
+func answer(_ id: Any, _ body: [String: Any]) {
+    var line = body
+    line["id"] = id
+    guard let data = try? JSONSerialization.data(withJSONObject: line) else { return }
+    outputLock.lock()
+    output.write(data)
+    output.write(Data([0x0A]))
+    outputLock.unlock()
+}
+
+// The console session, as OpenClaw reads it: one console user, this one, logged in and not locked.
+func desktopState() -> String {
+    let root = IORegistryGetRootEntry(kIOMainPortDefault)
+    guard root != 0 else { return "unknown" }
+    defer { IOObjectRelease(root) }
+    guard let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, nil, 0)?
+        .takeRetainedValue() as? [[String: Any]]
+    else { return "unknown" }
+    func boolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+    let console = users.filter { boolean($0["kCGSSessionOnConsoleKey"]) == true }
+    guard console.count == 1, let user = console.first,
+          let consoleUID = user["kCGSSessionUserIDKey"] as? NSNumber,
+          let loggedIn = boolean(user["kCGSessionLoginDoneKey"])
+    else { return "unknown" }
+    let uid = getuid()
+    guard loggedIn, consoleUID.uint32Value == uid, uid != 0 else { return "locked" }
+    guard let value = user["CGSSessionScreenIsLocked"] else { return "unlocked" }
+    guard let locked = boolean(value) else { return "unknown" }
+    return locked ? "locked" : "unlocked"
+}
+
+func status() -> [String: Any] {
+    [
+        "screen": CGPreflightScreenCaptureAccess(),
+        "accessibility": AXIsProcessTrusted(),
+        "postEvent": CGPreflightPostEventAccess(),
+        "desktop": desktopState(),
+    ]
+}
+
+func sortedDisplays() async throws -> [SCDisplay] {
+    try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        .displays.sorted { $0.displayID < $1.displayID }
+}
+
+func displays() async throws -> [[String: Any]] {
+    try await sortedDisplays().map { display in
+        let bounds = CGDisplayBounds(display.displayID)
+        return [
+            "id": Int(display.displayID),
+            "x": bounds.origin.x, "y": bounds.origin.y,
+            "width": bounds.width, "height": bounds.height,
+            "sourceWidth": display.width, "sourceHeight": display.height,
+        ]
+    }
+}
+
+/// One frame of a stream, for macOS 13, which has no SCScreenshotManager.
+final class OneFrame: NSObject, SCStreamOutput, @unchecked Sendable {
+    private var continuation: CheckedContinuation<CGImage, Error>?
+    private let lock = NSLock()
+    init(_ continuation: CheckedContinuation<CGImage, Error>) { self.continuation = continuation }
+    func finish(_ result: Result<CGImage, Error>) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(with: result)
+    }
+    func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let pixels = buffer.imageBuffer else { return }
+        var image: CGImage?
+        let ciImage = CIImage(cvPixelBuffer: pixels)
+        image = CIContext().createCGImage(ciImage, from: ciImage.extent)
+        if let image { finish(.success(image)) }
+    }
+}
+
+func captureImage(_ filter: SCContentFilter, _ config: SCStreamConfiguration) async throws -> CGImage {
+    if #available(macOS 14.0, *) {
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+    }
+    let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+    var output: OneFrame?
+    let image = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGImage, Error>) in
+        let frame = OneFrame(continuation)
+        output = frame
+        do {
+            try stream.addStreamOutput(frame, type: .screen, sampleHandlerQueue: .global())
+            stream.startCapture { error in if let error { frame.finish(.failure(error)) } }
+        } catch {
+            frame.finish(.failure(error))
+        }
+    }
+    _ = output
+    try? await stream.stopCapture()
+    return image
+}
+
+func capture(_ request: [String: Any]) async throws -> [String: Any] {
+    guard let id = request["display"] as? Int, let width = request["width"] as? Int,
+          let height = request["height"] as? Int, width > 0, height > 0
+    else { throw Failure(words: "invalid capture") }
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    guard let display = content.displays.first(where: { Int($0.displayID) == id }) else {
+        throw Failure(words: "display changed")
+    }
+    let exclude = Set((request["exclude"] as? [Int]) ?? [])
+    let excluded = content.applications.filter { exclude.contains(Int($0.processID)) }
+    let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+    let config = SCStreamConfiguration()
+    config.width = width
+    config.height = height
+    config.showsCursor = true
+    let image = try await captureImage(filter, config)
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    let png = (request["format"] as? String) == "png"
+    let quality = min(1.0, max(0.05, (request["quality"] as? Double) ?? 0.72))
+    guard let data = bitmap.representation(
+        using: png ? .png : .jpeg,
+        properties: png ? [:] : [.compressionFactor: quality])
+    else { throw Failure(words: "encode failed") }
+    return ["base64": data.base64EncodedString(), "width": image.width, "height": image.height]
+}
+
+func windows() -> [String: Any] {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]]) ?? []
+    let rows: [[String: Any]] = list.compactMap { info in
+        guard let pid = info[kCGWindowOwnerPID as String] as? Int,
+              let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
+              let raw = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: raw)
+        else { return nil }
+        return ["pid": pid, "x": bounds.origin.x, "y": bounds.origin.y,
+                "width": bounds.width, "height": bounds.height]
+    }
+    let frontmost = NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
+    return ["frontmost": frontmost as Any? ?? NSNull(), "windows": rows]
+}
+
+func cursor() -> [String: Any] {
+    let point = CGEvent(source: nil)?.location ?? .zero
+    return ["x": point.x, "y": point.y]
+}
+
+// Posting. Each event is built before it is posted, as OpenClaw's executor does.
+
+func flags(_ value: Any?) -> CGEventFlags {
+    CGEventFlags(rawValue: UInt64((value as? Int) ?? 0))
+}
+
+func mouse(_ type: CGEventType, _ event: [String: Any]) throws -> CGEvent {
+    let point = CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
+    let button: CGMouseButton = switch event["button"] as? String {
+    case "right": .right
+    case "middle": .center
+    default: .left
+    }
+    guard let made = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+    else { throw Failure(words: "Failed to synthesize input event") }
+    if let clicks = event["clicks"] as? Int, clicks > 1 {
+        made.setIntegerValueField(.mouseEventClickState, value: Int64(clicks))
+    }
+    let held = flags(event["flags"])
+    if !held.isEmpty { made.flags = held }
+    return made
+}
+
+func build(_ event: [String: Any]) throws -> CGEvent {
+    let button = event["button"] as? String
+    switch event["type"] as? String {
+    case "move": return try mouse(.mouseMoved, event)
+    case "drag": return try mouse(.leftMouseDragged, event)
+    case "down":
+        return try mouse(button == "right" ? .rightMouseDown : button == "middle" ? .otherMouseDown : .leftMouseDown, event)
+    case "up":
+        return try mouse(button == "right" ? .rightMouseUp : button == "middle" ? .otherMouseUp : .leftMouseUp, event)
+    case "scroll":
+        guard let made = CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+            wheel1: Int32((event["dy"] as? Int) ?? 0), wheel2: Int32((event["dx"] as? Int) ?? 0), wheel3: 0)
+        else { throw Failure(words: "Failed to synthesize input event") }
+        let held = flags(event["flags"])
+        if !held.isEmpty { made.flags = held }
+        return made
+    case "keydown", "keyup":
+        guard let code = event["key"] as? Int,
+              let made = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: event["type"] as? String == "keydown")
+        else { throw Failure(words: "Failed to synthesize input event") }
+        made.flags = flags(event["flags"])
+        return made
+    case "text":
+        // One grapheme as Unicode on a key-down/key-up pair, as Peekaboo types; the up is posted as its own event.
+        guard let text = event["text"] as? String,
+              let made = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: (event["up"] as? Bool) != true)
+        else { throw Failure(words: "Failed to synthesize input event") }
+        let units = Array(text.utf16)
+        units.withUnsafeBufferPointer { buffer in
+            if let base = buffer.baseAddress { made.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base) }
+        }
+        return made
+    default:
+        throw Failure(words: "unknown event")
+    }
+}
+
+func post(_ request: [String: Any]) throws -> [String: Any] {
+    let events = (request["events"] as? [[String: Any]]) ?? []
+    let built = try events.map { (event: $0, made: try build($0)) }
+    var posted = 0
+    for item in built {
+        if cancelMark.isSet { return ["posted": posted, "cancelled": true] }
+        item.made.post(tap: .cghidEventTap)
+        posted += 1
+        // A wait is slept in short slices, so a cancel during a held key is seen at once.
+        var left = min((item.event["delayMs"] as? Int) ?? 0, 10_000)
+        while left > 0, !cancelMark.isSet {
+            usleep(useconds_t(min(left, 20) * 1000))
+            left -= 20
+        }
+    }
+    return ["posted": posted, "cancelled": false]
+}
+
+func handle(_ request: [String: Any]) async throws -> Any {
+    switch request["op"] as? String {
+    case "status": return status()
+    case "ask": return ["screen": CGRequestScreenCaptureAccess()]
+    case "displays": return try await displays()
+    case "capture": return try await capture(request)
+    case "windows": return windows()
+    case "cursor": return cursor()
+    case "post":
+        cancelMark.set(false)
+        return try post(request)
+    default: throw Failure(words: "unknown op")
+    }
+}
+
+// Requests are read on their own thread so `cancel` is seen while a post is under way;
+// everything else runs one at a time, in order.
+let (requests, queue) = AsyncStream<[String: Any]>.makeStream()
+Thread.detachNewThread {
+    while let line = readLine(strippingNewline: true) {
+        guard let data = line.data(using: .utf8),
+              let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = request["id"]
+        else { continue }
+        if request["op"] as? String == "cancel" {
+            cancelMark.set(true)
+            answer(id, ["result": [String: Any]()])
+        } else {
+            queue.yield(request)
+        }
+    }
+    queue.finish()
+}
+
+Task {
+    for await request in requests {
+        let id = request["id"]!
+        do {
+            answer(id, ["result": try await handle(request)])
+        } catch let failure as Failure {
+            answer(id, ["error": failure.words])
+        } catch {
+            answer(id, ["error": "\(error.localizedDescription)"])
+        }
+    }
+    exit(0)
+}
+
+dispatchMain()
