@@ -37,11 +37,8 @@ export type T3CodeState = {
   readFailed: string | null;
   /** This run of the app has a sign-in window open on this gateway. */
   waiting: boolean;
-  /**
-   * How this run's last attempt ended, when it ended without a sign-in; `port-taken`: the gateway
-   * is on another computer and this one couldn't listen for the browser's return.
-   */
-  ended: "not-completed" | "unreachable" | "port-taken" | null;
+  /** How this run's last attempt ended, when it ended without a sign-in. */
+  ended: "not-completed" | "unreachable" | null;
   /** The address an attempt couldn't reach T3 Code at, for the person to correct. */
   tried: string | null;
 };
@@ -258,19 +255,17 @@ export class T3SignInEngine {
       return { status: "ended" };
     }
     // A gateway on another computer: the browser can't reach its loopback callback, so this
-    // computer listens on that port for the return and hands it to the gateway.
+    // computer listens on that port for the return and hands it to the gateway. When the port
+    // can't be had here (a gateway on this computer reached by another name holds it), the
+    // attempt goes on as on the same computer: asked again, and the proof decides.
     const catcher = this.deps.catchReturn?.();
     let listening: AbortController | null = null;
     let returned: Promise<string | null> | null = null;
     if (login.returnTo && login.state && catcher && !(this.deps.local?.() ?? true)) {
       listening = new AbortController();
       const caught = await catcher(login.returnTo, login.state, listening.signal);
-      if ("taken" in caught) {
-        await this.close(gateway, { windowAt: null }, attempt);
-        this.patch({ ended: "port-taken" });
-        return { status: "ended" };
-      }
-      returned = caught.returned;
+      if ("taken" in caught) listening = null;
+      else returned = caught.returned;
     }
     this.live = {
       ...attempt,

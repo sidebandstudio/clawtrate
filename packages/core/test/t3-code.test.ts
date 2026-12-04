@@ -915,11 +915,18 @@ describe("signing in to T3 Code", () => {
     }
   });
 
-  it("a port in use here closes the window and says so; Cancel stops the listening", async () => {
-    const taken = signingGateway();
+  it("a port that can't be had here: the attempt goes on as on the same computer, and the proof decides; Cancel stops the listening", async () => {
+    const taken = signingGateway({ links: [LINK, LINK_2], signedIn: () => true });
     const busy = engineOn(taken, { local: false, catchReturn: async () => ({ taken: true }) });
-    expect(await busy.engine.start(ADDRESS, STAMP)).toEqual({ status: "ended" });
-    expect(busy.state()).toMatchObject({ ended: "port-taken", view: { on: false } });
+    expect(await busy.engine.start(ADDRESS, STAMP)).toEqual({ status: "link", link: LINK });
+    expect(busy.state()).toMatchObject({ waiting: true, ended: null, view: { on: true } });
+    await busy.pass(T3_CHECK_MS);
+    expect(taken.logins()).toHaveLength(2);
+    expect(busy.state()).toMatchObject({
+      waiting: false,
+      ended: null,
+      view: { on: false, signedInAt: taken.at() },
+    });
     const gw = signingGateway();
     let signal: AbortSignal | null = null;
     const { engine } = engineOn(gw, {
