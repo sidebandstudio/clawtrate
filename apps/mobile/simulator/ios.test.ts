@@ -6747,13 +6747,15 @@ describe("the iOS app", () => {
           typeInto("composer-field", message),
           tap({ id: "send" }),
           waitFor({ text: `${lit(reply)}.*` }, 300_000),
-          waitGone({ id: "stop" }),
         ]);
+        // The reply prefix can appear while the gateway is still streaming. Verify Stop
+        // disappears once the gateway says the run ended and has reported both counts.
         const words = await until("the completed task's context counts", async () => {
           const reported = await row();
           if (
-            reported?.hasActiveRun ||
-            reported?.totalTokens === undefined ||
+            reported?.status !== "done" ||
+            reported.hasActiveRun ||
+            reported.totalTokens === undefined ||
             !reported.contextTokens
           )
             return null;
@@ -6762,7 +6764,8 @@ describe("the iOS app", () => {
           return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
         });
         await annotate(`The gateway reported "${words}" after the ${name} run.`);
-        await steps(`context-${name}-header`, [
+        await answered(`context-${name}-header`, key, [
+          waitGone({ id: "stop" }),
           scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
           // A row under the floating controls counts as visible to Maestro. Drag the
           // transcript to its top to dismiss the keyboard and uncover the whole heading.
