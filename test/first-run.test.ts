@@ -1429,7 +1429,7 @@ describe("The this-Mac phase's failure record in fixed words (review B4)", () =>
   it("keeps a heading only when the walk knows it", () => {
     expect(headingWords("Make your first bot")).toBe("Make your first bot");
     expect(headingWords("Where Juniper works")).toBe("Where the bot works");
-    expect(headingWords("Notes from /Users/someone")).toBe("another heading");
+    expect(headingWords("Notes about a person's private folder")).toBe("another heading");
     expect(headingWords(null)).toBeNull();
   });
 });

@@ -760,9 +760,11 @@ try {
     };
     // On the gateway's own computer with this Mac not set up, the first bot's creation offers
     // this Mac (BotComputer.tsx, #1803) over the new conversation: a person answers it first.
+    // Known by its two buttons together, which no other screen has: a check by its heading (the
+    // bot's name between two words) never saw it on the hosted Mac.
     const offer = () =>
-      latest.some(({ role, text }) => role === "AXHeading" && /^Where .+ works$/.test(text)) &&
-      latest.some(({ role, text }) => role === "AXButton" && text === "Set up");
+      latest.some(({ role, text }) => role === "AXButton" && text === "Set up") &&
+      latest.some(({ role, text }) => role === "AXButton" && text === "Skip");
     await waitFor(
       "account-check-or-conversation",
       () => checking() || newConversation() || offer(),
