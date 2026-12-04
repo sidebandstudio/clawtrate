@@ -1108,17 +1108,20 @@ export function NewBot({
           attempt === null &&
           (canRecover ||
             (!partial &&
-              (!firstChoice || (creation?.status === "failed" && !creation.uncertain)))) && (
+              (!(firstChoice || foundChoice) ||
+                (creation?.status === "failed" && !creation.uncertain)))) && (
             <button
               type="button"
               className="button"
-              data-variant={firstChoice ? "quiet" : "primary"}
+              data-variant={firstChoice || (foundChoice && !partial) ? "quiet" : "primary"}
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();
               }}
             >
-              {signedIn || firstChoice ? "Connect another account" : "Connect an account"}
+              {signedIn || firstChoice || foundChoice
+                ? "Connect another account"
+                : "Connect an account"}
             </button>
           )}
       </>

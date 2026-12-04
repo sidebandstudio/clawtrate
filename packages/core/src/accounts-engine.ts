@@ -3670,7 +3670,9 @@ export class AccountsEngine {
     const ref = parseModelRef(readModelConfig(entryOf(config, botId)?.model).primary);
     const answered = parseModelRef(model);
     if (!ref || ref.provider !== answered?.provider || ref.model !== answered.model)
-      throw new AccountModelRefused("The gateway didn't show this bot on the account it connected.");
+      throw new AccountModelRefused(
+        "The gateway didn't show this bot on the account it connected.",
+      );
     if (owns() && this.planned?.botId === botId) this.planned.ref = ref;
   }
 
