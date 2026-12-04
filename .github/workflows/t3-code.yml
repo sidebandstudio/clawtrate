@@ -1,0 +1,70 @@
+name: T3 Code
+
+# Clawtrate's T3 Code connection against a real, published T3 Code server and a real OpenClaw
+# gateway, on a throwaway GitHub-hosted runner: tools/dev-gateway/src/t3-code-hosted.ts is the
+# check, and this file only installs what it runs. T3 Code runs nowhere else for this check.
+# It reports and never gates: it is not a required check, and no release step reads its runs.
+# Only the check's sanitised result is uploaded; T3 Code's own output stays on the runner.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/t3-code.yml
+      - packages/core/src/t3-code.ts
+      - packages/ui/src/bots/T3CodeConnect.tsx
+      - tools/dev-gateway/src/t3-code-*.ts
+      - tools/dev-gateway/src/scenarios.ts
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      t3code:
+        description: T3 Code version (the npm package t3)
+        type: string
+        default: "0.1.13"
+      openclaw:
+        description: OpenClaw version
+        type: string
+        default: "2026.12.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t3-code-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  t3-code:
+    name: T3 Code ${{ inputs.t3code || '0.1.13' }}, OpenClaw ${{ inputs.openclaw || '2026.12.1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      T3CODE_VERSION: ${{ inputs.t3code || '0.1.13' }}
+      OPENCLAW_UNDER_TEST: ${{ inputs.openclaw || '2026.12.1' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # Both into a folder of this run's own; the check is given each program by its path.
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/under-test" --no-audit --no-fund \
+            "openclaw@$OPENCLAW_UNDER_TEST" "t3@$T3CODE_VERSION"
+          echo "OPENCLAW_BIN=$RUNNER_TEMP/under-test/node_modules/.bin/openclaw" >> "$GITHUB_ENV"
+          echo "T3_BIN=$RUNNER_TEMP/under-test/node_modules/.bin/t3" >> "$GITHUB_ENV"
+      - run: bash .github/scripts/install-browser.sh
+      - run: node tools/dev-gateway/src/t3-code-hosted.ts
+        env:
+          T3_CHECK_RESULT: ${{ runner.temp }}/t3-code-result.json
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: t3-code-result
+          path: ${{ runner.temp }}/t3-code-result.json
+          if-no-files-found: ignore
+          retention-days: 7

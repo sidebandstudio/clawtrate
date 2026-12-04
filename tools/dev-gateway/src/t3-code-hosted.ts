@@ -1,0 +1,478 @@
+// The hosted T3 Code check (.github/workflows/t3-code.yml): Clawtrate's T3 Code entry against a
+// real, published T3 Code server and a real OpenClaw gateway, on a throwaway GitHub-hosted runner.
+// It never runs anywhere else: it starts T3 Code, and refuses to run outside a GitHub-hosted job.
+//
+//   node tools/dev-gateway/src/t3-code-hosted.ts
+//
+// with T3_BIN at the npm launcher of the T3 Code version under test and OPENCLAW_BIN at the
+// OpenClaw under test. Each step prints one line, `PASS <step>` or `FAIL <step>: <why>`, and the
+// result is written as JSON to T3_CHECK_RESULT. Nothing it prints or writes holds a token, a
+// cookie, a code or a sign-in address: T3 Code's own output, which holds its pairing token, goes
+// to a file only this process reads, inside the run's temporary folder, removed at the end.
+//
+// The steps, in order: T3 Code starts with a home of its own and no provider account; its two
+// public sign-in documents name it; a project and a thread made by its own host commands; a
+// development gateway (scripted provider) with exactly the entry Clawtrate's Connect writes,
+// switched off, then on; the gateway's sign-in, approved on T3 Code's own page by Chromium as a
+// person would; a bot's call to the listed tool, read back from T3 Code; and the sign-in still
+// used after the entry is switched off and on again. On a gateway without the sign-in link
+// (before 2026.12.1) the check proves what that gateway offers instead and stops there.
+
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { chromium, type Browser, type Page } from "@playwright/test";
+import {
+  connectPatch,
+  T3_INCLUDED_TOOL,
+  T3_SERVER,
+  t3Entry,
+} from "../../../packages/core/src/t3-code.ts";
+import { ACCOUNT_CLIENTS } from "./account-checks.ts";
+import { instancePorts, openInstance, openOperator } from "./cli.ts";
+import type { OperatorSession } from "./operator.ts";
+
+type Json = Record<string, unknown>;
+const rec = (value: unknown): Json =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const INSTANCE = "t3-hosted";
+const CLI = join(import.meta.dirname, "cli.ts");
+const READY_MS = 180_000;
+const T3_BIN = process.env.T3_BIN ?? "";
+
+/** What a line may show: no query, fragment or long opaque value, so no code, state or token. */
+export function clean(text: string): string {
+  return text
+    .replace(/(https?:\/\/[^\s?#"']+)[?#][^\s"']*/g, "$1?…")
+    .replace(/\b[A-Za-z0-9_-]{32,}\b/g, "…")
+    .slice(0, 400);
+}
+
+type Step = { name: string; ok: boolean; ms: number; note?: string };
+const steps: Step[] = [];
+const answers: Json = {};
+
+async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    const value = await run();
+    steps.push({ name, ok: true, ms: Date.now() - started });
+    console.log(`PASS ${name} (${Date.now() - started} ms)`);
+    return value;
+  } catch (error) {
+    const note = clean(error instanceof Error ? error.message : String(error));
+    steps.push({ name, ok: false, ms: Date.now() - started, note });
+    console.log(`FAIL ${name}: ${note}`);
+    throw error;
+  }
+}
+
+function expect(ok: unknown, why: string): asserts ok {
+  if (!ok) throw new Error(why);
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+async function until<T>(what: string, ms: number, probe: () => Promise<T | null>): Promise<T> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await probe().catch(() => null);
+    if (value !== null) return value;
+    if (Date.now() > deadline) throw new Error(`${what} did not happen within ${ms / 1000} s`);
+    await sleep(250);
+  }
+}
+
+/** T3 Code's own command, on its own home; its output is returned, never printed. */
+function t3(home: string, args: string[]): { status: number | null; out: string } {
+  const run = spawnSync(T3_BIN, [...args, "--base-dir", home], {
+    env: { ...process.env, T3CODE_HOME: home },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  return { status: run.status, out: `${run.stdout ?? ""}${run.stderr ?? ""}` };
+}
+
+function json(text: string): Json {
+  const start = text.indexOf("{");
+  return rec(JSON.parse(text.slice(start, text.lastIndexOf("}") + 1)));
+}
+
+/** One config write held to the read it was built from, then read until the gateway applied it. */
+async function patch(op: OperatorSession, value: Json, replacePaths: string[] = []) {
+  const read = rec(await op.request("config.get", {}));
+  await op.request("config.patch", {
+    raw: JSON.stringify(value),
+    baseHash: read.hash,
+    ...(replacePaths.length > 0 ? { replacePaths } : {}),
+  });
+  return until("the gateway applying the settings", 30_000, async () => {
+    const after = rec(await op.request("config.get", {}));
+    return after.configRevisionHash === undefined ||
+      after.appliedConfigHash === after.configRevisionHash
+      ? after
+      : null;
+  });
+}
+
+const entryOf = (read: Json) => rec(rec(rec(read.config).mcp).servers)[T3_SERVER];
+
+async function refusal(run: () => Promise<unknown>): Promise<string> {
+  try {
+    const answer = await run();
+    return `answered ${clean(JSON.stringify(answer))}`;
+  } catch (error) {
+    return `refused: ${clean(error instanceof Error ? error.message : String(error))}`;
+  }
+}
+
+/** A bot's turn that calls the listed tool, and its last reply. */
+async function botSend(op: OperatorSession, threadId: string, marker: string): Promise<string> {
+  const key = `agent:main:t3-hosted-${randomUUID()}`;
+  await op.request("sessions.messages.subscribe", { key });
+  const sent = rec(await op.send(key, `#t3-send ${threadId} ${marker}`));
+  const end = rec(await op.terminal(String(sent.runId), 120_000));
+  expect(end.state === "final", `the bot's turn ended ${String(end.state)}`);
+  const history = rec(await op.request("chat.history", { sessionKey: key, limit: 20 }));
+  const texts = (Array.isArray(history.messages) ? history.messages : [])
+    .map(rec)
+    .filter((message) => message.role === "assistant")
+    .map((message) =>
+      typeof message.content === "string"
+        ? message.content
+        : (Array.isArray(message.content) ? message.content : [])
+            .map((part) => String(rec(part).text ?? ""))
+            .join(""),
+    );
+  return texts.at(-1) ?? "";
+}
+
+/** The thread's messages as T3 Code itself shows them. */
+function threadTexts(home: string, threadId: string): { thread: Json; texts: string[] } {
+  const shown = t3(home, ["thread", "show", threadId, "--json", "--messages", "50"]);
+  expect(shown.status === 0, `t3 thread show failed: ${clean(shown.out)}`);
+  const read = json(shown.out);
+  const texts = (Array.isArray(read.messages) ? read.messages : []).map((m) =>
+    String(rec(m).text ?? ""),
+  );
+  return { thread: rec(read.thread), texts };
+}
+
+/** The approval page as a person sees it: what it asks for, before anything is pressed. */
+async function readApprovalPage(page: Page) {
+  await page.getByRole("heading", { name: /^Connect / }).waitFor({ timeout: 60_000 });
+  await sleep(1_000); // the page keeps Approve off for its first 700 ms
+  const approve = page.locator("form button[type=submit]");
+  return {
+    heading: await page.getByRole("heading", { name: /^Connect / }).innerText(),
+    codeField: (await page.getByLabel("Sign-in code").count()) > 0,
+    level: (
+      await page
+        .getByRole("radio", { checked: true })
+        .first()
+        .innerText()
+        .catch(() => "")
+    ).split("\n")[0],
+    approveLabel: await approve.innerText(),
+    approveEnabled: await approve.isEnabled(),
+  };
+}
+
+/** Choose a level on the approval page, press Approve, and land on the gateway's own page. */
+async function approveAt(page: Page, level: string, redirectUrl: string): Promise<string> {
+  await page.getByRole("radio", { name: new RegExp(`^${level}`) }).click();
+  const approve = page.locator("form button[type=submit]");
+  await until("Approve to switch on", 10_000, async () =>
+    (await approve.isEnabled()) ? true : null,
+  );
+  await Promise.all([
+    page.waitForURL((url) => url.href.startsWith(redirectUrl), { timeout: 60_000 }),
+    approve.click(),
+  ]);
+  await page.waitForLoadState("domcontentloaded");
+  return (
+    await page
+      .locator("h1")
+      .first()
+      .innerText()
+      .catch(() => "")
+  ).trim();
+}
+
+async function main(): Promise<number> {
+  if (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
+    console.error(
+      "The hosted T3 Code check runs only on a GitHub-hosted runner: it starts T3 Code.",
+    );
+    return 2;
+  }
+  if (!T3_BIN) {
+    console.error("T3_BIN names no T3 Code launcher.");
+    return 2;
+  }
+  const scratch = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "t3-hosted-"));
+  const home = join(scratch, "t3-home");
+  const repo = join(scratch, "project");
+  const privateLog = join(scratch, "t3-serve.log");
+  const children: ChildProcess[] = [];
+  let browser: Browser | null = null;
+  let op: OperatorSession | null = null;
+  let gatewayStarted = false;
+  try {
+    // 1. T3 Code, with a home of its own and no provider account.
+    const t3Version = await step("T3 Code installs", async () => {
+      const shown = t3(home, ["--version"]);
+      expect(shown.status === 0, `t3 --version failed: ${clean(shown.out)}`);
+      return shown.out.trim().split("\n").at(-1)!;
+    });
+    answers.t3Version = t3Version;
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const pairingUrl = await step("T3 Code is ready", async () => {
+      const out = openSync(privateLog, "w", 0o600);
+      const child = spawn(
+        T3_BIN,
+        ["serve", "--host", "127.0.0.1", "--port", String(port), "--base-dir", home],
+        { env: { ...process.env, T3CODE_HOME: home }, stdio: ["ignore", out, out] },
+      );
+      closeSync(out);
+      children.push(child);
+      const started = Date.now();
+      const url = await until("T3 Code's ready line", READY_MS, async () => {
+        if (child.exitCode !== null) throw new Error(`t3 serve exited with ${child.exitCode}`);
+        const text = readFileSync(privateLog, "utf8");
+        return text.includes("T3 Code server is ready.")
+          ? (/^Pairing URL: (\S+)$/m.exec(text)?.[1] ?? null)
+          : null;
+      });
+      answers.readyMs = Date.now() - started;
+      return url;
+    });
+
+    // 2. Its public sign-in documents.
+    await step("T3 Code's sign-in documents name it", async () => {
+      const get = async (path: string) => {
+        const response = await fetch(`${origin}${path}`, { redirect: "manual" });
+        expect(response.status === 200, `${path} answered ${response.status}`);
+        return rec(await response.json());
+      };
+      const resource = await get("/.well-known/oauth-protected-resource/mcp");
+      expect(resource.resource === `${origin}/mcp`, `resource is ${String(resource.resource)}`);
+      expect(isDeepStrictEqual(resource.authorization_servers, [origin]), "issuer list differs");
+      expect(
+        resource.resource_name === "T3 Code",
+        `resource_name is ${String(resource.resource_name)}`,
+      );
+      const issuer = await get("/.well-known/oauth-authorization-server");
+      expect(issuer.issuer === origin, `issuer is ${String(issuer.issuer)}`);
+      const endpoints = {
+        authorization_endpoint: "authorize",
+        token_endpoint: "token",
+        registration_endpoint: "register",
+        revocation_endpoint: "revoke",
+      };
+      for (const [field, path] of Object.entries(endpoints))
+        expect(issuer[field] === `${origin}/oauth/mcp/${path}`, `${field} differs`);
+      expect(isDeepStrictEqual(issuer.code_challenge_methods_supported, ["S256"]), "not S256 only");
+      const unsigned = await fetch(`${origin}/mcp`, { method: "POST", body: "{}" });
+      const challenge = unsigned.headers.get("www-authenticate") ?? "";
+      expect(unsigned.status === 401, `an unsigned call answered ${unsigned.status}`);
+      expect(challenge.includes(`${origin}/.well-known/oauth-protected-resource`), "no challenge");
+      answers.documents = {
+        protectedResource: resource,
+        authorizationServer: issuer,
+        unsignedChallenge: challenge,
+      };
+    });
+
+    // 3. A project and a thread, by T3 Code's own host commands, with no provider account.
+    const threadId = await step("T3 Code makes a project and a thread", async () => {
+      spawnSync("git", ["init", "-q", repo]);
+      writeFileSync(join(repo, "README.md"), "Hosted check project.\n");
+      const added = t3(home, ["project", "add", repo, "--title", "Hosted check"]);
+      expect(added.status === 0, `t3 project add failed: ${clean(added.out)}`);
+      const started = t3(home, ["thread", "start", repo, "Hosted check thread.", "--json"]);
+      answers.threadStart = { status: started.status, output: clean(started.out) };
+      expect(started.status === 0, `t3 thread start failed: ${clean(started.out)}`);
+      const id = String(json(started.out).threadId ?? "");
+      expect(id !== "", "t3 thread start named no thread");
+      const { thread } = threadTexts(home, id);
+      answers.thread = Object.fromEntries(
+        Object.entries(thread).filter(([, value]) => typeof value !== "object"),
+      );
+      return id;
+    });
+
+    // 4. The gateway, with exactly the entry Clawtrate's Connect writes.
+    await step("the gateway starts", async () => {
+      const run = spawnSync(process.execPath, [CLI, "start", "--instance", INSTANCE, "--no-seed"], {
+        stdio: "inherit",
+        timeout: 600_000,
+      });
+      gatewayStarted = true;
+      expect(run.status === 0, `the gateway did not start (${String(run.status)})`);
+    });
+    const inst = openInstance(INSTANCE);
+    op = await openOperator(
+      inst,
+      "Clawtrate T3 Code check",
+      [...ACCOUNT_CLIENTS.admin.scopes],
+      [...ACCOUNT_CLIENTS.admin.caps],
+    );
+    answers.openclawVersion = op.serverVersion;
+    const address = `${origin}/mcp`;
+    await step("Clawtrate's entry is saved, switched off", async () => {
+      const read = await patch(op!, connectPatch(address).patch);
+      expect(
+        isDeepStrictEqual(entryOf(read), t3Entry(address)),
+        "the entry reads back differently",
+      );
+      // The bots get T3 Code's tools as the stand-in gives them (`--with-t3-code`).
+      const allow = rec(rec(read.config).tools).allow;
+      await patch(op!, { tools: { allow: [...(allow as string[]), `${T3_SERVER}__*`] } }, [
+        "tools.allow",
+      ]);
+    });
+    answers.signInWhileOff = await refusal(() =>
+      op!.request("mcp.authLogin", { serverName: T3_SERVER }),
+    );
+    await step("the entry is switched on", async () => {
+      const read = await patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled: true } } } });
+      expect(
+        isDeepStrictEqual(entryOf(read), { ...t3Entry(address), enabled: true }),
+        "entry differs",
+      );
+    });
+
+    // 5. The sign-in link (2026.12.1 and later).
+    const link = await step("the gateway gives a sign-in link", async () => {
+      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+      const authorizationUrl = String(answer.authorizationUrl ?? "");
+      const redirectUrl = String(answer.redirectUrl ?? "");
+      const gatewayPort = instancePorts(inst).gatewayPort;
+      answers.link = {
+        status: answer.status,
+        authorizationAt: clean(authorizationUrl.split("?")[0] ?? ""),
+        redirectUrl,
+        usesPublicOrigin: answer.usesPublicOrigin,
+        fields: Object.keys(answer).sort(),
+      };
+      expect(answer.status === "redirect", `the link's status is ${String(answer.status)}`);
+      expect(authorizationUrl.startsWith(`${origin}/oauth/mcp/authorize?`), "not T3 Code's page");
+      expect(
+        redirectUrl === `http://127.0.0.1:${gatewayPort}/oauth/mcp/callback`,
+        "not the gateway's own callback",
+      );
+      return { authorizationUrl, redirectUrl };
+    });
+
+    browser = await chromium.launch();
+    // 6. What a browser with no T3 Code session meets, then the fewest steps from there.
+    const signedOut = await browser.newContext({ colorScheme: "dark" });
+    const outPage = await signedOut.newPage();
+    await step("a signed-out browser meets T3 Code's page", async () => {
+      await outPage.goto(link.authorizationUrl);
+      answers.signedOutPage = {
+        ...(await readApprovalPage(outPage)),
+        path: new URL(outPage.url()).pathname,
+      };
+    });
+    const level = "Supervised";
+    await step("a signed-out browser approves with a sign-in code", async () => {
+      const issued = t3(home, ["auth", "pairing", "create", "--json"]);
+      expect(issued.status === 0, `t3 auth pairing create failed: ${clean(issued.out)}`);
+      const credential = String(json(issued.out).credential ?? "");
+      expect(credential !== "", "t3 auth pairing create gave no credential");
+      await outPage.getByLabel("Sign-in code").fill(credential);
+      const landed = await approveAt(outPage, level, link.redirectUrl);
+      answers.signedOutApproval = { level, landed };
+      expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
+    });
+    await signedOut.close();
+    await step("the gateway holds the sign-in", async () => {
+      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+      expect(answer.status === "authorized", `the gateway answers ${String(answer.status)}`);
+    });
+
+    // 7. One send, read back from T3 Code itself.
+    const send = async (name: string) => {
+      const marker = `clawtrate-${randomUUID()}`;
+      await step(name, async () => {
+        const reply = await botSend(op!, threadId, marker);
+        answers[`${name} reply`] = clean(reply);
+        expect(
+          /T3 Code took it \((queued|started)\)/.test(reply),
+          `the bot said "${clean(reply)}"`,
+        );
+        const shown = await until("the message in T3 Code", 30_000, async () => {
+          const { texts } = threadTexts(home, threadId);
+          return texts.includes(marker) ? texts : null;
+        });
+        expect(shown.filter((text) => text === marker).length === 1, "not delivered exactly once");
+      });
+    };
+    await send(`a bot's ${T3_INCLUDED_TOOL} reaches the thread`);
+
+    // 8. Switched off and on again: the same sign-in, with no new approval.
+    await step("the entry is switched off and on again", async () => {
+      await patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled: false } } } });
+      await patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled: true } } } });
+      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+      answers.afterOffOn = answer.status;
+      expect(answer.status === "authorized", `the gateway answers ${String(answer.status)}`);
+    });
+    await send("the kept sign-in sends again");
+
+    // 9. A browser that is signed in to T3 Code: sign out on the gateway, then approve again.
+    await step("a signed-in browser approves", async () => {
+      await op!.request("mcp.authLogout", { serverName: T3_SERVER });
+      const again = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+      expect(
+        again.status === "redirect",
+        `after sign-out the gateway answers ${String(again.status)}`,
+      );
+      const owner = await browser!.newContext({ colorScheme: "dark" });
+      const page = await owner.newPage();
+      await page.goto(pairingUrl);
+      await until("T3 Code's session cookie", 30_000, async () =>
+        (await owner.cookies()).length > 0 ? true : null,
+      );
+      await page.goto(String(again.authorizationUrl));
+      answers.signedInPage = await readApprovalPage(page);
+      const landed = await approveAt(page, level, String(again.redirectUrl));
+      answers.signedInApproval = { level, landed };
+      expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
+      await owner.close();
+    });
+    await send("the new sign-in sends");
+    return 0;
+  } catch {
+    return 1;
+  } finally {
+    await browser?.close().catch(() => {});
+    await op?.close().catch(() => {});
+    if (gatewayStarted)
+      spawnSync(process.execPath, [CLI, "reset", "--instance", INSTANCE], { stdio: "inherit" });
+    for (const child of children) if (child.exitCode === null) child.kill("SIGTERM");
+    await sleep(2_000);
+    rmSync(scratch, { recursive: true, force: true });
+    const result = { steps, answers };
+    if (process.env.T3_CHECK_RESULT)
+      writeFileSync(process.env.T3_CHECK_RESULT, `${JSON.stringify(result, null, 2)}\n`);
+    console.log(JSON.stringify(result, null, 2));
+  }
+}
+
+if (import.meta.main) process.exitCode = await main();
