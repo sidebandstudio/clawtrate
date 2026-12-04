@@ -6818,6 +6818,132 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
+    const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
+    type Provider = { models: Record<string, unknown>[] };
+    type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
+    const config = await gatewayCall<Config>("config.get", {});
+    const models = config.config.models.providers.scripted!.models;
+    const utility = { ...models[0]!, id: "dev-2", name: "Scripted small model" };
+    await gatewayCall("config.patch", {
+      baseHash: config.hash,
+      raw: JSON.stringify({
+        models: { providers: { scripted: { models: [...models, utility] } } },
+        agents: { defaults: { utilityModel: "scripted/dev-2" } },
+      }),
+    });
+    onTestFinished(async () => {
+      const latest = await gatewayCall<Config>("config.get", {});
+      await gatewayCall("config.patch", {
+        baseHash: latest.hash,
+        raw: JSON.stringify({
+          models: { providers: { scripted: { models } } },
+          agents: { defaults: { utilityModel: null } },
+        }),
+        replacePaths: ["models.providers.scripted.models"],
+      });
+    });
+
+    const key = `agent:marlow:dashboard:${randomBytes(6).toString("hex")}`;
+    const title = "Weekend garden plan";
+    await gatewayCall("sessions.create", { key, agentId: "marlow", label: title });
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "Plan the spring garden beds. #text",
+      idempotencyKey: key,
+    });
+    await until(
+      "Marlow's scripted reply",
+      async () => {
+        const row = (await sessions()).find((each) => each.key === key);
+        return row?.status === "done" && row.lastMessagePreview;
+      },
+      180_000,
+    );
+
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    launch({ fresh: true, devGateway: front.url });
+    await steps("regenerate-name-connect", [
+      waitFor({ id: "welcome" }),
+      ...(isIPhoneSE ? [scrollTo({ id: "connect-a-gateway" }, "DOWN")] : []),
+      tap({ id: "connect-a-gateway" }),
+      ...typeAddress(front.url, env.token),
+      waitFor({ id: "pairing" }, 90_000),
+    ]);
+    await until("the app's pairing request", async () =>
+      (await devices()).pending.find((each) => each.displayName === "Clawtrate iPhone"),
+    );
+    devGateway("approve");
+    const row = { id: `task-${lit(key)}` };
+    const titleId = `task-title-${lit(key)}`;
+    const showTask = (step: string) =>
+      steps(step, [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        ...openBotTasks("marlow"),
+        waitFor({ id: titleId, text: lit(title) }, 60_000),
+      ]);
+    const showLargeText = (step: string) => {
+      textSize("accessibility-extra-extra-extra-large");
+      return steps(step, [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
+    };
+    await showTask("regenerate-name-open");
+    if (isIPhoneSE) {
+      onTestFinished(() => textSize("large"));
+      await showLargeText("regenerate-name-large-text");
+    }
+    await shoot("regenerate-name-before");
+    const openMenu = (step: string) =>
+      steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
+    await openMenu("regenerate-name-menu");
+    if (await shoot("regenerate-name-menu", "light")) {
+      // The native action sheet takes the app's appearance when it opens.
+      if (!isIPhoneSE) {
+        await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
+      }
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      await pause(1_500);
+      if (isIPhoneSE) {
+        // At AX5, the native sheet puts Cancel below the visible options.
+        textSize("large");
+        launch({ devGateway: front.url });
+        await showTask("regenerate-name-reopen-task");
+        await showLargeText("regenerate-name-dark-large-text");
+      }
+      await openMenu("regenerate-name-dark-menu");
+      await shoot("regenerate-name-menu", "dark");
+    }
+    await steps("regenerate-name-choose", [tap("Regenerate name")]);
+    const name = await until(
+      "the regenerated name on the gateway",
+      async () => {
+        const { session } = await gatewayCall<{ session?: { autoLabel?: string; label?: string } }>(
+          "sessions.describe",
+          { key },
+        );
+        return session?.autoLabel && !session.label ? session.autoLabel : null;
+      },
+      60_000,
+    );
+    await steps("regenerate-name-renamed", [
+      waitFor({ id: titleId, text: lit(name) }, 30_000),
+      notSee({ id: "task-notice-text" }),
+    ]);
+    if (isIPhoneSE) {
+      await steps("regenerate-name-show-row", [
+        { swipe: { start: "50%,70%", end: "50%,60%", duration: 1_000 } },
+        still,
+        see({ id: titleId, text: lit(name) }),
+      ]);
+    }
+    await shoot("regenerate-name-renamed");
+  });
+
   it("F-058: on iPhone, two tasks of the same bot run together and each receives its own reply", async ({
     annotate,
   }) => {
