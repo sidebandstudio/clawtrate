@@ -186,9 +186,24 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   it.each([
     { titles: ["F-037 F-038: profile"], flags: [["--with-plugin", "clawtrate-bots"]], filters: [] },
     {
-      titles: ["F-535: pictures", "F-037 F-038: profile", "F-059: context use"],
-      flags: [[], ["--with-plugin", "clawtrate-bots"], ["--with-images", "--with-message-tool"]],
-      filters: ["!bot-profile && !bot-pictures", "bot-profile", "bot-pictures"],
+      titles: [
+        "F-535: pictures",
+        "F-037 F-038: profile",
+        "F-059: context use",
+        "F-660 F-661: desktop",
+      ],
+      flags: [
+        [],
+        ["--with-plugin", "clawtrate-bots"],
+        ["--with-images", "--with-message-tool"],
+        ["--desktop", "none"],
+      ],
+      filters: [
+        "!bot-profile && !bot-pictures && !host-desktop",
+        "bot-profile",
+        "bot-pictures",
+        "host-desktop",
+      ],
     },
   ])(
     "runs each selected check with its own gateway capabilities: $titles",

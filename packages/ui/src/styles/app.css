@@ -40,6 +40,16 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* While anything is open over the window (a dialog, a menu, a popover, a modal drawer, or a view
+   marked data-covers-window), nothing in the window drags it: open-over-window.ts marks the root,
+   and every element then has no region at all. Electron lays its drag regions over the no-drag
+   ones in its own order, so a drag band under an overlay could otherwise take a press meant for
+   the overlay. No region rather than no-drag, so the page does not count every element as a
+   region on each layout. */
+:root[data-covered] * {
+  -webkit-app-region: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -550,6 +560,19 @@ textarea {
 .task[data-unread="true"] .task-title,
 .task[data-status="running"] .task-title {
   color: var(--text);
+}
+
+/* A name being made again ("Regenerate name"): the title breathes until the answer comes, and
+   stays dimmed, still, under reduced motion. */
+.task[data-naming] .task-title {
+  opacity: 0.6;
+  animation: task-naming 1.6s ease-in-out infinite;
+}
+
+@keyframes task-naming {
+  50% {
+    opacity: 0.3;
+  }
 }
 
 /* The last rows of a task list: show all, show fewer, new task. */

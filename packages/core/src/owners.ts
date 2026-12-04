@@ -51,7 +51,9 @@ import {
   MAX_DEFERRED_STOPS,
   MAX_ENDS_SEEN,
   MAX_NAMED_TASKS,
+  MAX_REPAIR_GATEWAYS,
   MAX_TEXTLESS_SENDS,
+  MAX_NAMING_TRIED,
   MAX_FIRST_MESSAGE_TITLES,
   MAX_FOLLOW_UPS,
   MAX_OUTCOME_LOOKUPS,
@@ -444,6 +446,14 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: null,
     opaque: "counted in `taskNames`",
   },
+  // The tasks this device asked a model to name, by gateway, key and session, with when.
+  namingTried: { max: MAX_NAMING_TRIED, each: 3 * ID + 2 + N, row: "bookkeeping" },
+  // The gateways step 2 of naming was written on in this run.
+  repairsTried: { max: MAX_REPAIR_GATEWAYS, each: ID, row: "bookkeeping" },
+  // The tasks a row event queued for naming on the current connection, by key and session, and
+  // those of them not reached yet, by key.
+  unnamedQueued: { max: MAX_FIRST_MESSAGE_TITLES, each: 2 * ID + 1, row: "bookkeeping" },
+  unnamedWaiting: { max: MAX_FIRST_MESSAGE_TITLES, each: ID, row: "bookkeeping" },
   // The title each task's first message makes, by task key, with the outgoing message it was
   // made from until history holds it, the session it was made in and the connection's count: two
   // Ns for the names and marks of its four fields and its place in the map.

@@ -11,6 +11,9 @@ import {
   emptyActivity,
   mapHistory,
   newRun,
+  notRunRetryKey,
+  RawTable,
+  runsFromHistory,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -54,20 +57,17 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   copied: [] as string[],
   focused: [] as number[],
+  choose: undefined as ((index: number) => void) | undefined,
 }));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Keyboard: { dismiss: () => {} },
     StyleSheet: { absoluteFill: {} },
-    Animated: {
-      View: "AnimatedView",
-      Value: class {
-        setValue() {}
-      },
-    },
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
     Text: "Text",
     ScrollView: "ScrollView",
@@ -82,10 +82,16 @@ vi.mock("react-native", async () => {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (_: unknown, choose: (index: number) => void) => {
+        native.choose = choose;
+      },
+      dismissActionSheet: () => {},
+    },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       setAccessibilityFocus: (node: number) => native.focused.push(node),
@@ -125,6 +131,8 @@ vi.mock("../src/host/index.ts", () => ({
 const SECRET = "host-secret-4b8e1d07a9c3";
 const ASK = "How much room is left on the disks?";
 const REASON = "The model provider is overloaded.";
+const MISSING_ACCOUNT =
+  "Your request couldn't be completed: This saved login isn't available. Choose another login under Models in the Control UI or run `openclaw configure`.";
 const PARTIAL = "The first disk has 40 GB free, and the second";
 const BOT = {
   id: "otto",
@@ -153,6 +161,7 @@ beforeEach(() => {
   native.copied = [];
   native.focused = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -292,6 +301,142 @@ const ended = (state: Run["state"], extra: Partial<Run> = {}): Run => ({
 const noteOf = (run: Run, bots: ClawtrateState["bots"] = []) =>
   endingRows(run, blank({ runs: [run] }), "Otto", true, bots).find((row) => row.kind === "ending")
     ?.text ?? null;
+
+describe("F-647: a message sent again in the chat", () => {
+  const original = "run-1";
+  const retry = notRunRetryKey(KEY, original);
+  const failed = {
+    role: "custom",
+    customType: "run-failed-before-reply",
+    display: true,
+    content: MISSING_ACCOUNT,
+    __openclaw: { id: "failure", seq: 2, runId: original },
+  };
+  const history = [person("first", 1, ASK, `${original}:user`), failed];
+  const fromHistory = (rows: unknown[]) =>
+    blank({
+      items: mapHistory(rows),
+      runs: runsFromHistory(rows, null, { raw: new RawTable(), sessionKey: KEY, now: 10_000 }),
+    });
+  const heldRetry: OutgoingMessage = {
+    id: retry,
+    text: ASK,
+    mode: "steer",
+    status: "held",
+    runId: "asking",
+    messageSeq: null,
+    leftAt: null,
+    createdAt: 10_000,
+    error: null,
+    attachments: [],
+  };
+  const messages = (t: Transcript) =>
+    shown(t).flatMap((row) =>
+      row.kind === "user"
+        ? [{ key: row.messageKey, text: row.text }]
+        : row.kind === "outgoing"
+          ? [{ key: row.id, text: row.text }]
+          : [],
+    );
+
+  it("shows the Try again copy once while it is on its way", async () => {
+    const { client, gateway, transcript, id } = await notRunOwn(MISSING_ACCOUNT);
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
+    try {
+      const again = client.retryNotRun(KEY, id);
+      expect(again).toBe(notRunRetryKey(KEY, id));
+      await until(() =>
+        transcript().outbox.some((row) => row.id === again && row.status === "sending"),
+      );
+      expect(messages(transcript())).toEqual([{ key: again, text: ASK }]);
+      expect(rowOf(transcript(), "turn-error")).toBeUndefined();
+
+      const anchored = fromHistory(history);
+      const sending = transcript().outbox.find((row) => row.id === again)!;
+      const going = { ...anchored, outbox: [{ ...sending, id: retry, runId: retry }] };
+      expect(messages(going)).toEqual([{ key: `${original}:user`, text: ASK }]);
+      expect(rowOf(going, "turn-error")).toBeUndefined();
+    } finally {
+      answer.resolve({ runId: notRunRetryKey(KEY, id), status: "started" });
+      client.stop();
+    }
+  });
+
+  it("keeps the Try again copy and its reply once they are in history", () => {
+    const t = fromHistory([
+      ...history,
+      person("again", 3, ASK, `${retry}:user`),
+      reply("answer", 4, retry, [words("40 GB free.")]),
+    ]);
+    expect(messages(t)).toEqual([{ key: `${retry}:user`, text: ASK }]);
+    expect(shown(t)).toContainEqual(expect.objectContaining({ kind: "bot", text: "40 GB free." }));
+    expect(rowOf(t, "turn-error")).toBeUndefined();
+  });
+
+  it("brings the failed message and Try again back when the resend is refused", async () => {
+    const { client, gateway, transcript, id } = await notRunOwn(MISSING_ACCOUNT);
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
+    try {
+      const again = client.retryNotRun(KEY, id);
+      await until(() => gateway.calls("chat.send").length === 2);
+      expect(rowOf(transcript(), "turn-error")).toBeUndefined();
+      answer.reject(new GatewayError({ code: "INVALID_REQUEST", message: "Send refused." }));
+      await until(() => !transcript().outbox.some((row) => row.id === again));
+      expect(messages(transcript())).toEqual([{ key: id, text: ASK }]);
+      expect(rowOf(transcript(), "turn-error")).toMatchObject({ runId: id, tryAgain: "offered" });
+      expect(client.retryNotRun(KEY, id)).toBe(again);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("keeps both messages when the person sends the same words twice", () => {
+    const other = "run-2";
+    const t = fromHistory([
+      ...history,
+      person("second", 3, ASK, `${other}:user`),
+      reply("answer", 4, other, [words("40 GB free.")]),
+    ]);
+    expect(messages(t)).toEqual([
+      { key: `${original}:user`, text: ASK },
+      { key: `${other}:user`, text: ASK },
+    ]);
+    expect(rowOf(t, "turn-error")).toMatchObject({ runId: original, tryAgain: "offered" });
+  });
+
+  it("keeps Edit and Cancel when a pending question holds Try again on the shelf", () => {
+    const t = { ...fromHistory(history), outbox: [heldRetry] };
+    expect(rowOf(t, "turn-error")).toBeUndefined();
+    expect(shown(t).at(-1)).toMatchObject({
+      kind: "outgoing",
+      id: retry,
+      text: ASK,
+      caption: "Held until you answer",
+      actions: [
+        { label: "Edit", command: "takeBackMessage" },
+        { label: "Cancel", command: "cancelQueued" },
+      ],
+    });
+  });
+
+  it("keeps the resend Stop parked when a history reload leaves the original off the page", () => {
+    const parked: OutgoingMessage = { ...heldRetry, status: "not-sent", runId: null };
+    const t = { ...fromHistory([failed]), hasMore: true, outbox: [parked] };
+    expect(t.runs).toContainEqual(expect.objectContaining({ id: original, state: "failed" }));
+    expect(messages(t)).toEqual([{ key: retry, text: ASK }]);
+    expect(shown(t).at(-1)).toMatchObject({
+      kind: "outgoing",
+      id: retry,
+      caption: "Not sent",
+      actions: [
+        { label: "Send", command: "retryMessage" },
+        { label: "Remove", command: "deleteMessage" },
+      ],
+    });
+  });
+});
 
 describe("#55: how a run ended, in the chat's rows", () => {
   it("F-102 F-090 F-092 F-433: a failed turn keeps its reply, marked Incomplete, then ends in its card in the desktop's words, then its run line with the failed count", async () => {
@@ -1255,7 +1400,8 @@ it("F-045: the task model picker filters, marks availability, holds a choice, sc
       (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
     )[0]!;
   try {
-    await press(one(drawn, "title-pill"));
+    await press(one(drawn, "chat-more"));
+    await act(async () => native.choose?.(0));
     expect(one(drawn, "task-model-row").props.accessibilityLabel).toBe(
       "Model, scripted/first · Low",
     );

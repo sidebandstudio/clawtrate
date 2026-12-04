@@ -1319,6 +1319,7 @@ export function Shell({
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
         data-wide={wideShown || undefined}
+        data-covers-window={wideShown || undefined}
         // The default width is the stylesheet's, which follows the window at once; a kept or
         // dragged width is set here.
         style={

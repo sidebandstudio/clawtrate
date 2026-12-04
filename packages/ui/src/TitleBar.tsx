@@ -2,12 +2,13 @@
 // name, the Beta pill on a Beta build only, and the update button. In the
 // one-pane layout the rail's top band shows the same brand and button instead.
 
-import { useEffect, useRef, useState, type CSSProperties, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
 import { ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { restartCapability } from "./update-restart.ts";
+import { keepWorkingLine, restartCapability } from "./update-restart.ts";
+import { versionLabel } from "./version-label.ts";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
 import "./styles/titlebar.css";
 
@@ -36,10 +37,81 @@ const icons: Record<Exclude<UpdateEntry["icon"], "busy">, () => JSX.Element> = {
   warn: () => <WarnIcon />,
 };
 
+/** How many of the newest "What's new" lines the panel shows. */
+const PANEL_LINES = 4;
+
 /**
- * The update button, while the update has something to say. "Restart to
- * Update" asks first, as Settings → Updates does; Restarting can't be pressed;
- * every other state opens Updates.
+ * The update's panel under the button: the version, how far behind this copy is, the newest
+ * lines of what it adds, and one button, Download or Restart. A light-dismiss popover: Escape
+ * or a press outside closes it, and focus goes back to the button.
+ */
+function UpdatePanel({
+  id,
+  reading,
+  onRestart,
+}: {
+  id: string;
+  reading: Reading;
+  onRestart: (offerId: string) => void;
+}) {
+  const s = reading.snapshot!;
+  const state = s.state;
+  const capability = restartCapability(s);
+  const action = useRef<HTMLButtonElement>(null);
+  if (state.kind !== "offered" && state.kind !== "verified") return null;
+  const coming = s.whatsNew?.coming ?? [];
+  const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
+  const keepWorking = capability && keepWorkingLine();
+  return (
+    <div
+      id={id}
+      popover="auto"
+      className="update-panel"
+      role="dialog"
+      aria-labelledby={`${id}-title`}
+      data-testid="update-panel"
+      style={{ positionAnchor: `--${id}` } as CSSProperties}
+      onToggle={(event) => {
+        if ((event.nativeEvent as ToggleEvent).newState === "open") action.current?.focus();
+      }}
+    >
+      <h2 id={`${id}-title`}>Clawtrate {versionLabel(state.version, s.selectedTrack)}</h2>
+      {coming.length > 1 && (
+        <p className="update-panel-behind">{coming.length} updates newer than yours</p>
+      )}
+      {lines.length > 0 && (
+        <ul className="update-panel-lines">
+          {lines.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <div className="update-panel-foot">
+        {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
+        <button
+          ref={action}
+          type="button"
+          className="button"
+          data-variant="primary"
+          aria-disabled={reading.working || undefined}
+          onClick={(event) => {
+            if (reading.working) return;
+            (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
+            if (capability) onRestart(capability.offerId);
+            else if (state.kind === "offered") void reading.download(state.offerId);
+          }}
+        >
+          {capability ? "Restart" : "Download"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The update button, while the update has something to say. "Update available" and "Restart
+ * to Update" open the update's panel under it; Restarting can't be pressed; every other state
+ * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,
@@ -54,6 +126,7 @@ export function UpdateButton({
   round?: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null);
+  const panel = `update-panel${useId().replace(/[^a-zA-Z0-9-]/g, "")}`;
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const entry = updateEntry(reading.snapshot, reading.pending);
   const s = reading.snapshot;
@@ -69,6 +142,11 @@ export function UpdateButton({
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
   if (!entry) return null;
+  const restart = (offerId: string) => {
+    restartAsked.current = true;
+    void reading.restart(offerId);
+  };
+  const panelled = entry.press === "panel";
   return (
     <>
       <button
@@ -81,12 +159,10 @@ export function UpdateButton({
         aria-label={entry.name}
         title={round ? entry.text : undefined}
         aria-disabled={entry.press === "none" || undefined}
+        popoverTarget={panelled ? panel : undefined}
+        style={panelled ? ({ anchorName: `--${panel}` } as CSSProperties) : undefined}
         onClick={() => {
-          if (entry.press === "none") return;
-          // While a download or another update action runs, Updates shows its progress.
-          if (entry.press === "confirm" && capability && !reading.working)
-            setConfirmId(capability.offerId);
-          else onOpenUpdates();
+          if (entry.press === "updates") onOpenUpdates();
         }}
       >
         {entry.icon === "busy" ? (
@@ -103,6 +179,14 @@ export function UpdateButton({
           />
         )}
       </button>
+      {panelled && (
+        <UpdatePanel
+          key={entry.state}
+          id={panel}
+          reading={reading}
+          onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
+        />
+      )}
       {confirming && s.state.kind === "verified" && (
         <Confirm
           fallbackFocus={button}
@@ -113,8 +197,7 @@ export function UpdateButton({
           onCancel={() => setConfirmId(null)}
           onAction={() => {
             setConfirmId(null);
-            restartAsked.current = true;
-            void reading.restart(capability.offerId);
+            restart(capability.offerId);
           }}
         />
       )}

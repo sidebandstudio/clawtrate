@@ -87,7 +87,11 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               theme,
             );
             await showList(page);
-            const footer = page.getByRole("button", { name: "Open Updates" });
+            // An offer's button opens its panel; the others open Updates.
+            const offer = state === "offered" || state === "short-offered";
+            const footer = page.getByRole("button", {
+              name: offer ? /^Update available/ : "Open Updates",
+            });
             if (actionable.has(state)) {
               await expect(footer).toBeVisible();
               if (state === "offered" && tracks === "two")
@@ -101,7 +105,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
                 expect(box?.width).toBeGreaterThanOrEqual(44);
                 expect(box?.height).toBeGreaterThanOrEqual(44);
               }
-              await footer.click();
+              if (offer) {
+                await page.keyboard.press("ControlOrMeta+,");
+                await page.getByRole("button", { name: "Updates", exact: true }).click();
+              } else await footer.click();
             } else {
               await expect(footer).toHaveCount(0);
               await page.keyboard.press("ControlOrMeta+,");
@@ -162,10 +169,22 @@ test("F-231: focusing a track as Updates opens keeps the next arrow key on that 
   );
 });
 
+test("F-231: background downloads stay off until switched on", async ({ page }) => {
+  await openFixture(page, "scene=main&updates=offered", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const background = page.getByRole("switch", { name: "Download updates in the background" });
+  await expect(background).toHaveAttribute("aria-checked", "false");
+  await background.click();
+  await expect(background).toHaveAttribute("aria-checked", "true");
+  await background.click();
+  await expect(background).toHaveAttribute("aria-checked", "false");
+});
+
 test("F-030: opens Updates from the footer and keeps keyboard focus on the chosen track", async ({
   page,
 }) => {
-  await openFixture(page, "scene=main&updates=offered", "light");
+  await openFixture(page, "scene=main&updates=failcheck", "light");
   const entry = page.getByRole("button", { name: "Open Updates" });
   await entry.click();
   await page.keyboard.press("Escape");
@@ -174,7 +193,7 @@ test("F-030: opens Updates from the footer and keeps keyboard focus on the chose
   const group = page.getByRole("radiogroup", { name: "Update track" });
   await group.getByRole("radio", { name: "Stable" }).focus();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(group.getByRole("radio", { name: "Stable" })).toBeFocused();
   await page.keyboard.press("ArrowRight");

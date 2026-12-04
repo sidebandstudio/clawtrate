@@ -1,27 +1,22 @@
 import { act, type ReactTestInstance } from "react-test-renderer";
 import type { PanResponderCallbacks } from "react-native";
+import { animatedNative } from "./animated-native.ts";
 
 export function swipeBackNative() {
-  class Value {
-    value: number;
-    constructor(value: number) {
-      this.value = value;
-    }
-    setValue(value: number) {
-      this.value = value;
-    }
-    interpolate(config: object) {
-      return config;
-    }
-  }
-  const animate = (value: Value, { toValue }: { toValue: number }) => ({
+  const motion = animatedNative();
+  const animate = (
+    value: InstanceType<typeof motion.Animated.Value>,
+    { toValue }: { toValue: number },
+  ) => ({
     start(done: (result: { finished: boolean }) => void) {
       value.setValue(toValue);
       done({ finished: true });
     },
+    stop: () => {},
   });
   return {
-    Animated: { View: "AnimatedView", Value, timing: animate, spring: animate },
+    ...motion,
+    Animated: { ...motion.Animated, timing: animate, spring: animate },
     PanResponder: {
       create: (callbacks: PanResponderCallbacks) => ({ panHandlers: callbacks }),
     },

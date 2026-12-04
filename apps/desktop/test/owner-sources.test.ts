@@ -59,6 +59,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
     "static, the providers that name a task and their small models",
+  "packages/core/src/task-names.ts:conversationSource>sections":
+    "one call's messages of one history page the gateway answered, returned as one string",
+  "packages/core/src/task-names.ts:conversationSource>chosen":
+    "one call's choice among those messages, within 1000 characters, returned as one string",
   "packages/core/src/computer-node.ts:COMPUTER_CAPS": "static, the node's two capabilities",
   "packages/core/src/computer-node.ts:COMPUTER_COMMANDS": "static, the node's two commands",
   "packages/core/src/computer-node.ts:COMPUTER_ACTIONS": "static, the fifteen actions it declares",

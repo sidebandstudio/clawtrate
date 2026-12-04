@@ -293,6 +293,7 @@ export function Updates({
   check,
   download,
   restart,
+  setBackgroundDownload,
   waitingMessages = "",
 }: ReturnType<typeof useDesktopUpdateSnapshot> & { waitingMessages?: string }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -496,12 +497,26 @@ export function Updates({
               <p id="update-source" className="b-hint update-source">
                 {action === "Download" && state.kind === "offered"
                   ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
-                  : `Checks ${source} for a newer build, only when you choose to.`}
+                  : `Checks ${source} for a newer build.`}
               </p>
             )}
           </>
         )}
       </div>
+      {/* Not where Download itself is withheld: nothing would install what it fetched. */}
+      {source && !downloadBlocked(s.install) && (
+        <div className="b-field background-download">
+          <span id="background-download-label">Download updates in the background</span>
+          <button
+            type="button"
+            className="b-switch"
+            role="switch"
+            aria-checked={s.backgroundDownload === true}
+            aria-labelledby="background-download-label"
+            onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
+          />
+        </div>
+      )}
       {/* Notes from the site, not the app's own status: outside the status group, under their build. */}
       {s.whatsNew?.coming.map((build, index) => (
         <WhatsNew

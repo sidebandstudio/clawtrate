@@ -67,6 +67,7 @@ vi.mock("react-native", async () => {
     }
   }
   return {
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -533,7 +534,7 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     await act(async () => {
       const row = one(drawn, "bot-otto");
       row.props.onPressIn({ nativeEvent: {} });
-      one(drawn, "home").props.onScroll();
+      one(drawn, "home").props.onScrollBeginDrag();
       row.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
@@ -626,7 +627,7 @@ describe("swiping a row", () => {
     await press(one(drawn, "bot-pip"));
     expect(has(drawn, "swipe-hide-otto")).toBe(false);
     await swipe(drawn, "otto", -120);
-    await act(async () => one(drawn, "home").props.onScroll());
+    await act(async () => one(drawn, "home").props.onScrollBeginDrag());
     expect(has(drawn, "swipe-hide-otto")).toBe(false);
   });
 

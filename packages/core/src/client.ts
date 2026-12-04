@@ -269,6 +269,7 @@ import {
 import {
   asRecord,
   botIdFromSessionKey,
+  namedInAutoLabel,
   rowBotOf,
   groupTasks,
   isExcludedSessionKey,
@@ -277,14 +278,12 @@ import {
   interSessionStart,
   mapAgents,
   mapHistory,
-  plainPreview,
   sentSources,
   startedTaskSince,
   mergeSessionRow,
   sessionChangeRow,
   sessionRowKey,
   sessionRowsFromList,
-  titledByGateway,
   type RawRecord,
 } from "./mapping.ts";
 import { holdsUpdateNotice, mainToReadAgain, rowIdempotencyKey } from "./update-notice.ts";
@@ -447,7 +446,6 @@ import {
   validateGatewayUrl,
 } from "./gateway-url.ts";
 import {
-  cleanLine,
   GATEWAY_NAMES_KEY,
   gatewayNameFor,
   readGatewayNames,
@@ -477,7 +475,6 @@ import {
   MAX_STEPS_PER_TASK,
   MAX_TASK_LINE_CHARS,
   MAX_TEXT_BLOCK_CHARS,
-  MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS as TRACKED_TASKS,
   MAX_UNROUTED,
   RUN,
@@ -546,7 +543,17 @@ import {
   type CreatedTask,
   type TaskActionContext,
 } from "./task-actions.ts";
-import { nameTask } from "./task-names.ts";
+import {
+  FIRST_CHECK_ROWS,
+  hasName,
+  historyFirstText,
+  nameTask,
+  plainTaskName,
+  regenerateTaskName,
+  repairNaming,
+  type NamingContext,
+  type TaskNameOutcome,
+} from "./task-names.ts";
 import { endsRun, fromActivity, WaitingIndex } from "./waiting.ts";
 import {
   coveredRuns,
@@ -818,6 +825,17 @@ type TaskNaming = {
 };
 /** Titles made from tasks' first messages the client keeps (`firstMessageTitles`); the oldest goes past it. */
 export const MAX_FIRST_MESSAGE_TITLES = 200;
+/** The tasks with no name one connection asks a model to name (`nameUnnamed`), newest first. */
+export const MAX_UNNAMED_PER_CONNECTION = 12;
+/** A task this device asked a model to name is not asked again for this long (`namingTried`). */
+export const NAMING_AGAIN_MS = 24 * 60 * 60_000;
+/** The tasks `namingTried` remembers, kept across restarts; the oldest goes past it. */
+export const MAX_NAMING_TRIED = 200;
+/** Where `namingTried` is kept in the host's storage. */
+const NAMING_TRIED_KEY = "task-names-tried";
+const updatedOf = (row: RawRecord) => (typeof row.updatedAt === "number" ? row.updatedAt : 0);
+/** The gateways step 2 of naming is remembered for in this run (`repairsTried`); the oldest goes. */
+export const MAX_REPAIR_GATEWAYS = 16;
 
 /**
  * A title made from a task's first message, and the outgoing message it was made from while that
@@ -2377,6 +2395,29 @@ export class ClawtrateClient {
    */
   private readonly taskNames = new Map<string, TaskNaming>();
   /**
+   * The tasks this device asked a model to name, by gateway, key and session, with when, oldest
+   * first, up to `MAX_NAMING_TRIED`: none is asked again within `NAMING_AGAIN_MS`. Kept in the
+   * host's storage, so a restart or a flapping connection doesn't ask again; read once.
+   */
+  private readonly namingTried = new Map<string, number>();
+  private namingTriedRead = false;
+  /** The connection `nameUnnamed` runs on, while it runs; two passes never overlap. */
+  private unnamedRun: number | null = null;
+  /** The tasks the current connection (`epoch`) asked a model to name without a press. */
+  private unnamedAsked = { epoch: -1, count: 0 };
+  /**
+   * The tasks a row event queued for `nameUnnamed` on the current connection (`unnamedQueuedOn`), by key
+   * and session, oldest first, up to `MAX_FIRST_MESSAGE_TITLES`: none is queued twice.
+   */
+  private readonly unnamedQueued = new Set<string>();
+  private unnamedQueuedOn = -1;
+  /** The queued tasks `nameUnnamed` hasn't reached yet, by key, oldest first. */
+  private readonly unnamedWaiting = new Set<string>();
+  /** The gateways step 2 of naming was written on in this run (`repairNaming`). */
+  private readonly repairsTried = new Set<string>();
+  /** Whether the latest hello's `features.methods` lists the title call, or null when it listed none. */
+  private titleAdvertised: boolean | null = null;
+  /**
    * The title each task's first message makes, by task key, oldest first: what a task shows when
    * nothing stronger names it (`taskTitle`, #741). From the creation that sent the message, then
    * from what the task's transcript shows (`settleFirstMessage`); gone with the task.
@@ -2864,7 +2905,7 @@ export class ClawtrateClient {
     },
     secure: () => this.secureCredentials(),
     gatewayId: () => this.state.connection.gatewayId,
-    deviceId: () => this.state.connection.deviceId,
+    deviceId: () => this.identity?.deviceId ?? this.state.connection.deviceId,
     gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
@@ -3225,6 +3266,8 @@ export class ClawtrateClient {
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
       if (switched) this.requireNoPendingGatewayMessages();
+      // T3 Code's sign-in window is shut on its gateway before the socket goes.
+      if (this.t3Open()) await this.t3.leaving();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -3289,6 +3332,10 @@ export class ClawtrateClient {
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
+      if (this.t3Open()) {
+        await this.t3.leaving();
+        if (external?.signal.aborted || (external && stops !== this.stops)) return;
+      }
       this.selectionApplied = selection;
       // The person chose to connect, and that choice is now the attempt: a new pairing may ask
       // for full access, unless a refusal or loss accepted since this Connect began says not.
@@ -3348,6 +3395,7 @@ export class ClawtrateClient {
     return this.changeConnection(async () => {
       const target = validateGatewayUrl(url);
       if (!this.isAllowed(target)) throw new GatewayNotAllowedError(target);
+      if (this.t3Open()) await this.t3.leaving();
       this.selectionApplied = selection;
       if (this.settings?.url !== target) this.abandonAccessRequest("Switched to another gateway.");
       this.setupCode = null;
@@ -3406,7 +3454,11 @@ export class ClawtrateClient {
    * token remain. With `gatewayUrl`, only that gateway is forgotten: the address
    * the person saw, which another viewer may have changed since.
    */
-  async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
+  async disconnect(
+    gatewayUrl?: string,
+    selection?: number,
+    options: { deferDesktopSignInCleanup?: boolean } = {},
+  ): Promise<void> {
     const asked = ++this.selectionAsked;
     // Leaving a code attempt before its point of no return ends it now, before this waits its turn,
     // and nothing of it has been stored; past that point it is an ordinary pairing, and this a
@@ -3440,6 +3492,7 @@ export class ClawtrateClient {
         this.selectAgain(asked, previous);
         return;
       }
+      if (this.t3Open()) await this.t3.leaving();
       // Forgotten first: a gateway the host could not forget stays connected, as it stays saved,
       // and stays the selection it was. A record another client on this store saved or changed
       // since is that client's, and stays, even for this gateway.
@@ -3452,8 +3505,9 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
-        // The gateway computer's sign-in goes with the gateway.
-        await this.signIns.forget(forgotten).catch(() => undefined);
+        // A host with a saved gateway list checks its other addresses before erasing the sign-in.
+        if (!options.deferDesktopSignInCleanup)
+          await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }
@@ -3463,6 +3517,21 @@ export class ClawtrateClient {
         asked,
         replacing?.previous && saved?.url === replacing.previous.url ? saved : null,
       );
+    });
+  }
+
+  /** Erase a removed address's index and the sign-ins whose last saved address went with it. */
+  async eraseDesktopSignIn(
+    url: string,
+    gatewayIds: readonly string[],
+    retainedIds: readonly string[] | null,
+  ): Promise<void> {
+    await this.connectionCommand(async () => {
+      if (this.settings?.url === url) throw new GatewayChangedError();
+      await this.loadIdentity();
+      const active = this.state.connection.gatewayId;
+      const retained = active && retainedIds ? [...retainedIds, active] : retainedIds;
+      await this.signIns.forgetSaved(url, gatewayIds, retained);
     });
   }
 
@@ -3576,6 +3645,7 @@ export class ClawtrateClient {
           });
         }
       }
+      if (this.t3Open()) await this.t3.leaving();
       if (stops !== this.stops) return;
       // Counted once it opens: one whose open failed, or was stopped, leaves startup to open the
       // saved gateway. A stop frees the queue at once: the open, still reading this device's
@@ -3853,6 +3923,7 @@ export class ClawtrateClient {
   async suspend(): Promise<void> {
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
+      if (this.t3Open()) await this.t3.leaving();
       // Saved, so a restart does not reconnect by itself; a token typed for this attempt ends with it.
       // Taken before the read: a refusal during it ends the attempt and drops its token from memory.
       const url = this.settings.url;
@@ -10438,6 +10509,11 @@ export class ClawtrateClient {
     await this.t3.check();
   }
 
+  /** T3 Code's sign-in window is held on this gateway: leaving it waits for it to be shut. */
+  private t3Open(): boolean {
+    return this.state.t3Code?.waiting === true;
+  }
+
   /** Cancel, or Turn off: the server switched off, read back. */
   endT3SignIn(stamp: GatewayStamp): Promise<T3Outcome> {
     return this.t3.end(stamp);
@@ -13871,6 +13947,7 @@ export class ClawtrateClient {
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
     this.taskNames.clear();
+    this.unnamedWaiting.clear();
     this.firstMessageTitles.clear();
     this.firstMessageGateway = null;
   }
@@ -14236,6 +14313,7 @@ export class ClawtrateClient {
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
     this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
+    this.titleAdvertised = listed === null ? null : listed.includes("sessions.title.prepare");
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
     void this.thisMac?.refresh();
@@ -14770,10 +14848,17 @@ export class ClawtrateClient {
    * waiting key the gateway doesn't list is not read for without end.
    */
   private replaceRows(rows: Map<string, RawRecord>, read: ReadStamp, epoch: number): void {
+    // The rows this connection listed before: a task new since then is named by itself.
+    const before =
+      this.state.discovery.tasksRead !== null && this.rowsReadHere()
+        ? new Set(this.rows.keys())
+        : null;
     this.rows = rows;
     // The rows first: between the two, a row shown with the earlier stamp is refused, never sent.
     this.publishTasks();
     this.setDiscovery({ tasksRead: read });
+    void this.nameUnnamed(this.epoch);
+    if (before) for (const key of rows.keys()) if (!before.has(key)) this.queueUnnamed(key);
     if (epoch !== this.waitingEpoch && this.waiting.keys().some(this.unheldWait))
       this.scheduleRefresh(this.generation);
   }
@@ -14869,7 +14954,7 @@ export class ClawtrateClient {
     from: string | null,
     session: string | null,
   ): boolean {
-    const title = cleanLine(plainPreview(text) ?? "", MAX_TITLE_CHARS);
+    const title = plainTaskName(text ?? "");
     if (!title) return this.firstMessageTitles.delete(id);
     const kept = this.firstMessageTitles.get(id);
     if (
@@ -14899,7 +14984,6 @@ export class ClawtrateClient {
    */
   private settleFirstMessage(key: string): boolean {
     const id = capId(key, MAX_ID_CHARS);
-    if (!titledByGateway(id)) return false;
     const transcript = this.state.transcripts[key];
     if (transcript?.status !== "ready" || transcript.hasMore) return false;
     const read = this.historyReads.get(key);
@@ -15199,6 +15283,11 @@ export class ClawtrateClient {
       return;
     }
     const merged = mergeSessionRow(cached, row);
+    // A full event row leaves out a name that was cleared: the gateway deletes it (2026.12.1's
+    // `sessions.patch` deletes a `label` or `autoLabel` patched to null).
+    if (asRecord(asRecord(payload)?.session))
+      for (const field of ["label", "autoLabel"] as const)
+        if (!(field in row)) delete merged[field];
     if (this.options.taskModelSettings && asRecord(asRecord(payload)?.session)) {
       // A full event row omits session settings that were cleared.
       merged.model = row.model;
@@ -15210,6 +15299,8 @@ export class ClawtrateClient {
       this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));
     else this.rows.delete(key);
     this.publishTasks();
+    // A task that has its message now and still no name is named here too.
+    this.queueUnnamed(key);
   }
 
   /**
@@ -16578,19 +16669,258 @@ export class ClawtrateClient {
       first: null,
       later: [],
     });
-    const ctx = this.actionContext(null, this.epoch);
-    void nameTask(
-      {
-        request: ctx.request,
-        row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null,
-        botModel: () => this.state.bots.find((bot) => bot.id === botId)?.model ?? null,
-      },
-      { key, sessionId, botId, text, ownSends },
-    )
+    void nameTask(this.namingContext(key, botId, this.actionContext(null, this.epoch).request), {
+      key,
+      sessionId,
+      botId,
+      text,
+      ownSends,
+    })
       .catch(() => null)
       .finally(() => {
         if (this.taskNames.get(key)?.stage === "naming") this.taskNames.delete(key);
       });
+  }
+
+  /**
+   * What naming a task reads and asks through (`task-names.ts`), on `request`'s connection. Step 2
+   * is offered on an admin connection, until it is written on that gateway in this run; the
+   * gateway's own setting is its lasting record.
+   */
+  private namingContext(
+    key: string,
+    botId: string,
+    request: (method: string, params: unknown) => Promise<unknown>,
+  ): NamingContext {
+    const gatewayId = this.state.connection.gatewayId;
+    const admin = this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE);
+    return {
+      request,
+      row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null,
+      botModel: () => this.state.bots.find((bot) => bot.id === botId)?.model ?? null,
+      titleListed: this.titleAdvertised !== false,
+      ...(admin && gatewayId !== null && !this.options.readOnly
+        ? {
+            repair: async (bot: string) => {
+              if (this.repairsTried.has(gatewayId)) return false;
+              const written = await repairNaming(
+                request,
+                (id, send) => this.accounts.readStatus(id, send),
+                bot,
+              );
+              // Only a write spends it: a bot it doesn't fit leaves it for the next one.
+              if (written) {
+                if (this.repairsTried.size >= MAX_REPAIR_GATEWAYS) {
+                  const oldest = this.repairsTried.values().next();
+                  if (!oldest.done) this.repairsTried.delete(oldest.value);
+                }
+                this.repairsTried.add(gatewayId);
+              }
+              return written;
+            },
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * Whether this device asked a model to name the task `id` (gateway, key and session) within
+   * `NAMING_AGAIN_MS`; if not, it is noted as asked now, in the host's storage too, unless `note`
+   * is false.
+   */
+  private async askedToday(id: string, note = true): Promise<boolean> {
+    const tried = this.namingTried;
+    if (!this.namingTriedRead) {
+      this.namingTriedRead = true;
+      const stored = await this.host.storage.get(NAMING_TRIED_KEY).catch(() => null);
+      let entries: unknown = [];
+      try {
+        entries = stored ? JSON.parse(stored) : [];
+      } catch {
+        // Unreadable: nothing remembered.
+      }
+      for (const each of (Array.isArray(entries) ? entries : []).slice(-MAX_NAMING_TRIED))
+        if (Array.isArray(each) && typeof each[0] === "string" && typeof each[1] === "number")
+          if (!tried.has(each[0])) tried.set(each[0], each[1]);
+    }
+    const now = this.now();
+    const at = tried.get(id);
+    if (at !== undefined && now - at >= 0 && now - at < NAMING_AGAIN_MS) return true;
+    if (!note) return false;
+    tried.delete(id);
+    if (tried.size >= MAX_NAMING_TRIED) {
+      const oldest = tried.keys().next();
+      if (!oldest.done) tried.delete(oldest.value);
+    }
+    tried.set(id, now);
+    await this.host.storage.set(NAMING_TRIED_KEY, JSON.stringify([...tried])).catch(() => null);
+    return false;
+  }
+
+  /**
+   * Whether a listed row is a task Clawtrate made with a message and no name (no `label`, no
+   * `autoLabel`), that this device isn't naming from its own first message.
+   */
+  private unnamed(row: RawRecord): boolean {
+    const key = sessionRowKey(row);
+    return (
+      key !== null &&
+      namedInAutoLabel(key) &&
+      row.archived !== true &&
+      !hasName(row) &&
+      typeof row.sessionId === "string" &&
+      // A task with no message takes no place.
+      typeof row.lastMessagePreview === "string" &&
+      row.lastMessagePreview.trim() !== "" &&
+      !this.taskNames.has(key)
+    );
+  }
+
+  /** The floor this device holds for a task in `sessionId`, or null (`firstMessageTitles`). */
+  private heldFloor(id: string, sessionId: string): string | null {
+    const kept = this.firstMessageTitles.get(id);
+    return kept && kept.epoch === this.epoch && !otherSession(kept.session, sessionId)
+      ? kept.title
+      : null;
+  }
+
+  /**
+   * A row event left a task with no name and no floor on this device (`unnamed`, `heldFloor`):
+   * that one task goes to `nameUnnamed`'s worker, once per connection, not counted against
+   * `MAX_UNNAMED_PER_CONNECTION`.
+   */
+  private queueUnnamed(id: string): void {
+    const row = this.rows.get(id);
+    if (!row || !this.unnamed(row) || this.heldFloor(id, row.sessionId as string) !== null) return;
+    if (this.unnamedQueuedOn !== this.epoch) {
+      this.unnamedQueued.clear();
+      this.unnamedQueuedOn = this.epoch;
+    }
+    const once = `${id}\u0000${row.sessionId as string}`;
+    const queued = this.unnamedQueued;
+    if (queued.has(once)) return;
+    if (queued.size >= MAX_FIRST_MESSAGE_TITLES) {
+      const oldest = queued.values().next();
+      if (!oldest.done) queued.delete(oldest.value);
+    }
+    queued.add(once);
+    this.unnamedWaiting.add(id);
+    void this.nameUnnamed(this.epoch, false);
+  }
+
+  /**
+   * Name the tasks with no name (`unnamed`), one at a time: from a task list read on this
+   * connection, newest first, at most `MAX_UNNAMED_PER_CONNECTION` on it; then each task a row
+   * event queued (`queueUnnamed`). Each one's first message is read from the gateway's history
+   * unless this device holds its floor already, so the row shows the floor on this device too; on
+   * a connection that writes, a model is then asked for its name, at most once in
+   * `NAMING_AGAIN_MS` by this device.
+   */
+  private async nameUnnamed(epoch: number, listed = true): Promise<void> {
+    if (this.unnamedRun !== null) return;
+    const writes = !this.options.readOnly && this.state.connection.canWrite;
+    const gatewayId = this.state.connection.gatewayId;
+    if (gatewayId === null) return;
+    if (this.unnamedAsked.epoch !== epoch) this.unnamedAsked = { epoch, count: 0 };
+    const asked = this.unnamedAsked;
+    const fromList = listed
+      ? [...this.rows.values()]
+          .filter((row) => this.unnamed(row))
+          .sort((a, b) => updatedOf(b) - updatedOf(a))
+      : [];
+    if (fromList.length === 0 && this.unnamedWaiting.size === 0) return;
+    this.unnamedRun = epoch;
+    try {
+      /** One task: its floor, then a model's name. False when it took no turn. */
+      const one = async (row: RawRecord): Promise<boolean> => {
+        const key = sessionRowKey(row)!;
+        const sessionId = row.sessionId as string;
+        const botId = rowBotOf(key, row);
+        const id = capId(key, MAX_ID_CHARS);
+        const now = this.rows.get(id) ?? null;
+        if (!botId || !now || !this.unnamed(now) || otherSession(sessionId, sessionOfRow(now)))
+          return false;
+        const asking = `${gatewayId}\u0000${key}\u0000${sessionId}`;
+        let text = this.heldFloor(id, sessionId);
+        // The floor is held and no model is to be asked: nothing to do.
+        if (text !== null && (!writes || (await this.askedToday(asking, false)))) return false;
+        const request = this.actionContext(null, epoch).request;
+        if (text === null) {
+          text = await request("chat.history", { sessionKey: key, limit: FIRST_CHECK_ROWS })
+            .then(historyFirstText)
+            .catch(() => null);
+          if (!text || epoch !== this.epoch) return true;
+          // The floor, on this device too, while the row is still that session.
+          if (
+            !otherSession(sessionId, sessionOfRow(this.rows.get(id))) &&
+            this.keepFirstMessage(id, text, null, sessionId)
+          )
+            this.publishTasks();
+        }
+        if (!writes || (await this.askedToday(asking))) return true;
+        await nameTask(this.namingContext(key, botId, request), {
+          key,
+          sessionId,
+          botId,
+          text,
+        }).catch(() => null);
+        return true;
+      };
+      for (const row of fromList) {
+        if (epoch !== this.epoch || asked.count >= MAX_UNNAMED_PER_CONNECTION) break;
+        if (await one(row)) asked.count += 1;
+      }
+      while (epoch === this.epoch && this.unnamedWaiting.size > 0) {
+        const id = this.unnamedWaiting.values().next().value!;
+        this.unnamedWaiting.delete(id);
+        const row = this.rows.get(id);
+        if (row) await one(row);
+      }
+    } finally {
+      if (this.unnamedRun === epoch) this.unnamedRun = null;
+    }
+  }
+
+  /**
+   * "Regenerate name" (`regenerateTaskName`) on a listed task Clawtrate made: a model's name from
+   * its conversation so far, with `stamp` as for `archiveTask`. Answers what it did; a task this
+   * client doesn't hold from the list with its session, or one Clawtrate didn't make, is refused,
+   * and so is a refusal of access. `sessionId` is the session the person pressed it on: a task
+   * held on another one now was reset since, and nothing is read or written.
+   */
+  async regenerateTaskName(
+    key: string,
+    sessionId: string,
+    options: { owner?: object; stamp?: GatewayStamp } = {},
+  ): Promise<TaskNameOutcome> {
+    const ctx = await this.settleTaskWrite(options.owner ?? null, options.stamp);
+    await ctx.ensureWrite();
+    const row = this.rows.get(capId(key, MAX_ID_CHARS)) ?? null;
+    const botId = row ? rowBotOf(key, row) : null;
+    if (!row || !botId || typeof row.sessionId !== "string")
+      throw new Error("This task isn't listed.");
+    if (!namedInAutoLabel(key)) throw new Error("Only a task Clawtrate made can be named again.");
+    const current =
+      Object.values(this.state.tasksByBot)
+        .flat()
+        .find((task) => task.key === key)?.title ?? null;
+    const outcome = await regenerateTaskName(this.namingContext(key, botId, ctx.request), {
+      key,
+      botId,
+      sessionId,
+      current,
+    });
+    // Shown at once, as written: the typed name gone, the new one in its place. The gateway's
+    // event says the same when it comes.
+    const id = capId(key, MAX_ID_CHARS);
+    const held = this.rows.get(id);
+    if (outcome.status === "renamed" && held && held.sessionId === sessionId) {
+      const shown: RawRecord = { ...held, autoLabel: outcome.name };
+      delete shown.label;
+      this.rows.set(id, SESSION_ROW(shown, this.options.taskModelSettings));
+      this.publishTasks();
+    }
+    return outcome;
   }
 
   /** A bot's replacement first task, "Main", after its last unarchived task went (F-424). */

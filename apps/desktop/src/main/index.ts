@@ -762,6 +762,11 @@ async function main(): Promise<void> {
   );
   ipcMain.handle("clawtrate:update:track", (_event, track: unknown) => updates.chooseTrack(track));
   ipcMain.handle("clawtrate:update:download", (_event, id: unknown) => updates.download(id));
+  ipcMain.handle("clawtrate:update:background", (_event, on: unknown) =>
+    updates.setBackgroundDownload(on),
+  );
+  // At launch and every hour, by itself: nothing downloads unless background downloads are on.
+  updates.checkHourly();
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;

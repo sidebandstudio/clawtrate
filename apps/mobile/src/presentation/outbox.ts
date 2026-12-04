@@ -307,13 +307,14 @@ export function withOutgoing(
   bots?: readonly Pick<Bot, "id" | "name">[],
 ): ShownRow[] {
   const active = activeRun(transcript);
-  const bubbles = outgoingBubbles(transcript);
-  const { foot } = endPlaces(transcript);
+  const { foot, resent } = endPlaces(transcript);
+  const drawn = (message: OutgoingMessage) => !resent.messages.has(message.id);
+  const bubbles = outgoingBubbles(transcript).filter(drawn);
   const joined = new Map<string, string>();
   // Steers whose finished run is already in history go before the live rows.
   const afterHistory: OutgoingMessage[] = [];
   for (const run of foot) {
-    const steers = steersOutside(run, transcript);
+    const steers = steersOutside(run, transcript).filter(drawn);
     for (const steer of steers) joined.set(steer.id, run.id);
     if (run !== active && run.anchorItemId !== null && !heldByEngine(run, transcript))
       afterHistory.push(...steers);

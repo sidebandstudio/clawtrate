@@ -45,9 +45,11 @@ const task = (change: Partial<Task> = {}): Task => ({
   unread: false,
   ...change,
 });
+const dashboard = (change: Partial<Task> = {}) =>
+  task({ key: "agent:otto:dashboard:disk", ...change });
 
 describe("a held task's choices, as the desktop's menu decides them", () => {
-  it("F-056 F-022 F-277 F-278: where the connection writes, Rename, Mark as unread, Archive and Delete, in the desktop's order; pins and the conversation ID stay the desktop's", () => {
+  it("F-056 F-022 F-277 F-278: the phone adds Regenerate name after Rename and leaves out Pin and Copy conversation ID", () => {
     expect(taskMenuItems(task(), true)).toEqual([
       "rename",
       "pin",
@@ -56,43 +58,72 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "archive",
       "delete",
     ]);
-    expect(heldTaskActions(task(), true)).toEqual(["rename", "mark", "archive", "delete"]);
+    expect(heldTaskActions(dashboard(), true, true)).toEqual([
+      "rename",
+      "regenerate",
+      "mark",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(task(), true, true)).toEqual(["rename", "mark", "archive", "delete"]);
   });
 
   it("on a connection that only reads, nothing: each would be refused", () => {
-    expect(heldTaskActions(task(), false)).toEqual([]);
+    expect(heldTaskActions(dashboard(), false, false)).toEqual([]);
     expect(archivedMenuItems(false)).toEqual([]);
   });
 
+  it("requires a live write grant and a held session for Regenerate name", () => {
+    expect(heldTaskActions(dashboard(), true, false)).toEqual([
+      "rename",
+      "mark",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(dashboard({ sessionId: null }), true, true)).toEqual([
+      "rename",
+      "mark",
+      "archive",
+      "delete",
+    ]);
+  });
+
   it("F-424: a bot's main task is neither archived nor deleted, so neither is offered", () => {
-    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true)).toEqual([
+    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true, true)).toEqual([
       "rename",
       "mark",
     ]);
   });
 
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
-    const idle = task({ title: "A long title that a row cuts short at the default size" });
-    expect(taskSheet(idle, heldTaskActions(idle, true), false)).toEqual({
+    const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
+    expect(taskSheet(idle, heldTaskActions(idle, true, true), false)).toEqual({
       title: "A long title that a row cuts short at the default size",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Mark as unread", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: ["Rename", "Regenerate name", "Mark as unread", "Archive", "Delete…", "Cancel"],
+      cancelButtonIndex: 5,
+      destructiveButtonIndex: 4,
     });
     // Unread, it is Mark as read; working, Archive asks first and its note goes.
-    const working = task({ status: "running", unread: true });
-    expect(taskSheet(working, heldTaskActions(working, true), true)).toEqual({
+    const working = dashboard({ status: "running", unread: true });
+    expect(taskSheet(working, heldTaskActions(working, true, true), true)).toEqual({
       title: "Disk space",
-      options: ["Rename", "Mark as read", "Stop and archive…", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: [
+        "Rename",
+        "Regenerate name",
+        "Mark as read",
+        "Stop and archive…",
+        "Delete…",
+        "Cancel",
+      ],
+      cancelButtonIndex: 5,
+      destructiveButtonIndex: 4,
     });
     for (const status of ["waiting", "queued"] as const)
       expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
     // The main task's sheet has no Delete, so nothing in red.
     const main = task({ key: "agent:otto:main", isMain: true });
-    expect(taskSheet(main, heldTaskActions(main, true), false)).toEqual({
+    expect(taskSheet(main, heldTaskActions(main, true, true), false)).toEqual({
       title: "Disk space",
       options: ["Rename", "Mark as unread", "Cancel"],
       cancelButtonIndex: 2,

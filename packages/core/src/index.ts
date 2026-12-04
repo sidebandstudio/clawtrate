@@ -68,6 +68,7 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export { plainTaskName, REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
 export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";

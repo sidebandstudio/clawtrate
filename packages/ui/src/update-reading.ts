@@ -207,6 +207,12 @@ export class UpdateReading {
   chooseTrack = (track: UpdateTrack) => this.send({ kind: "choose", track });
   restart = (offerId: string) => this.send({ kind: "restart", offerId });
   download = (offerId: string) => this.send({ kind: "download", offerId });
+  /** A setting, not an update action: it never waits for one, and a refusal leaves it as it was. */
+  setBackgroundDownload = (on: boolean) =>
+    this.host.setBackgroundDownload(on).then(
+      (reply) => this.accept(reply.snapshot),
+      () => {},
+    );
 }
 
 export function useDesktopUpdateSnapshot(host: DesktopUpdates) {
@@ -221,5 +227,6 @@ export function useDesktopUpdateSnapshot(host: DesktopUpdates) {
     download: store.download,
     restart: store.restart,
     chooseTrack: store.chooseTrack,
+    setBackgroundDownload: store.setBackgroundDownload,
   };
 }
