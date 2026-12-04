@@ -196,7 +196,7 @@ test.describe("behaviour", () => {
     expect(await opened(page)).toEqual([]);
     await field.fill(ADDRESS);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    expect(await opened(page)).toEqual([LINK]);
+    await expect.poll(() => opened(page)).toEqual([LINK]);
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
   });
 
