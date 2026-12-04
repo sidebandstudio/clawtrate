@@ -1,0 +1,392 @@
+import {
+  actionsLineOf,
+  actionWords,
+  activeRun,
+  askUserQuestionId,
+  foldLineOf,
+  groupFeed,
+  lineOf,
+  mergeThoughts,
+  readingContextOf,
+  replyRow,
+  segmentFromStep,
+  type ActionCall,
+  type FeedEntry,
+  type ReadingContext,
+  type Run,
+  type Step,
+  type Transcript,
+} from "@clawtrate/core";
+import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
+import { isMessagedStep } from "./messaged.ts";
+import type { ChatShownRow } from "./questions.ts";
+
+type Detail = Extract<ChatShownRow, { kind: "action" | "thought" | "messaged" }>;
+type ActivityDetail = Detail & { activityId: string };
+type ReadStep = (step: Step, run: Run) => ActionCall;
+type Running = Extract<ChatShownRow, { kind: "running" }>;
+type Finished = Extract<ChatShownRow, { kind: "run-line" }>;
+
+export type ActivityRow = {
+  kind: "activity";
+  id: string;
+  details: Detail[];
+  running: Running | null;
+  finished: Finished | null;
+  text: string;
+};
+export type ApprovalNotice = { kind: "approval"; id: string };
+export type ConversationRow =
+  (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
+
+const callsOf = (row: Detail) =>
+  row.kind === "action"
+    ? row.calls.map((call) => call.id)
+    : row.kind === "messaged"
+      ? [row.callId]
+      : [];
+
+function actionDetail(calls: readonly ActionCall[], ctx: ReadingContext): Detail {
+  const first = calls[0]!;
+  const line = calls.length === 1 ? lineOf(first, ctx) : foldLineOf([...calls], ctx);
+  return { kind: "action", id: first.id, text: line.title, spoken: line.spoken, calls };
+}
+
+/** What the stream has reported but the transcript hasn't drawn yet. */
+function liveDetails(
+  run: Run,
+  transcript: Transcript,
+  drawnCalls: ReadonlySet<string>,
+  drawnThoughts: ReadonlySet<string>,
+  historicalThoughts: Map<string, number>,
+  openQuestions: ReadonlySet<string>,
+  showThinking: boolean,
+  readStep: ReadStep,
+  excerpt: (text: string) => string,
+): Detail[] {
+  const ctx = readingContextOf(transcript);
+  const entries = run.steps.flatMap<FeedEntry<null>>((step) => {
+    if (step.kind === "reasoning") {
+      if (!showThinking || drawnThoughts.has(step.id) || !step.output?.text.trim()) return [];
+      const text = excerpt(step.output.text);
+      // Older history can give the same segment a row id without its live step id.
+      const already = historicalThoughts.get(text) ?? 0;
+      if (already > 0) {
+        historicalThoughts.set(text, already - 1);
+        return [];
+      }
+      return [{ type: "reasoning", segment: { ...segmentFromStep(step), text } }];
+    }
+    const id = step.toolCallId ?? step.id;
+    if (drawnCalls.has(id)) return [{ type: "break", id, ref: null }];
+    if (
+      openQuestions.size > 0 &&
+      (openQuestions.has(id) ||
+        openQuestions.has(askUserQuestionId(run.id, id)) ||
+        openQuestions.has(askUserQuestionId(transcript.sessionKey, id)))
+    )
+      return [{ type: "break", id, ref: null }];
+    return isMessagedStep(step)
+      ? [{ type: "card", id, ref: null }]
+      : [{ type: "action", call: readStep(step, run) }];
+  });
+  const rows: Detail[] = [];
+  const thought = (value: ReturnType<typeof mergeThoughts> | null) => {
+    if (value)
+      rows.push({ kind: "thought", id: value.id, thought: value, revision: run.reasoningRevision });
+  };
+  for (const group of groupFeed(entries, ctx)) {
+    if (group.type === "thought") thought(group.thought);
+    if (group.type === "card") {
+      thought(group.thought);
+      rows.push({ kind: "messaged", id: group.key, callId: group.key });
+    }
+    if (group.type === "action" || group.type === "fold") {
+      const calls =
+        group.type === "action" ? [group.call] : group.members.map((member) => member.call);
+      if (group.type === "action") thought(group.thought);
+      else for (const member of group.members) thought(member.thought);
+      rows.push(actionDetail(calls, ctx));
+    }
+  }
+  return rows;
+}
+
+type Placed<T> = { row: T; at: number };
+type Block = {
+  row: ActivityRow;
+  at: number;
+  calls: ActionCall[];
+  details: Placed<ActivityDetail>[];
+  finishedAt: number;
+};
+
+const detailIds = (row: Detail) =>
+  row.kind === "thought" ? row.thought.segments.map(({ id }) => id) : callsOf(row);
+
+/** Fold the work after placing the question cards and outbox. Those rows keep their own places. */
+export function withRunActivity(
+  rows: readonly ChatShownRow[],
+  transcript: Transcript,
+  showThinking: boolean,
+  readStep: ReadStep,
+  excerpt: (text: string) => string = (text) => text,
+  isOpen: (id: string) => boolean = () => false,
+): ConversationRow[] {
+  const active = activeRun(transcript);
+  const ctx = readingContextOf(transcript);
+  const owner = new Map<string, Run>();
+  const prompts = new Map<string, Run>();
+  const positions = new Map<string, number>();
+  const pending = new Set<string>();
+  const approvalRuns = new Set<string>();
+  for (const approval of transcript.approvals) {
+    if (approval.status !== "pending") continue;
+    if (approval.runId && !approval.runEnded) approvalRuns.add(approval.runId);
+    if (approval.toolCallId) pending.add(approval.toolCallId);
+    if (approval.stepId) pending.add(approval.stepId);
+  }
+  for (const run of transcript.runs) {
+    for (const id of [run.anchorItemId, run.messageId]) if (id) prompts.set(id, run);
+    if (run.pendingCards.some((card) => card.kind === "approval")) approvalRuns.add(run.id);
+    for (const step of run.steps) {
+      const id = step.toolCallId ?? step.id;
+      owner.set(id, run);
+      if (step.approvalId && step.status === "waiting") pending.add(id);
+      if (pending.has(step.id)) pending.add(id);
+      if (pending.has(id) && (run.state === "running" || run.state === "waiting"))
+        approvalRuns.add(run.id);
+    }
+  }
+
+  const kept: Placed<ConversationRow>[] = [];
+  const blocks = new Map<string, Block>();
+  const drawnCalls = new Set<string>();
+  const drawnThoughts = new Set<string>();
+  const questions = new Set<string>();
+  const timestamps = new Map(transcript.items.map((item) => [item.id, item.timestamp]));
+  const steers = new Map(
+    transcript.outbox
+      .filter((message) => message.mode === "steer")
+      .map((message) => [message.id, message.leftAt ?? message.createdAt]),
+  );
+  const interrupts: Array<{ at: number; time: number }> = [];
+  const block = (id: string, at: number) => {
+    const existing = blocks.get(id);
+    if (existing) return existing;
+    const made: Block = {
+      at,
+      calls: [],
+      details: [],
+      finishedAt: at,
+      row: { kind: "activity", id, details: [], running: null, finished: null, text: "" },
+    };
+    blocks.set(id, made);
+    return made;
+  };
+  const replyPlace = (run: Run) => {
+    const live = positions.get(`live:${run.id}`);
+    if (live !== undefined) return live;
+    const reply = replyRow(run, transcript.items);
+    return reply ? positions.get(messageBubbleKey(reply.itemId, reply.block)) : undefined;
+  };
+  const place = (run: Run, at: number) => {
+    const anchor = positions.get(run.anchorItemId ?? "") ?? positions.get(run.messageId ?? "");
+    const reply = replyPlace(run);
+    return anchor === undefined ? Math.min(at, reply ?? at) : anchor + 1;
+  };
+  const add = (target: Block, detail: Detail, at: number) => {
+    const placed = (row: Detail): Placed<ActivityDetail> => ({
+      row: { ...row, activityId: target.row.id },
+      at,
+    });
+    if (detail.kind === "action") {
+      target.calls.push(...detail.calls);
+      const waiting = detail.calls.filter((call) => pending.has(call.id));
+      if (waiting.length > 0) {
+        for (const call of waiting) kept.push(placed(actionDetail([call], ctx)));
+        const rest = detail.calls.filter((call) => !pending.has(call.id));
+        if (rest.length > 0) target.details.push(placed(actionDetail(rest, ctx)));
+        return;
+      }
+    }
+    if (detail.kind === "messaged" && pending.has(detail.callId)) kept.push(placed(detail));
+    else target.details.push(placed(detail));
+  };
+
+  let turn = "history";
+  rows.forEach((row, at) => {
+    positions.set(row.id, at);
+    if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
+      turn = row.id;
+    if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
+    const time =
+      row.kind === "question"
+        ? row.card.createdAt
+        : row.kind === "user" && row.steered
+          ? timestamps.get(row.id)
+          : steers.get(row.id);
+    if (time != null) interrupts.push({ at, time });
+    if (row.kind === "run-line") {
+      const target = block(row.runId, at);
+      target.row.finished = row;
+      target.finishedAt = at;
+      return;
+    }
+    if (row.kind === "running" && active) {
+      block(active.id, at).row.running = row;
+      return;
+    }
+    if (row.kind === "action" || row.kind === "thought" || row.kind === "messaged") {
+      const ids = callsOf(row);
+      ids.forEach((id) => drawnCalls.add(id));
+      const segments = row.kind === "thought" ? row.thought.segments : [];
+      segments.forEach(({ id }) => drawnThoughts.add(id));
+      const run =
+        [...ids, ...segments.map(({ id }) => id)].map((id) => owner.get(id)).find(Boolean) ??
+        prompts.get(turn);
+      const target = block(run?.id ?? `history:${turn}`, at);
+      // A fold from history may straddle a step that is still held only in the stream.
+      const first = run?.steps.findIndex((step) => step.toolCallId === ids[0]) ?? -1;
+      const last = run?.steps.findIndex((step) => step.toolCallId === ids.at(-1)) ?? -1;
+      if (
+        row.kind === "action" &&
+        first !== -1 &&
+        run?.steps
+          .slice(first + 1, last)
+          .some((step) => step.toolCallId && !ids.includes(step.toolCallId))
+      ) {
+        row.calls.forEach((call, index) => {
+          const position = at + index / (2 * row.calls.length);
+          positions.set(call.id, position);
+          add(target, actionDetail([call], ctx), position);
+        });
+      } else {
+        for (const id of detailIds(row)) positions.set(id, at);
+        add(target, row, at);
+      }
+      return;
+    }
+    kept.push({ row, at });
+  });
+
+  for (const run of transcript.runs) {
+    const needsApproval = approvalRuns.has(run.id);
+    const target = blocks.get(run.id) ?? (needsApproval ? block(run.id, rows.length) : undefined);
+    if (!target) continue;
+    const start = place(run, target.at);
+    if (run === active || run.origin !== "history") {
+      const historicalThoughts = new Map<string, number>();
+      for (const { row: detail } of target.details) {
+        if (detail.kind !== "thought") continue;
+        for (const segment of detail.thought.segments) {
+          if (!owner.has(segment.id))
+            historicalThoughts.set(segment.text, (historicalThoughts.get(segment.text) ?? 0) + 1);
+        }
+      }
+      // History supplies the positions of known calls. The run's step order places the
+      // steps still in the stream around those calls and the question they asked.
+      const known = run.steps.map((step) => {
+        const id = step.toolCallId ?? step.id;
+        return (
+          positions.get(id) ??
+          positions.get(askUserQuestionId(run.id, id)) ??
+          positions.get(askUserQuestionId(transcript.sessionKey, id))
+        );
+      });
+      const tail =
+        replyPlace(run) ??
+        (run === active ? positions.get("running") : undefined) ??
+        (target.row.finished ? target.finishedAt : target.at);
+      const insertion = new Map<string, number>();
+      run.steps.forEach((step, i) => {
+        if (known[i] !== undefined) return;
+        const time = step.startedAt;
+        // A history-only step can enter Core's list before an earlier live step when
+        // they share no call anchor. The recorded times can place those two.
+        const dated = run.steps.findIndex(
+          (each, j) =>
+            each.rowTimes &&
+            known[j] !== undefined &&
+            time !== null &&
+            each.startedAt !== null &&
+            time < each.startedAt,
+        );
+        const before = dated >= 0 ? Math.min(dated, i) : i;
+        const previous = known.slice(0, before).findLast((at) => at !== undefined);
+        const next =
+          dated >= 0 && dated < i
+            ? known[dated]
+            : known.slice(i + 1).find((at) => at !== undefined);
+        const low = previous ?? start - 1;
+        const high = next ?? Math.max(low + 1, tail);
+        const after =
+          time === null
+            ? undefined
+            : interrupts.find((each) => each.at > low && each.at <= high && each.time > time);
+        // Keep room between two calls that came from the same historical fold.
+        const boundary = after?.at ?? high;
+        insertion.set(step.toolCallId ?? step.id, boundary - Math.min(0.5, (boundary - low) / 2));
+      });
+      for (const detail of liveDetails(
+        run,
+        transcript,
+        drawnCalls,
+        drawnThoughts,
+        historicalThoughts,
+        questions,
+        showThinking,
+        readStep,
+        excerpt,
+      )) {
+        const detailPlace = (id: string) => insertion.get(id) ?? start - 0.5;
+        if (detail.kind === "action" && detail.calls.length > 1) {
+          let group: ActionCall[] = [];
+          let at = detailPlace(detail.id);
+          for (const call of detail.calls) {
+            const next = detailPlace(call.id);
+            if (next !== at) {
+              add(target, actionDetail(group, ctx), at);
+              group = [];
+              at = next;
+            }
+            group.push(call);
+          }
+          add(target, actionDetail(group, ctx), at);
+        } else {
+          add(target, detail, detailPlace(detailIds(detail)[0] ?? detail.id));
+        }
+      }
+    }
+    // Only a disclosure takes the prompt or reply as its anchor. A status without
+    // activity stays at the end, where someone following a long reply can see it.
+    if (target.row.finished || target.details.length || needsApproval) target.at = start;
+    if (needsApproval) kept.push({ row: { kind: "approval", id: run.id }, at: target.at });
+  }
+
+  const visible: Placed<ConversationRow>[] = [];
+  for (const { at, row, calls, details, finishedAt } of blocks.values()) {
+    row.details = details.sort((left, right) => left.at - right.at).map(({ row }) => row);
+    const thoughts = row.details.flatMap((detail) =>
+      detail.kind === "thought" ? [detail.thought] : [],
+    );
+    const ms = thoughts.length ? mergeThoughts(thoughts).ms : null;
+    row.text =
+      row.finished?.text ??
+      row.running?.text ??
+      (calls.length > 0
+        ? actionsLineOf(calls, ctx)
+        : thoughts.length
+          ? actionWords.thoughtFor(ms === null ? null : actionWords.durationWords(ms))
+          : "");
+    if (!row.text && row.details.length === 0) continue;
+    // The disclosure precedes both the details at its anchor and the row at that position.
+    visible.push({ row, at: at - 0.75 });
+    if (isOpen(row.id)) {
+      visible.push(...details);
+      if (row.finished) visible.push({ row: row.finished, at: Math.max(at, finishedAt) });
+    }
+  }
+
+  return [...visible, ...kept].sort((left, right) => left.at - right.at).map(({ row }) => row);
+}

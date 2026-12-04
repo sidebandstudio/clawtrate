@@ -468,8 +468,12 @@ describe("F-243: a shortened message on iPhone", () => {
     "reads the %s message only after Copy, reads once on a repeat press and copies the scrubbed whole",
     async (role) => {
       const { drawn, read, reads, chooseOnMessage, requested } = await longMessage(role);
-      const notice = textOf(one(drawn, "shortened-note"));
-      expect(notice).toBe("Shortened here. Some of this message is missing from this view.");
+      const notice = role === "assistant" ? "reply-ellipsis" : "shortened-note";
+      const wording =
+        role === "assistant"
+          ? "…"
+          : "Shortened here. Some of this message is missing from this view.";
+      expect(textOf(one(drawn, notice))).toBe(wording);
       expect(reads()).toEqual([]);
       await chooseOnMessage("Copy");
       await requested();
@@ -484,9 +488,23 @@ describe("F-243: a shortened message on iPhone", () => {
       expect(native.copied).toEqual([LONG_SHOWN]);
       expect(native.announced).toEqual(["Reading…", "Copied text"]);
       expect(all(drawn, "copy-reading")).toHaveLength(0);
-      expect(textOf(one(drawn, "shortened-note"))).toBe(notice);
+      expect(textOf(one(drawn, notice))).toBe(wording);
     },
   );
+
+  it("reads a cut reply whole from Show all", async () => {
+    const { drawn, read, reads, requested } = await longMessage();
+    expect(all(drawn, "shortened-note")).toHaveLength(0);
+    expect(textOf(one(drawn, "reply-ellipsis"))).toBe("…");
+    expect(reads()).toEqual([]);
+    await press(one(drawn, "reply-show-all"));
+    await requested();
+    await act(async () => {
+      read.resolve({ messages: [longRow(LONG)] });
+      await read.promise;
+    });
+    expect(one(drawn, "select-text-field").props.value).toBe(LONG_SHOWN);
+  });
 
   it("reads the held bubble when two bot bubbles share a gateway row", async () => {
     const row = longRow();
