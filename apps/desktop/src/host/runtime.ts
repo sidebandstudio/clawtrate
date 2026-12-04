@@ -154,6 +154,8 @@ export async function startHostRuntime(options: {
   t3CodeAddress?: string | undefined;
   /** A build run from the checkout: T3 Code's own port on this machine is never used, whoever typed it. */
   devBuild?: boolean;
+  /** `ClientOptions.catchT3Return`: the browser's return for a gateway on another computer. */
+  catchT3Return?: ClientOptions["catchT3Return"];
   /**
    * The system's secure storage for this device's credentials. Without it they stay
    * in the data folder's files, as before, and the host has no full access.
@@ -209,6 +211,7 @@ export async function startHostRuntime(options: {
     },
     ...(options.readOnly ? { readOnly: true } : {}),
     ...(options.devBuild ? { devBuild: true } : {}),
+    ...(options.catchT3Return ? { catchT3Return: options.catchT3Return } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.

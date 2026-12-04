@@ -72,6 +72,18 @@ const realTimers: T3Timers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/**
+ * The host listening on this computer for the browser's return to a gateway on another computer:
+ * on the loopback port of `returnTo`, for the one request on its path that carries the attempt's
+ * `state`, until `signal` aborts. The address the browser came back to, whole, or null when none
+ * came.
+ */
+export type T3CatchReturn = (
+  returnTo: string,
+  state: string,
+  signal: AbortSignal,
+) => Promise<{ taken: true } | { listening: true; returned: Promise<string | null> }>;
+
 export type T3EngineDeps = {
   get: () => T3CodeState;
   set: (next: T3CodeState) => void;
@@ -85,6 +97,10 @@ export type T3EngineDeps = {
   linkSignIn: () => boolean;
   /** A development build: T3 Code's own port on this machine is never used. */
   devBuild?: () => boolean;
+  /** The gateway runs on this computer (a loopback address, or local connect's proved route). */
+  local?: () => boolean;
+  /** How the host catches the browser's return here, when it can (the desktop app). */
+  catchReturn?: () => T3CatchReturn | undefined;
   now?: () => number;
   timers?: T3Timers;
 };
@@ -94,6 +110,10 @@ type Live = T3Attempt & {
   gateway: T3Gateway;
   poll: unknown;
   bound: unknown;
+  /** Ends this computer's listening for the return, for a gateway on another computer. */
+  listening: AbortController | null;
+  /** An ask, or the return's answer, is in flight for this attempt. */
+  checking: boolean;
 };
 
 const said = (error: unknown) =>
@@ -102,7 +122,6 @@ const said = (error: unknown) =>
 export class T3SignInEngine {
   /** The one open window of this run: its link, its bound and the entry it started on. */
   private live: Live | null = null;
-  private checking = false;
   private rereading: Promise<unknown> | null = null;
   private rereadAgain = false;
   private readonly deps: T3EngineDeps;
@@ -236,17 +255,37 @@ export class T3SignInEngine {
       await this.close(gateway, { windowAt: null }, attempt);
       return { status: "ended" };
     }
-    this.live = {
+    // A gateway on another computer: the browser can't reach its loopback callback, so this
+    // computer listens on that port for the return and hands it to the gateway. When the port
+    // can't be had here (a gateway on this computer reached by another name holds it), the
+    // attempt goes on as on the same computer: asked again, and the proof decides.
+    const catcher = this.deps.catchReturn?.();
+    let listening: AbortController | null = null;
+    let returned: Promise<string | null> | null = null;
+    if (login.returnTo && login.state && catcher && !(this.deps.local?.() ?? true)) {
+      listening = new AbortController();
+      const caught = await catcher(login.returnTo, login.state, listening.signal);
+      if ("taken" in caught) listening = null;
+      else returned = caught.returned;
+    }
+    const live: Live = {
       ...attempt,
       link: login.link,
       gateway,
+      listening,
+      checking: false,
       poll: null,
-      bound: this.timers.after(
-        () => void this.check(),
-        Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
-      ),
+      bound: null,
     };
-    this.tick(this.live);
+    this.live = live;
+    // The bound closes the window by itself, whatever ask or answer is still in flight.
+    live.bound = this.timers.after(
+      // `finish` drops this attempt first; a failure after that has nothing more to end.
+      () => void this.finish(live, "timed-out").catch(() => {}),
+      Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
+    );
+    if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
+    else this.tick(live);
     this.patch({ waiting: true });
     return { status: "link", link: login.link };
   }
@@ -258,10 +297,12 @@ export class T3SignInEngine {
    */
   async check(): Promise<void> {
     const live = this.live;
-    if (!live || this.checking) return;
-    this.checking = true;
+    if (!live || live.checking) return;
+    live.checking = true;
     try {
       if (this.now() - live.windowAt >= T3_WINDOW_MS) return await this.finish(live, "timed-out");
+      // A return this computer listens for answers for itself: nothing is asked meanwhile.
+      if (live.listening) return;
       let login: ReturnType<typeof readLogin>;
       try {
         login = readLogin(await live.gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
@@ -274,12 +315,41 @@ export class T3SignInEngine {
       if ("authorized" in login) return await this.finish(live, "authorized");
       // The extra link that last ask made is left to expire on the gateway.
       const proved = await proveT3SignIn(live.gateway);
+      // After every wait, only the attempt still current acts: Cancel and a new Connect meanwhile
+      // leave this one's answer unused.
+      if (this.live !== live) return;
       await this.finish(live, proved ? "proved" : "not-completed");
     } catch {
       // The connection changed under the step: the next connect switches the window off.
-      this.drop();
+      if (this.live === live) this.drop();
     } finally {
-      this.checking = false;
+      live.checking = false;
+    }
+  }
+
+  /**
+   * The browser came back to this computer: its whole address goes to the gateway, which finishes
+   * the sign-in and says so for certain. Nothing is asked again.
+   */
+  private async returned(live: Live, callbackUrl: string | null): Promise<void> {
+    if (this.live !== live || callbackUrl === null) return;
+    live.checking = true;
+    try {
+      const answer = await live.gateway
+        .request("mcp.authLogin", { serverName: T3_SERVER, callbackUrl })
+        .then(
+          (out) => (out as { status?: unknown } | null)?.status,
+          (error: unknown) => {
+            if (live.gateway.stopped?.(error)) throw error;
+            return null;
+          },
+        );
+      if (this.live !== live) return;
+      await this.finish(live, answer === "authorized" ? "proved" : "not-completed");
+    } catch {
+      if (this.live === live) this.drop();
+    } finally {
+      live.checking = false;
     }
   }
 
@@ -292,19 +362,23 @@ export class T3SignInEngine {
     }, T3_CHECK_MS);
   }
 
-  /** Cancel, or Turn off: the server switched off, read back. */
+  /**
+   * Cancel, or Turn off: the server switched off, read back. The attempt ends only once the
+   * gateway has admitted the call; a refused one leaves it and its timers as they were.
+   */
   async end(stamp: GatewayStamp): Promise<T3Outcome> {
+    const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
     this.drop();
     this.patch({ ended: null, tried: null });
-    const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
     return this.close(gateway, { windowAt: null });
   }
 
-  /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. */
+  /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. As `end`. */
   async disconnect(stamp: GatewayStamp): Promise<T3Outcome> {
+    const gateway = await this.deps.gateway("Disconnecting T3 Code", stamp);
     this.drop();
     this.patch({ ended: null, tried: null });
-    const outcome = await disconnectT3Code(await this.deps.gateway("Disconnecting T3 Code", stamp));
+    const outcome = await disconnectT3Code(gateway);
     if ("view" in outcome) this.show(outcome.view);
     else await this.read().catch(() => {});
     return outcome;
@@ -314,6 +388,8 @@ export class T3SignInEngine {
     live: Live,
     how: "proved" | "not-completed" | "authorized" | "timed-out",
   ): Promise<void> {
+    // An attempt that is no longer current ends nothing: not another attempt's timers, nor its window.
+    if (this.live !== live) return;
     this.drop();
     // Only a used return followed by a passed proof stamps a new time; and only on the entry
     // this attempt started on.
@@ -353,6 +429,7 @@ export class T3SignInEngine {
     this.live = null;
     this.timers.clear(live.poll);
     this.timers.clear(live.bound);
+    live.listening?.abort();
     this.patch({ waiting: false });
   }
 }

@@ -214,10 +214,13 @@ export function T3CodeConnect({
       field.current?.focus();
       return;
     }
-    setTyped(null);
+    // What the person typed stays until an attempt opens with it: a failed Connect keeps it.
     await press(async (stamp) => {
       const out = await bridge.invoke({ type: "connectT3Code", address: checked.url, stamp });
-      if (out.status === "link") window.open(out.link, "_blank", "noopener,noreferrer");
+      if (out.status === "link") {
+        if (mounted.current) setTyped(null);
+        window.open(out.link, "_blank", "noopener,noreferrer");
+      }
       if (out.status !== "stopped") return null;
       if (out.outcome.status === "refused" && out.outcome.reason === "address") setTyped(chosen);
       return out.outcome;
