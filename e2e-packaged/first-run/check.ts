@@ -212,7 +212,7 @@ function osascript(mode: string, target: string) {
   ).then(({ stdout }) => stdout.trimEnd());
 }
 
-const READS = new Set(["read", "conversation"]);
+const READS = new Set(["read", "conversation", "composer-value"]);
 
 async function ax(mode: string, target = ""): Promise<string> {
   if (launchError) throw new Stop("app-did-not-start", launchError.message);
@@ -931,6 +931,10 @@ try {
         read: async () => parse(await ax("read")),
         focus: async () => void (await ax("focus")),
         compose: async () => void (await ax("compose")),
+        composerValue: async () => {
+          const said = await ax("composer-value");
+          return said.startsWith("value:") ? said.slice("value:".length) : null;
+        },
         type: async (text) => void (await ax("type", text)),
         enter: async () => void (await ax("enter")),
         conversation: () => ax("conversation"),

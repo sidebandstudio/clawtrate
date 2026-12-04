@@ -187,6 +187,16 @@ on run argv
             set value of attribute "AXFocused" of uiItem to true
             return "ok"
           end if
+        -- What the composer holds; "value:" first, so an empty one is told from none found.
+        else if mode is "composer-value" and roleName is in {"AXTextField", "AXTextArea"} then
+          if labelText starts with "Message" then
+            set held to ""
+            try
+              set held to value of attribute "AXValue" of uiItem as text
+              if held is "missing value" then set held to ""
+            end try
+            return "value:" & held
+          end if
         end if
       end if
     end repeat

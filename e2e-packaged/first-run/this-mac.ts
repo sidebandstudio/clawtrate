@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { isThisMacNote } from "../../packages/core/src/this-mac.ts";
+import { COMPUTER_TEXT } from "../../tools/dev-gateway/src/scenarios.ts";
 import {
   COMPUTER_TURN_PATH,
   type ComputerTurn,
@@ -50,6 +51,8 @@ export type ThisMacDriver = {
   focus(): Promise<void>;
   /** Focuses the composer ("Message …"). */
   compose(): Promise<void>;
+  /** What the composer holds now, or null when there is none to read. */
+  composerValue(): Promise<string | null>;
   type(text: string): Promise<void>;
   enter(): Promise<void>;
   conversation(): Promise<string>;
@@ -678,7 +681,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       rowSays: null,
       screenshot: null,
       pictureWithheld: null,
-      appSaid: [],
+      // A step that passed says what the set-up said during it too.
+      appSaid: appNotes(d.appOutput(), said),
       conversationShowed: null,
       modelSaw: null,
       testWindowSaw: null,
@@ -882,7 +886,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         used
           .filter((e) => e.kind === "text")
           .map((e) => e.text)
-          .join("") === "typed by the bot",
+          .join("") === COMPUTER_TEXT,
         "the typing in the test window",
       );
     });
@@ -905,6 +909,23 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
           "the node refused computer.act left_click: COMPUTER_REFUSED, the point is on Clawtrate's own window",
         ),
         "the window guard's refusal",
+      );
+      // Clawtrate stayed in front, so the bot's typing is refused too: it would go into
+      // Clawtrate's own composer, which sends as the person.
+      need(
+        "the bot's typing is refused while Clawtrate is in front",
+        appNotes(d.appOutput(), said).includes(
+          "the node refused computer.act type: COMPUTER_REFUSED, Clawtrate is in front for typing",
+        ),
+        "the typing guard's refusal",
+      );
+      const held = await d.composerValue().catch(() => null);
+      need("Clawtrate's composer is empty after the bot's run", held === "", "an empty composer");
+      need(
+        "nothing the bot typed is in Clawtrate's window",
+        !(held ?? "").includes(COMPUTER_TEXT) &&
+          !(await d.read()).some(({ text }) => text.includes(COMPUTER_TEXT)),
+        "Clawtrate's window without the bot's words",
       );
       need(
         "and nothing reached the test window",
