@@ -28,6 +28,10 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { isThisMacNote } from "../../packages/core/src/this-mac.ts";
+import {
+  COMPUTER_TURN_PATH,
+  type ComputerTurn,
+} from "../../tools/dev-gateway/src/fake-provider.ts";
 
 const run = promisify(execFile);
 
@@ -75,6 +79,14 @@ export type ThisMacStep = {
   pictureWithheld: string | null;
   /** What the app's set-up said during the step, in the set-up's own words only (`isThisMacNote`). */
   appSaid: string[];
+  /** What the conversation showed after the step's message, in fixed terms (`conversationFacts`). */
+  conversationShowed: ConversationFacts | null;
+  /** What the scripted model was sent in the latest `#computer` turn (fake-provider.ts). */
+  modelSaw: ComputerTurn | null;
+  /** The test window's events during the step, by kind. */
+  testWindowSaw: Record<string, number> | null;
+  /** Whether the window showed the composer, a sheet or dialog, and the Work pane. */
+  screenShowed: { composer: boolean; sheet: boolean; workPane: boolean } | null;
 };
 export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
 
@@ -111,6 +123,75 @@ export function appNotes(output: string, from = 0): string[] {
     .filter(isThisMacNote)
     .slice(-30);
 }
+
+/** The scenario's last words (tools/dev-gateway/src/scenarios.ts, `computer`): its run ended. */
+const RUN_ENDED =
+  /Used the computer: \d+ calls|Held and let go|The computer refused|The screenshot had no size|Name the points/;
+
+export type ConversationFacts = {
+  /** The step's own message is in the conversation. */
+  messageShown: boolean;
+  /** The app's own step for the computer after it ("Using the computer", "Used the computer"). */
+  computerStep: "using" | "used" | null;
+  /** How the scripted run ended after it, by its last words, or null while it hasn't. */
+  runEnded: "used" | "refused" | "no screenshot size" | "asked for the points" | null;
+};
+
+/** What the conversation's text shows after `message`, in fixed terms only. */
+export function conversationFacts(text: string, message: string): ConversationFacts {
+  const at = text.lastIndexOf(message);
+  const after = at < 0 ? "" : text.slice(at + message.length);
+  const ended = RUN_ENDED.exec(after)?.[0] ?? "";
+  return {
+    messageShown: at >= 0,
+    computerStep: /Using the computer/.test(after)
+      ? "using"
+      : /Used the computer(?!: \d+ calls)/.test(after)
+        ? "used"
+        : null,
+    runEnded: /^(Used the computer|Held)/.test(ended)
+      ? "used"
+      : ended.startsWith("The computer refused")
+        ? "refused"
+        : ended.startsWith("The screenshot")
+          ? "no screenshot size"
+          : ended.startsWith("Name the points")
+            ? "asked for the points"
+            : null,
+  };
+}
+
+const ANSWERS: ComputerTurn["lastAnswer"][] = [
+  "a tool call",
+  "used",
+  "refused",
+  "asked for the points",
+  "no screenshot size",
+  "other",
+];
+/** The scripted model's record, only as its fixed terms: anything else is not kept. */
+export function modelSawOf(turn: unknown): ComputerTurn | null {
+  const t = turn as Partial<ComputerTurn> | null;
+  if (
+    !t ||
+    !Number.isInteger(t.requests) ||
+    typeof t.computerOffered !== "boolean" ||
+    !Array.isArray(t.results) ||
+    !t.results.every(
+      (code) => typeof code === "string" && /^(answered|[A-Z][A-Z0-9_]{2,60})$/.test(code),
+    ) ||
+    !ANSWERS.includes(t.lastAnswer!)
+  )
+    return null;
+  return {
+    requests: t.requests!,
+    computerOffered: t.computerOffered,
+    results: t.results.slice(-20),
+    lastAnswer: t.lastAnswer!,
+  };
+}
+
+const WINDOW_KINDS = ["ready", "click", "drag", "up", "text", "key-up", "scroll"];
 
 /** The test window's place, in thousandths of the screen, and where the bot works in it. */
 export const TEST_WINDOW = [620, 300, 940, 560] as const;
@@ -205,6 +286,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       if (await ready()) return true;
     return false;
   };
+  /** The `#computer` message the running step sent, for what came after it. */
+  let sentNow: string | null = null;
   /** What the phase is pressing, in its own words, for a press that fails. */
   let pressing: string | null = null;
   const press = async (name: string, said = `"${name}"`) => {
@@ -216,8 +299,10 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   const step = async (name: string, body: () => Promise<void>) => {
     const at = Date.now();
     const said = d.appOutput().length;
+    const logged = windowLog(d.testWindowLog).length;
     const seconds = () => Math.round((Date.now() - at) / 100) / 10;
     console.log(`this-mac: start ${name}`);
+    sentNow = null;
     try {
       await body();
     } catch (error) {
@@ -241,6 +326,34 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         screenshot: withheld === null ? file : null,
         pictureWithheld: withheld,
         appSaid: appNotes(d.appOutput(), said),
+        conversationShowed: sentNow
+          ? conversationFacts(await d.conversation().catch(() => ""), sentNow)
+          : null,
+        modelSaw: sentNow
+          ? await fetch(`${d.providerUrl}${COMPUTER_TURN_PATH}`, {
+              signal: AbortSignal.timeout(3000),
+            })
+              .then(async (answer) => modelSawOf(((await answer.json()) as { turn: unknown }).turn))
+              .catch(() => null)
+          : null,
+        testWindowSaw: Object.fromEntries(
+          WINDOW_KINDS.map(
+            (kind) =>
+              [
+                kind,
+                windowLog(d.testWindowLog, logged).filter((e) => e.kind === kind).length,
+              ] as const,
+          ).filter(([, count]) => count > 0),
+        ),
+        screenShowed: d.alive()
+          ? {
+              composer: seen.some(
+                ({ role, text }) => /^AXText(?:Area|Field)$/.test(role) && /^Message /.test(text),
+              ),
+              sheet: seen.some(({ role }) => role === "AXSheet" || role === "AXDialog"),
+              workPane: seen.some(({ text }) => text === "Hide work panel"),
+            }
+          : null,
       };
       steps.push(failed);
       const { step: _, status: __, ...detail } = failed;
@@ -258,10 +371,15 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       screenshot: null,
       pictureWithheld: null,
       appSaid: [],
+      conversationShowed: null,
+      modelSaw: null,
+      testWindowSaw: null,
+      screenShowed: null,
     });
     console.log(`this-mac: passed ${name} (${seconds()} s)`);
   };
   const send = async (message: string) => {
+    sentNow = message;
     await d.focus();
     await d.compose();
     await d.type(message);
@@ -339,10 +457,11 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     await step("a bot clicks and types", async () => {
       const from = windowLog(d.testWindowLog).length;
       await send(`#computer ${POINTS}`);
+      need("the bot's run ends", await reply(RUN_ENDED, 120), "the bot's reply");
       need(
-        "the bot's run ends",
-        await reply(/Used the computer: \d+ calls|The computer refused/, 120),
-        "the bot's reply",
+        "the bot's run used the computer",
+        conversationFacts(await d.conversation().catch(() => ""), sentNow!).runEnded === "used",
+        "a run that used the computer",
       );
       const used = windowLog(d.testWindowLog, from);
       need(

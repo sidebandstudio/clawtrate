@@ -18,6 +18,7 @@ import {
   planReply,
   SILENT_REPLY,
   runtimeFacts,
+  toolResults,
   type ChatMessage,
   type ReplyStep,
 } from "./scripts.ts";
@@ -363,6 +364,42 @@ function nonStreamingBody(model: string, id: string, steps: ReplyStep[]) {
 export const OFFERED_TOOLS_PATH = "/scripted/offered-tools";
 /** The latest picture a request carried (a `computer` screenshot), as its data URL: GET only. */
 export const LAST_IMAGE_PATH = "/scripted/last-image";
+/** What the latest `#computer` turn's requests carried (`ComputerTurn`): GET only. */
+export const COMPUTER_TURN_PATH = "/scripted/computer-turn";
+
+/**
+ * The latest `#computer` or `#computer-hold` turn as the scripted model was sent it, in fixed
+ * terms only: how many requests it took, whether the gateway offered the `computer` tool and the
+ * model takes pictures, each `computer` result's own code (`COMPUTER_REFUSED`, …) or "answered",
+ * and what the model's last answer was.
+ */
+export type ComputerTurn = {
+  requests: number;
+  computerOffered: boolean;
+  results: string[];
+  lastAnswer:
+    "a tool call" | "used" | "refused" | "asked for the points" | "no screenshot size" | "other";
+};
+
+/** A `computer` result's own code: the first CODE: in its text, else "answered". */
+export function resultCode(text: string): string {
+  return /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+):/.exec(text)?.[1] ?? "answered";
+}
+
+function answerKind(steps: ReplyStep[]): ComputerTurn["lastAnswer"] {
+  if (steps.some((step) => step.kind === "tool")) return "a tool call";
+  const text = steps.findLast((step) => step.kind === "text");
+  const words = text && "text" in text ? text.text : "";
+  return /^Used the computer: \d+ calls|^Held and let go/.test(words)
+    ? "used"
+    : words.startsWith("The computer refused")
+      ? "refused"
+      : words.startsWith("Name the points")
+        ? "asked for the points"
+        : words.startsWith("The screenshot had no size")
+          ? "no screenshot size"
+          : "other";
+}
 /** The turns the gateway started itself in a session and the scripted model answered quietly, by the prompt each was. */
 export const QUIET_TURNS_PATH = "/scripted/quiet-turns";
 /** Where a check reads the system prompt the latest model request in a session carried. */
@@ -412,6 +449,8 @@ export function startFakeProvider(options: FakeProviderOptions) {
   const offered = new Map<string, string[]>();
   /** The latest picture a request carried, for a check to read what the model saw. */
   let lastImage: string | null = null;
+  /** The latest `#computer` turn (`ComputerTurn`), and the prompt it was for. */
+  let computerTurn: (ComputerTurn & { prompt: string }) | null = null;
   // The system text of the latest model request in each session, as evidence
   // of what the gateway really tells a bot (a plugin's prompt additions).
   const systems = new Map<string, string>();
@@ -445,6 +484,11 @@ export function startFakeProvider(options: FakeProviderOptions) {
       }
       if (req.method === "GET" && url.pathname === LAST_IMAGE_PATH) {
         sendJson(res, 200, { image: lastImage });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === COMPUTER_TURN_PATH) {
+        const { prompt: _prompt, ...turn } = computerTurn ?? { prompt: "" };
+        sendJson(res, 200, { turn: computerTurn ? turn : null });
         return;
       }
       if (req.method === "GET" && url.pathname === OFFERED_TOOLS_PATH) {
@@ -575,6 +619,19 @@ export function startFakeProvider(options: FakeProviderOptions) {
             ...(quiet.get(session) ?? []),
             gatewayTurnPrompt(messages) ?? "other",
           ]);
+        }
+        const prompt = lastUserText(messages);
+        if (prompt !== null && /#computer(?:-hold)?\b/.test(prompt)) {
+          const at = messages.findLastIndex((m) => m.role === "user" && messageText(m) === prompt);
+          computerTurn = {
+            prompt,
+            requests: computerTurn?.prompt === prompt ? computerTurn.requests + 1 : 1,
+            computerOffered: toolNames.includes("computer"),
+            results: toolResults(messages.slice(at + 1))
+              .filter(({ name }) => name === "computer")
+              .map(({ text }) => resultCode(text)),
+            lastAnswer: answerKind(steps),
+          };
         }
         const model = body.model ?? FAKE_MODEL_ID;
         const id = completionId(messages);

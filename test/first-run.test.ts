@@ -45,7 +45,12 @@ import {
 } from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
-import { appNotes, rowWordOf } from "../e2e-packaged/first-run/this-mac.ts";
+import {
+  appNotes,
+  conversationFacts,
+  modelSawOf,
+  rowWordOf,
+} from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
   settingsReadLog,
@@ -1210,5 +1215,41 @@ describe("The this-Mac phase's read of the row", () => {
       ]),
     ).toBe("awake");
     expect(rowWordOf([{ role: "AXStaticText", text: "Awake" }])).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of a bot's use of the computer", () => {
+  const sent = "#computer 700 400 860 480";
+
+  it("reads the conversation after the step's own message, in fixed terms", () => {
+    expect(conversationFacts("This is the scripted development model.", sent)).toEqual({
+      messageShown: false,
+      computerStep: null,
+      runEnded: null,
+    });
+    // An earlier run's words before the message don't count for this one.
+    const earlier = "Used the computer: 5 calls.";
+    expect(conversationFacts(`${earlier} ${sent} Using the computer`, sent)).toEqual({
+      messageShown: true,
+      computerStep: "using",
+      runEnded: null,
+    });
+    expect(
+      conversationFacts(`${sent} Used the computer The screenshot had no size.`, sent),
+    ).toEqual({ messageShown: true, computerStep: "used", runEnded: "no screenshot size" });
+    expect(conversationFacts(`${sent} Used the computer: 5 calls.`, sent).runEnded).toBe("used");
+  });
+
+  it("keeps the scripted model's record only in its fixed terms", () => {
+    const turn = {
+      requests: 2,
+      computerOffered: false,
+      results: ["answered"],
+      lastAnswer: "other",
+    };
+    expect(modelSawOf(turn)).toEqual(turn);
+    expect(modelSawOf({ ...turn, results: ["COMPUTER_REFUSED: that point"] })).toBeNull();
+    expect(modelSawOf({ ...turn, lastAnswer: "Used the computer" })).toBeNull();
+    expect(modelSawOf(null)).toBeNull();
   });
 });
