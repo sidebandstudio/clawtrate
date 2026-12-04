@@ -77,7 +77,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "aria-checked",
         "true",
       );
-      await expect(step.getByRole("button", { name: "Set up" })).toBeFocused();
+      // It opens on the chosen place: a key held from Create bot never lands on Set up.
+      await expect(step.getByRole("radio", { name: /This Mac/ })).toBeFocused();
+      await expect(step.getByRole("button", { name: "Set up" })).not.toBeFocused();
       await settle(page);
       await expect(page).toHaveScreenshot(`this-mac-setup-step-dark-${size.name}.png`);
       await step.getByRole("button", { name: "Skip" }).click();

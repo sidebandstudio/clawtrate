@@ -4,7 +4,7 @@
 // are a list so a second one can join it without the step being drawn again.
 
 import type { ClawtrateBridge } from "@clawtrate/core";
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { CheckIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 
@@ -18,6 +18,23 @@ const CHOICES: Choice[] = [
   },
 ];
 
+/**
+ * Whether a key may press "Set up", the button that consents: only a press begun while the offer
+ * is open. A repeating key, such as a Return held from "Create bot", and the release of one
+ * whose press came before the offer opened, never do.
+ */
+export function consentKey(
+  event: { type: "keydown" | "keyup"; key: string; repeat: boolean },
+  pressedHere: Set<string>,
+): boolean {
+  if (event.type === "keydown") {
+    if (event.repeat) return false;
+    pressedHere.add(event.key);
+    return true;
+  }
+  return pressedHere.delete(event.key);
+}
+
 export function BotComputer({
   bridge,
   bot,
@@ -29,6 +46,13 @@ export function BotComputer({
   onClose: () => void;
 }) {
   const [chosen, setChosen] = useState<Choice["id"]>("this-mac");
+  /** The keys pressed down on "Set up" since the offer opened. */
+  const pressedHere = useRef(new Set<string>());
+  const guarded = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const type = event.type === "keydown" ? "keydown" : "keyup";
+    if (!consentKey({ type, key: event.key, repeat: event.repeat }, pressedHere.current))
+      event.preventDefault();
+  };
   const setUp = () => {
     if (chosen === "this-mac") void bridge.send({ type: "desktopSetUp" }).catch(() => {});
     onClose();
@@ -45,6 +69,8 @@ export function BotComputer({
                 className="b-choice"
                 role="radio"
                 aria-checked={chosen === choice.id}
+                // The offer opens on the chosen place, never on the button that consents.
+                {...(chosen === choice.id ? { "data-b-focus": "" } : {})}
                 onClick={() => setChosen(choice.id)}
               >
                 <span className="b-choice-text">
@@ -65,7 +91,8 @@ export function BotComputer({
             type="button"
             className="button"
             data-variant="primary"
-            data-b-focus
+            onKeyDown={guarded}
+            onKeyUp={guarded}
             onClick={setUp}
           >
             Set up
