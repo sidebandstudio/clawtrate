@@ -545,7 +545,9 @@ async function main(): Promise<number> {
         .flat()
         .find((one) => one && one.family === "IPv4" && !one.internal)?.address;
       expect(name, "the runner has no address beyond loopback");
+      const seen: string[] = [];
       const proxy = createHttpServer((request, response) => {
+        seen.push(`${request.method} ${request.url?.split("?")[0]}`);
         const forwarded = httpRequest(
           {
             host: "127.0.0.1",
@@ -572,9 +574,24 @@ async function main(): Promise<number> {
           rec(entryOf(read)).url === `${there}/mcp`,
           "the entry's address reads back differently",
         );
-        const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+        const direct = await fetch(`${there}/.well-known/oauth-protected-resource/mcp`);
+        answers.otherNameDocument = {
+          status: direct.status,
+          resource: rec(await direct.json()).resource,
+        };
+        const answer = rec(
+          await op!.request("mcp.authLogin", { serverName: T3_SERVER }).catch((error: unknown) => {
+            answers.otherNameProxySaw = seen;
+            answers.otherNameGatewayLog = readFileSync(join(inst.runDir, "gateway.log"), "utf8")
+              .split("\n")
+              .filter((line) => /mcp|oauth|ssrf|blocked/i.test(line))
+              .slice(-15)
+              .map(clean);
+            throw error;
+          }),
+        );
         const at = new URL(String(answer.authorizationUrl ?? "")).origin;
-        answers.otherName = { status: answer.status, linkAtThatName: at === there };
+        answers.otherName = { status: answer.status, linkAtThatName: at === there, proxySaw: seen };
         expect(answer.status === "redirect", `the link's status is ${String(answer.status)}`);
         expect(at === there, `the link is at ${clean(at)}, not the name it was asked at`);
       } finally {
