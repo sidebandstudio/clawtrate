@@ -53,7 +53,10 @@ for (const size of [WIDE, PHONE]) {
           const settings = await open(page);
           // A row with a value is named by its name and its value.
           for (const each of open_)
-            await settings.getByRole("button", { name: new RegExp(`^${each}`) }).first().click();
+            await settings
+              .getByRole("button", { name: new RegExp(`^${each}`) })
+              .first()
+              .click();
           await expect(heading(page)).toHaveText(open_.at(-1)!);
           await settle(page);
           await expect(page).toHaveScreenshot(

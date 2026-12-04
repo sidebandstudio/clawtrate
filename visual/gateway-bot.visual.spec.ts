@@ -556,9 +556,7 @@ for (const size of SHOWN) {
     }) => {
       await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
       const settings = await advanced(page);
-      await expect(
-        settings.getByRole("switch", { name: "The gateway's own bot" }),
-      ).toBeVisible();
+      await expect(settings.getByRole("switch", { name: "The gateway's own bot" })).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`gateway-bot-setting-${size.name}.png`);
     });

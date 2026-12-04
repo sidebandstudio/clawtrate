@@ -305,9 +305,10 @@ test.describe("the default conversation (7.11)", () => {
         .getByRole("switch")
         .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
     ).toEqual(["channel-chats-label", "other-tools-label", "gateway-bot-label"]);
-    await expect(
-      settings.getByRole("switch", { name: "Chats from channels" }),
-    ).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByRole("switch", { name: "Chats from channels" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
     const others = settings.getByRole("switch", { name: "Sessions other tools started" });
     await expect(others).toHaveAttribute("aria-checked", "false");
     await expect(others).toHaveAccessibleDescription(/API client, a scheduled routine/);
@@ -395,7 +396,9 @@ for (const size of SIZES) {
       const settings = page.getByRole("dialog", { name: "Settings" });
       await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
-      await expect(settings.getByRole("button", { name: "Other chats", exact: true })).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: "Other chats", exact: true }),
+      ).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`quiet-advanced-${size.name}.png`);
     });
