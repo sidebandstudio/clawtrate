@@ -462,6 +462,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
       await expect(dialog.getByText("Uses Anthropic API key.")).toBeVisible();
       await expect(dialog.getByTestId("api-key")).toHaveCount(0);
+      // One action: Create bot.
+      await expect(dialog.getByRole("button", { name: /^Connect/ })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-found-key-dark-${size.name}.png`);
       await dialog.getByRole("button", { name: "Create bot" }).click();
