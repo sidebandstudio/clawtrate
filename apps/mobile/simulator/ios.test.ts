@@ -6888,9 +6888,8 @@ describe("the iOS app", () => {
     const openMenu = (step: string) =>
       steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
     await openMenu("regenerate-name-menu");
-    if (process.env.CLAWTRATE_IOS_SHOTS) {
+    if (await shoot("regenerate-name-menu", "light")) {
       // The native action sheet takes the app's appearance when it opens.
-      await shoot("regenerate-name-menu", "light");
       await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       onTestFinished(() => {
