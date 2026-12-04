@@ -8,7 +8,14 @@
 import { describe, expect, it } from "vitest";
 import { AccountsEngine } from "../src/accounts-engine.ts";
 import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
-import { FIND_MS, foundOn, readFound, SETUP_DETECT } from "../src/found-accounts.ts";
+import {
+  activationFor,
+  FIND_MS,
+  foundOn,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+} from "../src/found-accounts.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
 import { URL_A, URL_B } from "./client-harness.ts";
@@ -278,4 +285,128 @@ it("gives the finder its own bound, past the finder's own 30 seconds", async () 
   expect(asked).toEqual([{ method: SETUP_DETECT, timeoutMs: FIND_MS }]);
   expect(FIND_MS).toBeGreaterThan(30_000);
   expect(state.found ?? null).toBeNull();
+});
+
+/**
+ * OpenClaw's activation for one bot, as 2026.10.6's `activateCandidate` and
+ * `createSystemAgentModelSelectionUpdater` (`dist/setup-inference-*.mjs`,
+ * `dist/setup-model-selection-*.mjs`) write it for an environment key named with an `agentId`:
+ * that bot's model, its runtime pin in the bot's own `models`, and the model added to
+ * `agents.defaults.models` where that list exists. `ok: false` writes nothing.
+ */
+function activates(fake: AccountsGateway, answer?: (params: Json) => unknown) {
+  fake.gateway.handlers[SETUP_ACTIVATE] = (raw) => {
+    const params = raw as Json;
+    if (answer) return answer(params);
+    const agents = fake.config.agents as Json;
+    const entry = (agents.entries as Record<string, Json>)[params.agentId as string]!;
+    const modelRef = params.modelRef as string;
+    entry.model = { ...(entry.model as Json), primary: modelRef };
+    entry.models = { ...(entry.models as Json), [modelRef]: { agentRuntime: { id: "openclaw" } } };
+    fake.revision += 1;
+    return { ok: true, modelRef, latencyMs: 812, lines: [`Model: ${modelRef}`] };
+  };
+}
+
+/** A gateway whose finder found an Anthropic key, Codex and Ollama, asked on this connection. */
+async function foundClient() {
+  const fake = finderGateway();
+  const harness = await accountsClient({ gateway: fake });
+  await harness.client.findAccounts();
+  return harness;
+}
+
+const foundKey = {
+  name: "Juniper",
+  avatar: null,
+  account: null,
+  provider: "anthropic",
+  model: "claude-opus-5-5",
+  effort: null,
+  verifyAccountModel: true,
+  found: "anthropic-api-key",
+} as const;
+
+/** Every setup method the client sent, the finder aside. */
+const setupCalls = (fake: AccountsGateway) =>
+  fake.gateway.requests
+    .map((request) => request.method)
+    .filter((method) => method.startsWith("openclaw.setup.") && method !== SETUP_DETECT);
+
+describe("one press connects a found key for the bot being made", () => {
+  it("makes the bot, then has the gateway activate the key for that bot alone", async () => {
+    const { client, fake, accounts } = await foundClient();
+    activates(fake);
+    await expect(client.createBot(foundKey)).resolves.toEqual({ botId: "juniper", missing: [] });
+    const order = fake.gateway.requests.map((request) => request.method);
+    expect(order.indexOf("agents.create")).toBeLessThan(order.indexOf(SETUP_ACTIVATE));
+    // Named by the new bot's id, with the finder's own kind and model: nothing that saves a
+    // credential, and never the automatic ladder or the gateway's default route.
+    expect(fake.gateway.calls(SETUP_ACTIVATE)).toEqual([
+      { agentId: "juniper", kind: "anthropic-api-key", modelRef: "anthropic/claude-opus-5-5" },
+    ]);
+    expect(setupCalls(fake)).toEqual([SETUP_ACTIVATE]);
+    expect(fake.gateway.calls("models.probe")).toEqual([]);
+    expect(accounts().creation).toMatchObject({ status: "created", missing: [] });
+    client.stop();
+  });
+
+  it("never activates without the bot's id, or for anything but a key", () => {
+    const [key, codex, local] = readFound(detected(CANDIDATES_10_6));
+    expect(() => activationFor("", key!)).toThrow();
+    expect(() => activationFor("juniper", codex!)).toThrow();
+    expect(() => activationFor("juniper", local!)).toThrow();
+  });
+
+  it.each([
+    ["Codex", { provider: "openai", model: "gpt-6-astra", found: "codex-cli" }],
+    ["a local model", { provider: "ollama", model: "qwen3:8b", found: "provider-auto:ollama" }],
+    ["a key not found on this connection", { found: "openai-api-key" }],
+  ])("makes nothing for %s", async (_what, change) => {
+    const { client, fake } = await foundClient();
+    activates(fake);
+    await expect(client.createBot({ ...foundKey, ...change })).rejects.toThrow();
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(setupCalls(fake)).toEqual([]);
+    client.stop();
+  });
+
+  it.each([
+    ["the gateway refuses it", () => ({ ok: false, status: "auth", error: "401 invalid x-api-key" })],
+    ["it answers for another model", () => ({ ok: true, modelRef: "anthropic/claude-haiku-5-5" })],
+  ])(
+    "a failed activation (%s) leaves the bot needing another account, nothing connected",
+    async (_why, answer) => {
+      const { client, fake, accounts } = await foundClient();
+      const held = accounts().accounts.map((account) => account.id);
+      activates(fake, answer);
+      await expect(client.createBot(foundKey)).resolves.toEqual({
+        botId: "juniper",
+        missing: ["account-model"],
+      });
+      expect(accounts().creation).toMatchObject({
+        status: "partial",
+        accountChecked: "anthropic-api-key",
+      });
+      expect(accounts().accounts.map((account) => account.id)).toEqual(held);
+      // Finish needs another account: the refused key is never tried again unasked.
+      await expect(client.finishBot("juniper")).rejects.toThrow("Choose another account");
+      expect(fake.gateway.calls(SETUP_ACTIVATE)).toHaveLength(1);
+      client.stop();
+    },
+  );
+
+  it("a second press while one is activating sends nothing more", async () => {
+    const { client, fake } = await foundClient();
+    const held = deferred<unknown>();
+    activates(fake, () => held.promise);
+    const first = client.createBot(foundKey);
+    await until(() => fake.gateway.calls(SETUP_ACTIVATE).length === 1);
+    await expect(client.createBot(foundKey)).rejects.toThrow("A bot is already being created.");
+    held.resolve({ ok: false, status: "unavailable", error: "Provider login was cancelled." });
+    await expect(first).resolves.toMatchObject({ missing: ["account-model"] });
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls(SETUP_ACTIVATE)).toHaveLength(1);
+    client.stop();
+  });
 });
