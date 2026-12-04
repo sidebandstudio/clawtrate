@@ -1478,6 +1478,47 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await expect.poll(async () => (await sentOf(page, "computerLeave")).length).toBeGreaterThan(0);
   });
 
+  test("F-142: Back from Take control returns to Watching, the full view opens in Watching, and Tab stays in it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=live`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    await row.getByRole("button", { name: /awake/ }).click();
+    const full = page.getByRole("dialog");
+    const take = full.getByRole("button", { name: "Take control" });
+    await take.click();
+    await expect(take).toHaveAttribute("aria-pressed", "true");
+    await full.getByRole("button", { name: "Back" }).click();
+    await expect(full).toHaveCount(0);
+    await expect
+      .poll(async () => (await sentOf(page, "desktopControl")).map((each) => each.control))
+      .toEqual([true, false]);
+    await row.getByRole("button", { name: /awake/ }).click();
+    await expect(full.getByRole("button", { name: "Watching" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Round the full view's controls, both ways, and never into the pane behind it.
+    for (const key of ["Tab", "Tab", "Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(full.locator(":focus")).toHaveCount(1);
+    }
+  });
+
+  test("F-141: an account name or password too long to send is said, and kept", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=signin`, "dark");
+    const form = computerPanel(page).getByRole("form", { name: /^Sign in to/ });
+    await form.getByPlaceholder("Account name").fill("a".repeat(64));
+    await form.getByPlaceholder("Password").fill("secret");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(form.getByRole("alert")).toHaveText("Account name is too long.");
+    await expect(form.getByPlaceholder("Password")).toHaveValue("secret");
+    expect(await sentOf(page, "desktopSignIn")).toEqual([]);
+  });
+
   test("the tab has no Machine, Recent actions or Commands, and asks nothing about the machine", async ({
     page,
   }) => {

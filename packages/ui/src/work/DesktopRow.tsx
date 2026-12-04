@@ -3,8 +3,16 @@
 // that same picture, with one pill, Watching | Take control, and a way back. The picture is drawn
 // by noVNC (MPL-2.0) on a channel to the host's observer (`DesktopChannel`).
 
-import type { ClawtrateBridge, DesktopPane } from "@clawtrate/core";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { MAX_SIGN_IN_BYTES, type ClawtrateBridge, type DesktopPane } from "@clawtrate/core";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { CollapseIcon } from "../icons.tsx";
 import { DesktopChannel } from "./desktop-channel.ts";
 import "./desktop.css";
@@ -154,7 +162,12 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   const send = (command: Parameters<ClawtrateBridge["send"]>[0]) =>
     void bridge.send(command).catch(() => {});
 
+  // The full view opens in Watching, and leaving it always returns to Watching.
+  const watchOnly = () => {
+    if (control) send({ type: "desktopControl", control: false });
+  };
   const close = () => {
+    watchOnly();
     from();
     setFull(false);
     requestAnimationFrame(() => rowRef.current?.focus());
@@ -178,10 +191,31 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** Tab stays in the full view: it never reaches the Work pane behind it. */
+  const keepFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // The computer's own Tab, while in control, is the computer's.
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    const inside = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>("button, [tabindex]"),
+    ].filter((each) => each.tabIndex >= 0);
+    if (inside.length === 0) return;
+    const at = inside.indexOf(document.activeElement as HTMLElement);
+    const next = event.shiftKey
+      ? at <= 0
+        ? inside.length - 1
+        : at - 1
+      : at < 0 || at === inside.length - 1
+        ? 0
+        : at + 1;
+    event.preventDefault();
+    inside[next]!.focus();
+  };
+
   const pressable = status === "off" || status === "live";
   const press = () => {
     if (status === "off") send({ type: "desktopSetUp" });
     else if (status === "live") {
+      watchOnly();
       from();
       setFull(true);
     }
@@ -198,7 +232,9 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
             className="desktop-picture"
             data-full={full}
             data-live={status === "live"}
-            {...(full ? { role: "dialog", "aria-modal": true, "aria-label": name } : {})}
+            {...(full
+              ? { role: "dialog", "aria-modal": true, "aria-label": name, onKeyDown: keepFocus }
+              : {})}
           >
             <div
               ref={setScreen}
@@ -284,9 +320,14 @@ function SignIn({
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [tooLong, setTooLong] = useState<"Account name" | "Password" | null>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!username.trim() || !password) return;
+    const long = (text: string) => new TextEncoder().encode(text).length > MAX_SIGN_IN_BYTES;
+    const which = long(username) ? "Account name" : long(password) ? "Password" : null;
+    setTooLong(which);
+    if (which) return;
     onSignIn({ type: "desktopSignIn", username, password });
     setPassword("");
   };
@@ -299,6 +340,7 @@ function SignIn({
           name="desktop-account"
           value={username}
           onChange={(event) => setUsername(event.target.value)}
+          aria-invalid={tooLong === "Account name" || undefined}
           placeholder="Account name"
           autoComplete="off"
           spellCheck={false}
@@ -314,12 +356,17 @@ function SignIn({
           onChange={(event) => setPassword(event.target.value)}
           placeholder="Password"
           autoComplete="off"
-          aria-invalid={refused || undefined}
+          aria-invalid={refused || tooLong === "Password" || undefined}
         />
       </label>
       <button type="submit" className="button" data-size="sm" data-variant="primary">
         Sign in
       </button>
+      {tooLong && (
+        <p className="desktop-sign-in-note" role="alert">
+          {tooLong} is too long.
+        </p>
+      )}
     </form>
   );
 }

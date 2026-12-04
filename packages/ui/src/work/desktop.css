@@ -196,6 +196,13 @@
   grid-column: 1 / -1;
 }
 
+.desktop-sign-in-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .desktop-word {
     animation: none;
