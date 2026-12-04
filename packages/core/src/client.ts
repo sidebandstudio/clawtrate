@@ -2396,9 +2396,10 @@ export class ClawtrateClient {
   /**
    * The tasks this device asked a model to name, by gateway, key and session, with when, oldest
    * first, up to `MAX_NAMING_TRIED`: none is asked again within `NAMING_AGAIN_MS`. Kept in the
-   * host's storage, so a restart or a flapping connection doesn't ask again; null until read.
+   * host's storage, so a restart or a flapping connection doesn't ask again; read once.
    */
-  private namingTried: Map<string, number> | null = null;
+  private readonly namingTried = new Map<string, number>();
+  private namingTriedRead = false;
   /** The connection `nameUnnamed` runs on, while it runs; two passes never overlap. */
   private unnamedRun: number | null = null;
   /** The tasks the current connection (`epoch`) asked a model to name without a press. */
@@ -16591,7 +16592,9 @@ export class ClawtrateClient {
    * `NAMING_AGAIN_MS`; if not, it is noted as asked now, in the host's storage too.
    */
   private async askedToday(id: string): Promise<boolean> {
-    if (this.namingTried === null) {
+    const tried = this.namingTried;
+    if (!this.namingTriedRead) {
+      this.namingTriedRead = true;
       const stored = await this.host.storage.get(NAMING_TRIED_KEY).catch(() => null);
       let entries: unknown = [];
       try {
@@ -16599,16 +16602,10 @@ export class ClawtrateClient {
       } catch {
         // Unreadable: nothing remembered.
       }
-      this.namingTried ??= new Map(
-        (Array.isArray(entries) ? entries : [])
-          .filter(
-            (each): each is [string, number] =>
-              Array.isArray(each) && typeof each[0] === "string" && typeof each[1] === "number",
-          )
-          .slice(-MAX_NAMING_TRIED),
-      );
+      for (const each of (Array.isArray(entries) ? entries : []).slice(-MAX_NAMING_TRIED))
+        if (Array.isArray(each) && typeof each[0] === "string" && typeof each[1] === "number")
+          if (!tried.has(each[0])) tried.set(each[0], each[1]);
     }
-    const tried = this.namingTried;
     const now = this.now();
     const at = tried.get(id);
     if (at !== undefined && now - at >= 0 && now - at < NAMING_AGAIN_MS) return true;
