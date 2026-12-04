@@ -31,6 +31,9 @@ import {
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
+  neverRan,
+  RawTable,
+  runsFromHistory,
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
@@ -7919,6 +7922,28 @@ describe("the iOS app", () => {
     await setModel(missing);
     const { key } = await gatewayTask(agentId, "Resend check");
     onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    // Open the recorded failure so a slow initial chat.send answer cannot change the phone's
+    // view of the fixture. The phone still sends Try again and follows its reply live.
+    const message = "#text";
+    const { runId } = await admin.request<{ runId: string }>(
+      "chat.send",
+      { sessionKey: key, message, idempotencyKey: randomBytes(16).toString("hex") },
+      180_000,
+    );
+    const raw = new RawTable();
+    await until(
+      "the gateway's pre-run failure in history",
+      async () => {
+        const { messages } = await admin.request<{ messages: unknown[] }>("chat.history", {
+          sessionKey: key,
+          limit: 20,
+        });
+        return runsFromHistory(messages, null, { raw, sessionKey: key, now: Date.now() }).some(
+          (run) => run.id === runId && neverRan(run),
+        );
+      },
+      180_000,
+    );
     const front = await protectedFront(Number(new URL(env.gateway).port));
     onTestFinished(() => front.close());
     await pairWritingPhone(front.url);
@@ -7931,7 +7956,6 @@ describe("the iOS app", () => {
       );
       expect(bubbles).toHaveLength(1);
     };
-    const message = "#text";
     const prompt = { text: `${lit(message)}(?:, .*)?` };
     const failed = { id: "turn-error-title", text: lit("The gateway couldn't run this message") };
     await steps("resend-failed", [
@@ -7939,9 +7963,6 @@ describe("the iOS app", () => {
       ...openBotTasks(agentId),
       waitFor({ id: `task-${lit(key)}` }, 60_000),
       tap({ id: `task-${lit(key)}` }),
-      waitFor({ id: "composer-field" }, 60_000),
-      typeInto("composer-field", message),
-      tap({ id: "send" }),
       waitFor(failed, 120_000),
       waitFor({ id: "turn-error-retry" }),
       see(prompt),
