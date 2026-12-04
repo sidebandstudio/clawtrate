@@ -416,4 +416,26 @@ describe("the gateway's own computer", () => {
     expect(stream.closed).toBe(1000);
     expect(stream.unheard).toBe(false);
   });
+
+  it("gives back a ticket whose upgrade was refused, and keeps no screen bytes after the stream ends", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    h.streams[0]!.end(1006, "");
+    await flush();
+    expect(h.calls("desktop.release").map((each) => each.params.wsPath)).toEqual([
+      `/desktop/observe?token=${TOKEN}`,
+    ]);
+    await h.engine.desktopRetry(h.viewer);
+    await flush();
+    const stream = h.streams[1]!;
+    stream.open();
+    stream.server(SIGNED_IN);
+    stream.server([0, 0, 0, 1]);
+    stream.end(1000, "");
+    // Opened, the ticket was used: nothing more is given back.
+    expect(h.calls("desktop.release")).toHaveLength(1);
+    await expect(h.engine.desktopRead(h.viewer, h.desktop().n)).resolves.toEqual({ end: true });
+  });
 });

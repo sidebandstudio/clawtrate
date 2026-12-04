@@ -544,7 +544,12 @@ export class DesktopView {
       if (!mine()) return;
       const signedIn = this.received >= SIGNED_IN_BYTES;
       this.socket = null;
+      // An upgrade refused before it opened (by a proxy, say) leaves its ticket unused: given back.
+      if (this.unused) this.release(this.unused);
       this.unused = null;
+      // The screen's bytes no one read yet go with the stream.
+      this.chunks.length = 0;
+      this.buffered = 0;
       this.end();
       // The computer refused the sign-in: it is forgotten, and the form shows again.
       if (event.code === 1008 && !signedIn && /denied|authentication/i.test(event.reason)) {
