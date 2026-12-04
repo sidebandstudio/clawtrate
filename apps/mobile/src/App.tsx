@@ -62,6 +62,7 @@ import {
   settled,
   settledUnder,
   sameRoutineGateway,
+  type ProfileRoute,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -415,13 +416,14 @@ function Screens({
     setArrive(null);
     setRoute(listBack);
   };
-  const openProfile = (botId: string, fromHome?: true) => {
+  const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute({
       name: "profile",
       botId,
       page: "overview",
       ...(fromHome ? { fromHome } : {}),
+      ...(fromChat ? { fromChat } : {}),
       target: state.connection.target,
       gatewayId: state.connection.gatewayId,
     });
@@ -585,8 +587,9 @@ function Screens({
   const profileVisible = shown.name === "profile" && shown.page === "overview";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
-  const keptChat = beneathTask ?? mainUnder;
-  const keptChatBot = beneathTask ? beneathBot : bot;
+  const profileChat = profile?.fromChat ? routeTask(state, profile.fromChat) : undefined;
+  const keptChat = profileChat ?? beneathTask ?? mainUnder;
+  const keptChatBot = profileChat ? profileBot : beneathTask ? beneathBot : bot;
   const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
     routinePlace && routineBot ? `routines:${routinePlace.target}:${routineBot.id}` : null;
@@ -673,6 +676,7 @@ function Screens({
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
+        onProfile={() => openProfile(bot.id, undefined, shown)}
         setupAsk={setupAsks.forTask(task, state)}
         onTasks={
           task.isMain && !split
@@ -760,7 +764,17 @@ function Screens({
               left={chatLeft}
               reader={readProfile}
               visible={profileVisible && !settingsOpen && !newBotOpen}
-              preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
+              preview={
+                profileChat ? null : split ? (
+                  <NoChat />
+                ) : profile.fromHome ? (
+                  home
+                ) : (
+                  botTasks(profileBot, null)
+                )
+              }
+              {...(profileChat && coveredKey ? { onPreview: showPreview(coveredKey) } : {})}
+              {...(profile.fromChat ? { backLabel: "Back to chat" } : {})}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}
               onRoutines={() =>

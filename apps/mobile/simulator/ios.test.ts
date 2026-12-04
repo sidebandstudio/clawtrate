@@ -174,6 +174,8 @@ import {
   switcherSnapshot,
   tap,
   backToBots,
+  chatAction,
+  chatTasks,
   openBotTasks,
   tapsTaken,
   tapUntilGone,
@@ -1043,7 +1045,7 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622: on iPhone Duo folded, Settings, Back and Tasks work from the vertical bar", async () => {
+    it("F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar", async () => {
       await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
       const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
       expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
@@ -1068,17 +1070,17 @@ describe("the iOS app", () => {
         tap({ id: "settings-close" }),
         waitFor({ id: "home" }, 20_000),
         tap({ id: "bot-otto" }),
-        waitFor({ id: "conversation-tasks" }, 20_000),
+        waitFor({ id: "chat-more" }, 20_000),
         see({ id: "title-pill", text: "Otto" }),
-        see({ id: "conversation-tasks", text: "Otto's tasks, [1-9]\\d*" }),
+        see({ id: "chat-face" }),
       ]);
-      await inBar("back", "conversation-tasks", "title-pill");
+      await inBar("back", "chat-more");
       await shoot("duo-bar-conversation");
       await steps("duo-bar-back-and-tasks", [
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
         tap({ id: "back" }),
-        waitFor({ id: "conversation-tasks" }, 20_000),
+        waitFor({ id: "chat-more" }, 20_000),
         tap({ id: "back" }),
         waitFor({ id: "home" }, 20_000),
       ]);
@@ -1212,7 +1214,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-015 F-017 F-019 F-562: on iPhone, Home lists every bot by its latest activity with its avatar, name, label pill, latest line and time, but not the gateway's own bot while another exists, and so no star", async () => {
+  it("F-015 F-017 F-019 F-562: on iPhone, Home lists the Main Bot first, then other bots by latest activity with their avatar, name, label, preview and time", async () => {
     const listed = await gatewayCall<{
       agents: Array<{ id: string; name?: string; identity?: { name?: string; theme?: string } }>;
       defaultId: string;
@@ -1226,7 +1228,7 @@ describe("the iOS app", () => {
     );
     // The gateway's own bot stays off Home while another bot exists (F-562), and with it the
     // primary bot's star. F-017 draws the star, on a gateway that lists only its own bot.
-    const agents = listed.agents.filter((a) => a.id !== defaultId);
+    const agents = listed.agents.filter((a) => a.id !== defaultId && a.id !== MAIN_BOT);
     const rows = await sessions();
     const latest = (id: string) =>
       Math.max(...rows.filter((r) => r.agentId === id).map((r) => r.updatedAt ?? 0));
@@ -1247,6 +1249,7 @@ describe("the iOS app", () => {
           see({ id: `bot-time-${agent.id}`, text: ".+" }),
         ];
       }),
+      see({ id: `bot-${MAIN_BOT}`, above: { id: `bot-${order[0]!.id}` } }),
       // In order of their latest activity, newest first.
       ...order
         .slice(1)
@@ -1315,6 +1318,47 @@ describe("the iOS app", () => {
     expect(proxy.connections).toBe(connections);
   });
 
+  it("F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions", async () => {
+    await steps("main-bot-face", [
+      waitFor({ id: "main-bot-face" }),
+      see({ id: `bot-name-${MAIN_BOT}`, text: "Juniper" }),
+    ]);
+    const home = (await layout()).get("main-bot-face")![0]!;
+    expect(home.x2 - home.x1).toBeGreaterThan(TOUCH.avatarRow * 1.5);
+    await shoot("main-bot-face");
+    await steps("chat-face", [
+      tap({ id: `bot-${MAIN_BOT}` }),
+      waitFor({ id: "chat-face" }),
+      see({ id: "back" }),
+      see({ id: "title-pill", text: "Juniper" }),
+      see({ id: "chat-more" }),
+      notSee({ id: "conversation-tasks" }),
+    ]);
+    const chat = await layout();
+    const face = chat.get("chat-face")![0]!;
+    const pill = chat.get("title-pill")![0]!;
+    expect(face.x2 - face.x1).toBeGreaterThan(TOUCH.avatarRow * 1.5);
+    expect(Math.abs(face.x1 + face.x2 - pill.x1 - pill.x2)).toBeLessThanOrEqual(2);
+    await shoot("chat-face");
+    await steps("chat-more", [
+      tap({ id: "chat-more" }),
+      see("Tasks \\(\\d+\\)"),
+      see("Task details"),
+      tap("Task details"),
+      waitFor({ id: "task-info" }),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor({ id: "chat-face" }),
+    ]);
+    await steps("chat-profile", [
+      tap({ id: "title-pill", text: "Juniper" }),
+      waitFor({ id: "profile-name", text: "Juniper" }),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor({ id: "chat-face" }),
+      tap({ id: "back", text: "Back to bots" }),
+      waitFor({ id: "main-bot-face" }),
+    ]);
+  });
+
   it("F-427: on iPhone, tapping a bot opens its main conversation and Tasks opens its list", async () => {
     const mainKey = "agent:otto:main";
     const tasks = await sessions();
@@ -1322,15 +1366,15 @@ describe("the iOS app", () => {
     const count = tasks.filter((row) => row.agentId === "otto" && !isMainRow(row)).length;
     await readSteps("bot-main", [
       tap({ id: "bot-otto" }),
-      waitFor({ id: "conversation-tasks", text: `Otto's tasks, ${count}` }),
+      waitFor({ id: "chat-more" }),
       see({ id: "title-pill", text: "Otto" }),
       notSee({ id: "bot-tasks-otto" }),
       ...(!existing ? [waitFor(lit("Ask Otto anything, or to put work in a task."))] : []),
-      tap({ id: "conversation-tasks" }),
+      ...chatAction(lit(`Tasks (${count})`)),
       waitFor({ id: "bot-tasks-otto" }),
       notSee({ id: `task-${lit(mainKey)}` }),
       tap({ id: "back", text: "Back to Otto" }),
-      waitFor({ id: "conversation-tasks" }),
+      waitFor({ id: "chat-more" }),
       tap({ id: "back", text: "Back to bots" }),
       waitFor({ id: "home" }),
     ]);
@@ -1413,7 +1457,7 @@ describe("the iOS app", () => {
       swipeBack,
       waitFor({ id: "bot-tasks-otto" }),
       swipeBack,
-      waitFor({ id: "conversation-tasks" }),
+      waitFor({ id: "chat-more" }),
       swipeBack,
       waitFor({ id: "home" }),
     ]);
@@ -2954,7 +2998,7 @@ describe("the iOS app", () => {
         expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
       };
       await precedes(pip.id, marlow.id, "y1");
-      await precedes(otto.id, juniper.id, "x1");
+      await precedes(juniper.id, otto.id, "y1");
       await shoot("bot-order-before");
 
       await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
@@ -2980,7 +3024,7 @@ describe("the iOS app", () => {
       });
       expect(next.pins).toEqual([MAIN_BOT, "otto"]);
       expect(next.order).toEqual(moved.order);
-      await precedes(juniper.id, otto.id, "x1");
+      await precedes(juniper.id, otto.id, "y1");
       await shoot("bot-order-after");
 
       // launch terminates the app before starting it with its saved pairing.
@@ -2992,7 +3036,7 @@ describe("the iOS app", () => {
         see(otto),
       ]);
       await precedes(marlow.id, pip.id, "y1");
-      await precedes(juniper.id, otto.id, "x1");
+      await precedes(juniper.id, otto.id, "y1");
       expect(await read()).toEqual(next);
       await shoot("bot-order-relaunch");
 
@@ -3032,7 +3076,11 @@ describe("the iOS app", () => {
       expect(localReads).toBeGreaterThan(0);
       // Without a saved order Home uses recent activity, which earlier checks can change.
       const at = await layout();
-      const [first, second] = rows.sort((a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1);
+      const ordered = [pip.id, marlow.id, "bot-otto"].sort(
+        (a, b) => at.get(a)![0]!.y1 - at.get(b)![0]!.y1,
+      );
+      const first = ordered[0]!;
+      const second = ordered[1]!;
       await steps("bot-order-local-menu", [
         { longPressOn: { id: second } },
         waitFor("Move up"),
@@ -3907,7 +3955,7 @@ describe("the iOS app", () => {
         );
     }
   });
-  it("on iPhone, a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
+  it("on iPhone, long names: a long bot name, a long pinned name and a long task title are whole in each row's and tile's accessible name, and at the largest text size each takes more than one line", async () => {
     const LONG_BOT = "Otto, the caretaker of the media box, the backups and the certificates";
     const LONG_PIN = "Pip, the planner of weekend trips, errands and dinners";
     const LONG_TITLE = "Disk almost full on the media box, and the backup drive is filling up too";
@@ -4008,12 +4056,12 @@ describe("the iOS app", () => {
       await shoot("long-tasks-largest");
       await steps("long-read-only-largest", [
         tap({ id: "back" }),
-        waitFor({ id: "conversation-tasks" }),
+        waitFor({ id: "chat-more" }),
         see({ id: "title-pill", text: lit(LONG_BOT) }),
         { swipe: { from: { id: "read-only-scroll" }, direction: "UP", duration: 400 } },
         still,
         see({ id: "read-only-ask", text: "Request access" }),
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: "bot-tasks-otto" }),
       ]);
       await steps("long-home-largest", [
@@ -4038,7 +4086,7 @@ describe("the iOS app", () => {
       ]);
       const name = await heightOf("bot-name-otto", LONG_BOT);
       await steps("long-control-row", [
-        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        scrollTo({ id: `bot-name-${MAIN_BOT}` }, "UP", LARGEST_TEXT_SCROLL_MS),
       ]);
       expect(name).toBeGreaterThan(1.8 * (await heightOf(`bot-name-${MAIN_BOT}`, "Jo")));
       await shoot("home-long-largest");
@@ -4571,8 +4619,8 @@ describe("the iOS app", () => {
         await openclaw(["devices", "approve", phone.requestId!, "--json"]);
         await steps("profile-before-admin", [
           waitFor({ id: `bot-${agentId}` }, 120_000),
-          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Meadow"),
-          tap({ id: "conversation-tasks" }),
+          ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Meadow"),
+          ...chatTasks(),
           tap({ id: "bot-name", text: name }),
           waitFor({ id: "profile-name", text: name }),
           notSee({ id: "profile-edit" }),
@@ -4794,8 +4842,8 @@ describe("the iOS app", () => {
       const phone = await pairWritingPhone(front.url);
       await steps("effort-profile", [
         waitFor({ id: `bot-${agentId}` }, 120_000),
-        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "conversation-tasks" }, "Open Laurel"),
-        tap({ id: "conversation-tasks" }),
+        ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Laurel"),
+        ...chatTasks(),
         tap({ id: "bot-name", text: name }),
         showModel,
         waitFor(value("Low")),
@@ -5245,7 +5293,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async ({
+  it("F-115: on iPhone, tapping a PDF: chat and Task details open the reader with file information, and Close returns to its opener", async ({
     annotate,
   }) => {
     const own = await gatewayTask("pip", "Preview check");
@@ -5266,10 +5314,10 @@ describe("the iOS app", () => {
         waitFor({ id: "bot-pip" }, 120_000),
         // Just after pairing, a tap on a slow runner can land while Home is still settling and
         // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
-        ...tapUntilShown({ id: "bot-pip" }, { id: "conversation-tasks" }, "open Pip", {
+        ...tapUntilShown({ id: "bot-pip" }, { id: "chat-more" }, "open Pip", {
           ms: 20_000,
         }),
-        tap({ id: "conversation-tasks" }),
+        ...chatTasks(),
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
@@ -5318,7 +5366,7 @@ describe("the iOS app", () => {
         waitFor(close),
         tap(close),
         waitFor(pdf, 30_000),
-        tap({ id: "title-pill" }),
+        ...chatAction("Task details"),
         waitFor({ id: "task-handed-over-files" }),
         scrollTo(pdf, "DOWN"),
         tap(pdf),
@@ -6828,7 +6876,7 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(key)}` }),
         tap({ id: `task-${lit(key)}` }),
         waitFor({ id: "title-pill" }),
-        tap({ id: "title-pill" }),
+        ...chatAction("Task details"),
         waitFor({ id: "task-model-row" }),
         tap({ id: "task-model-row" }),
         scrollTo(choice, "DOWN"),
@@ -6869,7 +6917,7 @@ describe("the iOS app", () => {
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "title-pill" }, 60_000),
-      tap({ id: "title-pill" }),
+      ...chatAction("Task details"),
       waitFor({ id: "task-info-details" }),
       waitFor(file, 60_000),
       scrollTo({ text: "Read" }, "DOWN"),
