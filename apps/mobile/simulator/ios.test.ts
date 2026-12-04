@@ -6818,7 +6818,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-662: on iPhone, Regenerate name replaces a task's name", async () => {
+  it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
     const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
     type Provider = { models: Record<string, unknown>[] };
     type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
