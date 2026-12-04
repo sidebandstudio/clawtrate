@@ -43,6 +43,7 @@ type Page =
 export function useAccountsSection({
   accounts,
   refreshOnOpen,
+  shown = true,
   bots,
   connection,
   info,
@@ -51,6 +52,8 @@ export function useAccountsSection({
 }: {
   accounts: AccountsState;
   refreshOnOpen: boolean;
+  /** The section is on screen: only then is the gateway's finder asked. */
+  shown?: boolean;
   bots: readonly Bot[];
   connection: ConnectionState;
   info: HostInfo;
@@ -72,7 +75,7 @@ export function useAccountsSection({
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
-  useFindAccounts(connection);
+  useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
   const refreshed = useRef(false);
