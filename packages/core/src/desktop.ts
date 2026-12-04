@@ -638,7 +638,10 @@ export class DesktopView {
     const socket = this.socket;
     this.socket = null;
     if (socket) {
-      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      // Kept until the socket is gone: `ws` emits an error for a socket closed while it connects,
+      // and an error nobody listens for would end the host.
+      socket.onerror = () => {};
       try {
         socket.close(1000, "closed");
       } catch {

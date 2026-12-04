@@ -37,9 +37,18 @@ class Stream implements WebSocketLike {
   send(data: string): void {
     this.sent.push(...(data as unknown as Uint8Array));
   }
+  /** An error the socket emitted with no listener: `ws` throws it, and the host would end. */
+  unheard = false;
   close(code = 1000): void {
+    const connecting = this.readyState === 0;
     this.closed = code;
     this.readyState = 3;
+    // As `ws` does for a socket closed during its upgrade: an error on the next tick.
+    if (connecting)
+      setTimeout(() => {
+        if (this.onerror) this.onerror({});
+        else this.unheard = true;
+      }, 0);
   }
   open() {
     this.readyState = 1;
@@ -393,5 +402,18 @@ describe("the gateway's own computer", () => {
     await client.disconnect();
     expect(storage.data.has(key)).toBe(false);
     client.stop();
+  });
+
+  it("leaves the tab during the stream's upgrade without an error nobody hears", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    expect(stream.readyState).toBe(0);
+    h.engine.leave(h.viewer);
+    await flush();
+    expect(stream.closed).toBe(1000);
+    expect(stream.unheard).toBe(false);
   });
 });
