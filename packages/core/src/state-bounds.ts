@@ -221,6 +221,8 @@ export const MAX_NEW_BOT_JOB_CHARS = 1_024;
 export const MAX_T3_ADDRESS_CHARS = 2_048;
 /** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
 export const MAX_T3_HASH_CHARS = 256;
+/** The sign-in link the gateway gave for T3 Code, as the screen hands it back to be compared. */
+export const MAX_T3_LINK_CHARS = 8_192;
 import type {
   Bot,
   ClawtrateState,

@@ -258,11 +258,17 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import {
-  connectT3Code,
+  checkT3SignIn,
   disconnectT3Code,
+  endT3SignIn,
   loadT3Code,
+  proveT3SignIn,
+  staleWindow,
+  startT3SignIn,
+  type T3Check,
   type T3CodeView,
   type T3Gateway,
+  type T3Start,
   type T3Outcome,
 } from "./t3-code.ts";
 import {
@@ -10282,14 +10288,22 @@ export class ClawtrateClient {
 
   // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
 
-  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
-  readT3Code(): Promise<T3CodeView> {
-    return loadT3Code((method, params) => this.request(method, params));
-  }
-
-  /** Save T3 Code's address on the gateway, switched off: one patch, read back, then its receipt. */
-  async connectT3Code(address: string, stamp: GatewayStamp): Promise<T3Outcome> {
-    return connectT3Code(await this.t3Gateway("Connecting T3 Code", stamp), address);
+  /**
+   * What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. A
+   * sign-in window past its bound is switched off first, where this connection may write: what is
+   * shown is what the gateway holds after it.
+   */
+  async readT3Code(): Promise<T3CodeView> {
+    const linkSignIn = openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1);
+    const read = await loadT3Code((method, params) => this.request(method, params));
+    if (!staleWindow(read, Date.now()) || this.options.readOnly || !this.holds(ADMIN_SCOPE))
+      return { ...read, linkSignIn };
+    const closed = await endT3SignIn(
+      await this.t3Gateway("Switching T3 Code off", gatewayStamp(this.state.connection)),
+    );
+    const after =
+      closed.view ?? (await loadT3Code((method, params) => this.request(method, params)));
+    return { ...after, linkSignIn };
   }
 
   /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
@@ -10298,7 +10312,41 @@ export class ClawtrateClient {
   }
 
   /**
-   * The gateway a T3 Code write goes to: the one the screen's read was made on (`stamp`), on the
+   * The person's press on Connect: the address saved, the sign-in window opened (the server on for
+   * every bot), and the gateway's link to open in their browser.
+   */
+  async startT3SignIn(address: string, stamp: GatewayStamp): Promise<T3Start> {
+    const gateway = await this.t3Gateway("Connecting T3 Code", stamp);
+    return startT3SignIn(gateway, address, () => this.proveT3(gateway));
+  }
+
+  /** Whether the open window's link was used yet; once it was, the proof, then the window closed. */
+  async checkT3SignIn(link: string, stamp: GatewayStamp): Promise<T3Check> {
+    const gateway = await this.t3Gateway("Connecting T3 Code", stamp);
+    return checkT3SignIn(gateway, link, () => this.proveT3(gateway));
+  }
+
+  /** Cancel, or the screen's bound: the window closed, read back. */
+  async endT3SignIn(stamp: GatewayStamp): Promise<T3Outcome> {
+    return endT3SignIn(await this.t3Gateway("Switching T3 Code off", stamp));
+  }
+
+  /** The proof's hidden turn runs as the gateway's default bot. */
+  private proveT3(gateway: T3Gateway): Promise<boolean> {
+    const bot = this.state.bots.find((each) => each.isDefault) ?? this.state.bots[0];
+    return bot ? proveT3SignIn(gateway, bot.id, this.randomId()) : Promise.resolve(false);
+  }
+
+  /** The T3 Code steps' requests that change nothing: every other one counts as sent. */
+  private static readonly T3_READS = new Set([
+    "config.get",
+    "users.prefs.get",
+    "agent.wait",
+    "tools.effective",
+  ]);
+
+  /**
+   * The gateway a T3 Code step goes to: the one the screen's read was made on (`stamp`), on the
    * connection open now. Every request of the step, its reads, its patch and its receipt, is
    * checked against both before it goes and again when it is answered: another gateway or
    * connection meanwhile ends the step there, and nothing more is sent.
@@ -10319,7 +10367,7 @@ export class ClawtrateClient {
     return {
       request: async (method, params) => {
         check();
-        if (method === "config.patch" || method === "users.prefs.set") sent = true;
+        if (!ClawtrateClient.T3_READS.has(method)) sent = true;
         const answer = await this.request(method, params);
         check();
         return answer;

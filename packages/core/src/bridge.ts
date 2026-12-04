@@ -47,7 +47,13 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
-import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
+import {
+  t3Address,
+  type T3Check,
+  type T3CodeView,
+  type T3Outcome,
+  type T3Start,
+} from "./t3-code.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
@@ -73,6 +79,7 @@ import {
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
   MAX_T3_ADDRESS_CHARS,
+  MAX_T3_LINK_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -809,7 +816,11 @@ export type BridgeCommand =
   // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
   // gateway and connection the screen's read was made on, and are read back.
   | { type: "readT3Code" }
+  // Connect starts a sign-in on the person's press (`startT3SignIn`); the screen then asks whether
+  // its link was used (`checkT3SignIn`) until it ends, and Cancel or its bound ends it.
   | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "checkT3SignIn"; link: string; stamp: GatewayStamp }
+  | { type: "endT3SignIn"; stamp: GatewayStamp }
   | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
@@ -1119,7 +1130,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
   readT3Code: T3CodeView;
-  connectT3Code: T3Outcome;
+  connectT3Code: T3Start;
+  checkT3SignIn: T3Check;
+  endT3SignIn: T3Outcome;
   disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
@@ -2989,7 +3002,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readT3Code":
       return { type: command.type };
     case "disconnectT3Code":
+    case "endT3SignIn":
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "checkT3SignIn": {
+      const link = shortText(command.link, MAX_T3_LINK_CHARS, "link");
+      return { type: "checkT3SignIn", link, stamp: gatewayStampOf(command.stamp) };
+    }
     case "connectT3Code": {
       const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
       // Refused here too, before anything is dispatched: one that could carry a secret included.
@@ -3919,7 +3937,11 @@ class ViewerSession implements BridgeSession {
       case "readT3Code":
         return client.readT3Code();
       case "connectT3Code":
-        return client.connectT3Code(command.address, command.stamp);
+        return client.startT3SignIn(command.address, command.stamp);
+      case "checkT3SignIn":
+        return client.checkT3SignIn(command.link, command.stamp);
+      case "endT3SignIn":
+        return client.endT3SignIn(command.stamp);
       case "disconnectT3Code":
         return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
