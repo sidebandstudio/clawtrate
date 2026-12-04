@@ -77,6 +77,8 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
       await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
       await expect(page.locator(".title-pill-task")).toHaveText("New task");
+      // A phone shows the new task's chat: back to the list.
+      await showList(page);
       await taskMenu(page, "New task");
       await page.getByRole("menuitem", { name: "Regenerate name" }).click();
       await page.mouse.move(0, 0);
