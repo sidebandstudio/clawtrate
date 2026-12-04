@@ -280,6 +280,43 @@ async function frontmost(): Promise<{ pid: number | null; settings: boolean }> {
   return { pid: Number(pid) || null, settings: bundle === "com.apple.systempreferences" };
 }
 
+/** The app is in front, its main window wholly on the screen, and no other window over it. */
+export async function shownWhole(appPid: number): Promise<boolean> {
+  const [list, front, screen] = await Promise.all([windows(), frontmost(), screenSize()]);
+  const facts = windowFacts(
+    list,
+    { app: appPid, testWindow: -1, frontmost: front.pid, settings: front.settings },
+    screen,
+    true,
+  );
+  return (
+    facts.frontmost === "Clawtrate" &&
+    facts.mainWindow?.onScreen === true &&
+    facts.coveredBy.length === 0
+  );
+}
+
+/** The headings the walk knows; any other is recorded only as one it doesn't. */
+export const KNOWN_HEADINGS: readonly RegExp[] = [
+  /^Make your first bot$/,
+  /^Set up your first bot$/,
+  /^Connect an account$/,
+  /^Where does OpenClaw run\?$/,
+  /^Clawtrate didn't find OpenClaw here$/,
+  /^Set up OpenClaw on this computer\?$/,
+  /^Setting up OpenClaw/,
+  /^Send a message to start$/,
+  /^Settings$/,
+  /^Gateway$/,
+];
+
+/** A failed step's last heading in fixed words: a known one as it reads, else that it was another. */
+export function headingWords(text: string | null): string | null {
+  if (text === null) return null;
+  if (/^Where .+ works$/.test(text)) return "Where the bot works";
+  return KNOWN_HEADINGS.some((known) => known.test(text)) ? text : "another heading";
+}
+
 export type ConversationFacts = {
   /** The step's own message is in the conversation. */
   messageShown: boolean;
@@ -619,9 +656,10 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         seconds: seconds(),
         outcome: error instanceof Missed ? "missed" : (d.outcomeOf(error) ?? "error"),
         waitingFor: error instanceof Missed ? error.waitingFor : acting,
-        lastHeading:
+        lastHeading: headingWords(
           seen.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))
             ?.text ?? null,
+        ),
         rowSays: rowWordOf(seen),
         screenshot: withheld === null ? file : null,
         pictureWithheld: withheld,
@@ -1035,12 +1073,17 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     await step("quit during a held drag", async () => {
       await held("quitting", async () => {
         await toFront();
-        await act("pressing Command-Q", () =>
-          run("/usr/bin/osascript", [
+        // The front app read and the keys sent in one script: nothing can come between.
+        const sent = await act("pressing Command-Q", async () => {
+          const { stdout } = await run("/usr/bin/osascript", [
+            "-l",
+            "JavaScript",
             "-e",
-            'tell application "System Events" to keystroke "q" using command down',
-          ]),
-        );
+            `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("q", { using: "command down" }); "sent" }`,
+          ]);
+          return stdout.trim();
+        });
+        need("Command-Q went to Clawtrate in front", sent === "sent", "Clawtrate in front");
         need("the app quits", await until(() => !d.alive(), 30), "the app to quit");
       });
     });

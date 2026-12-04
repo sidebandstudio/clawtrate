@@ -50,6 +50,7 @@ import {
   appNotes,
   computerMessage,
   conversationFacts,
+  headingWords,
   modelSawOf,
   overlaps,
   placeFor,
@@ -506,6 +507,8 @@ describe("Packaged first run pictures", () => {
 
   it("keeps a whole-display capture on the runner", () => {
     expect(pictureDecision(picker, picker, false).withheld).toBe("not-a-window-crop");
+    // Only when the app is in front, its window whole and uncovered (review B4).
+    expect(pictureDecision(picker, picker, true, false).withheld).toBe("not-in-front");
   });
 
   it("keeps a capture on the runner when a read around it failed", () => {
@@ -1419,5 +1422,14 @@ describe("The this-Mac phase's geometry", () => {
 
   it("says there is no room when the app's window fills the visible area", () => {
     expect(placeFor(box(0, 25, 1024, 690), box(0, 25, 1024, 700))).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's failure record in fixed words (review B4)", () => {
+  it("keeps a heading only when the walk knows it", () => {
+    expect(headingWords("Make your first bot")).toBe("Make your first bot");
+    expect(headingWords("Where Juniper works")).toBe("Where the bot works");
+    expect(headingWords("Notes from /Users/someone")).toBe("another heading");
+    expect(headingWords(null)).toBeNull();
   });
 });

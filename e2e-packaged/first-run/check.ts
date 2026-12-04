@@ -47,7 +47,7 @@ import {
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
 import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
-import { thisMacPhase } from "./this-mac.ts";
+import { shownWhole, thisMacPhase } from "./this-mac.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
 // the settings-read log. `raw` stays on the runner: the app's own output, the system
@@ -398,7 +398,10 @@ async function capture(file: string): Promise<boolean> {
   let before: Element[] | null = null;
   let after: Element[] | null = null;
   let bounds: string | null = null;
+  let whole = false;
   try {
+    // Kept only when it can show nothing but the app: in front, uncovered, on the screen.
+    whole = child?.pid ? await shownWhole(child.pid) : false;
     before = await readElements();
     bounds = await windowBounds();
     // Without the window's rectangle macOS would take the whole display: still kept, privately.
@@ -413,7 +416,7 @@ async function capture(file: string): Promise<boolean> {
     pictures.push({ file, screen: null, withheld: "capture-failed" });
     return false;
   }
-  const decision = pictureDecision(before, after, bounds !== null);
+  const decision = pictureDecision(before, after, bounds !== null, whole);
   if (decision.withheld === null) renameSync(staged, join(out, file));
   pictures.push({ file, ...decision });
   return decision.withheld === null;

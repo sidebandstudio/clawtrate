@@ -184,6 +184,7 @@ export const WITHHELD = [
   "private-text",
   "unrecognised-screen",
   "screen-changed",
+  "not-in-front",
 ] as const;
 export type Withheld = (typeof WITHHELD)[number];
 
@@ -192,21 +193,25 @@ export function pictureDecision(
   before: readonly Element[] | null,
   after: readonly Element[] | null,
   cropped: boolean,
+  /** The app is in front, its window wholly on the screen, and no other window over it. */
+  shownWhole = true,
 ): { screen: PictureScreen | null; withheld: Withheld | null } {
   const screen = before && screenOf(before);
   const withheld: Withheld | null = !cropped
     ? "not-a-window-crop"
-    : !before || !after
-      ? "read-failed"
-      : [...before, ...after].some((element) => forbiddenKind(element) !== null)
-        ? "forbidden-screen"
-        : [...before, ...after].some(({ text }) => privateText(text))
-          ? "private-text"
-          : !screen
-            ? "unrecognised-screen"
-            : screenOf(after) !== screen
-              ? "screen-changed"
-              : null;
+    : !shownWhole
+      ? "not-in-front"
+      : !before || !after
+        ? "read-failed"
+        : [...before, ...after].some((element) => forbiddenKind(element) !== null)
+          ? "forbidden-screen"
+          : [...before, ...after].some(({ text }) => privateText(text))
+            ? "private-text"
+            : !screen
+              ? "unrecognised-screen"
+              : screenOf(after) !== screen
+                ? "screen-changed"
+                : null;
   return { screen: screen ?? null, withheld };
 }
 
