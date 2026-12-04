@@ -26,14 +26,7 @@ import { ClawtrateClient } from "../src/client.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { FAST, identifiedGateway, URL_A, URL_B } from "./client-harness.ts";
-import {
-  guidesOff,
-  helloOk,
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "./fake-gateway.ts";
+import { guidesOff, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 import {
   initialT3Code,
   T3_CHECK_MS,
