@@ -32,6 +32,7 @@ import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
+import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
@@ -1361,7 +1362,9 @@ export function Settings({
           ...view,
           body: (
             <>
-              <dl className="facts settings-lead-rows">{pageRow("models")}</dl>
+              <dl className="facts settings-lead-rows">
+                {pageRow("models", defaultModelName(accounts))}
+              </dl>
               {view.body}
             </>
           ),

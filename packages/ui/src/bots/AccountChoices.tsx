@@ -13,6 +13,7 @@ import {
   accountParts,
   GATEWAY_CHOICE,
   providerName,
+  stateWord,
 } from "./words.ts";
 
 export { GATEWAY_CHOICE } from "./words.ts";
@@ -185,53 +186,39 @@ export function AccountChoices({
   );
 }
 
-/** A row that opens something: the account's page in Settings. */
+/** A row that opens the account's page in Settings: its name, its state, and a chevron. */
 export function AccountRow({
   account,
   accounts,
-  bots,
   now,
   onOpen,
-  onLabel,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
-  bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On admin, an account without a label offers to label it (section 6). */
-  onLabel?: () => void;
 }) {
-  const offer = onLabel && accounts.labels && !account.label;
-  const line = accountLine(account, accounts, bots, now);
-  const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
-    .filter(Boolean)
-    .join(", ");
+  const state = stateWord(account, now);
+  const name = accountName(account, accounts);
   return (
-    <li className={offer ? "b-choice-with" : undefined}>
+    <li>
       <button
         type="button"
         className="b-choice"
         data-account={account.id}
-        aria-label={`${name}. Open.`}
+        aria-label={`${name}, ${state.word}. Open.`}
         onClick={onOpen}
       >
-        <AccountText account={account} accounts={accounts} bots={bots} now={now} />
-        {!offer && <ChevronIcon />}
+        <span className="b-choice-text">
+          <span className="b-choice-title" title={name}>
+            <AccountTitle account={account} accounts={accounts} />
+          </span>
+        </span>
+        <span className="b-open-value">
+          <span data-tone={state.tone ?? undefined}>{state.word}</span>
+        </span>
+        <ChevronIcon />
       </button>
-      {offer && (
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          data-size="sm"
-          data-label-offer={account.id}
-          aria-label={`Add a label to ${accountName(account, accounts)}`}
-          onClick={onLabel}
-        >
-          Add a label
-        </button>
-      )}
     </li>
   );
 }

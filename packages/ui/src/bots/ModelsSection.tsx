@@ -42,6 +42,18 @@ export function modelWords(ref: string | null, accounts: AccountsState, backup =
   return `${name}, ${providerName(parsed.provider)}`;
 }
 
+/** Accounts' "Default model" row: the model's name alone, once the defaults are read. */
+export function defaultModelName(accounts: AccountsState): string | null {
+  if (!accounts.defaults) return null;
+  const ref = accounts.defaults.primary;
+  const parsed = resolveDefaultsModel(ref, accounts.models);
+  if (!parsed) return ref ?? "None";
+  return (
+    accounts.models.find((m) => m.provider === parsed.provider && m.id === parsed.model)?.name ??
+    parsed.model
+  );
+}
+
 /** Why an indirect backup list can't be changed here, by where OpenClaw takes it from. */
 export function backupsFromWords(kind: "file" | "variable" | "other"): string {
   return kind === "file"
