@@ -130,7 +130,7 @@ const AVATAR_TRIM_DEFAULT                                   = {
   lime: "violet",
   black: "yellow",
   white: "blue",
-  grey: "pink",
+  grey: "lime",
   teal: "yellow",
   navy: "yellow",
   magenta: "lime",
@@ -2887,16 +2887,22 @@ function avatarScene(
         : lanternScene(choice, state, variation);
   const { sockets } = built;
   let { root } = built;
+  let { fit, shift } = fitOf(choice);
   const colour = AVATAR_EDGE[choice.color];
   if (colour) {
     const under = root.children.flatMap((child) => outline(child, colour) ?? []);
     root = { ...root, children: [group(under, { part: "edge" }), ...root.children] };
+    // A little smaller, so the edge stays inside the circle too.
+    fit = round2(fit * EDGE_FIT);
+    shift = [round2(shift[0] * EDGE_FIT), round2(shift[1] * EDGE_FIT)];
   }
-  return { choice, state, muted: state === "blocked", root, ...fitOf(choice), sockets };
+  return { choice, state, muted: state === "blocked", root, fit, shift, sockets };
 }
 
 /** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */
 const EDGE_WIDTH = 2.2;
+/** How much an edged creature's fit shrinks by. */
+const EDGE_FIT = 0.94;
 
 /**
  * A shape in one colour, every stroke widened and every fill stroked by

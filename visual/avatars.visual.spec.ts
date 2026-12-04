@@ -71,7 +71,7 @@ for (const theme of THEMES)
   }) => {
     const context = await browser.newContext({
       viewport: { width: 760, height: 900 },
-      deviceScaleFactor: 2,
+      deviceScaleFactor: 1,
       colorScheme: theme,
     });
     const page = await context.newPage();
