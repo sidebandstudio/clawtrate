@@ -793,7 +793,7 @@ async function pressAt(pid: number, page: Page, x: number, y: number) {
 }
 
 if (process.platform === "darwin")
-  test.describe("the title bar, pressed with the mouse", () => {
+  test.describe("F-231: the title bar, pressed with the mouse", () => {
     test.use({ installer: "mac" });
     test("F-524: the restart confirmation opened from the title bar takes a click", async ({
       desktopApp,
