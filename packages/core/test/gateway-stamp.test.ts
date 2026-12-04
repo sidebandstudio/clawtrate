@@ -1572,7 +1572,7 @@ describe("T3 Code's sign-in window, found open by a later load", () => {
     host.request = async (method, params) => {
       if (method === "config.get")
         return {
-          config: structuredClone(config),
+          config: JSON.parse(JSON.stringify(config)) as typeof config,
           hash: `h${revision}`,
           configRevisionHash: `r${revision}`,
           appliedConfigHash: `r${revision}`,

@@ -125,6 +125,8 @@ export function T3CodeConnect({
   const [busy, setBusy] = useState(false);
   const [approving, setApproving] = useState(waiting !== null);
   const [ended, setEnded] = useState<T3Ended | null>(null);
+  // When the part was opened: a sign-in's 30 days are counted to it.
+  const [openedAt] = useState(Date.now);
   const field = useRef<HTMLInputElement>(null);
   const checking = useRef(false);
   const mounted = useRef(true);
@@ -314,7 +316,7 @@ export function T3CodeConnect({
     }
   };
 
-  const shown = view ? t3Shown(view, Date.now(), approving, ended) : null;
+  const shown = view ? t3Shown(view, openedAt, approving, ended) : null;
   const noReceipts = view?.entry === "none" && !view.receipts;
   const canConnect =
     shown === "not-connected" ||
