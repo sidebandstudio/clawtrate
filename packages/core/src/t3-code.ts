@@ -27,6 +27,7 @@ import {
   MAX_T3_HASH_CHARS,
   MAX_T3_LINK_CHARS,
 } from "./state-bounds.ts";
+import { loopbackHost } from "./gateway-url.ts";
 
 type RawRecord = Record<string, unknown>;
 const rec = (value: unknown): RawRecord =>
@@ -49,7 +50,7 @@ export function atT3sOwnPort(url: string): boolean {
   try {
     const parsed = new URL(url);
     const port = parsed.port === "" ? (parsed.protocol === "https:" ? "443" : "80") : parsed.port;
-    const local = isLoopback(parsed.hostname) || parsed.hostname === "0.0.0.0";
+    const local = loopbackHost(parsed.hostname);
     return local && port === new URL(T3_USUAL_ADDRESS).port;
   } catch {
     return false;
@@ -95,7 +96,7 @@ export function t3Address(text: string): { url: string } | { problem: T3AddressP
   const href = url.toString();
   if (href.length > MAX_T3_ADDRESS_CHARS) return { problem: "too-long" };
   if (url.protocol === "https:") return { url: href };
-  if (url.protocol === "http:" && isLoopback(url.hostname)) return { url: href };
+  if (url.protocol === "http:" && loopbackHost(url.hostname)) return { url: href };
   return { problem: url.protocol === "http:" ? "not-secure" : "not-an-address" };
 }
 
@@ -116,7 +117,7 @@ export function t3AddressAway(
     const checked = text === null ? null : t3Address(text);
     if (!checked || "problem" in checked) return null;
     const url = new URL(checked.url);
-    if (isLoopback(url.hostname)) return null;
+    if (loopbackHost(url.hostname)) return null;
     return url.pathname === "/" ? `${url.protocol}//${url.host}/mcp` : checked.url;
   };
   const inferred = gatewayHost === "" ? null : usable(`https://${gatewayHost}/mcp`);
@@ -142,31 +143,12 @@ export function t3LinkAt(link: string, address: string, inferred: boolean): bool
     const asked = new URL(address);
     return (
       `${at.protocol}//${at.host}` === `${asked.protocol}//${asked.host}` &&
-      !isLoopback(at.hostname) &&
+      !loopbackHost(at.hostname) &&
       (!inferred || at.pathname === T3_AUTHORIZE_PATH)
     );
   } catch {
     return false;
   }
-}
-
-/**
- * Loopback, however it is written: `localhost` (with or without its trailing dot), every 127.x,
- * `::1` and IPv4-mapped loopback, in any case, with or without brackets.
- */
-function isLoopback(hostname: string): boolean {
-  const host = hostname
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/, "$1")
-    .replace(/\.$/, "");
-  if (host === "localhost" || host === "::1" || host === "0:0:0:0:0:0:0:1") return true;
-  const v4 = host.replace(/^::ffff:/, "");
-  const mapped = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host);
-  const parts = v4.split(".");
-  return (
-    mapped ||
-    (parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part)))
-  );
 }
 
 /**

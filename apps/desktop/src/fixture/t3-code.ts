@@ -143,7 +143,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           attempt += 1;
           ask(attempt, 0);
           t3({ waiting: true, ended: null, tried: null });
-          return { status: "link", link: FIXTURE_T3_LINK };
+          return { status: "link", link: FIXTURE_T3_LINK, url: checked.url };
         });
       case "checkT3SignIn":
         return later(0, () => undefined);
