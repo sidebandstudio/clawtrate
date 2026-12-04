@@ -25,7 +25,10 @@ import {
 } from "./accounts.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
+import { MAX_HELD, MAX_STOPPED_USES } from "./computer-node.ts";
 import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
+import { MAX_DESKTOP_BUFFER, MAX_DESKTOP_PENDING, MAX_SIGN_IN_BYTES } from "./desktop.ts";
+import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
   MAX_GATEWAY_NAMES,
@@ -474,6 +477,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
+  // The gateway computer's sign-in, on a host without secure storage: the current gateway's
+  // alone, in this process only (`desktop.ts`).
+  sessionSignIns: {
+    max: 1,
+    each: MAX_GATEWAY_URL_CHARS * 3 + ID + SHORT + 2 * 6 * MAX_SIGN_IN_BYTES,
+    row: "bookkeeping",
+  },
   // OpenClaw's settings (`gateway-settings.ts`): each listed setting's reload kind, looked up when
   // it is first shown on a connection, and the settings read from the gateway's schema (`gateway-schema.ts`),
   // both let go on another connection or gateway.
@@ -735,6 +745,25 @@ export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
     opaque: "PNG bytes, at most `MAX_PICTURE_BYTES` each",
   },
 };
+/**
+ * The gateway's computer in each viewer's Computer tab (`DesktopView`, `desktop.ts`): the stream's
+ * bytes the viewer hasn't read, and the viewer's bytes until the stream opens, each counted as
+ * one value of its whole bound, in base64, as a read carries it.
+ */
+export const DESKTOP_VIEW_OWNERS: Record<string, Owner> = {
+  chunks: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_BUFFER / 3) * 4,
+    row: "computer",
+    opaque: "the stream's unread bytes, at most `MAX_DESKTOP_BUFFER` in all",
+  },
+  pending: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_PENDING / 3) * 4,
+    row: "computer",
+    opaque: "the viewer's bytes before the stream opens, at most `MAX_DESKTOP_PENDING` in all",
+  },
+};
 /** A forward's state listeners (`ForwardSupervisor`): functions. */
 export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
   listeners: { max: MAX_FORWARD_LISTENERS, each: N, row: null },
@@ -748,6 +777,7 @@ export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
 export function ownerClassFields(): Record<string, string[]> {
   const fields: Record<string, Set<string>> = {
     ClawtrateClient: new Set(),
+    ThisComputer: new Set(Object.keys(COMPUTER_OWNERS)),
     ViewerSession: new Set(Object.keys(VIEWER_OWNERS)),
     AttachmentStore: new Set(Object.keys(ATTACHMENT_OWNERS)),
     PendingSaves: new Set(Object.keys(SAVE_OWNERS)),
@@ -755,6 +785,7 @@ export function ownerClassFields(): Record<string, string[]> {
     ProcessTable: new Set(Object.keys(SSH_PROCESS_OWNERS)),
     ForwardSupervisor: new Set(Object.keys(SSH_FORWARD_OWNERS)),
     OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
+    DesktopView: new Set(Object.keys(DESKTOP_VIEW_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
     const parts = path.split(".");
@@ -788,6 +819,16 @@ export const UPDATE_PREFERENCE_OWNERS: Record<string, Owner> = {
   },
 };
 
+/**
+ * This computer as a bot's computer (`ThisComputer`, computer-node.ts): the uses a person stopped,
+ * refused from then on, and what the current use holds pressed, as the events that let it go. Not
+ * held by a bridge session, so counted in no row of the host's worst case.
+ */
+export const COMPUTER_OWNERS: Record<string, Owner> = {
+  stopped: { max: MAX_STOPPED_USES, each: ID, row: null },
+  held: { max: MAX_HELD, each: SHORT + 4 * N, row: null },
+};
+
 /** JSON characters each registry row adds to the host's worst case, with `viewers` bridge sessions. */
 export function ownerRows(viewers: number): Record<string, number> {
   const rows: Record<string, number> = {};
@@ -802,6 +843,7 @@ export function ownerRows(viewers: number): Record<string, number> {
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
   add(OPENED_PICTURE_OWNERS, 1);
+  add(DESKTOP_VIEW_OWNERS, MAX_COMPUTER_PANES);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
 }

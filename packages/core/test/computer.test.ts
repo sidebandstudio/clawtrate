@@ -243,6 +243,8 @@ function harness(
     },
     withdraw: () => {},
     stopTask: vi.fn(async () => ({ runIds: [], aborted: false })),
+    sameComputer: () => false,
+    signIns: { load: async () => null, save: async () => {}, clear: async () => {} },
     log: (_level, message) => logs.push(message),
   };
   const views = new ComputerViews(ctx);

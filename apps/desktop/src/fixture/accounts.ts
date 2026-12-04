@@ -61,6 +61,10 @@
 //                             long (17 backups), cut (a saved change whose earlier value was
 //                             too long to keep) or indirect (the backups come from a file the
 //                             config includes; indirectlong: one with an 80-character name)
+//   found=1                   the gateway's finder answers a moment after it is asked: an
+//                             Anthropic key in its environment, Codex with a credential saved
+//                             and Ollama running (made up); found=slow: it answers on
+//                             releaseFound() only
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -86,6 +90,7 @@ import {
   type DefaultsValues,
   sameStamp,
   type AccountsState,
+  type FoundAccount,
   type BotBinding,
   type CatalogModel,
   MAX_PROVIDER_MODELS,
@@ -177,6 +182,8 @@ export type AccountParams = {
   modelsHold: boolean;
   /** A Models save fails before it is sent, as when the connection changes. */
   modelsFail: boolean;
+  /** What the gateway's finder answers, and when. */
+  found: "1" | "slow" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -270,8 +277,37 @@ export function accountParams(params: URLSearchParams): AccountParams {
       : null,
     modelsHold: params.get("modelsave") === "hold",
     modelsFail: params.get("modelsave") === "fail",
+    found:
+      params.get("found") === "1" || params.get("found") === "slow"
+        ? (params.get("found") as "1" | "slow")
+        : null,
   };
 }
+
+/** What the fixture's finder finds: made up, as `readFound` reads OpenClaw's candidates. */
+const FOUND_ROWS: FoundAccount[] = [
+  {
+    kind: "anthropic-api-key",
+    provider: "anthropic",
+    where: "key",
+    model: "anthropic/claude-opus-5-5",
+    label: "Anthropic API key",
+  },
+  {
+    kind: "codex-cli",
+    provider: "openai",
+    where: "codex",
+    model: "openai/gpt-6-astra",
+    label: "Codex",
+  },
+  {
+    kind: "provider-auto:ollama",
+    provider: "ollama",
+    where: "local",
+    model: "ollama/qwen3:8b",
+    label: "Ollama",
+  },
+];
 
 export const NO_ACCOUNT_PARAMS: AccountParams = {
   access: null,
@@ -309,6 +345,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   models: null,
   modelsHold: false,
   modelsFail: false,
+  found: null,
   modellist: null,
   undo: null,
 };
@@ -1362,6 +1399,19 @@ export function accountCommand(
       return loadCatalog(command, params, later);
     case "refreshModels":
       return refreshCatalog(command, params, accounts, put, later);
+    case "findAccounts": {
+      if (!params.found) return Promise.resolve();
+      const { gatewayId, target, connectedAt } = get().connection;
+      const answer = () =>
+        put((a) => ({
+          ...a,
+          found: { on: { gatewayId, target, connectedAt }, rows: FOUND_ROWS },
+        }));
+      if (params.found === "slow")
+        (globalThis as unknown as { releaseFound: () => void }).releaseFound = answer;
+      else later(600, answer);
+      return Promise.resolve();
+    }
     case "refreshAccounts":
       pendingRead?.();
       pendingRead = null;

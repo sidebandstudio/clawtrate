@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./avatar": "./src/avatar.ts",
-    "./node": "./src/node/index.ts"
+    "./node": "./src/node/index.ts",
+    "./computer-node": "./src/computer-node.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"

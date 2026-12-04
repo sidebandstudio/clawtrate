@@ -98,6 +98,7 @@ import {
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
+import { SETUP_DETECT } from "./found-accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -407,6 +408,7 @@ import {
   computerUseHash,
   type ComputerUseChange,
   type ComputerUseUndo,
+  isNotRunRetry,
   neverRan,
   neverStarted,
   notRunCause,
@@ -592,6 +594,7 @@ import {
   type ComputerInput,
   type StopAnswer,
 } from "./computer.ts";
+import { desktopSignIns, type DesktopRead, type DesktopSignIn } from "./desktop.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
@@ -956,8 +959,10 @@ export const SKILL_REVIEWS_WAIT_MS = 2_000;
 const verdictKey = (note: SkillNote, text: string) =>
   sha256Hex(utf8Bytes(`${note.reviewId}\0${note.agentId ?? ""}\0${text}`));
 
-/** Whether a history read lists a turn the gateway holds to run. One it withdrew stays listed as `cancelled`. */
-function holdsInput(history: RawRecord | null): boolean {
+/** A history read can report active work in its session row without including an in-flight run. */
+function historyHasWork(history: RawRecord | null): boolean {
+  if (asRecord(history?.sessionInfo)?.hasActiveRun === true) return true;
+  // A queued input the gateway withdrew stays listed as `cancelled`.
   const items = asRecord(history?.pendingInputs)?.items;
   return Array.isArray(items) && items.some((item) => asRecord(item)?.state !== "cancelled");
 }
@@ -1160,6 +1165,12 @@ export type ClientOptions = {
    * never requested, so every write fails at once.
    */
   readOnly?: boolean;
+  /**
+   * Ask the gateway's account finder (`found-accounts.ts`) at all; true when absent. The finder
+   * runs the agent tools of the computer the gateway runs on, and a development build's gateway
+   * runs on the developer's own: only a packaged app asks it by itself.
+   */
+  findAccounts?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -2473,7 +2484,9 @@ export class ClawtrateClient {
   private checkInReads = 0;
   /** Provider accounts per bot (`accounts-engine.ts`); its state is `accounts`. */
   private readonly accounts = new AccountsEngine({
-    offers: (method) => method === SETUP_AUTH_START && this.setupAuthAdvertised,
+    offers: (method) =>
+      (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
+      (method === SETUP_DETECT && this.setupDetectAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2796,6 +2809,8 @@ export class ClawtrateClient {
   private voiceAdvertised: boolean | null = null;
   /** Whether the latest hello's `features.methods` lists the setup sign-in (#932). */
   private setupAuthAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
+  private setupDetectAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -2827,7 +2842,31 @@ export class ClawtrateClient {
     answer: (key, id, answers, owner) => this.answerQuestion(key, id, answers, { owner }),
     withdraw: (owner) => this.withdraw(owner),
     stopTask: (key, owner) => this.stopTask(key, owner),
+    sameComputer: () => {
+      const url = this.state.connection.gatewayUrl;
+      return url !== null && this.socketsProved(url);
+    },
+    signIns: {
+      load: () => this.signIns.load(),
+      save: (signIn) => this.signIns.save(signIn),
+      clear: () => this.signIns.clear(),
+    },
     log: (level, message) => this.log(level, message),
+  });
+  /** The gateway computer's sign-in on a host without secure storage: this process only. */
+  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
+  /** The gateway computer's sign-in, bound to the gateway's own identity (`desktopSignIns`). */
+  private readonly signIns = desktopSignIns({
+    session: this.sessionSignIns,
+    storage: {
+      get: (key) => this.host.storage.get(key),
+      set: (key, value) => this.host.storage.set(key, value),
+      delete: (key) => this.host.storage.delete(key),
+    },
+    secure: () => this.secureCredentials(),
+    gatewayId: () => this.state.connection.gatewayId,
+    deviceId: () => this.state.connection.deviceId,
+    gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
@@ -3385,6 +3424,10 @@ export class ClawtrateClient {
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
+      const forgotten = {
+        gatewayId: this.state.connection.gatewayId,
+        gatewayUrl: this.settings.url,
+      };
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
@@ -3410,6 +3453,8 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
+        // The gateway computer's sign-in goes with the gateway.
+        await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }
@@ -6958,6 +7003,26 @@ export class ClawtrateClient {
       }
       return next;
     });
+    this.giveBackRefusedResends(key);
+  }
+
+  /**
+   * A send again of a message the gateway couldn't run (`notRunRetryKey`) that didn't go out
+   * gives way to that message, whose card offers Try again under the same key: it goes as Delete
+   * takes a message, so nothing the conversation doesn't draw keeps a place in the outbox.
+   */
+  private giveBackRefusedResends(key: string): void {
+    const transcript = this.state.transcripts[key];
+    for (const message of transcript?.outbox ?? [])
+      if (
+        isNotRunRetry(message.id) &&
+        (message.status === "failed" || message.status === "unknown") &&
+        transcript!.runs.some(
+          (run) =>
+            (neverRan(run) || neverStarted(run)) && notRunRetryKey(key, run.id) === message.id,
+        )
+      )
+        this.deleteMessage(key, message.id);
   }
 
   // Stopping --------------------------------------------------------------------
@@ -8729,7 +8794,7 @@ export class ClawtrateClient {
         aliases,
       );
       const ctx = { ...this.context(sessionKey), raw: this.foreignRaw };
-      const busy = inFlight !== null || holdsInput(history);
+      const busy = inFlight !== null || historyHasWork(history);
       const found = runsFromHistory(messages, inFlight, ctx, { busy }).filter((run) =>
         ids.has(run.id),
       );
@@ -9610,6 +9675,17 @@ export class ClawtrateClient {
   refreshAccounts(): Promise<void> {
     if (this.state.connection.status !== "connected") return Promise.resolve();
     return this.accounts.load();
+  }
+
+  /** Ask the gateway's finder for the model accounts its computer has, once a connection. */
+  findAccounts(): Promise<void> {
+    if (
+      this.options.readOnly ||
+      this.options.findAccounts === false ||
+      this.state.connection.status !== "connected"
+    )
+      return Promise.resolve();
+    return this.accounts.findAccounts();
   }
 
   /** Read one provider's full list for "View more"; the answer is kept nowhere. */
@@ -14158,6 +14234,7 @@ export class ClawtrateClient {
     this.taskModelsAdvertised =
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
+    this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
@@ -15097,6 +15174,15 @@ export class ClawtrateClient {
       if (this.rows.delete(key)) this.publishTasks();
       return;
     }
+    // The session row can report completion without the run's terminal frame or id.
+    // Read history to settle the live run and get its reply. The row alone cannot
+    // tell which run ended, and a newer run may already be in flight.
+    if (
+      row.hasActiveRun === false &&
+      (row.status === "done" || row.status === "failed" || row.status === "aborted") &&
+      this.state.transcripts[key]?.live
+    )
+      this.scheduleHistory(key);
     // Rows read on an earlier connection are not merged with this one's events: another gateway
     // may answer at the same address with the same keys. The list is read again instead.
     if (!this.rowsReadHere()) {
@@ -15437,7 +15523,7 @@ export class ClawtrateClient {
       const scratch = new RawTable();
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
-      const busy = inFlightId !== null || holdsInput(history);
+      const busy = inFlightId !== null || historyHasWork(history);
       // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
       // first message failed while its task was still being set up says so after a reload (#1314).
       const fromHistory = settingUpByRow(
@@ -15637,6 +15723,7 @@ export class ClawtrateClient {
       else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
       this.setTranscript(key, () => withLive(rebuilt));
+      this.giveBackRefusedResends(key);
       for (const each of evicted) this.markRetryFilesGone(each.task, each.runId);
       const left = quietToRead(rebuilt.runs.filter((run) => quietBefore.has(run.id)));
       if (left.size > 0) void this.settleQuietLater(key, left, generation);
@@ -16121,6 +16208,24 @@ export class ClawtrateClient {
   }
   computerStopTask(viewer: string, options: { owner?: object } = {}): Promise<void> {
     return this.computer.stopTask(viewer, options.owner ?? null);
+  }
+  desktopRetry(viewer: string): Promise<void> {
+    return this.computer.desktopRetry(viewer);
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.computer.desktopSetUp(viewer);
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.computer.desktopSignIn(viewer, signIn);
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.computer.desktopControl(viewer, control);
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.computer.desktopRead(viewer, n);
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.computer.desktopWrite(viewer, n, data);
   }
 
   /** Where the task's bot runs its commands, and the named nodes' records, read now. */

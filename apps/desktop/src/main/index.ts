@@ -606,6 +606,7 @@ async function main(): Promise<void> {
     runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Desktop",
+      packaged: app.isPackaged,
       dataDir: privateDataDir(),
       // This device's credentials in the Keychain: a person's app on macOS, or a launch check's.
       ...(usesSecureStorage(

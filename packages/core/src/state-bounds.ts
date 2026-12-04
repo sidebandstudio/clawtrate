@@ -24,6 +24,7 @@ import {
   type DeviceRequestsState,
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
+import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
   HELP_CHECK_IDS,
   MAX_HELP_LINE_CHARS,
@@ -190,6 +191,7 @@ import type {
   ComputerView,
   ControlRecord,
 } from "./computer.ts";
+import type { DesktopPane } from "./desktop.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
@@ -1444,6 +1446,13 @@ const computerPane = object<ComputerPane>()({
     aborted: FLAG,
     error: COMPUTER_TEXT,
   }),
+  desktop: object<DesktopPane>()({
+    status: ENUM,
+    asks: ENUM,
+    control: FLAG,
+    refused: FLAG,
+    n: NUMBER,
+  }),
 });
 const controlRecord = object<ControlRecord>()({
   agentId: ID,
@@ -1460,6 +1469,7 @@ export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
   native: FLAG,
   takeable: FLAG,
+  desktop: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });
@@ -1697,6 +1707,13 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   clear: orderClear,
   modelsRefused: list(MAX_BOTS, refusedBotModel),
   allowed: modelAllowed,
+  found: object<FoundAccounts>()({
+    on: object<FoundAccounts["on"]>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+    rows: list(
+      MAX_FOUND,
+      object<FoundAccount>()({ kind: ID, provider: ID, where: ENUM, model: ID, label: NAME }),
+    ),
+  }),
 });
 
 /** Setting up on the host's computer (`setup.ts`): fixed facts and a few short names. */

@@ -197,3 +197,4 @@ export function createNodeHost(options: NodeHostOptions): ClawtrateHost {
       }) as unknown as Promise<HttpResponseLike>,
   };
 }
+export { helperHands, type HelperHands } from "./computer-hands.ts";

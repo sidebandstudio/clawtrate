@@ -100,6 +100,8 @@ vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
   UseAnotherGateway: () => null,
 }));
+// The Simulator exercises the T3 Code row and its own gateway reads.
+vi.mock("../src/components/T3CodeConnect.tsx", () => ({ T3CodeConnect: () => null }));
 vi.mock("../src/host/index.ts", () => ({
   DEVICE_NAME: "Clawtrate iPhone",
   createIosHost: () => {

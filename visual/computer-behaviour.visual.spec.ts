@@ -1293,21 +1293,20 @@ test.describe("closing edits", () => {
     await expect.poll(async () => (await sentOf(page, "computerTabs")).length).toBeGreaterThan(0);
 
     await page.goto("about:blank");
-    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    await openFixture(page, `${COMPUTER}&computer=noplugin&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toBeVisible();
+    await expect(tab.getByTestId("desktop-row")).toBeVisible();
     await expect(tab).not.toContainText("installs");
     await expect(tab.getByRole("button", { name: "What the plugin adds" })).toHaveCount(0);
   });
 
-  test("F-141: without the plugin, watching isn't offered or explained: the tab says in one line that there is no computer to show", async ({
+  test("F-141: without the plugin, watching the browser isn't offered or explained, and no sentence says there is no computer", async ({
     page,
   }) => {
-    await openFixture(page, `${COMPUTER}&computer=noplugin`, "light");
+    await openFixture(page, `${COMPUTER}&computer=noplugin&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toHaveText(
-      "Juniper has no computer to show.",
-    );
+    await expect(tab.getByTestId("desktop-row")).toBeVisible();
+    await expect(tab).not.toContainText("no computer to show");
     await expect(tab.getByRole("heading", { name: "Screen" })).toHaveCount(0);
     await expect(tab.getByRole("button", { name: /Watch/ })).toHaveCount(0);
     for (const words of ["Watching", "development gateway", "Not reported", "not set", "plugin"])
@@ -1435,14 +1434,126 @@ test.describe("the gateway's desktop, where Otto runs (F-150)", () => {
 test.describe("the Computer tab shows the computer and nothing else (#1440)", () => {
   test.use(contextFor(WIDE));
 
-  test("F-141: without the plugin, a task with no browser action says the bot has no computer to show, in one line, and nothing else", async ({
+  test("F-141: without the plugin, a task with no browser action shows the gateway's computer as one row, and nothing else", async ({
     page,
   }) => {
-    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty`, "light");
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "light");
     const tab = computerPanel(page);
-    await expect(tab.getByTestId("computer-nothing")).toHaveText("Otto has no computer to show.");
+    await expect(tab.getByTestId("desktop-word")).toHaveText("Not set up");
+    await expect(tab).not.toContainText("no computer to show");
     await expect(tab.getByRole("heading")).toHaveCount(0);
-    await expect(tab.getByRole("button")).toHaveCount(0);
+    await expect(tab.getByRole("button")).toHaveCount(1);
+  });
+
+  test("F-141: the row's one press turns Host Desktop on, and the computer's sign-in shows once", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await row.getByRole("button", { name: /not set up/ }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Sign in");
+    const form = row.getByRole("form", { name: /^Sign in to / });
+    await form.getByPlaceholder("Account name").fill("scripted");
+    await form.getByPlaceholder("Password").fill("not-real");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
+    await expect(form).toHaveCount(0);
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+  });
+
+  test("F-142: Watching is the computer's view only; leaving the tab closes it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=live`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    await row.getByRole("button", { name: /awake/ }).click();
+    const full = page.getByRole("dialog");
+    // Focus is on the picture, never on the way back: a stray Enter closes nothing.
+    await expect(full).toBeFocused();
+    await full.locator(".desktop-screen canvas").click({ position: { x: 40, y: 40 } });
+    await page.keyboard.press("Enter");
+    await expect(full).toBeVisible();
+    await expect(full).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(full).toHaveCount(0);
+    await expect(row.getByRole("button", { name: /awake/ })).toBeFocused();
+    await page.getByRole("tab", { name: /^Settings/ }).click();
+    await expect(row).toBeHidden();
+    await expect.poll(async () => (await sentOf(page, "computerLeave")).length).toBeGreaterThan(0);
+  });
+
+  test("F-142: Back from Take control returns to Watching, the full view opens in Watching, and Tab stays in it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=live`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    await row.getByRole("button", { name: /awake/ }).click();
+    const full = page.getByRole("dialog");
+    const take = full.getByRole("button", { name: "Take control" });
+    await take.click();
+    await expect(take).toHaveAttribute("aria-pressed", "true");
+    // Keys go to the computer at once: its picture has the focus, with no click first.
+    await expect(full.locator(".desktop-screen canvas")).toBeFocused();
+    await full.getByRole("button", { name: "Back" }).click();
+    await expect(full).toHaveCount(0);
+    await expect
+      .poll(async () => (await sentOf(page, "desktopControl")).map((each) => each.control))
+      .toEqual([true, false]);
+    await row.getByRole("button", { name: /awake/ }).click();
+    await expect(full.getByRole("button", { name: "Watching" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // Round the full view's controls, both ways, and never into the pane behind it.
+    for (const key of ["Tab", "Tab", "Tab", "Tab", "Shift+Tab", "Shift+Tab"]) {
+      await page.keyboard.press(key);
+      await expect(full.locator(":focus")).toHaveCount(1);
+    }
+  });
+
+  test("F-141: a computer that asks for its VNC password alone gets the password, and is watched", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    const form = row.getByRole("form", { name: /^Sign in to/ });
+    await expect(form.getByPlaceholder("Account name")).toHaveCount(0);
+    await form.getByPlaceholder("Password").fill("anything");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    expect((await sentOf(page, "desktopSignIn"))[0]).toMatchObject({ username: "" });
+  });
+
+  test("F-141: a wrong password is said where the person is looking, and the field keeps the focus", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    const form = row.getByRole("form", { name: /^Sign in to/ });
+    await form.getByPlaceholder("Password").fill("wrong");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(form.getByRole("alert")).toHaveText("That password didn't work.");
+    await expect(form.getByPlaceholder("Password")).toBeFocused();
+    await expect(form.getByPlaceholder("Password")).toHaveAttribute("aria-invalid", "true");
+    await page.keyboard.type("right");
+    await page.keyboard.press("Enter");
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
+  });
+
+  test("F-141: an account name or password too long to send is said, and kept", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=signin`, "dark");
+    const form = computerPanel(page).getByRole("form", { name: /^Sign in to/ });
+    await form.getByPlaceholder("Account name").fill("a".repeat(64));
+    await form.getByPlaceholder("Password").fill("secret");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(form.getByRole("alert")).toHaveText("Account name is too long.");
+    await expect(form.getByPlaceholder("Password")).toHaveValue("secret");
+    expect(await sentOf(page, "desktopSignIn")).toEqual([]);
   });
 
   test("the tab has no Machine, Recent actions or Commands, and asks nothing about the machine", async ({

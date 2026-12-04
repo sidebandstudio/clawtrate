@@ -32,6 +32,16 @@ import {
   MAX_CONTROL_RECORDS,
   MAX_STOPPED_RUNS,
 } from "./computer-limits.ts";
+import {
+  DESKTOP_OBSERVE_METHOD,
+  DESKTOP_OBSERVE_PATH,
+  DesktopView,
+  noDesktop,
+  type DesktopPane,
+  type DesktopRead,
+  type DesktopSignIn,
+  type DesktopSignIns,
+} from "./desktop.ts";
 import type { WebSocketLike } from "./host.ts";
 import { asRecord, botIdFromSessionKey, type RawRecord } from "./mapping.ts";
 import { isTerminal, type QuestionAnswer, type QuestionCard, type Run } from "./runs.ts";
@@ -357,6 +367,8 @@ export type ComputerPane = {
   control: ComputerControl;
   /** "Stop <Bot> in this task": what was asked and what the gateway answered (`stopProgress`). */
   stop: ComputerStop | null;
+  /** The gateway's own computer (`desktop.ts`): its row and this viewer's observer of it. */
+  desktop: DesktopPane;
 };
 
 export type ControlRecord = {
@@ -377,6 +389,8 @@ export type ComputerState = {
   native: boolean | null;
   /** Whether the hello lists the plugin's take (`CONTROL_TAKE_METHOD`); null before a hello. */
   takeable: boolean | null;
+  /** Whether the hello lists the gateway's own desktop (`desktop.observe`); null before a hello. */
+  desktop: boolean | null;
   /** The latest control event of each bot's tab, newest last. */
   control: ControlRecord[];
   /** Each viewer's pane, by viewer id; a viewer's snapshot carries only its own. */
@@ -387,6 +401,7 @@ export const initialComputerState: ComputerState = {
   plugin: null,
   native: null,
   takeable: null,
+  desktop: null,
   control: [],
   panes: {},
 };
@@ -543,6 +558,14 @@ export function nativeTicket(answer: unknown, targetId: string, now: number): st
   return token;
 }
 
+/** The desktop stream's address: the gateway's own origin and the ticket's observe path, nothing else. */
+export function desktopStreamUrl(gatewayUrl: string, wsPath: string): string | null {
+  const base = streamGateway(gatewayUrl);
+  if (!base || !wsPath.startsWith(`${DESKTOP_OBSERVE_PATH}?token=`)) return null;
+  const url = new URL(wsPath, gatewayUrl);
+  return url.host === base.host && url.protocol === base.protocol ? url.toString() : null;
+}
+
 /** The native stream's address: the gateway's own origin, its screencast path and the token. */
 export function nativeStreamUrl(gatewayUrl: string, token: string): string | null {
   if (!/^[0-9a-f]{48}$/.test(token)) return null;
@@ -667,6 +690,10 @@ export type ComputerContext = {
    * answer. Asked for `owner`: withdrawn with it while it waits for write access.
    */
   stopTask(key: string, owner: object | null): Promise<StopAnswer>;
+  /** This app runs on the gateway's own computer: the host's local-connect proof says so. */
+  sameComputer(): boolean;
+  /** The gateway computer's sign-in, as the host keeps it for this gateway. */
+  signIns: DesktopSignIns;
   log(level: "debug" | "info" | "warn" | "error", message: string): void;
 };
 
@@ -769,6 +796,8 @@ type Live = {
   closed: number;
   /** The latest read of the old lease's own task after a drop (`recoverLease`); older ones settle nothing. */
   recoverAsked: number;
+  /** The gateway's own computer, observed while the tab is shown. */
+  desktop: DesktopView;
 };
 
 export type ComputerFrame = {
@@ -855,8 +884,12 @@ export class ComputerViews {
     const plugin = methods === null ? null : methods.includes(COMPUTER_TABS_METHOD);
     const native = methods === null ? null : methods.includes(BROWSER_REQUEST_METHOD);
     const takeable = methods === null ? null : methods.includes(CONTROL_TAKE_METHOD);
-    this.write((state) => ({ ...state, plugin, native, takeable }));
-    for (const live of this.lives.values()) void this.readTabs(live.viewer);
+    const desktop = methods === null ? null : methods.includes(DESKTOP_OBSERVE_METHOD);
+    this.write((state) => ({ ...state, plugin, native, takeable, desktop }));
+    for (const live of this.lives.values()) {
+      void this.readTabs(live.viewer);
+      void live.desktop.start();
+    }
   }
 
   /**
@@ -867,6 +900,7 @@ export class ComputerViews {
     for (const live of this.lives.values()) {
       const pane = this.pane(live.viewer);
       if (pane?.availability === "needs-admin" && live.shown) void this.readTabs(live.viewer);
+      if (pane?.desktop.status === "needs-admin") void live.desktop.start();
     }
   }
 
@@ -932,6 +966,7 @@ export class ComputerViews {
       const again = this.lives.get(viewer);
       if (again) again.shown = true;
       void this.readTabs(viewer);
+      again?.desktop.show();
       return;
     }
     if (!this.lives.has(viewer) && this.lives.size >= MAX_COMPUTER_PANES)
@@ -950,6 +985,7 @@ export class ComputerViews {
       conflictAfter: 0,
       closed: 0,
       recoverAsked: 0,
+      desktop: this.desktopView(viewer),
     };
     live.shown = true;
     this.lives.set(viewer, live);
@@ -979,10 +1015,54 @@ export class ComputerViews {
           view: null,
           control: kept,
           stop: null,
+          desktop: noDesktop,
         },
       },
     }));
     void this.readTabs(viewer);
+    live.desktop.show();
+  }
+
+  private desktopView(viewer: string): DesktopView {
+    const ctx = this.ctx;
+    return new DesktopView({
+      request: (method, params) => ctx.request(method, params),
+      openStream: (url) => ctx.openStream(url),
+      streamUrl: (wsPath) => {
+        const gateway = ctx.gatewayUrl();
+        return gateway ? desktopStreamUrl(gateway, wsPath) : null;
+      },
+      advertised: () => ctx.get().desktop === true,
+      canWrite: () => ctx.canWrite(),
+      canAdmin: () => ctx.canAdmin(),
+      sameComputer: () => ctx.sameComputer(),
+      signIns: ctx.signIns,
+      now: () => ctx.now(),
+      get: () => this.pane(viewer)?.desktop ?? null,
+      set: (desktop) => this.patch(viewer, (pane) => ({ ...pane, desktop })),
+      log: (level, message) => ctx.log(level, message),
+    });
+  }
+
+  // The gateway's own computer (`desktop.ts`) ---------------------------------------------------
+
+  desktopRetry(viewer: string): Promise<void> {
+    return this.lives.get(viewer)?.desktop.start() ?? Promise.resolve();
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.lives.get(viewer)?.desktop.setUp() ?? Promise.resolve();
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.lives.get(viewer)?.desktop.signIn(signIn) ?? Promise.resolve();
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.lives.get(viewer)?.desktop.setControl(control) ?? Promise.resolve();
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.lives.get(viewer)?.desktop.read(n) ?? Promise.resolve({ end: true });
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.lives.get(viewer)?.desktop.write(n, data);
   }
 
   /**
@@ -996,6 +1076,7 @@ export class ComputerViews {
     if (!live) return;
     // Nothing starts a view or a take again until the tab is shown again.
     live.shown = false;
+    live.desktop.hide();
     // The answer chosen here goes only while the person is here: queued, it is retired, and on
     // its way, it is withdrawn unless the gateway was already asked. The release goes on.
     if (live.answerOwner) this.ctx.withdraw(live.answerOwner);
@@ -2388,6 +2469,8 @@ export class ComputerViews {
       if (live.view && !live.view.ended) this.endView(live, "dropped", null);
       if (live.renewTimer) clearTimeout(live.renewTimer);
       live.renewTimer = null;
+      // The gateway revokes its observers with the connection: the next hello starts again.
+      live.desktop.drop();
     }
   }
 
@@ -2408,11 +2491,13 @@ export class ComputerViews {
       this.endView(live, "stopped", null);
       if (live.renewTimer) clearTimeout(live.renewTimer);
       live.renewTimer = null;
+      live.desktop.drop();
     }
     this.write((state) => ({
       plugin: null,
       native: null,
       takeable: null,
+      desktop: null,
       control: [],
       panes: Object.fromEntries(
         Object.entries(state.panes).map(([id, pane]) => [
@@ -2427,6 +2512,7 @@ export class ComputerViews {
             shown: null,
             // A Stop on the old gateway says nothing here; one still out changes nothing.
             stop: null,
+            desktop: { ...noDesktop, n: pane.desktop.n },
           },
         ]),
       ),

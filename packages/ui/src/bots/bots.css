@@ -2039,17 +2039,37 @@ button.b-open > .icon {
   height: 48px;
 }
 
+/* Accounts the gateway found arrive after the screen is up: they fade in, and only that. */
+.b-found {
+  margin-bottom: 14px;
+  animation: b-found-in 160ms ease-out;
+}
+
+@keyframes b-found-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Motion: nothing here loops except the waiting dot, which the shell already stops. */
 @media (prefers-reduced-motion: reduce) {
   .b-switch::after,
   .b-disclosure > summary .icon {
     transition: none;
   }
+
+  .b-found {
+    animation: none;
+  }
 }
 
 [data-motion="reduce"] .b-switch::after,
 [data-motion="reduce"] .b-disclosure > summary .icon {
   transition: none;
+}
+
+[data-motion="reduce"] .b-found {
+  animation: none;
 }
 
 /* The connect component inside a bot's Settings tab: its actions under its content. */
