@@ -34,6 +34,23 @@ describe("the helper's end", () => {
     }
   });
 
+  it("fails only its own calls: an old helper's end after a new one was asked fails nothing new", async () => {
+    // Answers each request after 0.6 s; once its input is closed it ends 0.3 s later.
+    const answers = [
+      "-c",
+      'while IFS= read -r line; do sleep 0.6; id=$(printf %s "$line" | sed -E \'s/.*"id":([0-9]+).*/\\1/\'); printf \'{"id":%s,"result":{"screen":true}}\\n\' "$id"; done; sleep 0.3',
+    ];
+    const hands = helperHands("/bin/sh", answers);
+    try {
+      expect(await hands.status()).toEqual({ screen: true });
+      // Set-up closes the helper it asked and asks a new one at once; the old one ends meanwhile.
+      hands.close();
+      expect(await hands.status()).toEqual({ screen: true });
+    } finally {
+      hands.close();
+    }
+  });
+
   it("is not told when the app closed it on purpose", async () => {
     const hands = helperHands("/bin/sh", ["-c", "cat > /dev/null"]);
     const gone = vi.fn();

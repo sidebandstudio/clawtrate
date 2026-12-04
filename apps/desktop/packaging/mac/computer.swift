@@ -255,9 +255,16 @@ func capture(_ request: [String: Any]) async throws -> [String: Any] {
     guard let display = content.displays.first(where: { Int($0.displayID) == id }) else {
         throw Failure(words: "display changed")
     }
+    // Only what may be in it: the windows listed now of every process but the app's. A window of
+    // the app's shown after this list (the pill, one being brought up) is in no list, so it can
+    // never be in the frame; excluding the app instead would miss it whenever the app had no
+    // window on screen when the list was made. A list that can't be made refuses the capture.
     let exclude = Set((request["exclude"] as? [Int]) ?? [])
-    let excluded = content.applications.filter { exclude.contains(Int($0.processID)) }
-    let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+    let shown = content.windows.filter { window in
+        guard let owner = window.owningApplication else { return true }
+        return !exclude.contains(Int(owner.processID))
+    }
+    let filter = SCContentFilter(display: display, including: shown)
     let config = SCStreamConfiguration()
     config.width = width
     config.height = height
