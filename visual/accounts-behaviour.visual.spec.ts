@@ -824,11 +824,11 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:work, / })).toBeVisible();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:home, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
   await expect(settings.getByTestId("admin-bar")).toContainText("Read-only.");
-  await settings.getByRole("button", { name: /^OpenAI openai:work, / }).click();
+  await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
   // Escape closes Settings, and ⌘, opens it again on the section last shown.

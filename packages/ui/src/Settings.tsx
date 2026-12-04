@@ -585,10 +585,13 @@ function useBotVoice({
   // A save's answer that arrives once General and its page are left belongs to no screen: it is
   // dropped, and what was read is let go, so coming back reads it afresh.
   const mounted = useRef(false);
+  // Which visit of General is on screen: a save answers only the visit that asked for it.
+  const visit = useRef(0);
   useEffect(() => {
     mounted.current = shown;
     return () => {
       mounted.current = false;
+      visit.current += 1;
     };
   }, [shown]);
   const [wasShown, setWasShown] = useState(shown);
@@ -634,10 +637,12 @@ function useBotVoice({
     setSaveError(null);
     // Superseded once the pane closes or a newer read is asked for: its answer then neither
     // replaces that read nor is announced.
-    const current = () => mounted.current && keyNow.current === asked.key;
+    const askedIn = visit.current;
+    const sameVisit = () => mounted.current && visit.current === askedIn;
+    const current = () => sameVisit() && keyNow.current === asked.key;
     void bridge.invoke({ type: "setBotVoice", on, stamp: asked.stamp }).then(
       (read) => {
-        if (!mounted.current) return;
+        if (!sameVisit()) return;
         setPending((now) => (now === asked ? null : now));
         if (!current()) return;
         setVoice(read);
@@ -645,7 +650,7 @@ function useBotVoice({
         if (read.status === "read") announce(`Bot voice ${read.on ? "on" : "off"}`);
       },
       (failure: unknown) => {
-        if (!mounted.current) return;
+        if (!sameVisit()) return;
         setPending((now) => (now === asked ? null : now));
         // A failure is this screen's while it is the latest save on the connection it was made
         // on, even after a newer read: that read may predate what the gateway stored.
