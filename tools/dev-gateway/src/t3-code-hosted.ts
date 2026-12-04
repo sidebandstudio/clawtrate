@@ -24,8 +24,9 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type Page } from "@playwright/test";
@@ -534,6 +535,77 @@ async function main(): Promise<number> {
         "not the gateway's own callback",
       );
       return { authorizationUrl, redirectUrl };
+    });
+
+    // 5b. T3 Code builds the link from the address it was asked at: asked at another name, through
+    // a proxy that forwards the name as it came (a tunnel, Tailscale Serve), the link is at that
+    // name; asked at loopback it is loopback (above). A proxy that says it took HTTPS gets https.
+    await step("asked at another name, the link is at that name", async () => {
+      const name = Object.values(networkInterfaces())
+        .flat()
+        .find((one) => one && one.family === "IPv4" && !one.internal)?.address;
+      expect(name, "the runner has no address beyond loopback");
+      const proxy = createHttpServer((request, response) => {
+        const forwarded = httpRequest(
+          {
+            host: "127.0.0.1",
+            port,
+            method: request.method,
+            path: request.url,
+            headers: request.headers,
+          },
+          (answer) => {
+            response.writeHead(answer.statusCode ?? 502, answer.headers);
+            answer.pipe(response);
+          },
+        );
+        forwarded.on("error", () => response.destroy());
+        request.pipe(forwarded);
+      });
+      await new Promise<void>((resolve) => proxy.listen(0, "0.0.0.0", resolve));
+      try {
+        const there = `http://${name}:${(proxy.address() as { port: number }).port}`;
+        const read = await patch(op!, {
+          mcp: { servers: { [T3_SERVER]: { url: `${there}/mcp` } } },
+        });
+        expect(
+          rec(entryOf(read)).url === `${there}/mcp`,
+          "the entry's address reads back differently",
+        );
+        const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+        const at = new URL(String(answer.authorizationUrl ?? "")).origin;
+        answers.otherName = { status: answer.status, linkAtThatName: at === there };
+        expect(answer.status === "redirect", `the link's status is ${String(answer.status)}`);
+        expect(at === there, `the link is at ${clean(at)}, not the name it was asked at`);
+      } finally {
+        await patch(op!, { mcp: { servers: { [T3_SERVER]: { url: address } } } });
+        proxy.close();
+      }
+      const behind = await new Promise<Json>((resolve, reject) => {
+        const asked = httpRequest(
+          {
+            host: "127.0.0.1",
+            port,
+            path: "/.well-known/oauth-authorization-server",
+            headers: { host: "t3.example.net", "x-forwarded-proto": "https" },
+          },
+          (answer) => {
+            let body = "";
+            answer.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+            answer.on("end", () => resolve(rec(JSON.parse(body))));
+          },
+        );
+        asked.on("error", reject);
+        asked.end();
+      });
+      answers.behindHttpsProxy = {
+        issuer: behind.issuer,
+        authorize: behind.authorization_endpoint,
+      };
+      expect(
+        behind.issuer === "https://t3.example.net",
+        `behind HTTPS the issuer is ${String(behind.issuer)}`,
+      );
     });
 
     browser = await chromium.launch();
