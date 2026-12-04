@@ -296,3 +296,4 @@ jobs:
           path: |
             ${{ runner.temp }}/first-run/result.json
             ${{ runner.temp }}/first-run/this-mac.json
+            ${{ runner.temp }}/first-run/this-mac-*.png

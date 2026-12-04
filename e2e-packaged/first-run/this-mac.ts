@@ -12,9 +12,12 @@
 // - The helper killed during a held drag takes the pill down, and the button is let go.
 // - Quitting the app during a held drag lets go of the button.
 //
-// Only fixed check names and booleans go to the public result; pictures and the bot's image stay
-// on the runner. The two macOS prompts can't be seen here: the runner grants its job's processes
-// both permissions itself.
+// Each step says on the job's log when it starts and how it ended. A failed step records, as the
+// walk's own steps do, its fixed outcome, what it was waiting for, the window's last heading, the
+// row's state word and a picture where the walk's rules allow one; an error's own words stay on
+// the runner. this-mac.json carries the same, with the fixed check names and booleans. The bot's
+// image and the desktop pictures stay on the runner. The two macOS prompts can't be seen here: the
+// runner grants its job's processes both permissions itself.
 
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -41,9 +44,52 @@ export type ThisMacDriver = {
   enter(): Promise<void>;
   conversation(): Promise<string>;
   alive(): boolean;
+  /** Captures Clawtrate's window under the walk's rules: true when the picture may be published. */
+  capture(file: string): Promise<boolean>;
+  /** The walk's fixed outcome for an error the walk threw, else null. */
+  outcomeOf(error: unknown): string | null;
+  /** Keeps an error's own words on the runner. */
+  privately(label: string, error: unknown): void;
 };
 
 export type ThisMacFinding = { check: string; ok: boolean };
+export type ThisMacStep = {
+  step: string;
+  status: "passed" | "failed";
+  seconds: number;
+  outcome: string | null;
+  waitingFor: string | null;
+  lastHeading: string | null;
+  rowSays: string | null;
+  screenshot: string | null;
+};
+export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
+
+/** A step that did not see what it waited for; its words are fixed here. */
+class Missed extends Error {
+  readonly waitingFor: string;
+  constructor(waitingFor: string) {
+    super(`waited for ${waitingFor}`);
+    this.waitingFor = waitingFor;
+  }
+}
+
+/** The row's state words (packages/ui/src/work/ThisMacRow.tsx), as its button names them. */
+const ROW_WORDS = [
+  "not set up",
+  "setting up",
+  "needs screen recording",
+  "needs accessibility",
+  "needs full control",
+  "couldn't set up",
+  "awake",
+  "working",
+];
+const rowWordOf = (elements: { role: string; text: string }[]) =>
+  elements
+    .filter(({ role }) => role === "AXButton")
+    .map(({ text }) => text.slice(text.lastIndexOf(", ") + 2))
+    .find((word) => ROW_WORDS.includes(word)) ?? null;
 
 /** The test window's place, in thousandths of the screen, and where the bot works in it. */
 export const TEST_WINDOW = [620, 300, 940, 560] as const;
@@ -121,46 +167,65 @@ async function redIn(file: string, box: Box, screen: Screen, dir: string): Promi
   return red;
 }
 
-export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacFinding[]> {
-  const findings: ThisMacFinding[] = [];
+export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
+  const checks: ThisMacFinding[] = [];
+  const steps: ThisMacStep[] = [];
   const note = (check: string, ok: boolean) => {
-    findings.push({ check, ok });
+    checks.push({ check, ok });
     console.log(`this-mac: ${ok ? "ok  " : "FAIL"} ${check}`);
     return ok;
+  };
+  /** A check the step cannot go on without. */
+  const need = (check: string, ok: boolean, waitingFor: string) => {
+    if (!note(check, ok)) throw new Missed(waitingFor);
   };
   const until = async (ready: () => boolean | Promise<boolean>, seconds: number) => {
     for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(500))
       if (await ready()) return true;
     return false;
   };
+  /** One step, logged as it starts and ends; the phase stops at the first that fails. */
+  const step = async (name: string, body: () => Promise<void>) => {
+    const at = Date.now();
+    const seconds = () => Math.round((Date.now() - at) / 100) / 10;
+    console.log(`this-mac: start ${name}`);
+    try {
+      await body();
+    } catch (error) {
+      d.privately(`this-mac ${name}`, error);
+      const seen = d.alive() ? await d.read().catch(() => []) : [];
+      const file = `this-mac-${String(steps.length + 1).padStart(2, "0")}.png`;
+      const shown = d.alive() && (await d.capture(file).catch(() => false));
+      const failed: ThisMacStep = {
+        step: name,
+        status: "failed",
+        seconds: seconds(),
+        outcome: error instanceof Missed ? "missed" : (d.outcomeOf(error) ?? "error"),
+        waitingFor: error instanceof Missed ? error.waitingFor : null,
+        lastHeading:
+          seen.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))
+            ?.text ?? null,
+        rowSays: rowWordOf(seen),
+        screenshot: shown ? file : null,
+      };
+      steps.push(failed);
+      const { step: _, status: __, ...detail } = failed;
+      console.log(`this-mac: failed ${name} ${JSON.stringify(detail)}`);
+      throw new Missed(name);
+    }
+    steps.push({
+      step: name,
+      status: "passed",
+      seconds: seconds(),
+      outcome: null,
+      waitingFor: null,
+      lastHeading: null,
+      rowSays: null,
+      screenshot: null,
+    });
+    console.log(`this-mac: passed ${name} (${seconds()} s)`);
+  };
   const words = async () => (await d.read()).map(({ text }) => text);
-  const screen = await screenSize();
-
-  // Clawtrate on the left half, the test window on the right: no input meant for the test window
-  // can land on Clawtrate's own window.
-  await run("/usr/bin/osascript", [
-    "-e",
-    `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
-      set position of front window to {0, 25}
-      set size of front window to {${Math.round(screen.width * 0.58)}, ${Math.round(screen.height - 60)}}
-    end tell`,
-  ]);
-
-  // The Computer row: Not set up, then its press and Continue, then Awake.
-  await d.press("Computer");
-  const row = async () =>
-    (await d.read()).find(({ role, text }) => role === "AXButton" && /, not set up$/.test(text));
-  if (!note("the Computer row says Not set up", await until(async () => !!(await row()), 30)))
-    return findings;
-  await d.press((await row())!.text);
-  await d.press("Continue");
-  const awake = await until(async () => (await words()).includes("Awake"), 90);
-  if (!note("the row's press pairs the node and the row says Awake", awake)) {
-    const said = (await words()).find((text) => /^(?:Needs|Setting up|Couldn't set up)/.test(text));
-    console.log(`this-mac: the row said ${JSON.stringify(said ?? null)}`);
-    return findings;
-  }
-
   const send = async (message: string) => {
     await d.focus();
     await d.compose();
@@ -169,113 +234,190 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacFinding[]> 
   };
   const reply = async (pattern: RegExp, seconds: number) =>
     until(async () => pattern.test(await d.conversation().catch(() => "")), seconds);
-
-  // A click and typing land in the test window.
-  let from = windowLog(d.testWindowLog).length;
-  await send(`#computer ${POINTS}`);
-  await reply(/Used the computer: \d+ calls|The computer refused/, 120);
-  const used = windowLog(d.testWindowLog, from);
-  note(
-    "the bot's click landed in the test window",
-    used.some((e) => e.kind === "click"),
-  );
-  note(
-    "the bot's typing landed in the test window",
-    used
-      .filter((e) => e.kind === "text")
-      .map((e) => e.text)
-      .join("") === "typed by the bot",
-  );
-
-  // During a held drag: the pill is up, absent from the bot's picture, and its Stop ends the use.
   const pillOf = async () =>
     (await windows()).find(
       (w) => w.pid === d.appPid && w.bounds.Width === 300 && w.bounds.Height === 40,
     )?.bounds ?? null;
+  /** A drag held across turns: the pill is up during it, `act` runs, and the button is let go. */
   const held = async (label: string, act: (pill: Box) => Promise<void>) => {
-    from = windowLog(d.testWindowLog).length;
+    const from = windowLog(d.testWindowLog).length;
     await send(`#computer-hold ${POINTS}`);
-    const dragging = await until(
-      () => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"),
-      90,
+    need(
+      `${label}: the bot's drag reached the test window`,
+      await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"), 90),
+      "the drag in the test window",
     );
-    const pill = dragging ? await pillOf() : null;
-    note(`${label}: the pill is up during the held drag`, pill !== null);
-    if (pill) await act(pill);
-    const letGo = await until(
-      () => windowLog(d.testWindowLog, from).some((e) => e.kind === "up"),
-      30,
+    const pill = await pillOf();
+    need(`${label}: the pill is up during the held drag`, pill !== null, "the pill window");
+    await act(pill!);
+    need(
+      `${label}: the button is let go`,
+      await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "up"), 30),
+      "the button's release in the test window",
     );
-    note(`${label}: the button is let go`, letGo);
-    return pill;
+    return pill!;
   };
 
-  const shown = await held("Stop", async (pill) => {
-    // What the model was sent with the pill up: the wait's own screenshot comes after it.
-    await sleep(4000);
-    const shot = join(d.raw, "this-mac-desktop.png");
-    await run("/usr/sbin/screencapture", ["-x", shot]);
-    const answer = (await (await fetch(`${d.providerUrl}/scripted/last-image`)).json()) as {
-      image: string | null;
-    };
-    const seen = join(d.raw, "this-mac-bot-saw.jpg");
-    if (answer.image) writeFileSync(seen, Buffer.from(answer.image.split(",")[1]!, "base64"));
-    const onScreen = await redIn(shot, pill, screen, d.raw);
-    const sent = answer.image ? await redIn(seen, pill, screen, d.raw) : -1;
-    note("the pill is on the screen", onScreen > 50);
-    note("the pill is absent from the picture the bot was sent", sent === 0);
-    // A real click on the pill's Stop, near its right end.
-    await run("/usr/bin/osascript", [
-      "-e",
-      `tell application "System Events" to click at {${Math.round(pill.X + pill.Width - 30)}, ${Math.round(pill.Y + pill.Height / 2)}}`,
-    ]);
-    note("Stop takes the pill down", await until(async () => (await pillOf()) === null, 10));
-  });
+  let screen: Screen = { width: 0, height: 0 };
+  let shown: Box | null = null;
+  try {
+    // Clawtrate on the left half, the test window on the right: no input meant for the test
+    // window can land on Clawtrate's own window.
+    await step("place the windows", async () => {
+      screen = await screenSize();
+      await run("/usr/bin/osascript", [
+        "-e",
+        `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
+          set position of front window to {0, 25}
+          set size of front window to {${Math.round(screen.width * 0.58)}, ${Math.round(screen.height - 60)}}
+        end tell`,
+      ]);
+    });
 
-  // The bot's own press on the pill is refused: the pill is one of Clawtrate's windows. Its run
-  // takes the computer with a screenshot, which brings the pill up where it was during the drag
-  // (the window server's place for it), then clicks its middle.
-  const middle = shown
-    ? `${Math.round(((shown.X + shown.Width / 2) / screen.width) * 1000)} ${Math.round(((shown.Y + shown.Height / 2) / screen.height) * 1000)}`
-    : null;
-  from = windowLog(d.testWindowLog).length;
-  if (middle) await send(`#computer ${middle} ${middle}`);
-  note(
-    "the bot's press on the pill is refused",
-    middle !== null && (await reply(/that point is on Clawtrate's own window/, 120)),
-  );
-  note(
-    "and nothing reached the test window",
-    windowLog(d.testWindowLog, from).every((e) => e.kind !== "click" && e.kind !== "text"),
-  );
-
-  // The helper ended during a held drag takes the pill down, and the button is let go.
-  await held("the helper ends", async () => {
-    const { stdout } = await run("/bin/ps", ["-axo", "pid=,ppid=,comm="]);
-    const helper = stdout
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/))
-      .find(
-        ([, ppid, comm]) =>
-          Number(ppid) === d.appPid && comm?.endsWith("/Contents/Helpers/ClawtrateComputer"),
+    // The Work pane's Computer tab, the pane opened first when it is closed.
+    const row = async () =>
+      (await d.read()).find(({ role, text }) => role === "AXButton" && /, not set up$/.test(text));
+    await step("open the Computer tab", async () => {
+      if (
+        !(await d.read()).some(
+          ({ role, text }) => role === "AXButton" && text === "Hide work panel",
+        )
+      )
+        await d.press("Show work panel");
+      await d.press("Computer");
+      need(
+        "the Computer row says Not set up",
+        await until(async () => !!(await row()), 30),
+        "the row saying Not set up",
       );
-    note("the app's helper is found among its own children", !!helper);
-    // The app's own child, by the pid ps gave for that exact path under this app: nothing else.
-    if (helper) process.kill(Number(helper[0]), "SIGKILL");
-    note(
-      "the helper's end takes the pill down",
-      await until(async () => (await pillOf()) === null, 10),
-    );
-  });
+    });
 
-  // Quitting during a held drag lets go of the button.
-  await held("quitting", async () => {
-    await d.focus();
-    await run("/usr/bin/osascript", [
-      "-e",
-      'tell application "System Events" to keystroke "q" using command down',
-    ]);
-    note("the app quits", await until(() => !d.alive(), 30));
-  });
-  return findings;
+    // Its press and Continue pair the node with the gateway the app set up: Awake.
+    await step("set this Mac up", async () => {
+      await d.press((await row())!.text);
+      await d.press("Continue");
+      need(
+        "the row's press pairs the node and the row says Awake",
+        await until(async () => (await words()).includes("Awake"), 90),
+        "the row saying Awake",
+      );
+    });
+
+    // A click and typing land in the test window.
+    await step("a bot clicks and types", async () => {
+      const from = windowLog(d.testWindowLog).length;
+      await send(`#computer ${POINTS}`);
+      need(
+        "the bot's run ends",
+        await reply(/Used the computer: \d+ calls|The computer refused/, 120),
+        "the bot's reply",
+      );
+      const used = windowLog(d.testWindowLog, from);
+      need(
+        "the bot's click landed in the test window",
+        used.some((e) => e.kind === "click"),
+        "the click in the test window",
+      );
+      need(
+        "the bot's typing landed in the test window",
+        used
+          .filter((e) => e.kind === "text")
+          .map((e) => e.text)
+          .join("") === "typed by the bot",
+        "the typing in the test window",
+      );
+    });
+
+    // During a held drag: the pill is up, absent from the bot's picture, and its Stop ends the use.
+    await step("Stop on the pill during a held drag", async () => {
+      shown = await held("Stop", async (pill) => {
+        // What the model was sent with the pill up: the wait's own screenshot comes after it.
+        await sleep(4000);
+        const shot = join(d.raw, "this-mac-desktop.png");
+        await run("/usr/sbin/screencapture", ["-x", shot]);
+        const answer = (await (await fetch(`${d.providerUrl}/scripted/last-image`)).json()) as {
+          image: string | null;
+        };
+        const seen = join(d.raw, "this-mac-bot-saw.jpg");
+        if (answer.image) writeFileSync(seen, Buffer.from(answer.image.split(",")[1]!, "base64"));
+        need(
+          "the pill is on the screen",
+          (await redIn(shot, pill, screen, d.raw)) > 50,
+          "the pill's red Stop on the screen",
+        );
+        need(
+          "the pill is absent from the picture the bot was sent",
+          answer.image !== null && (await redIn(seen, pill, screen, d.raw)) === 0,
+          "a picture without the pill",
+        );
+        // A real click on the pill's Stop, near its right end.
+        await run("/usr/bin/osascript", [
+          "-e",
+          `tell application "System Events" to click at {${Math.round(pill.X + pill.Width - 30)}, ${Math.round(pill.Y + pill.Height / 2)}}`,
+        ]);
+        need(
+          "Stop takes the pill down",
+          await until(async () => (await pillOf()) === null, 10),
+          "the pill to go",
+        );
+      });
+    });
+
+    // The bot's own press on the pill is refused: the pill is one of Clawtrate's windows. Its run
+    // takes the computer with a screenshot, which brings the pill up where it was during the drag
+    // (the window server's place for it), then clicks its middle.
+    await step("the bot's press on the pill", async () => {
+      const pill = shown!;
+      const middle = `${Math.round(((pill.X + pill.Width / 2) / screen.width) * 1000)} ${Math.round(((pill.Y + pill.Height / 2) / screen.height) * 1000)}`;
+      const from = windowLog(d.testWindowLog).length;
+      await send(`#computer ${middle} ${middle}`);
+      need(
+        "the bot's press on the pill is refused",
+        await reply(/that point is on Clawtrate's own window/, 120),
+        "the refusal in the bot's reply",
+      );
+      need(
+        "and nothing reached the test window",
+        windowLog(d.testWindowLog, from).every((e) => e.kind !== "click" && e.kind !== "text"),
+        "nothing in the test window",
+      );
+    });
+
+    // The helper ended during a held drag takes the pill down, and the button is let go.
+    await step("the helper ends during a held drag", async () => {
+      await held("the helper ends", async () => {
+        const { stdout } = await run("/bin/ps", ["-axo", "pid=,ppid=,comm="]);
+        const helper = stdout
+          .split("\n")
+          .map((line) => line.trim().split(/\s+/))
+          .find(
+            ([, ppid, comm]) =>
+              Number(ppid) === d.appPid && comm?.endsWith("/Contents/Helpers/ClawtrateComputer"),
+          );
+        need("the app's helper is found among its own children", !!helper, "the app's helper");
+        // The app's own child, by the pid ps gave for that exact path under this app: nothing else.
+        process.kill(Number(helper![0]), "SIGKILL");
+        need(
+          "the helper's end takes the pill down",
+          await until(async () => (await pillOf()) === null, 10),
+          "the pill to go",
+        );
+      });
+    });
+
+    // Quitting during a held drag lets go of the button.
+    await step("quit during a held drag", async () => {
+      await held("quitting", async () => {
+        await d.focus();
+        await run("/usr/bin/osascript", [
+          "-e",
+          'tell application "System Events" to keystroke "q" using command down',
+        ]);
+        need("the app quits", await until(() => !d.alive(), 30), "the app to quit");
+      });
+    });
+  } catch (error) {
+    if (!(error instanceof Missed)) throw error;
+  }
+  return { steps, checks };
 }

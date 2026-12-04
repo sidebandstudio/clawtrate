@@ -917,10 +917,10 @@ try {
     const checked = assertPublic(publicResult(result));
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
-    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): fixed check names
-    // and booleans only, in a file of their own.
+    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): its steps and
+    // fixed check names, in a file of their own.
     if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1") {
-      const findings = await thisMacPhase({
+      const phase = await thisMacPhase({
         appPid: child!.pid!,
         providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
         testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
@@ -934,12 +934,20 @@ try {
         enter: async () => void (await ax("enter")),
         conversation: () => ax("conversation"),
         alive: appAlive,
+        capture,
+        outcomeOf: (error) => (error instanceof Stop ? error.outcome : null),
+        privately,
       }).catch((error: unknown) => {
         privately("this-mac", error);
-        return [{ check: "the this-Mac phase ran to its end", ok: false }];
+        console.log("this-mac: the phase stopped on an unexpected error");
+        return { steps: [], checks: [{ check: "the this-Mac phase ran to its end", ok: false }] };
       });
-      writeFileSync(join(out, "this-mac.json"), JSON.stringify(findings, null, 2) + "\n");
-      if (!findings.length || findings.some(({ ok }) => !ok)) verdict = "failed";
+      writeFileSync(join(out, "this-mac.json"), JSON.stringify(phase, null, 2) + "\n");
+      const passed =
+        phase.steps.length > 0 &&
+        phase.steps.every(({ status }) => status === "passed") &&
+        phase.checks.every(({ ok }) => ok);
+      if (!passed) verdict = "failed";
     }
     writeFileSync(
       join(out, "settings-read.log"),
