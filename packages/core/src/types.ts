@@ -967,6 +967,6 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, native: null, takeable: null, control: [], panes: {} },
+  computer: { plugin: null, native: null, takeable: null, desktop: null, control: [], panes: {} },
   usage: initialUsage,
 };

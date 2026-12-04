@@ -591,6 +591,7 @@ import {
   type ComputerInput,
   type StopAnswer,
 } from "./computer.ts";
+import type { DesktopRead, DesktopSignIn } from "./desktop.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
@@ -2794,8 +2795,54 @@ export class ClawtrateClient {
     answer: (key, id, answers, owner) => this.answerQuestion(key, id, answers, { owner }),
     withdraw: (owner) => this.withdraw(owner),
     stopTask: (key, owner) => this.stopTask(key, owner),
+    sameComputer: () => {
+      const url = this.state.connection.gatewayUrl;
+      return url !== null && this.socketsProved(url);
+    },
+    signIns: {
+      load: async () => {
+        const key = this.signInKey();
+        if (!key) return null;
+        if (!(await this.secureCredentials())) return this.sessionSignIns.get(key) ?? null;
+        const raw = await this.host.storage.get(key);
+        let record: RawRecord | null = null;
+        try {
+          record = raw ? asRecord(JSON.parse(raw)) : null;
+        } catch {
+          record = null;
+        }
+        return typeof record?.username === "string" && typeof record.token === "string"
+          ? { username: record.username, password: record.token }
+          : null;
+      },
+      save: async (signIn) => {
+        const key = this.signInKey();
+        if (!key) return;
+        // Sealed with this device's credentials (a record of the same form as a device
+        // token's), or, on a host without secure storage, kept in this process only.
+        if (await this.secureCredentials())
+          await this.host.storage.set(
+            key,
+            JSON.stringify({ token: signIn.password, username: signIn.username }),
+          );
+        else this.sessionSignIns.set(key, signIn);
+      },
+      clear: async () => {
+        const key = this.signInKey();
+        if (!key) return;
+        this.sessionSignIns.delete(key);
+        if (await this.secureCredentials()) await this.host.storage.delete(key);
+      },
+    },
     log: (level, message) => this.log(level, message),
   });
+  /** The gateway computer's sign-in on a host without secure storage: this process only. */
+  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
+  /** Where the gateway computer's sign-in is kept: beside this device's token for the gateway. */
+  private signInKey(): string | null {
+    const { gatewayUrl, deviceId } = this.state.connection;
+    return gatewayUrl && deviceId ? deviceTokenKey(gatewayUrl, deviceId, "desktop-sign-in") : null;
+  }
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
     this.host = host;
@@ -16043,6 +16090,24 @@ export class ClawtrateClient {
   }
   computerStopTask(viewer: string, options: { owner?: object } = {}): Promise<void> {
     return this.computer.stopTask(viewer, options.owner ?? null);
+  }
+  desktopRetry(viewer: string): Promise<void> {
+    return this.computer.desktopRetry(viewer);
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.computer.desktopSetUp(viewer);
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.computer.desktopSignIn(viewer, signIn);
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.computer.desktopControl(viewer, control);
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.computer.desktopRead(viewer, n);
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.computer.desktopWrite(viewer, n, data);
   }
 
   /** Where the task's bot runs its commands, and the named nodes' records, read now. */

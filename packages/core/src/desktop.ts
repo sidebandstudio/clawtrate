@@ -1,0 +1,556 @@
+// The gateway's own computer in the Computer tab: OpenClaw's Host Desktop
+// (`desktop.host`), an RFB stream the gateway relays from the computer it runs
+// on. A device that already holds admin turns it on once (`config.patch` of
+// `desktop.host.enabled` alone), then asks `desktop.observe` for a one-use
+// ticket and opens the second socket the ticket names on the gateway's own
+// origin. Watching is a `control: false` observer, Take control a
+// `control: true` one; the viewer draws the stream with an RFB client.
+//
+// What stays here, never in the state: the ticket, the socket, the bytes on
+// their way to the viewer, and the computer's sign-in, which goes only into
+// the `desktop.observe` request and the host's secure store (`DesktopSignIns`).
+// The state holds the row's status, whether the view controls, and the view's
+// number. Nothing of it is logged.
+//
+// One observer per viewer, while its Computer tab is in front of the person
+// (`ComputerViews.show` and `leave`): the row's thumbnail and the full view are
+// one picture.
+
+import { fromBase64, toBase64, utf8Bytes } from "./bytes.ts";
+import type { WebSocketLike } from "./host.ts";
+import { asRecord } from "./mapping.ts";
+
+export const DESKTOP_OBSERVE_METHOD = "desktop.observe";
+export const DESKTOP_RELEASE_METHOD = "desktop.release";
+export const DESKTOP_OBSERVE_PATH = "/desktop/observe";
+/** Bytes from the stream held for the viewer; a viewer that falls this far behind loses the view. */
+export const MAX_DESKTOP_BUFFER = 32 * 1024 * 1024;
+/** Bytes from the viewer held until the stream opens. */
+const MAX_DESKTOP_PENDING = 256 * 1024;
+/** A viewer's read waits at most this long, then answers with nothing. */
+export const DESKTOP_READ_WAIT_MS = 15_000;
+/** How long a turned-on Host Desktop may take to apply, read back every `READ_BACK_EVERY_MS`. */
+const READ_BACK_MS = 10_000;
+const READ_BACK_EVERY_MS = 250;
+/**
+ * The gateway's part of the handshake it gives the viewer once it has signed in on the computer:
+ * its version (12 bytes), one security type (2), and success (4). Past them the stream is live.
+ */
+const SIGNED_IN_BYTES = 18;
+/** The longest account name and password the gateway passes on (the rest is cut). */
+export const MAX_SIGN_IN_BYTES = 63;
+
+// The state -------------------------------------------------------------------------------------
+
+export type DesktopStatus =
+  /** Not read yet, or not in front of the person. */
+  | "unknown"
+  | "checking"
+  /** Host Desktop is off on the gateway: the row's press turns it on. */
+  | "off"
+  | "setting-up"
+  /** The computer asks for its account name and password. */
+  | "sign-in"
+  | "connecting"
+  | "live"
+  /** The stream can't be reached, or setup didn't finish: a few words and Retry. */
+  | "unreachable"
+  /** This device doesn't hold admin on the gateway: nothing is read or written. */
+  | "needs-admin"
+  /** This connection can't send: nothing is read or written. */
+  | "read-only"
+  /** This app runs on the gateway's own computer: nothing is opened. */
+  | "same-computer";
+
+export type DesktopPane = {
+  status: DesktopStatus;
+  /** The open observer passes keyboard and pointer (Take control). */
+  control: boolean;
+  /** The computer refused the last sign-in: it was forgotten, and the form shows again. */
+  refused: boolean;
+  /** The open observer's number: the viewer reads and writes only it. 0 before the first. */
+  n: number;
+};
+
+export const noDesktop: DesktopPane = { status: "unknown", control: false, refused: false, n: 0 };
+
+export type DesktopSignIn = { username: string; password: string };
+
+/** The computer's sign-in, kept by the host for this gateway: in its secure store, or this session only. */
+export type DesktopSignIns = {
+  load(): Promise<DesktopSignIn | null>;
+  save(signIn: DesktopSignIn): Promise<void>;
+  clear(): Promise<void>;
+};
+
+/** What a viewer's read gets: the stream's bytes, the view's end, or nothing within the wait. */
+export type DesktopRead = { data: string } | { end: true } | null;
+
+// Reading the gateway's answers -------------------------------------------------------------------
+
+/**
+ * The ticket's path when `desktop.observe` answered with the one asked for: an RFB stream on the
+ * gateway's own observe path with a 48-digit hex token, the control asked for, and an expiry
+ * ahead. Null for anything else, so no other address is ever opened.
+ */
+export function desktopTicket(answer: unknown, control: boolean, now: number): string | null {
+  const a = asRecord(answer);
+  if (!a || a.transport !== "rfb" || a.control !== control) return null;
+  const wsPath = a.wsPath;
+  if (typeof wsPath !== "string" || !/^\/desktop\/observe\?token=[0-9a-f]{48}$/.test(wsPath))
+    return null;
+  const expires = a.expiresAtMs;
+  if (typeof expires !== "number" || !Number.isFinite(expires) || expires <= now) return null;
+  return wsPath;
+}
+
+/** Whether `desktop.host.enabled` is on in a `config.get` answer, its hash, and whether it applied. */
+export function readHostDesktop(
+  response: unknown,
+): { hash: string; enabled: boolean; applied: boolean } | null {
+  const answer = asRecord(response);
+  const config = asRecord(answer?.config);
+  const hash = answer?.hash;
+  if (!answer || !config || answer.valid === false || typeof hash !== "string" || hash === "")
+    return null;
+  const enabled = asRecord(asRecord(config.desktop)?.host)?.enabled === true;
+  const saved = answer.configRevisionHash;
+  return { hash, enabled, applied: typeof saved === "string" && answer.appliedConfigHash === saved };
+}
+
+/** The only change setup writes: Host Desktop on, and nothing else of the gateway's config. */
+export const HOST_DESKTOP_PATCH = JSON.stringify({ desktop: { host: { enabled: true } } });
+
+// Watching sends no key or pointer -------------------------------------------------------------
+
+// Ported from OpenClaw's view-only RFB client filter (`src/gateway/desktop/rfb-view-only-filter.ts`,
+// MIT, see THIRD_PARTY_NOTICES.md): the gateway filters a `control: false` stream the same way;
+// this keeps a viewer's keys, pointer, clipboard and resizes from leaving this host at all.
+const RFB_VERSION = utf8Bytes("RFB 003.008\n");
+const MAX_MESSAGE_BYTES = 65536;
+const FIXED = { version: RFB_VERSION.length, security: 1, authResponse: 16, clientInit: 1 };
+/** Pixel format, encodings, update requests, continuous updates and fences: nothing of the person's. */
+const VIEW_ONLY_MESSAGES = new Set([0, 2, 3, 150, 248]);
+
+/** A filter of one viewer's RFB bytes: what may go on, or null once the stream is not one it knows. */
+export function viewOnlyFilter(): (chunk: Uint8Array) => Uint8Array | null {
+  let phase: "version" | "security" | "authResponse" | "clientInit" | "messages" = "version";
+  let pending: Uint8Array = new Uint8Array(0);
+  let failed = false;
+  const u16 = (at: number) => (pending[at]! << 8) | pending[at + 1]!;
+  const target = (): number | null => {
+    if (phase !== "messages") return FIXED[phase];
+    if (pending.length === 0) return 1;
+    switch (pending[0]) {
+      case 0:
+        return 20;
+      case 2:
+        return pending.length < 4 ? 4 : 4 + u16(2) * 4;
+      case 3:
+        return 10;
+      case 4:
+        return 8;
+      case 5:
+        return pending.length < 2 ? 2 : (pending[1]! & 128) !== 0 ? 7 : 6;
+      case 6: {
+        if (pending.length < 8) return 8;
+        const length = new DataView(pending.buffer, pending.byteOffset).getInt32(4);
+        return 8 + Math.abs(length);
+      }
+      case 150:
+        return 10;
+      case 248:
+        return pending.length < 9 ? 9 : 9 + pending[8]!;
+      case 251:
+        return 24;
+      case 255:
+        return 12;
+      default:
+        return null;
+    }
+  };
+  const route = (out: Uint8Array[]): boolean => {
+    const forward = phase !== "messages" || VIEW_ONLY_MESSAGES.has(pending[0]!);
+    if (phase === "version") {
+      if (!pending.every((byte, i) => byte === RFB_VERSION[i])) return false;
+      phase = "security";
+    } else if (phase === "security") {
+      if (pending[0] === 1) phase = "clientInit";
+      else if (pending[0] === 2) phase = "authResponse";
+      else return false;
+    } else if (phase === "authResponse") phase = "clientInit";
+    else if (phase === "clientInit") {
+      // Shared, always: watching never disconnects another viewer.
+      pending = Uint8Array.of(1);
+      phase = "messages";
+    }
+    if (forward) out.push(pending);
+    pending = new Uint8Array(0);
+    return true;
+  };
+  return (chunk) => {
+    if (failed) return null;
+    const out: Uint8Array[] = [];
+    let offset = 0;
+    while (offset < chunk.length) {
+      const want = target();
+      if (want === null || want > MAX_MESSAGE_BYTES) return ((failed = true), null);
+      const take = Math.min(want - pending.length, chunk.length - offset);
+      pending = concat([pending, chunk.subarray(offset, offset + take)]);
+      offset += take;
+      const now = target();
+      if (now === null || now > MAX_MESSAGE_BYTES) return ((failed = true), null);
+      if (pending.length < now) continue;
+      if (!route(out)) return ((failed = true), null);
+    }
+    return concat(out);
+  };
+}
+
+function concat(parts: readonly Uint8Array[]): Uint8Array {
+  if (parts.length === 1) return parts[0]!;
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** The stream's sockets are the host's own WebSockets, which send bytes as a binary message. */
+const sendBytes = (socket: WebSocketLike, bytes: Uint8Array) =>
+  (socket as unknown as { send(data: Uint8Array): void }).send(bytes);
+
+function bytesOf(data: unknown): Uint8Array | null {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data))
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  return null;
+}
+
+// One viewer's observer --------------------------------------------------------------------------
+
+export type DesktopContext = {
+  request(method: string, params: unknown): Promise<unknown>;
+  openStream(url: string): WebSocketLike;
+  /** The stream's address for the ticket's path on the gateway's own origin, or null. */
+  streamUrl(wsPath: string): string | null;
+  /** The hello lists `desktop.observe`. */
+  advertised(): boolean;
+  canWrite(): boolean;
+  /** Admin already held on this connection: never asked for here. */
+  canAdmin(): boolean;
+  /** This app runs on the gateway's own computer, as the host's local-connect proof says. */
+  sameComputer(): boolean;
+  signIns: DesktopSignIns;
+  now(): number;
+  get(): DesktopPane | null;
+  set(pane: DesktopPane): void;
+  log(level: "debug" | "info" | "warn" | "error", message: string): void;
+};
+
+/** One viewer's Host Desktop observer: started while its tab is shown, closed when it is left. */
+export class DesktopView {
+  private readonly ctx: DesktopContext;
+  private shown = false;
+  /** Raised by every start and every stop: an answer for an earlier one changes nothing. */
+  private turn = 0;
+  private static next = 0;
+  private socket: WebSocketLike | null = null;
+  /** A ticket minted and not yet used: given back when the view goes first. */
+  private unused: string | null = null;
+  private filter: ((chunk: Uint8Array) => Uint8Array | null) | null = null;
+  private readonly chunks: Uint8Array[] = [];
+  private buffered = 0;
+  private pending: Uint8Array[] = [];
+  private pendingBytes = 0;
+  private received = 0;
+  private ended = false;
+  private waiter: { resolve: (read: DesktopRead) => void; timer: ReturnType<typeof setTimeout> } | null =
+    null;
+
+  constructor(ctx: DesktopContext) {
+    this.ctx = ctx;
+  }
+
+  private patch(change: Partial<DesktopPane>): void {
+    const pane = this.ctx.get();
+    if (pane) this.ctx.set({ ...pane, ...change });
+  }
+
+  private status(): DesktopStatus {
+    return this.ctx.get()?.status ?? "unknown";
+  }
+
+  /** The tab is in front of the person: say what the gateway's computer is, and watch it once it can be. */
+  show(): void {
+    if (this.shown) return;
+    this.shown = true;
+    void this.start();
+  }
+
+  /** The tab, the task or the window was left: the observer closes and nothing starts again. */
+  hide(): void {
+    this.shown = false;
+    this.close();
+    this.patch({ status: "unknown", control: false });
+  }
+
+  /** The connection went, or another gateway was chosen: the observer closes until the next hello. */
+  drop(): void {
+    this.close();
+    this.patch({ status: "unknown", control: false });
+  }
+
+  /** What the row says, read again: Retry, a new hello, or admin gained. */
+  async start(): Promise<void> {
+    if (!this.shown) return;
+    this.close();
+    const turn = this.turn;
+    if (!this.ctx.advertised()) return this.patch({ ...noDesktop, n: this.ctx.get()?.n ?? 0 });
+    if (this.ctx.sameComputer()) return this.patch({ status: "same-computer", control: false });
+    if (!this.ctx.canWrite()) return this.patch({ status: "read-only", control: false });
+    if (!this.ctx.canAdmin()) return this.patch({ status: "needs-admin", control: false });
+    this.patch({ status: "checking", control: false });
+    const read = await this.ctx.request("config.get", {}).then(readHostDesktop, () => null);
+    if (turn !== this.turn) return;
+    if (!read) return this.patch({ status: "unreachable" });
+    if (!read.enabled) return this.patch({ status: "off" });
+    await this.observe(false);
+  }
+
+  /**
+   * The row's one press while Host Desktop is off: turn it on, held to the hash of the read it
+   * was built from, and read it back until the running gateway applied it; then watch.
+   */
+  async setUp(): Promise<void> {
+    if (!this.shown || this.status() !== "off") return;
+    if (!this.ctx.canWrite() || !this.ctx.canAdmin() || this.ctx.sameComputer()) return;
+    this.close();
+    const turn = this.turn;
+    this.patch({ status: "setting-up" });
+    const fail = () => {
+      if (turn === this.turn) this.patch({ status: "unreachable" });
+    };
+    const before = await this.ctx.request("config.get", {}).then(readHostDesktop, () => null);
+    if (turn !== this.turn) return;
+    if (!before) return fail();
+    if (!before.enabled) {
+      // A lost answer may have been taken: the read back below says which.
+      await this.ctx
+        .request("config.patch", { raw: HOST_DESKTOP_PATCH, baseHash: before.hash })
+        .catch(() => undefined);
+      const started = this.ctx.now();
+      for (;;) {
+        if (turn !== this.turn) return;
+        const after = await this.ctx.request("config.get", {}).then(readHostDesktop, () => null);
+        if (turn !== this.turn) return;
+        if (after?.enabled && after.applied) break;
+        if (this.ctx.now() - started >= READ_BACK_MS) return fail();
+        await new Promise<void>((resolve) => setTimeout(resolve, READ_BACK_EVERY_MS));
+      }
+    }
+    await this.observe(false);
+  }
+
+  /** The computer's account name and password, from the row's form: kept by the host, then watched. */
+  async signIn(signIn: DesktopSignIn): Promise<void> {
+    if (!this.shown || this.status() !== "sign-in") return;
+    this.close();
+    const turn = this.turn;
+    this.patch({ status: "connecting", refused: false });
+    await this.ctx.signIns.save(signIn).catch(() => undefined);
+    if (turn !== this.turn) return;
+    await this.observe(false, signIn);
+  }
+
+  /** Watching or Take control: the open observer gives way to one of the other kind. */
+  async setControl(control: boolean): Promise<void> {
+    if (!this.shown) return;
+    const status = this.status();
+    if (status !== "live" && status !== "connecting") return;
+    if ((this.ctx.get()?.control ?? false) === control) return;
+    this.close();
+    await this.observe(control);
+  }
+
+  private async observe(control: boolean, given?: DesktopSignIn): Promise<void> {
+    const turn = this.turn;
+    const n = ++DesktopView.next;
+    this.ended = false;
+    this.patch({ status: "connecting", control, n });
+    const signIn = given ?? (await this.ctx.signIns.load().catch(() => null));
+    if (turn !== this.turn) return;
+    let answer: unknown;
+    try {
+      answer = await this.ctx.request(DESKTOP_OBSERVE_METHOD, {
+        source: { kind: "host" },
+        control,
+        ...(signIn ? { credentials: { username: signIn.username, password: signIn.password } } : {}),
+      });
+    } catch (error) {
+      if (turn !== this.turn) return;
+      const record = asRecord(error);
+      const details = asRecord(record?.details);
+      const message = typeof record?.message === "string" ? record.message : "";
+      if (details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
+        return this.patch({ status: "sign-in", control: false });
+      if (/desktop is disabled/i.test(message)) return this.patch({ status: "off", control: false });
+      const code = record?.gatewayCode ?? record?.code;
+      if (code === "FORBIDDEN" || /missing scope/i.test(message))
+        return this.patch({ status: "needs-admin", control: false });
+      this.ctx.log("warn", "The gateway's computer couldn't be opened.");
+      return this.patch({ status: "unreachable", control: false });
+    }
+    const wsPath = desktopTicket(answer, control, this.ctx.now());
+    const url = wsPath ? this.ctx.streamUrl(wsPath) : null;
+    if (turn !== this.turn) {
+      if (wsPath) this.release(wsPath);
+      return;
+    }
+    if (!wsPath || !url) {
+      if (wsPath) this.release(wsPath);
+      return this.patch({ status: "unreachable", control: false });
+    }
+    this.unused = wsPath;
+    this.open(url, control, turn);
+  }
+
+  private open(url: string, control: boolean, turn: number): void {
+    let socket: WebSocketLike;
+    try {
+      socket = this.ctx.openStream(url);
+    } catch {
+      return this.patch({ status: "unreachable", control: false });
+    }
+    this.socket = socket;
+    this.filter = control ? null : viewOnlyFilter();
+    this.received = 0;
+    this.ended = false;
+    const mine = () => this.socket === socket && turn === this.turn;
+    socket.onopen = () => {
+      if (!mine()) return;
+      this.unused = null;
+      for (const bytes of this.pending) sendBytes(socket, bytes);
+      this.pending = [];
+      this.pendingBytes = 0;
+    };
+    socket.onmessage = (event) => {
+      if (!mine()) return;
+      const bytes = bytesOf(event.data);
+      if (!bytes) return;
+      this.received += bytes.length;
+      this.buffered += bytes.length;
+      if (this.buffered > MAX_DESKTOP_BUFFER) {
+        this.close();
+        return this.patch({ status: "unreachable", control: false });
+      }
+      // Copied: a socket may reuse what it handed over.
+      this.chunks.push(bytes.slice());
+      if (this.received >= SIGNED_IN_BYTES && this.status() === "connecting")
+        this.patch({ status: "live", refused: false });
+      this.give();
+    };
+    socket.onclose = (event) => {
+      if (!mine()) return;
+      const signedIn = this.received >= SIGNED_IN_BYTES;
+      this.socket = null;
+      this.unused = null;
+      this.end();
+      // The computer refused the sign-in: it is forgotten, and the form shows again.
+      if (event.code === 1008 && !signedIn && /denied|authentication/i.test(event.reason)) {
+        void this.ctx.signIns.clear().catch(() => undefined);
+        return this.patch({ status: "sign-in", control: false, refused: true });
+      }
+      this.patch({ status: "unreachable", control: false });
+    };
+    socket.onerror = () => {};
+  }
+
+  /** The viewer's bytes for the open observer; watching passes nothing of the person's. */
+  write(n: number, data: string): void {
+    if (n !== this.ctx.get()?.n || this.ended) return;
+    const raw = fromBase64(data);
+    if (!raw || raw.length === 0) return;
+    let bytes: Uint8Array | null = raw;
+    if (this.filter) {
+      bytes = this.filter(raw);
+      if (bytes === null) {
+        this.close();
+        return this.patch({ status: "unreachable", control: false });
+      }
+      if (bytes.length === 0) return;
+    }
+    const socket = this.socket;
+    if (socket && socket.readyState === 1) sendBytes(socket, bytes);
+    else if (socket && this.pendingBytes + bytes.length <= MAX_DESKTOP_PENDING) {
+      this.pending.push(bytes);
+      this.pendingBytes += bytes.length;
+    }
+  }
+
+  /** The stream's bytes the viewer hasn't had, once there are some; its end once it ended. */
+  read(n: number): Promise<DesktopRead> {
+    if (n !== this.ctx.get()?.n) return Promise.resolve({ end: true });
+    if (this.chunks.length > 0) return Promise.resolve(this.take());
+    if (this.ended) return Promise.resolve({ end: true });
+    // One reader: an earlier read waiting gives way.
+    this.waiter?.resolve(null);
+    if (this.waiter) clearTimeout(this.waiter.timer);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.waiter?.timer === timer) this.waiter = null;
+        resolve(null);
+      }, DESKTOP_READ_WAIT_MS);
+      this.waiter = { resolve, timer };
+    });
+  }
+
+  private take(): DesktopRead {
+    const data = toBase64(concat(this.chunks.splice(0)));
+    this.buffered = 0;
+    return { data };
+  }
+
+  private give(): void {
+    const waiter = this.waiter;
+    if (!waiter) return;
+    this.waiter = null;
+    clearTimeout(waiter.timer);
+    waiter.resolve(this.chunks.length > 0 ? this.take() : this.ended ? { end: true } : null);
+  }
+
+  private end(): void {
+    this.ended = true;
+    this.give();
+  }
+
+  private release(wsPath: string): void {
+    void this.ctx.request(DESKTOP_RELEASE_METHOD, { wsPath }).catch(() => undefined);
+  }
+
+  /** The open observer goes: its socket closes, an unused ticket is given back, its reader ends. */
+  close(): void {
+    this.turn += 1;
+    const socket = this.socket;
+    this.socket = null;
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      try {
+        socket.close(1000, "closed");
+      } catch {
+        // Already closed.
+      }
+    }
+    if (this.unused) this.release(this.unused);
+    this.unused = null;
+    this.filter = null;
+    this.pending = [];
+    this.pendingBytes = 0;
+    this.chunks.length = 0;
+    this.buffered = 0;
+    this.end();
+  }
+}

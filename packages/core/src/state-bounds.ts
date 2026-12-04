@@ -188,6 +188,7 @@ import type {
   ComputerView,
   ControlRecord,
 } from "./computer.ts";
+import type { DesktopPane } from "./desktop.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
@@ -1440,6 +1441,7 @@ const computerPane = object<ComputerPane>()({
     aborted: FLAG,
     error: COMPUTER_TEXT,
   }),
+  desktop: object<DesktopPane>()({ status: ENUM, control: FLAG, refused: FLAG, n: NUMBER }),
 });
 const controlRecord = object<ControlRecord>()({
   agentId: ID,
@@ -1456,6 +1458,7 @@ export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
   native: FLAG,
   takeable: FLAG,
+  desktop: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
 });

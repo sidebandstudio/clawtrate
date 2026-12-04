@@ -37,6 +37,7 @@ export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
+export * from "./desktop.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";

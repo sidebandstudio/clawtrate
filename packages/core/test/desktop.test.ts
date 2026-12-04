@@ -1,0 +1,316 @@
+// The gateway's own computer in the Computer tab (`desktop.ts`), driven through the Computer
+// tab's engine as a viewer drives it: what is read and written on the gateway, what the
+// observer sends, and where the computer's sign-in goes.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { fromBase64, toBase64 } from "../src/bytes.ts";
+import { ComputerViews, initialComputerState, type ComputerState } from "../src/computer.ts";
+import { HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
+import type { WebSocketLike } from "../src/host.ts";
+
+const KEY = "agent:pip:trip";
+// Invented, built here so no literal looks like a secret.
+const TOKEN = "c0ffee".repeat(8);
+const SIGN_IN: DesktopSignIn = { username: "person", password: ["pass", "word", "42"].join("-") };
+
+class Stream implements WebSocketLike {
+  readyState = 0;
+  binaryType?: string;
+  closed: number | null = null;
+  readonly sent: number[] = [];
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number; reason: string }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  constructor(readonly url: string) {}
+  send(data: string): void {
+    this.sent.push(...(data as unknown as Uint8Array));
+  }
+  close(code = 1000): void {
+    this.closed = code;
+    this.readyState = 3;
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+  server(bytes: number[]) {
+    this.onmessage?.({ data: new Uint8Array(bytes).buffer });
+  }
+  end(code: number, reason: string) {
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
+  }
+}
+
+const flush = async (times = 8) => {
+  for (let i = 0; i < times; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+const views: ComputerViews[] = [];
+afterEach(() => {
+  for (const each of views.splice(0)) each.reset();
+});
+
+function harness(
+  options: { admin?: boolean; write?: boolean; same?: boolean; enabled?: boolean } = {},
+) {
+  let state: ComputerState = initialComputerState;
+  let enabled = options.enabled ?? true;
+  let hash = 1;
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const streams: Stream[] = [];
+  const logs: string[] = [];
+  let kept: DesktopSignIn | null = null;
+  const store = { saves: 0, clears: 0 };
+  const handlers: Record<string, (p: Record<string, unknown>) => unknown> = {
+    "config.get": () => ({
+      hash: `h${hash}`,
+      valid: true,
+      config: { desktop: { host: { enabled, port: 19209 } } },
+      configRevisionHash: `r${hash}`,
+      appliedConfigHash: `r${hash}`,
+    }),
+    "config.patch": (p) => {
+      if (p.baseHash !== `h${hash}`) throw new Error("config changed since last load");
+      const patch = JSON.parse(String(p.raw)) as { desktop: { host: { enabled: boolean } } };
+      enabled = patch.desktop.host.enabled;
+      hash += 1;
+      return { ok: true };
+    },
+    "desktop.observe": (p) => {
+      const credentials = p.credentials as DesktopSignIn | undefined;
+      if (!credentials)
+        throw Object.assign(new Error("macOS account credentials are required"), {
+          gatewayCode: "INVALID_REQUEST",
+          details: { code: "DESKTOP_CREDENTIALS_REQUIRED", auth: "ard-account" },
+        });
+      return {
+        transport: "rfb",
+        wsPath: `/desktop/observe?token=${TOKEN}`,
+        expiresAtMs: Date.now() + 60_000,
+        control: p.control,
+        auth: "ard-account",
+      };
+    },
+    "desktop.release": () => ({ released: true }),
+  };
+  const engine = new ComputerViews({
+    request: async (method, params) => {
+      const p = (params ?? {}) as Record<string, unknown>;
+      requests.push({ method, params: p });
+      const handler = handlers[method];
+      if (!handler) throw new Error(`unscripted ${method}`);
+      return handler(p);
+    },
+    openStream: (url) => {
+      const stream = new Stream(url);
+      streams.push(stream);
+      return stream;
+    },
+    gatewayUrl: () => "wss://gateway.example:443",
+    canWrite: () => options.write ?? true,
+    canAdmin: () => options.admin ?? true,
+    online: () => true,
+    now: () => Date.now(),
+    get: () => state,
+    set: (next) => {
+      state = next;
+    },
+    pendingQuestion: () => null,
+    questionStatus: () => null,
+    answer: async () => {},
+    withdraw: () => {},
+    stopTask: async () => ({ runIds: [], aborted: false }),
+    sameComputer: () => options.same ?? false,
+    signIns: {
+      load: async () => kept,
+      save: async (signIn) => {
+        store.saves += 1;
+        kept = signIn;
+      },
+      clear: async () => {
+        store.clears += 1;
+        kept = null;
+      },
+    },
+    log: (_level, message) => logs.push(message),
+  });
+  views.push(engine);
+  engine.hello(["desktop.observe", "desktop.release"]);
+  const viewer = engine.newViewer();
+  const desktop = () => state.panes[viewer]!.desktop;
+  const calls = (method: string) => requests.filter((each) => each.method === method);
+  const write = (bytes: number[]) =>
+    engine.desktopWrite(viewer, desktop().n, toBase64(new Uint8Array(bytes)));
+  return {
+    engine,
+    viewer,
+    desktop,
+    requests,
+    calls,
+    streams,
+    logs,
+    store,
+    write,
+    keep: (signIn: DesktopSignIn | null) => {
+      kept = signIn;
+    },
+    state: () => state,
+    show: () => engine.show(viewer, KEY),
+  };
+}
+
+const VERSION = [..."RFB 003.008\n"].map((c) => c.charCodeAt(0));
+/** The gateway's side once it signed in on the computer: version, security None, success. */
+const SIGNED_IN = [...VERSION, 1, 1, 0, 0, 0, 0];
+const KEY_EVENT = [4, 1, 0, 0, 0, 0, 0, 0x61];
+const POINTER_EVENT = [5, 1, 0, 10, 0, 20];
+const UPDATE_REQUEST = [3, 0, 0, 0, 0, 0, 0, 100, 0, 100];
+
+describe("the gateway's own computer", () => {
+  it("watching sends no key or pointer; take control does", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("connecting");
+    expect(h.calls("desktop.observe")[0]!.params.control).toBe(false);
+    const watching = h.streams[0]!;
+    watching.open();
+    watching.server(SIGNED_IN);
+    expect(h.desktop()).toMatchObject({ status: "live", control: false });
+    // The viewer's handshake, then its keys and pointer between two update requests.
+    h.write([...VERSION, 1, 1]);
+    h.write([...UPDATE_REQUEST, ...KEY_EVENT, ...POINTER_EVENT, ...UPDATE_REQUEST]);
+    expect(watching.sent).toEqual([...VERSION, 1, 1, ...UPDATE_REQUEST, ...UPDATE_REQUEST]);
+
+    await h.engine.desktopControl(h.viewer, true);
+    await flush();
+    expect(watching.closed).toBe(1000);
+    expect(h.calls("desktop.observe")[1]!.params.control).toBe(true);
+    const control = h.streams[1]!;
+    control.open();
+    control.server(SIGNED_IN);
+    h.write([...VERSION, 1, 1, ...KEY_EVENT, ...POINTER_EVENT]);
+    expect(control.sent).toEqual([...VERSION, 1, 1, ...KEY_EVENT, ...POINTER_EVENT]);
+
+    // Watching again: a new view-only observer, and the person's input stops at this host.
+    await h.engine.desktopControl(h.viewer, false);
+    await flush();
+    const again = h.streams[2]!;
+    again.open();
+    h.write([...VERSION, 1, 1, ...KEY_EVENT]);
+    expect(again.sent).toEqual([...VERSION, 1, 1]);
+  });
+
+  it("keeps the computer's sign-in out of the state, the logs and the address", async () => {
+    const h = harness();
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("sign-in");
+    await h.engine.desktopSignIn(h.viewer, SIGN_IN);
+    await flush();
+    expect(h.store.saves).toBe(1);
+    // It goes to the gateway in the observe request, and nowhere else.
+    expect(h.calls("desktop.observe").at(-1)!.params.credentials).toEqual(SIGN_IN);
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server(SIGNED_IN);
+    expect(h.desktop().status).toBe("live");
+    const everywhere = [JSON.stringify(h.state()), ...h.logs, ...h.streams.map((s) => s.url)];
+    for (const text of everywhere) {
+      expect(text).not.toContain(SIGN_IN.password);
+      expect(text).not.toContain(SIGN_IN.username);
+    }
+    expect(stream.url).toBe(`wss://gateway.example/desktop/observe?token=${TOKEN}`);
+  });
+
+  it("forgets a refused sign-in and asks again", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server([...VERSION, 1, 1]);
+    stream.end(1008, "macOS denied desktop access; check credentials");
+    await flush();
+    expect(h.store.clears).toBe(1);
+    expect(h.desktop()).toMatchObject({ status: "sign-in", refused: true });
+  });
+
+  it("turns on Host Desktop alone, held to its read, and reads it back", async () => {
+    const h = harness({ enabled: false });
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("off");
+    expect(h.calls("config.patch")).toHaveLength(0);
+    await h.engine.desktopSetUp(h.viewer);
+    await flush();
+    const patches = h.calls("config.patch");
+    expect(patches).toEqual([
+      { method: "config.patch", params: { raw: HOST_DESKTOP_PATCH, baseHash: "h1" } },
+    ]);
+    expect(JSON.parse(HOST_DESKTOP_PATCH)).toEqual({ desktop: { host: { enabled: true } } });
+    const after = h.requests.findIndex((each) => each.method === "config.patch");
+    expect(h.requests.slice(after + 1).map((each) => each.method)).toEqual([
+      "config.get",
+      "desktop.observe",
+    ]);
+    expect(h.desktop().status).toBe("connecting");
+  });
+
+  it("writes nothing and opens nothing below admin or on a read-only connection", async () => {
+    for (const options of [{ admin: false }, { write: false }]) {
+      const h = harness({ ...options, enabled: false });
+      h.show();
+      await flush();
+      expect(h.desktop().status).toBe(options.write === false ? "read-only" : "needs-admin");
+      await h.engine.desktopSetUp(h.viewer);
+      await h.engine.desktopSignIn(h.viewer, SIGN_IN);
+      await flush();
+      const desktopCalls = h.requests.filter((each) =>
+        ["config.get", "config.patch", "desktop.observe"].includes(each.method),
+      );
+      expect(desktopCalls).toEqual([]);
+      expect(h.streams).toEqual([]);
+      expect(h.store.saves).toBe(0);
+    }
+  });
+
+  it("closes the observer when the tab is hidden, and its reader ends", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server(SIGNED_IN);
+    const n = h.desktop().n;
+    const read = await h.engine.desktopRead(h.viewer, n);
+    expect(read && "data" in read ? [...fromBase64(read.data)!] : null).toEqual(SIGNED_IN);
+    const waiting = h.engine.desktopRead(h.viewer, n);
+    h.engine.leave(h.viewer);
+    expect(stream.closed).toBe(1000);
+    await expect(waiting).resolves.toEqual({ end: true });
+    expect(h.desktop().status).toBe("unknown");
+    // Nothing starts again until the tab is shown again.
+    await flush();
+    expect(h.streams).toHaveLength(1);
+  });
+
+  it("opens no observer on the gateway's own computer", async () => {
+    const h = harness({ same: true });
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("same-computer");
+    await h.engine.desktopSetUp(h.viewer);
+    await flush();
+    expect(h.calls("desktop.observe")).toEqual([]);
+    expect(h.calls("config.patch")).toEqual([]);
+    expect(h.streams).toEqual([]);
+  });
+});
