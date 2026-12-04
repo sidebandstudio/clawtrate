@@ -82,7 +82,6 @@ import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
-import { startScriptedDesktop } from "../../../tools/dev-gateway/src/scripted-desktop-server.ts";
 import {
   DESKTOP_ACCOUNT,
   type DesktopInput,
@@ -207,6 +206,7 @@ import {
   type HeldRun,
 } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -6889,14 +6889,9 @@ describe("the iOS app", () => {
         },
       });
       onTestFinished(() => front.close());
-      // The two servers take the same port in turn. The gateway and phone keep their identity.
-      let desktop = await startScriptedDesktop({
-        kind: "password",
-        port,
-        record,
-        account: { username: "", password: DESKTOP_ACCOUNT.password },
-      });
-      onTestFinished(() => desktop.close());
+      // The two servers take the instance's reserved port in turn.
+      let closeDesktop: (() => Promise<void>) | undefined;
+      onTestFinished(() => closeDesktop?.());
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
       const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
@@ -6906,7 +6901,7 @@ describe("the iOS app", () => {
       const back = { id: "phone-computer-back" };
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
-      const signIn = { id: "phone-computer-sign-in" };
+      const signIn = { pressKey: "Enter" };
       const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
       const closeInfo = async (label: string) => {
         await steps(label, [
@@ -6924,6 +6919,8 @@ describe("the iOS app", () => {
         setPasteboard("computer sign-in", value);
         try {
           await steps(`${field.id}-entry`, [
+            tap(field),
+            still,
             { longPressOn: field },
             waitFor("Paste", 15_000),
             tap("Paste"),
@@ -6977,18 +6974,32 @@ describe("the iOS app", () => {
       await steps("computer-first-press", [
         waitFor(row("Not set up"), 120_000),
         tap(row("Not set up")),
-        waitFor(password),
-        notSee(name),
+        waitFor(state("Can't reach it"), 120_000),
       ]);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
+      const { config } = await admin.request<{
+        config: { desktop: { host: { enabled: boolean; port: number } } };
+      }>("config.get", {});
+      expect(config.desktop.host).toMatchObject({ enabled: true, port });
+      closeDesktop = await serveScriptedDesktop({
+        kind: "password",
+        port,
+        record,
+        account: DESKTOP_ACCOUNT,
+      });
+      await steps("computer-retry", [
+        tap({ id: "phone-computer-retry" }),
+        waitFor(password, 120_000),
+        notSee(name),
+      ]);
       await fill(password, "refused");
       await steps("computer-refuses-password", [
-        tap(signIn),
+        signIn,
         waitFor({ id: "phone-computer-refused" }),
         notSee(name),
       ]);
       await fill(password, DESKTOP_ACCOUNT.password);
-      await steps("computer-live-row", [tap(signIn), waitFor(row("Awake"), 120_000)]);
+      await steps("computer-live-row", [signIn, waitFor(row("Awake"), 120_000)]);
       expect(front.desktopObservers()).toBe(1);
       await shoot("computer-row");
 
@@ -7033,14 +7044,14 @@ describe("the iOS app", () => {
       await closeInfo("computer-close-details");
       expect(inputs()).toHaveLength(after);
 
-      await desktop.close();
+      await closeDesktop();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
-      desktop = await startScriptedDesktop({ kind: "account", port, record, account });
+      closeDesktop = await serveScriptedDesktop({ kind: "account", port, record, account });
       await steps("computer-account", [...info, waitFor(name), waitFor(password)]);
       await fill(name, account.username);
       await fill(password, account.password);
       await steps("computer-account-live", [
-        tap(signIn),
+        signIn,
         waitFor(row("Awake"), 120_000),
         tap(row("Awake")),
         waitFor(watching),
