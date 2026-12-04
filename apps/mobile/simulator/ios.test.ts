@@ -7634,13 +7634,22 @@ describe("the iOS app", () => {
       typeInto("composer-field", prompt),
       tap({ id: "send" }),
       waitFor(reply, 300_000),
-      waitGone({ id: "running" }, 90_000),
-      see(reply),
-      notSee({ id: "reply-ellipsis" }),
     ]);
-    await steps("activity-closed", [
+    await until(
+      "the activity run to finish on the gateway",
+      async () => {
+        const row = (await sessions()).find((each) => each.key === key);
+        return row?.status === "done" && !row.hasActiveRun;
+      },
+      90_000,
+    );
+    await answered("activity-closed", key, [
+      waitFor(line, 90_000),
       scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
       still,
+      see(reply),
+      notSee({ id: "reply-ellipsis" }),
+      notSee({ id: "running" }),
       notSee({ id: "action-line" }),
       notSee({ id: "thought-line" }),
     ]);

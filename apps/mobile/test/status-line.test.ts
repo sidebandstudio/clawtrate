@@ -804,6 +804,15 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     );
   });
 
+  it("F-660: a task update after the run ended does not restore the working line", () => {
+    const row = { ...TASK, status: "running" as const, updatedAt: 300, runStartedAt: 100 };
+    const ended = transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200 })]);
+    expect(runningWords(row, ended, "Otto", LINK)).toBeNull();
+    expect(runningWords({ ...row, runStartedAt: 250 }, ended, "Otto", LINK)?.text).toBe(
+      "The gateway reports a run for Otto.",
+    );
+  });
+
   it("a task not caught up with this connection says what was last seen, blocked and still", () => {
     expect(line(run(), { connected: true, closed: false, current: false })).toMatchObject({
       text: "Catching up. Last seen thinking",

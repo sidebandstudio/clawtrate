@@ -44,6 +44,9 @@ describe("task rows", () => {
   it("F-017 F-425: carry the latest activity time from the row's updatedAt, then lastActivityAt", () => {
     expect(mapSessionRow(row)?.updatedAt).toBe(row.updatedAt);
     expect(mapSessionRow({ ...row, updatedAt: null })?.updatedAt).toBe(row.lastActivityAt);
+    expect(mapSessionRow({ ...row, startedAt: row.updatedAt - 100 })?.runStartedAt).toBe(
+      row.updatedAt - 100,
+    );
   });
 
   it("F-017 F-059: a sessions.changed delta updates the preview, the time and the context use", async () => {

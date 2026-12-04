@@ -293,9 +293,9 @@ export function runningWords(
     };
   }
   if (task.status !== "running") return null;
-  // The row speaks only for a run this transcript hasn't seen: an end the gateway confirmed
-  // at or after the row's time wins over it.
-  if (transcript && endedSince(transcript, task.updatedAt)) return null;
+  // A task update can follow the end of its run. Use the run's reported start before
+  // falling back to when the task row changed.
+  if (transcript && endedSince(transcript, task.runStartedAt ?? task.updatedAt)) return null;
   // The gateway's row says it runs before this client has seen the run. That is
   // news only while connected; a row kept from before is what was last seen.
   if (link.connected)
