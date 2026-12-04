@@ -84,9 +84,9 @@ let appIdentifier = "dev.clawtrate.desktop"
 /// The code signing requirement the parent must meet. A shipped helper is signed with the app's
 /// Developer ID, so its own team is the app's: the parent must be that team's `appIdentifier`,
 /// anchored at Apple. A helper with no team (ad hoc, a development build) serves no one. The proof
-/// build (`-D CLAWTRATE_COMPUTER_PROOF`, made only by .github/workflows/computer.yml for its own
-/// ad-hoc packaged app; packaging/config.ts `computerBuild` never passes it) asks for the
-/// identifier alone.
+/// build (`-D CLAWTRATE_COMPUTER_PROOF`, made only by .github/workflows/computer.yml and
+/// first-run.yml's this-mac job for their own ad-hoc packaged apps; packaging/config.ts
+/// `computerBuild` never passes it) asks for the identifier alone.
 func parentRequirement() -> String? {
     #if CLAWTRATE_COMPUTER_PROOF
     return "identifier \"\(appIdentifier)\""
