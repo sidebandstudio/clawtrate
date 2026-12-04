@@ -1,9 +1,9 @@
 // The browser's return from T3 Code's sign-in, for a gateway on another computer
 // (`T3CatchReturn` in core's t3-sign-in.ts). That gateway's callback is its own loopback address,
 // which the person's browser here can't reach; so for the minutes of the window this computer
-// listens on that same loopback port, takes one request on that one path, answers it with one
-// line, and hands the whole address to the engine, which gives it to the gateway. The address
-// carries a code: it is never logged or kept.
+// listens on that same loopback port, takes the one request that is this attempt's return (a GET
+// on that path with exactly its `state`), answers it with one line, and hands the whole address to
+// the engine, which gives it to the gateway. The address carries a code: it is never logged or kept.
 
 import { createServer } from "node:http";
 
@@ -11,8 +11,26 @@ const PAGE =
   '<!doctype html><meta charset="utf-8"><title>Clawtrate</title>' +
   "<p>You can close this tab and go back to Clawtrate.</p>";
 
+/**
+ * The whole address when a request is this attempt's return: a GET on the callback's own path
+ * carrying exactly one `state`, the attempt's. Null for anything else.
+ */
+export function readT3Return(
+  target: URL,
+  state: string,
+  method: string | undefined,
+  path: string | undefined,
+): string | null {
+  if (method !== "GET" || !path?.startsWith("/")) return null;
+  const url = new URL(path, target.origin);
+  if (url.origin !== target.origin || url.pathname !== target.pathname) return null;
+  const states = url.searchParams.getAll("state");
+  return states.length === 1 && states[0] === state ? `${target.origin}${path}` : null;
+}
+
 export function catchT3Return(
   returnTo: string,
+  state: string,
   signal: AbortSignal,
 ): Promise<{ taken: true } | { listening: true; returned: Promise<string | null> }> {
   const target = new URL(returnTo);
@@ -23,8 +41,8 @@ export function catchT3Return(
     settle = resolve;
   });
   const server = createServer((request, response) => {
-    const path = new URL(request.url ?? "/", target.origin).pathname;
-    if (request.method !== "GET" || path !== target.pathname) {
+    const address = readT3Return(target, state, request.method, request.url);
+    if (address === null) {
       response.writeHead(404).end();
       return;
     }
@@ -33,7 +51,7 @@ export function catchT3Return(
       "cache-control": "no-store",
     });
     response.end(PAGE);
-    settle(`${target.origin}${request.url}`);
+    settle(address);
     stop();
   });
   const stop = () => {

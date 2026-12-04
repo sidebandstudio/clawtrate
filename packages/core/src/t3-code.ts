@@ -494,19 +494,34 @@ export function signedIn(view: T3CodeView, now: number): boolean {
 /** A gateway's answer to `mcp.authLogin {serverName}`: done, or the link to open. */
 export function readLogin(
   answer: unknown,
-): { authorized: true } | { link: string; returnTo: string | null } | null {
+): { authorized: true } | { link: string; returnTo: string | null; state: string | null } | null {
   const read = rec(answer);
   if (read.status === "authorized") return { authorized: true };
   const link = read.authorizationUrl;
   if (read.status !== "redirect" || typeof link !== "string" || link.length > MAX_T3_LINK_CHARS)
     return null;
+  let url: URL;
   try {
-    const url = new URL(link);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    url = new URL(link);
   } catch {
     return null;
   }
-  return { link, returnTo: loopbackReturn(read) };
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  return { link, returnTo: loopbackReturn(read), state: linkState(url.search) };
+}
+
+/** The link's one `state`, decoded as a query is; null when it has none, or more than one. */
+function linkState(search: string): string | null {
+  const states = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((part) => part.startsWith("state="));
+  if (states.length !== 1) return null;
+  try {
+    return decodeURIComponent(states[0]!.slice("state=".length).replace(/\+/g, " "));
+  } catch {
+    return null;
+  }
 }
 
 /**

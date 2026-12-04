@@ -77,11 +77,13 @@ const realTimers: T3Timers = {
 
 /**
  * The host listening on this computer for the browser's return to a gateway on another computer:
- * on the loopback port of `returnTo`, for one request on its path, until `signal` aborts. The
- * address the browser came back to, whole, or null when none came.
+ * on the loopback port of `returnTo`, for the one request on its path that carries the attempt's
+ * `state`, until `signal` aborts. The address the browser came back to, whole, or null when none
+ * came.
  */
 export type T3CatchReturn = (
   returnTo: string,
+  state: string,
   signal: AbortSignal,
 ) => Promise<{ taken: true } | { listening: true; returned: Promise<string | null> }>;
 
@@ -260,9 +262,9 @@ export class T3SignInEngine {
     const catcher = this.deps.catchReturn?.();
     let listening: AbortController | null = null;
     let returned: Promise<string | null> | null = null;
-    if (login.returnTo && catcher && !(this.deps.local?.() ?? true)) {
+    if (login.returnTo && login.state && catcher && !(this.deps.local?.() ?? true)) {
       listening = new AbortController();
-      const caught = await catcher(login.returnTo, listening.signal);
+      const caught = await catcher(login.returnTo, login.state, listening.signal);
       if ("taken" in caught) {
         await this.close(gateway, { windowAt: null }, attempt);
         this.patch({ ended: "port-taken" });

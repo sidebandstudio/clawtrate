@@ -891,13 +891,14 @@ describe("signing in to T3 Code", () => {
       let give: (address: string | null) => void = () => {};
       const { engine, state, pass } = engineOn(gw, {
         local: false,
-        catchReturn: async (returnTo) => {
-          caught.push(returnTo);
+        catchReturn: async (returnTo, state) => {
+          caught.push(returnTo, state);
           return { listening: true, returned: new Promise((resolve) => (give = resolve)) };
         },
       });
       expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "link", link: LINK });
-      expect(caught).toEqual(["http://127.0.0.1:19400/oauth/mcp/callback"]);
+      // Listened for with the link's own state: only that return is taken.
+      expect(caught).toEqual(["http://127.0.0.1:19400/oauth/mcp/callback", "a"]);
       await pass(5 * T3_CHECK_MS);
       await engine.check();
       expect(gw.logins()).toHaveLength(1);
@@ -923,7 +924,7 @@ describe("signing in to T3 Code", () => {
     let signal: AbortSignal | null = null;
     const { engine } = engineOn(gw, {
       local: false,
-      catchReturn: async (_returnTo, given) => {
+      catchReturn: async (_returnTo, _state, given) => {
         signal = given;
         return { listening: true, returned: new Promise(() => {}) };
       },
