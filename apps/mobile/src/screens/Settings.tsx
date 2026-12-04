@@ -26,6 +26,7 @@ import { DetailContext, type Detail } from "../conversation-details.ts";
 import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
 import { Access } from "../components/Access.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { FONT_LICENSES } from "../font-licenses.ts";
@@ -224,7 +225,10 @@ export function Settings({
   fullScreen = false,
 }: {
   appearance: BubblePreference;
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
+  state: Pick<
+    ClawtrateState,
+    "connection" | "discovery" | "bots" | "t3Code" | DeviceSwitch["stateKey"]
+  >;
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
@@ -315,6 +319,8 @@ export function Settings({
       <ScrollView
         key="settings"
         testID="settings"
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
       >
         <Pressable
@@ -395,6 +401,9 @@ export function Settings({
           testID="gateways-open"
         />
         <Access connection={connection} testID="settings-access" cleartextShown />
+        {visible && connection.status === "connected" && (
+          <T3CodeConnect connection={connection} state={state.t3Code} now={now} />
+        )}
         {problem && (
           <View
             testID="gateway-problem"

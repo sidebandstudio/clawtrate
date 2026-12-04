@@ -294,7 +294,13 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
     // Only the profile needs the bots plugin. Only F-535 needs images and the message tool.
     const fixtures = [
-      { name: "ordinary", filter: "!bot-profile && !bot-pictures", flags: [] },
+      {
+        name: "ordinary",
+        filter: "!bot-profile && !bot-pictures",
+        flags: titles.some((title) => title.startsWith("F-655 F-656 F-657:"))
+          ? ["--with-t3-code-sign-in"]
+          : [],
+      },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
     ];

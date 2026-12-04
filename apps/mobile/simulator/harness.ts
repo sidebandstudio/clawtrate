@@ -3305,10 +3305,12 @@ export async function protectedFront(
     trust = true,
     redirectUpgrade,
     fromPhone,
+    fromGateway,
   }: {
     trust?: boolean;
     redirectUpgrade?: string;
     fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromGateway?: (frame: RelayFrame) => void;
   } = {},
 ): Promise<Omit<Front, "port"> & { url: string }> {
   const address = ownAddress();
@@ -3363,6 +3365,7 @@ export async function protectedFront(
     readGatewayLog,
     redirectUpgrade,
     fromPhone,
+    fromGateway,
   );
   return {
     ...front,
@@ -3420,6 +3423,7 @@ export async function serveFront(
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
   fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3503,8 +3507,9 @@ export async function serveFront(
         const text = String(data);
         record.trace.reply(text);
         try {
-          const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
-          const token = frame.payload?.auth?.deviceToken;
+          const frame = JSON.parse(text) as RelayFrame;
+          fromGateway?.(frame);
+          const token = (frame.payload?.auth as { deviceToken?: unknown } | undefined)?.deviceToken;
           if (typeof token === "string") issued.push(token);
         } catch {
           // Not a frame of the gateway's protocol: passed on as it is.
