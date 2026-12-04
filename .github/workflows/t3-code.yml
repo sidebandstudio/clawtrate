@@ -23,9 +23,9 @@ on:
         type: string
         default: "0.1.13"
       openclaw:
-        description: OpenClaw version
+        description: One OpenClaw version (empty runs 2026.12.1, the pin and 2026.11.13)
         type: string
-        default: "2026.12.1"
+        default: ""
 
 permissions:
   contents: read
@@ -36,13 +36,18 @@ concurrency:
 
 jobs:
   t3-code:
-    name: T3 Code ${{ inputs.t3code || '0.1.13' }}, OpenClaw ${{ inputs.openclaw || '2026.12.1' }}
+    name: T3 Code ${{ inputs.t3code || '0.1.13' }}, OpenClaw ${{ matrix.openclaw }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # 2026.12.1 has the sign-in link Connect ships on; the pin and 2026.11.13 prove what they lack.
+      matrix:
+        openclaw: ${{ fromJSON(inputs.openclaw && format('["{0}"]', inputs.openclaw) || '["2026.12.1","2026.10.6","2026.11.13"]') }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       T3CODE_VERSION: ${{ inputs.t3code || '0.1.13' }}
-      OPENCLAW_UNDER_TEST: ${{ inputs.openclaw || '2026.12.1' }}
+      OPENCLAW_UNDER_TEST: ${{ matrix.openclaw }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -64,7 +69,7 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: t3-code-result
+          name: t3-code-result-${{ matrix.openclaw }}
           path: ${{ runner.temp }}/t3-code-result.json
           if-no-files-found: ignore
           retention-days: 7

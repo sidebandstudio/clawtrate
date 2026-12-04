@@ -17,8 +17,10 @@
 // page by Chromium as a person with no T3 Code session would; a bot's call to the listed tool,
 // read back from T3 Code; the sign-in still used after the entry is switched off and on again; a
 // callback refused while the entry is off; a failed exchange; and a signed-in browser's approval.
+// Before 2026.12.1 the paired app gets no link: on the pin the host CLI (`openclaw mcp login`)
+// signs in and a bot sends; on later versions the CLI is refused while the gateway runs.
 
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -28,7 +30,9 @@ import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { ACCOUNT_CLIENTS } from "./account-checks.ts";
 import { instancePorts, openInstance, openOperator } from "./cli.ts";
+import { OpenclawRunner } from "./env.ts";
 import type { OperatorSession } from "./operator.ts";
+import { OPENCLAW_VERSIONS, PINNED_OPENCLAW, type OpenclawVersion } from "./versions.ts";
 // Through the package's entry: loaded first on its own, t3-code.ts meets a cycle in core.
 import {
   connectPatch,
@@ -236,6 +240,7 @@ async function main(): Promise<number> {
   let browser: Browser | null = null;
   let op: OperatorSession | null = null;
   let gatewayStarted = false;
+  let cliLogin: AbortController | null = null;
   try {
     // 1. T3 Code, with a home of its own and no provider account.
     const t3Version = await step("T3 Code installs", async () => {
@@ -362,6 +367,86 @@ async function main(): Promise<number> {
       );
     });
 
+    const level = "Supervised";
+    // One send, read back from T3 Code itself.
+    const send = async (name: string) => {
+      const marker = `clawtrate-${randomUUID()}`;
+      await step(name, async () => {
+        const reply = await botSend(op!, threadId, marker);
+        answers[`${name} reply`] = clean(reply);
+        expect(
+          /T3 Code took it \((queued|started)\)/.test(reply),
+          `the bot said "${clean(reply)}"`,
+        );
+        const shown = await until("the message in T3 Code", 30_000, async () => {
+          const { texts } = threadTexts(home, threadId);
+          return texts.includes(marker) ? texts : null;
+        });
+        expect(shown.filter((text) => text === marker).length === 1, "not delivered exactly once");
+      });
+    };
+    // 5a. Before 2026.12.1 the paired app gets no link; the pin's host CLI signs in instead.
+    const version = String(op.serverVersion) as OpenclawVersion;
+    if (OPENCLAW_VERSIONS.indexOf(version) < OPENCLAW_VERSIONS.indexOf("2026.12.1")) {
+      await step("the paired app gets no sign-in link", async () => {
+        const answer = await refusal(() => op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+        answers.linkRefusal = answer;
+        expect(answer.startsWith("refused"), `the gateway ${answer}`);
+      });
+      let printed = "";
+      const tap = ((command: string, args: readonly string[], options: SpawnOptions) => {
+        const child = spawn(command, args, options);
+        child.stdout?.on("data", (chunk: Buffer) => (printed += chunk.toString("utf8")));
+        return child;
+      }) as typeof spawn;
+      const runner = new OpenclawRunner({
+        instance: INSTANCE,
+        stateDir: inst.stateDir,
+        runFile: inst.runFile,
+        checkout: inst.checkout,
+        identify: inst.identify,
+        spawnImpl: tap,
+      });
+      cliLogin = new AbortController();
+      const signedIn = runner.run(["mcp", "login", T3_SERVER], { signal: cliLogin.signal });
+      signedIn.catch(() => {});
+      if (version !== PINNED_OPENCLAW) {
+        await step("the host CLI refuses while the gateway runs", async () => {
+          const result = await signedIn;
+          answers.cliLogin = {
+            status: result.status,
+            output: clean(result.stdout + result.stderr),
+          };
+          expect(result.status !== 0, "the CLI signed in while the gateway ran");
+        });
+        return 0;
+      }
+      browser = await chromium.launch();
+      await step("the host CLI signs in, approved in a signed-out browser", async () => {
+        const url = await until("the CLI's sign-in link", 60_000, async () =>
+          printed.includes(`Open this URL to authorize "${T3_SERVER}"`)
+            ? (/^(http\S+\/oauth\/mcp\/authorize\?\S+)$/m.exec(printed)?.[1] ?? null)
+            : null,
+        );
+        const redirectUrl = new URL(url).searchParams.get("redirect_uri") ?? "";
+        answers.cliRedirect = redirectUrl;
+        const context = await browser!.newContext({ colorScheme: "dark" });
+        const page = await context.newPage();
+        await page.goto(url);
+        answers.signedOutPage = await readApprovalPage(page);
+        const issued = t3(home, ["auth", "pairing", "create", "--json"]);
+        expect(issued.status === 0, `t3 auth pairing create failed: ${clean(issued.out)}`);
+        await page.getByLabel("Sign-in code").fill(String(json(issued.out).credential ?? ""));
+        answers.cliLanded = await approveAt(page, level, redirectUrl);
+        await context.close();
+        const result = await signedIn;
+        answers.cliLogin = { status: result.status, output: clean(result.stdout + result.stderr) };
+        expect(result.status === 0, `the CLI exited ${String(result.status)}`);
+      });
+      await send(`a bot's ${T3_INCLUDED_TOOL} reaches the thread`);
+      return 0;
+    }
+
     // 5. The sign-in link (2026.12.1 and later).
     const link = await step("the gateway gives a sign-in link", async () => {
       const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
@@ -418,7 +503,6 @@ async function main(): Promise<number> {
       await outPage.goto(link.authorizationUrl);
       await readApprovalPage(outPage);
     });
-    const level = "Supervised";
     await step("a signed-out browser approves with a sign-in code", async () => {
       const issued = t3(home, ["auth", "pairing", "create", "--json"]);
       expect(issued.status === 0, `t3 auth pairing create failed: ${clean(issued.out)}`);
@@ -431,23 +515,6 @@ async function main(): Promise<number> {
     });
     await signedOut.close();
 
-    // 7. One send, read back from T3 Code itself.
-    const send = async (name: string) => {
-      const marker = `clawtrate-${randomUUID()}`;
-      await step(name, async () => {
-        const reply = await botSend(op!, threadId, marker);
-        answers[`${name} reply`] = clean(reply);
-        expect(
-          /T3 Code took it \((queued|started)\)/.test(reply),
-          `the bot said "${clean(reply)}"`,
-        );
-        const shown = await until("the message in T3 Code", 30_000, async () => {
-          const { texts } = threadTexts(home, threadId);
-          return texts.includes(marker) ? texts : null;
-        });
-        expect(shown.filter((text) => text === marker).length === 1, "not delivered exactly once");
-      });
-    };
     await send(`a bot's ${T3_INCLUDED_TOOL} reaches the thread`);
 
     // 8. T3 Code gives no refresh token, so the gateway's sign-in call always answers a link.
@@ -523,6 +590,7 @@ async function main(): Promise<number> {
   } catch {
     return 1;
   } finally {
+    cliLogin?.abort();
     await browser?.close().catch(() => {});
     await op?.close().catch(() => {});
     if (gatewayStarted)
