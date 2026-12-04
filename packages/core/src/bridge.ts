@@ -50,6 +50,7 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import type { T3StartAnswer } from "./t3-sign-in.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
+import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
 import {
@@ -770,6 +771,17 @@ export type BridgeCommand =
   | { type: "computerCheck" }
   | { type: "computerDismiss" }
   | { type: "computerStopTask" }
+  /**
+   * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
+   * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
+   * bytes both ways (`n`: the observer's number; `data`: base64).
+   */
+  | { type: "desktopRetry" }
+  | { type: "desktopSetUp" }
+  | { type: "desktopSignIn"; username: string; password: string }
+  | { type: "desktopControl"; control: boolean }
+  | { type: "desktopRead"; n: number }
+  | { type: "desktopWrite"; n: number; data: string }
   /** Where a task's bot runs its commands, and the named nodes' records, read now. */
   | { type: "readMachine"; key: string; nodes: string[]; probe: boolean }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
@@ -1111,6 +1123,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   computerCheck: void;
   computerDismiss: void;
   computerStopTask: void;
+  desktopRetry: void;
+  desktopSetUp: void;
+  desktopSignIn: void;
+  desktopControl: void;
+  desktopRead: DesktopRead;
+  desktopWrite: void;
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   readUsageLimits: ProviderLimits;
@@ -1286,6 +1304,8 @@ const BOT_ID_PATTERN = /^[\w.-]{1,128}$/;
 const SKILL_REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
+/** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
+const MAX_DESKTOP_WRITE_CHARS = 48_000;
 /** Why a held or queued message cannot be taken back to edit: its files would not fit. */
 export const TAKE_BACK_NO_ROOM =
   "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
@@ -2842,6 +2862,39 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "computerInput":
       return { type: "computerInput", input: parseInput(command.input) };
+    case "desktopRetry":
+    case "desktopSetUp":
+      return { type: command.type };
+    case "desktopSignIn": {
+      // The account name is empty for a computer that asks for a VNC password alone.
+      const field = (value: unknown, what: string, empty = false) => {
+        if (
+          typeof value !== "string" ||
+          (!empty && value.trim() === "") ||
+          utf8Length(value) > MAX_SIGN_IN_BYTES
+        )
+          throw new Error(`invalid ${what}`);
+        return value;
+      };
+      return {
+        type: "desktopSignIn",
+        username: field(command.username, "account name", true),
+        password: field(command.password, "password"),
+      };
+    }
+    case "desktopControl":
+      return { type: "desktopControl", control: flag(command.control) };
+    case "desktopRead":
+      return { type: "desktopRead", n: count(command.n, Number.MAX_SAFE_INTEGER, "view") };
+    case "desktopWrite": {
+      if (typeof command.data !== "string" || command.data.length > MAX_DESKTOP_WRITE_CHARS)
+        throw new Error("invalid desktop data");
+      return {
+        type: "desktopWrite",
+        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
+        data: command.data,
+      };
+    }
     case "computerRelease": {
       const answer = command.answer;
       if (answer === null || answer === undefined) return { type: "computerRelease", answer: null };
@@ -3896,6 +3949,21 @@ class ViewerSession implements BridgeSession {
           owner: (key && this.open.get(key)) || owner,
         });
       }
+      case "desktopRetry":
+        return client.desktopRetry(this.viewer);
+      case "desktopSetUp":
+        return client.desktopSetUp(this.viewer);
+      case "desktopSignIn":
+        return client.desktopSignIn(this.viewer, {
+          username: command.username,
+          password: command.password,
+        });
+      case "desktopControl":
+        return client.desktopControl(this.viewer, command.control);
+      case "desktopRead":
+        return client.desktopRead(this.viewer, command.n);
+      case "desktopWrite":
+        return client.desktopWrite(this.viewer, command.n, command.data);
       case "readMachine":
         return client.readMachine(this.mine(command.key), command.nodes, command.probe);
       case "readUsage":
