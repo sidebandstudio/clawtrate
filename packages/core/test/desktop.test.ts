@@ -654,6 +654,31 @@ describe("the gateway's own computer", () => {
     expect(streams).toHaveLength(1);
   });
 
+  it.each([false, true])("F-660: retries a VNC desktop with a kept password: %s", async (kept) => {
+    const h = harness({ vnc: true });
+    h.keep({ username: "", password: SIGN_IN.password });
+    h.show();
+    await flush();
+    h.streams[0]!.open();
+    h.streams[0]!.end(1006, "");
+    expect(h.desktop().status).toBe("unreachable");
+    if (!kept) h.keep(null);
+
+    await h.engine.desktopRetry(h.viewer);
+    if (!kept) {
+      expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password" });
+      expect(h.streams).toHaveLength(1);
+      return;
+    }
+    const observer = h.streams[1]!;
+    observer.open();
+    h.write(VERSION);
+    observer.server([...VERSION, 1, 2, ...Array(16).fill(1), 0, 0, 0, 0]);
+    h.write([1]);
+    observer.server([...SERVER_INIT, ...UPDATE]);
+    expect(h.desktop().status).toBe("live");
+  });
+
   it("tries the password the person typed over the gateway's own, which may be out of date", async () => {
     const h = harness({ vnc: true, gatewayPassword: "stale" });
     h.show();

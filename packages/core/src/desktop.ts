@@ -168,8 +168,7 @@ export function desktopSignIns(deps: {
     return serial(async () => {
       const index = byAddress(url);
       // An unverified saved address can still belong to the indexed gateway.
-      const indexed =
-        index && retainedIds !== null ? await deps.storage.get(index).catch(() => null) : null;
+      const indexed = index ? await deps.storage.get(index).catch(() => null) : null;
       const erase = retainedIds ? new Set([...gatewayIds, indexed]) : [];
       for (const gatewayId of erase) {
         const place = gatewayId && !retainedIds?.includes(gatewayId) ? at(gatewayId) : null;
@@ -177,7 +176,7 @@ export function desktopSignIns(deps: {
         session.delete(place.key);
         await deps.storage.delete(place.key);
       }
-      if (index) await deps.storage.delete(index);
+      if (index && indexed !== null) await deps.storage.delete(index);
     });
   };
   return {

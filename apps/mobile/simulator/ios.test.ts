@@ -7141,16 +7141,45 @@ describe("the iOS app", () => {
       const signIn = { pressKey: "Enter" };
       const privateSteps = { discardArtifacts: true };
       const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
       const closeInfo = async (label: string) => {
-        await steps(label, [
-          tap({ id: "back", text: "Back to chat" }),
-          waitFor({ id: "transcript" }),
-        ]);
+        await steps(label, backToChat);
         await until(
           "the phone's desktop observer to close",
           async () => front.desktopObservers() === 0,
         );
       };
+      const startDesktop = async (kind: "password" | "account", account = DESKTOP_ACCOUNT) => {
+        closeDesktop = await serveScriptedDesktop({ kind, port, record, account });
+        // Listening on TCP doesn't say the gateway completed its short RFB probe. On a busy
+        // runner it can time out with UNAVAILABLE even when the fixture is serving.
+        await until("the gateway to recognize the scripted desktop", async () => {
+          try {
+            const ticket = await admin.request<{ wsPath: string; auth: string }>(
+              "desktop.observe",
+              {
+                source: { kind: "host" },
+                control: false,
+              },
+            );
+            await admin.request("desktop.release", { wsPath: ticket.wsPath });
+            expect(kind).toBe("password");
+            expect(ticket.auth).toBe("vnc-password");
+            return true;
+          } catch (error) {
+            const refusal = error as { gatewayCode?: string; details?: { code?: string } };
+            if (refusal.gatewayCode === "UNAVAILABLE") return null;
+            if (kind === "account" && refusal.details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
+              return true;
+            throw error;
+          }
+        });
+        return closeDesktop;
+      };
+      const retry = (shown: { id: string; text?: string }) =>
+        tapUntilShown({ id: "phone-computer-retry" }, shown, "Retry gateway computer", {
+          ms: 25_000,
+        });
       // Put fixture credentials into the fields through the system pasteboard. The flow files,
       // logs and screenshots carry none of the typed values.
       const fill = async (field: { id: string }, value: string) => {
@@ -7217,25 +7246,33 @@ describe("the iOS app", () => {
         config: { desktop: { host: { enabled: boolean; port: number } } };
       }>("config.get", {});
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
-      closeDesktop = await serveScriptedDesktop({
-        kind: "password",
-        port,
-        record,
-        account: DESKTOP_ACCOUNT,
-      });
-      await steps("computer-retry", [
-        tap({ id: "phone-computer-retry" }),
-        waitFor(password, 120_000),
-        notSee(name),
-      ]);
+      let stopPassword = await startDesktop("password");
+      await steps("computer-retry", [...retry(password), notSee(name)]);
       await fill(password, "refused");
       await steps(
         "computer-refuses-password",
         [signIn, waitFor({ id: "phone-computer-refused" }), notSee(name)],
         privateSteps,
       );
+      await stopPassword();
+      await steps("computer-after-refusal", [
+        ...backToChat,
+        ...info,
+        waitFor(state("Can't reach it")),
+      ]);
+      stopPassword = await startDesktop("password");
+      await steps("computer-retries-forgotten-password", [...retry(password), notSee(name)]);
       await fill(password, DESKTOP_ACCOUNT.password);
       await steps("computer-live-row", [signIn, waitFor(row("Awake"), 120_000)], privateSteps);
+      expect(front.desktopObservers()).toBe(1);
+      await stopPassword();
+      await until("the lost stream to close", async () => front.desktopObservers() === 0);
+      stopPassword = await startDesktop("password");
+      await steps("computer-retries-kept-password", [
+        waitFor(state("Can't reach it")),
+        ...retry(row("Awake")),
+        notSee(password),
+      ]);
       expect(front.desktopObservers()).toBe(1);
       await shoot("computer-row");
 
@@ -7280,9 +7317,9 @@ describe("the iOS app", () => {
       await closeInfo("computer-close-details");
       expect(inputs()).toHaveLength(after);
 
-      await closeDesktop();
+      await stopPassword();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
-      closeDesktop = await serveScriptedDesktop({ kind: "account", port, record, account });
+      await startDesktop("account", account);
       await steps("computer-account", [...info, waitFor(name), waitFor(password)]);
       await fill(name, account.username);
       await fill(password, account.password);
