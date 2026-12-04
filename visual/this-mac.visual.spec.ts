@@ -29,7 +29,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         // Every state that needs the person has its one action.
         if (state === "needsadmin")
           await expect(
-            row(page).getByRole("button", { name: "Request admin access" }),
+            row(page).getByRole("button", { name: "Give this device full control" }),
           ).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`this-mac-${state}-dark-${size.name}.png`);

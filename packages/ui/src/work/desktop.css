@@ -236,6 +236,16 @@
   color: var(--text-muted);
 }
 
+/* "Needs full control": the app's own offer (FullControl.tsx), on a line of its own. */
+.desktop-row > .settings-full {
+  position: relative;
+  grid-column: 1 / -1;
+}
+
+.desktop-row > .settings-full .consent {
+  margin-top: 0;
+}
+
 .this-mac-ask-actions {
   display: flex;
   justify-content: flex-end;
