@@ -4119,7 +4119,8 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode.
+ * when the caller already checked the rendered pixels in that mode. Returns true when it takes
+ * a screenshot.
  */
 export async function shoot(name: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
@@ -4132,7 +4133,8 @@ export async function shoot(name: string, drawn?: "light" | "dark") {
     }
     screenshot(join(dir, `${name}-${appearance}.png`));
   }
-  if (drawn) return;
+  if (drawn) return true;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
 }

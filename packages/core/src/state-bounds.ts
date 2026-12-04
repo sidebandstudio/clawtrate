@@ -1106,6 +1106,7 @@ const task = flagged<Task>()({
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
+  runStartedAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,

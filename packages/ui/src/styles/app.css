@@ -562,6 +562,19 @@ textarea {
   color: var(--text);
 }
 
+/* A name being made again ("Regenerate name"): the title breathes until the answer comes, and
+   stays dimmed, still, under reduced motion. */
+.task[data-naming] .task-title {
+  opacity: 0.6;
+  animation: task-naming 1.6s ease-in-out infinite;
+}
+
+@keyframes task-naming {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 /* The last rows of a task list: show all, show fewer, new task. */
 .task-more {
   color: var(--text-faint);

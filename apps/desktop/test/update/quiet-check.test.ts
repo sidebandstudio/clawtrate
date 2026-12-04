@@ -30,9 +30,30 @@ beforeEach(async () => {
   server.route("/stable", feed("1.1.0"));
   server.route("/files/app.zip", bytes(fixture.body));
 });
+/** The services a test started, and each write they made to its preferences while it is out. */
+const started: DesktopUpdateService[] = [];
+const saves = new Set<Promise<unknown>>();
+type Store = Parameters<typeof DesktopUpdateService.start>[0]["store"];
+/** A store whose writes can be waited for: a check's saved time may still be out when a test ends. */
+const followed = (store: Store): Store => ({
+  ...store,
+  set: (key, value) => {
+    const save = store.set(key, value);
+    const landed: Promise<unknown> = save.catch(() => {}).finally(() => saves.delete(landed));
+    saves.add(landed);
+    return save;
+  },
+});
 afterEach(async () => {
   vi.useRealTimers();
   try {
+    // The folder goes only once every write has landed: one that lands later would fail the
+    // removal, or make the folder again after it.
+    for (const service of started.splice(0)) service.shutdown();
+    do {
+      await Promise.all(saves);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } while (saves.size > 0);
     dir.remove();
   } finally {
     await server.close();
@@ -40,20 +61,25 @@ afterEach(async () => {
 });
 const updates = () => join(dir.path, "updates");
 const requests = () => server.requests.filter((path) => path !== "/whats-new.json");
-const start = (overrides: Partial<Parameters<typeof DesktopUpdateService.start>[0]> = {}) =>
-  DesktopUpdateService.start({
+const start = async (overrides: Partial<Parameters<typeof DesktopUpdateService.start>[0]> = {}) => {
+  const service = await DesktopUpdateService.start({
     packaged: true,
     version: "1.0.0",
     platform: "darwin",
     arch: "arm64",
     downloadDir: updates(),
     releaseDate: null,
-    store: createUpdatePreferenceStore(join(dir.path, "preferences.json")),
     changed: (s) => snapshots.push(s),
     feeds: { stable: server.origin + "/stable", nightly: null },
     loopbackHttpForTests: { port: server.port },
     ...overrides,
+    store: followed(
+      overrides.store ?? createUpdatePreferenceStore(join(dir.path, "preferences.json")),
+    ),
   });
+  started.push(service);
+  return service;
+};
 const state = (service: DesktopUpdateService) => service.get().state;
 /** Long enough for a loaded machine; a pass is still as quick as the service. */
 const settled = { timeout: 10_000 };
