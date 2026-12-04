@@ -7,6 +7,7 @@
 //   on           Clawtrate's entry switched on, by no window of this app's
 //   unreachable  Connect: the gateway can't start a sign-in at the address
 //   notcompleted Connect: the return is used, and no working sign-in follows
+//   pending      Connect: the link waits for an approval that never comes
 //   old          a gateway without the sign-in by link (before OpenClaw 2026.12.1)
 //   unapplied    Clawtrate's entry, saved and not applied (reload off)
 //   theirs       a `t3code` entry Clawtrate didn't write (no receipt)
@@ -111,7 +112,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
         return later(100, (): T3Check => {
           if (!on || windowAt === null) return { status: "ended", view: view() };
           checks += 1;
-          if (checks < 2) return { status: "waiting" };
+          if (checks < 2 || param === "pending") return { status: "waiting" };
           close();
           if (param === "notcompleted") return { status: "not-completed", view: view() };
           signedInAt = now();

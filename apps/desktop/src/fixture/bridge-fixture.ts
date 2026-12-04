@@ -91,7 +91,7 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
-import { t3CodeCommands } from "./t3-code.ts";
+import { FIXTURE_T3_URL, t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -159,6 +159,7 @@ export const FIXTURE_INFO: HostInfo = {
   version: "0.1.0",
   devGateway: { url: "ws://127.0.0.1:19001" },
   deviceName: "Clawtrate Web",
+  t3CodeAddress: FIXTURE_T3_URL,
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
