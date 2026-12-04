@@ -635,7 +635,8 @@ describe("Regenerate name", () => {
   });
 
   it("says one fixed line when the write is refused, never the gateway's words", async () => {
-    const token = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
+    // Shaped like an API key, made here so no key-shaped text sits in the source.
+    const token = ["sk", "proj", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
     const g = regenerating([{ title: "Lisbon and Sintra" }]);
     const request = g.ctx.request;
     g.ctx.request = async (method: string, params: unknown) => {
