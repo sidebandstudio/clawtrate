@@ -4,7 +4,7 @@
 // tap, beside the Connect screen's notice when the address is ws:// off this device, and nothing
 // here carries a credential this host holds.
 
-import type { ConnectionState } from "@clawtrate/core";
+import type { ConnectionState, GatewayStamp } from "@clawtrate/core";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import {
   ACCESS_WORDS as W,
@@ -33,6 +33,9 @@ export function Access({
   cleartextShown = false,
   compact = false,
   adminFor,
+  stamp,
+  disabled = false,
+  briefReadOnly = false,
 }: {
   connection: ConnectionState;
   botName?: string;
@@ -45,10 +48,17 @@ export function Access({
   compact?: boolean;
   /** The action this screen asks for admin to perform. */
   adminFor?: string;
+  stamp?: GatewayStamp;
+  disabled?: boolean;
+  briefReadOnly?: boolean;
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
-  const words = accessWords(connection, botName, need, adminFor);
+  const described = accessWords(connection, botName, need, adminFor);
+  const words =
+    briefReadOnly && described && need === "write" && phoneAccess(connection) === "reads"
+      ? { ...described, lead: "Read-only", rest: "" }
+      : described;
   if (!words) return null;
   const upgrade = connection.upgrade;
   const showStatus = !compact || phoneAccess(connection, need) !== "reads";
@@ -129,17 +139,18 @@ export function Access({
       {words.action && (
         <Button
           label={words.action}
+          disabled={disabled}
           variant={
             words.action === W.request || words.action === "Request admin access"
               ? "primary"
               : "default"
           }
           onPress={() =>
-            void send(
-              need === "admin"
-                ? { type: "requestAccess", tier: "admin" }
-                : { type: "requestAccess" },
-            ).catch(() => {})
+            void send({
+              type: "requestAccess",
+              ...(need === "admin" ? { tier: "admin" } : {}),
+              ...(stamp ? { stamp } : {}),
+            }).catch(() => {})
           }
           testID={`${testID}-ask`}
         />

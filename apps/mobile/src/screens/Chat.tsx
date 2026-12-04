@@ -793,7 +793,6 @@ export function Chat({
   bot,
   task,
   now,
-  showThinking = false,
   onBack,
   onRead,
   autoFocus = false,
@@ -811,7 +810,6 @@ export function Chat({
   bot: Bot;
   task: Task;
   now: number;
-  showThinking?: boolean;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
@@ -1029,8 +1027,7 @@ export function Chat({
   // gateway the chat was opened on.
   const sends = canWrite(state.connection) && wait === null;
   const thinkingHere =
-    showThinking &&
-    files !== undefined &&
+    files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
     !elsewhere(opened, gatewayStamp(state.connection));
   const shownRows = transcript

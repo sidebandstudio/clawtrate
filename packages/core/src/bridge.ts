@@ -205,8 +205,8 @@ export type BridgeCommand =
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
-  | { type: "suspend" }
-  | { type: "retry" }
+  | { type: "suspend"; stamp?: GatewayStamp }
+  | { type: "retry"; stamp?: GatewayStamp }
   /**
    * Get help (#1649): open the panel or check again (`helpCheck`); reconnect on the route already
    * chosen and read again (`helpRepair`); close it (`helpClose`). None reaches a provider.
@@ -229,7 +229,7 @@ export type BridgeCommand =
   | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
-  | { type: "requestAccess"; tier?: "admin" | "pairing" }
+  | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
   /**
    * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
    * it was shown for: accept it (one request for the six), or "Keep current access".
@@ -1879,9 +1879,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "connect", url: command.url, token: token ?? null };
     }
     case "requestAccess":
-      return command.tier === "admin" || command.tier === "pairing"
-        ? { type: "requestAccess", tier: command.tier }
-        : { type: "requestAccess" };
+      return {
+        type: "requestAccess",
+        ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "refreshCheckIns":
       return command.botId === undefined
         ? { type: command.type }
@@ -2387,9 +2389,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return command.subject === undefined
         ? { type: "helpCheck" }
         : { type: "helpCheck", subject: helpSubjectOf(command.subject) };
-    case "connectDevGateway":
     case "suspend":
     case "retry":
+      return {
+        type: command.type,
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
+    case "connectDevGateway":
     case "helpRepair":
     case "helpClose":
     case "setupLook":
@@ -3394,9 +3400,9 @@ class ViewerSession implements BridgeSession {
         return setup.cancelCode();
       }
       case "suspend":
-        return client.suspend();
+        return client.suspend(command.stamp);
       case "retry":
-        return client.retryNow();
+        return client.retryNow(command.stamp);
       case "helpCheck":
         return client.checkHelp(command.subject);
       case "helpRepair":
@@ -3428,7 +3434,7 @@ class ViewerSession implements BridgeSession {
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.loadEarlier(command.key);
       case "requestAccess":
-        return client.requestAccess(command.tier ?? "interactive");
+        return client.requestAccess(command.tier ?? "interactive", false, command.stamp);
       case "requestFullControl":
         return client.requestFullControl(command);
       case "dismissFullControl":
