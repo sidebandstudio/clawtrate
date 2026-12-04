@@ -78,7 +78,7 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -88,6 +88,7 @@ import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -6461,6 +6462,158 @@ describe("the iOS app", () => {
           },
         );
     }
+  });
+
+  it("F-058: on iPhone, two tasks of the same bot run together and each receives its own reply", async ({
+    annotate,
+  }) => {
+    await firstRun("marlow", annotate);
+    const makeTask = async (label: string, message: string, reply: string) => {
+      const { key, title } = await gatewayTask("marlow", label);
+      onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+      return { key, title, row: { id: `task-${lit(key)}` }, message, reply };
+    };
+    const trail = await makeTask(
+      "Trail notes",
+      "Please reply in plain text about the trail.",
+      "Here is a plain reply, streamed in small pieces with no reasoning first.",
+    );
+    const picnic = await makeTask(
+      "Picnic plan",
+      "Reply with a note on the picnic plan.",
+      "Happy to help. The plan looks sound; I would leave half an hour earlier.",
+    );
+    const tasks = [trail, picnic];
+    const reader = await operator("Clawtrate parallel tasks reader", ["operator.read"]);
+    onTestFinished(() => reader.close());
+    expect(reader.grantedScopes).toEqual(["operator.read"]);
+
+    const sends: { key: unknown; message: unknown; runId: unknown }[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "chat.send") {
+          const p = frame.params;
+          sends.push({ key: p?.sessionKey, message: p?.message, runId: p?.idempotencyKey });
+        }
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    expect(phone.scopes).toContain("operator.write");
+    await steps("parallel-open", [
+      waitFor({ id: "bot-marlow" }, 120_000),
+      ...openBotTasks("marlow"),
+      waitFor(trail.row),
+      tap(trail.row),
+      waitFor({ id: "composer-field" }),
+    ]);
+
+    const model = `http://127.0.0.1:${instancePorts(openInstance(env.instance)).providerPort}${HOLD_PATH}`;
+    const hold = async (session: string, action: "hold" | "release") => {
+      const response = await fetch(model, {
+        method: "POST",
+        body: JSON.stringify({ session, action }),
+      });
+      if (!response.ok)
+        throw new Error(`Scripted model could not ${action} ${session}: ${response.status}`);
+    };
+    const history = (sessionKey: string) =>
+      reader.request<{
+        inFlightRun?: { runId: string };
+        messages: { role: string; content: unknown; __openclaw?: { runId?: string } }[];
+      }>("chat.history", { sessionKey, limit: 40 });
+    const inFlight = () =>
+      Promise.all(tasks.map(async ({ key }) => (await history(key)).inFlightRun?.runId));
+    const send = (message: string): Step[] => [
+      typeInto("composer-field", message),
+      tap({ id: "send" }),
+      waitFor({ id: "stop", text: "Stop Marlow" }),
+    ];
+
+    // Each model stream sends its text, then waits before its finish chunk. Both phone sends,
+    // gateway runs, task rows and histories pass through unchanged.
+    try {
+      for (const task of tasks) await hold(task.key, "hold");
+      await steps("parallel-send-trail", send(trail.message));
+      const firstRunId = await until(
+        "the first run before sending in the other task",
+        async () => (await history(trail.key)).inFlightRun?.runId,
+      );
+      await steps("parallel-send-picnic", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor(picnic.row),
+        tap(picnic.row),
+        waitFor({ id: "composer-field" }),
+        ...send(picnic.message),
+      ]);
+      const runIds = await until("both task histories to name their in-flight runs", async () => {
+        const ids = await inFlight();
+        return ids.every(Boolean) ? ids : null;
+      });
+      expect(runIds[0]).toBe(firstRunId);
+      expect(runIds[0]).not.toBe(runIds[1]);
+      for (const { key } of tasks) {
+        await until(`the scripted stream waiting to finish in ${key}`, async () => {
+          const response = await fetch(`${model}?session=${encodeURIComponent(key)}`);
+          if (!response.ok) throw new Error(`Could not read the scripted hold: ${response.status}`);
+          const state = (await response.json()) as { waiting: number };
+          return state.waiting === 1;
+        });
+      }
+      expect(sends).toEqual(
+        tasks.map(({ key, message }, i) => ({ key, message, runId: runIds[i] })),
+      );
+      const since = Date.now();
+      await steps("parallel-working", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        ...tasks.map(({ row, title }) => waitFor({ ...row, text: lit(`${title}, working`) })),
+      ]);
+      await shoot("parallel-tasks-working");
+      const untilMs = Date.now();
+      expect(await inFlight()).toEqual(runIds);
+      expect(untilMs).toBeGreaterThan(since);
+      await annotate(
+        `The operator.read device saw ${trail.key} run ${runIds[0]} and ${picnic.key} run ${runIds[1]} in flight before and after ${new Date(since).toISOString()} to ${new Date(untilMs).toISOString()} (${untilMs - since} ms). Each phone chat.send matched its task and run. Both scripted streams waited before their finish chunks.`,
+      );
+    } finally {
+      await Promise.all(tasks.map(({ key }) => hold(key, "release")));
+    }
+
+    for (const task of tasks) {
+      const other = task === trail ? picnic : trail;
+      await steps(`parallel-reply-${task === trail ? "trail" : "picnic"}`, [
+        waitFor(task.row),
+        tap(task.row),
+        waitFor({ text: lit(task.reply) }, 180_000),
+        waitGone({ id: "stop" }),
+        see({ text: lit(task.message) }),
+        notSee({ text: lit(other.message) }),
+        notSee({ text: lit(other.reply) }),
+      ]);
+      await shoot(task === trail ? "parallel-trail-reply" : "parallel-picnic-reply");
+      const rows = await until(`the finished reply in ${task.key}`, async () => {
+        const h = await history(task.key);
+        if (h.inFlightRun) return null;
+        const turns = h.messages
+          .filter((m) => m.role === "user" || m.role === "assistant")
+          .map((m) => ({ role: m.role, text: contentText(m.content), runId: m.__openclaw?.runId }));
+        return turns.some((m) => m.role === "assistant") ? turns : null;
+      });
+      const runId = sends.find((send) => send.key === task.key)!.runId;
+      expect(rows).toEqual([
+        expect.objectContaining({ role: "user", text: task.message }),
+        { role: "assistant", text: task.reply, runId },
+      ]);
+      await annotate(
+        `Read back ${task.key}: one user row, "${task.message}", and one assistant row from run ${runId}, "${task.reply}".`,
+      );
+      await steps("parallel-back", [
+        tap({ id: "back", text: "Back to Marlow's tasks" }),
+        waitFor(task.row),
+      ]);
+    }
+    expect(sends).toHaveLength(2);
   });
 
   it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
