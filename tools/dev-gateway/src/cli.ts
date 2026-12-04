@@ -103,6 +103,7 @@ import {
   BROWSER_PORT_OFFSET,
   DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
+  T3_CODE_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
   isNamedInstancePort,
   profileArgs,
@@ -368,6 +369,12 @@ export function browserPorts(ports: InstancePorts, bots: readonly string[]) {
   };
 }
 
+/** The port of T3 Code's HTTP stand-in on an instance started with `--with-t3-code-sign-in`. */
+export const t3CodePort = (ports: InstancePorts) => ports.gatewayPort + T3_CODE_PORT_OFFSET;
+export const t3CodeAddress = (ports: InstancePorts) => `http://127.0.0.1:${t3CodePort(ports)}/mcp`;
+/** The run folder's file naming that address, for a host of the same checkout. */
+export const T3_CODE_ADDRESS_FILE = "t3-code-address";
+
 /** The block offsets an instance with `count` bot browsers also needs free. */
 export const browserPortOffsets = (count: number) => [
   PROVIDER_PORT_OFFSET + PAGES_PORT_OFFSET,
@@ -509,6 +516,13 @@ export type StartOptions = {
    * offered to every bot; named instances only. The coding agent stays as it is beside it.
    */
   t3Code?: boolean;
+  /**
+   * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
+   * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
+   * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
+   * instances only. Not with `t3Code`.
+   */
+  t3CodeSignIn?: boolean;
   /**
    * The plugins the desktop app carries that the start installed through its install engine
    * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
@@ -676,7 +690,7 @@ export function devConfig(
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
-        ...(options.t3Code ? [`${T3_CODE_SERVER}__*`] : []),
+        ...(options.t3Code || options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -910,6 +924,18 @@ export function devConfigContract(
       ...(bot.theme === undefined ? {} : { theme: bot.theme }),
     });
   }
+  // T3 Code's entry as the app writes it (packages/core/src/t3-code.ts), off or on, and only at
+  // the instance's own stand-in.
+  if (options.t3CodeSignIn) {
+    const mcp = contract.mcp!.servers as Record<string, Contract>;
+    mcp[T3_CODE_SERVER] = optional({
+      enabled: matching("true or false", (value) => typeof value === "boolean"),
+      url: t3CodeAddress(ports),
+      transport: "streamable-http",
+      auth: "oauth",
+      toolFilter: { include: ["t3_thread_send"] },
+    });
+  }
   // A plugin the start installed through the app's engine: its entry as the engine writes it
   // (packages/core/src/plugin-install.ts, `entryShape`), off or on, with its grants or without.
   const pluginEntries = contract.plugins!.entries as Record<string, Contract>;
@@ -1019,6 +1045,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "t3Code" &&
+        key !== "t3CodeSignIn" &&
         key !== "browser" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
@@ -1033,6 +1060,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
@@ -1573,6 +1601,8 @@ export async function start(
     skillReview?: boolean;
     /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
     t3Code?: boolean;
+    /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
+    t3CodeSignIn?: boolean;
     /** The gateway's own browser without a plugin (`StartOptions.browser`). */
     browser?: boolean;
     /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
@@ -1607,6 +1637,12 @@ export async function start(
   if (options.t3Code && inst.name === null) {
     throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
   }
+  if (options.t3CodeSignIn && inst.name === null)
+    throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
+  if (options.t3CodeSignIn && options.t3Code)
+    throw new Error(
+      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
+    );
   if (options.installPlugins?.length && inst.name === null)
     throw new Error("the default instance loads no plugins; use --instance <name>");
   if (options.browser && inst.name === null)
@@ -1631,6 +1667,7 @@ export async function start(
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.t3Code ? { t3Code: true } : {}),
+    ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
     ...(options.browser ? { browser: true } : {}),
     ...(options.installPlugins?.length
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
@@ -1688,12 +1725,14 @@ export async function start(
             : await choosePorts(inst.name, inst.home, undefined, [
                 ...browserPortOffsets(browserBots.length),
                 DESKTOP_PORT_OFFSET,
+                ...(startOptions.t3CodeSignIn ? [T3_CODE_PORT_OFFSET] : []),
               ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
           picked.gatewayPort + DESKTOP_PORT_OFFSET,
           ...(browsing ? browserPortsOf(picked) : []),
+          ...(startOptions.t3CodeSignIn ? [t3CodePort(picked)] : []),
         ]) {
           if (await inst.listening(port)) {
             throw new Error(`port ${port} is in use by a process this tool did not start`);
@@ -1760,6 +1799,10 @@ export async function start(
               ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
                 : {}),
+              // T3 Code's stand-in, signed in to over HTTP (t3-code-http.ts).
+              ...(startOptions.t3CodeSignIn
+                ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
+                : {}),
             },
           },
         ),
@@ -1772,6 +1815,14 @@ export async function start(
       if (browsing) {
         const { pagesPort } = browserPorts(ports, browserBots);
         await waitForStart(scriptedWatch(inst, "the scripted pages", pagesPort), SCRIPTED_START_MS);
+      }
+      if (startOptions.t3CodeSignIn) {
+        await waitForStart(
+          scriptedWatch(inst, "T3 Code's stand-in", t3CodePort(ports)),
+          SCRIPTED_START_MS,
+        );
+        // Where a host of this checkout finds it (`readDevConnection`), once the instance is proven.
+        writeFileAtomic(join(inst.runDir, T3_CODE_ADDRESS_FILE), `${t3CodeAddress(ports)}\n`);
       }
 
       const gatewayLog = openSync(join(inst.runDir, "gateway.log"), "w");
@@ -1814,6 +1865,7 @@ export async function start(
     if (options.node) {
       console.log(`  machine         ${SCRIPTED_NODE_NAME}, node host pid ${marker?.nodePid}`);
     }
+    if (startOptions.t3CodeSignIn) console.log(`  T3 Code         ${t3CodeAddress(ports)}`);
     if (browsing) {
       const { pagesPort, botCdpPorts } = browserPorts(ports, browserBots);
       console.log(`  scripted pages  http://127.0.0.1:${pagesPort}/scripted/pages/sign-in`);
@@ -2139,6 +2191,7 @@ async function stopProcess(target: StopTarget, identify: Identify): Promise<bool
  */
 async function stopLocked(inst: DevInstance): Promise<void> {
   if (!lstatOrNull(inst.runFile)) {
+    forgetStandInAddress(inst);
     console.log(
       `Nothing to stop: this checkout has no running processes on record for ${label(inst)}.`,
     );
@@ -2161,6 +2214,7 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     // The folder is gone or holds another run: the file proves nothing about
     // any process, so it is dropped and nothing is signalled.
     rmSync(inst.runFile, { force: true });
+    forgetStandInAddress(inst);
     console.log(
       `Discarded this checkout's stale run file for ${label(inst)}: ` +
         `${marker ? "its folder now holds another run" : "its folder is gone"}. Nothing was signalled.`,
@@ -2221,6 +2275,12 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     );
   }
   rmSync(inst.runFile, { force: true });
+  forgetStandInAddress(inst);
+}
+
+/** T3 Code's stand-in goes with the run, so no later run finds its address. */
+function forgetStandInAddress(inst: DevInstance): void {
+  rmSync(join(inst.runDir, T3_CODE_ADDRESS_FILE), { force: true });
 }
 
 function lstatOrNull(path: string) {
@@ -3983,6 +4043,7 @@ export async function main(
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "with-t3-code": { type: "boolean", default: false },
+      "with-t3-code-sign-in": { type: "boolean", default: false },
       "with-npm": { type: "boolean", default: false },
       agent: { type: "string" },
       provider: { type: "string" },
@@ -4003,6 +4064,7 @@ export async function main(
       "with-http-api",
       "with-skill-review",
       "with-t3-code",
+      "with-t3-code-sign-in",
       "with-browser",
       "with-npm",
       "renew-timeout-ms",
@@ -4091,6 +4153,7 @@ export async function main(
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         t3Code: values["with-t3-code"],
+        t3CodeSignIn: values["with-t3-code-sign-in"],
         withNpm: values["with-npm"],
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });

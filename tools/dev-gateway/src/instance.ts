@@ -51,7 +51,9 @@ export const BROWSER_PORT_OFFSET = 12;
  * config this tool writes, so the gateway never probes this computer's own screen sharing; only
  * a scripted desktop (`scripted-desktop-server.ts`) listens on it.
  */
-export const DESKTOP_PORT_OFFSET = 9;
+export const DESKTOP_PORT_OFFSET = 8;
+/** An instance started with `--with-t3-code-sign-in` serves T3 Code's stand-in here, in its block. */
+export const T3_CODE_PORT_OFFSET = 9;
 /** Ports a named instance never uses, whatever the range says. */
 export const RESERVED_PORTS: ReadonlySet<number> = new Set([
   DEFAULT_GATEWAY_PORT,

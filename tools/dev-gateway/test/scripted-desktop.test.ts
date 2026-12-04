@@ -102,18 +102,18 @@ describe("the scripted desktop", () => {
 
   it("is the only screen a development gateway's Host Desktop can attach to", () => {
     const config = devConfig("token", { gatewayPort: 19220, providerPort: 19230 }, "/state");
-    expect(config.desktop).toEqual({ host: { enabled: false, port: 19229 } });
+    expect(config.desktop).toEqual({ host: { enabled: false, port: 19228 } });
     expect(devConfig("token").desktop.host.port).not.toBe(5900);
   });
 
   it("lets the app switch Host Desktop on, and never its port", () => {
     const ports = { gatewayPort: 19220, providerPort: 19230 };
     const config = devConfig("token", ports, "/state");
-    const on = { ...config, desktop: { host: { enabled: true, port: 19229 } } };
+    const on = { ...config, desktop: { host: { enabled: true, port: 19228 } } };
     expect(sandboxProblems(on, ports, "/state")).toEqual([]);
     const screenSharing = { ...config, desktop: { host: { enabled: true, port: 5900 } } };
     expect(sandboxProblems(screenSharing, ports, "/state")).toEqual([
-      "desktop.host.port must be 19229, found 5900",
+      "desktop.host.port must be 19228, found 5900",
     ]);
   });
 });
