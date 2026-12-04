@@ -42,6 +42,9 @@ export const PILL_WINDOW = {
   height: 40,
   type: "panel",
   focusable: false,
+  // It never becomes key, so every click on it is a first click: without this, macOS would spend
+  // that click on the window and Stop would never be pressed.
+  acceptFirstMouse: true,
   frame: false,
   transparent: true,
   resizable: false,

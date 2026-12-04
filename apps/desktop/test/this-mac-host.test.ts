@@ -80,6 +80,10 @@ describe("this Mac's host", () => {
   it("makes the pill a panel that can never take focus", () => {
     expect(PILL_WINDOW).toMatchObject({ type: "panel", focusable: false, show: false });
   });
+
+  it("lets the first click on the pill reach its Stop, since the pill is never the key window", () => {
+    expect(PILL_WINDOW).toMatchObject({ focusable: false, acceptFirstMouse: true });
+  });
 });
 
 describe("the pill", () => {
