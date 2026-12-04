@@ -6936,7 +6936,7 @@ describe("the iOS app", () => {
     ]);
     if (isIPhoneSE) {
       await steps("regenerate-name-show-row", [
-        { swipe: { start: "50%,85%", end: "50%,25%", duration: 1_000 } },
+        { swipe: { start: "50%,70%", end: "50%,60%", duration: 1_000 } },
         still,
         see({ id: titleId, text: lit(name) }),
       ]);
