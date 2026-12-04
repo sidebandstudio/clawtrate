@@ -54,14 +54,17 @@ const start = () =>
     loopbackHttpForTests: { port: server.port },
   });
 const state = (service: DesktopUpdateService) => service.get().state;
+/** Long enough for a loaded machine; a pass is still as quick as the service. */
+const settled = { timeout: 10_000 };
 
 it("checks at launch and every hour by itself, and downloads nothing", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const service = await start();
   expect(requests()).toEqual([]);
   service.checkHourly();
-  await vi.waitFor(() =>
-    expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" }),
+  await vi.waitFor(
+    () => expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" }),
+    settled,
   );
   expect(requests()).toEqual(["/stable"]);
   // Never Checking on the screen: the read is out of sight.
@@ -69,8 +72,9 @@ it("checks at launch and every hour by itself, and downloads nothing", async () 
   expect(service.get().lastCheck).toMatchObject({ track: "stable" });
   server.route("/stable", feed("1.2.0"));
   vi.advanceTimersByTime(QUIET_CHECK_EVERY_MS);
-  await vi.waitFor(() =>
-    expect(state(service)).toMatchObject({ kind: "offered", version: "1.2.0" }),
+  await vi.waitFor(
+    () => expect(state(service)).toMatchObject({ kind: "offered", version: "1.2.0" }),
+    settled,
   );
   expect(requests()).toEqual(["/stable", "/stable"]);
   service.shutdown();
@@ -121,7 +125,7 @@ it("downloads by itself only with background downloads on, and replaces an older
   snapshots.length = 0;
   expect((await service.setBackgroundDownload(true)).outcome).toBe("accepted");
   // On while an update is offered: it downloads now, out of sight until it is ready.
-  await vi.waitFor(() => expect(state(service)).toMatchObject({ kind: "verified" }));
+  await vi.waitFor(() => expect(state(service)).toMatchObject({ kind: "verified" }), settled);
   expect(snapshots.filter((s) => s.state.kind === "downloading").map((s) => s.state)).toEqual(
     expect.arrayContaining([expect.objectContaining({ background: true })]),
   );
@@ -133,14 +137,31 @@ it("downloads by itself only with background downloads on, and replaces an older
   expect(next.get().backgroundDownload).toBe(true);
   server.route("/stable", feed("1.2.0"));
   await next.checkQuietly();
-  await vi.waitFor(() => expect(state(next)).toMatchObject({ kind: "verified", version: "1.2.0" }));
+  await vi.waitFor(
+    () => expect(state(next)).toMatchObject({ kind: "verified", version: "1.2.0" }),
+    settled,
+  );
   expect(readdirSync(updates())).toHaveLength(1);
   expect((await next.setBackgroundDownload(false)).snapshot.backgroundDownload).toBeUndefined();
   expect((await start()).get().backgroundDownload).toBeUndefined();
   expect((await service.setBackgroundDownload("yes")).outcome).toBe("invalid");
 });
 
-it("gives way to a press made while it reads", async () => {
+it("drops a download the feed no longer offers, so Restart can't install it", async () => {
+  const service = await start();
+  await service.checkQuietly();
+  const old = (state(service) as { offerId: string }).offerId;
+  await service.download(old);
+  expect(state(service)).toMatchObject({ kind: "verified", version: "1.1.0" });
+  // The release is withdrawn: the feed offers the running version again.
+  server.route("/stable", feed("1.0.0"));
+  await service.checkQuietly();
+  expect(state(service)).toEqual({ kind: "nothing-newer" });
+  expect(existsSync(updates()) && readdirSync(updates()).length).toBeFalsy();
+  expect((await service.restart(old)).outcome).toBe("stale");
+});
+
+it("reads the feed once at a time: a press while it reads waits for it, then reads", async () => {
   const service = await start();
   const held = Promise.withResolvers<void>();
   server.route("/stable", async (req, res) => {
@@ -148,11 +169,18 @@ it("gives way to a press made while it reads", async () => {
     feed("1.2.0")(req, res);
   });
   const quiet = service.checkQuietly();
-  await vi.waitFor(() => expect(server.requests).toContain("/stable"));
+  await vi.waitFor(() => expect(requests()).toEqual(["/stable"]), settled);
+  // The hour comes round and the person presses Check, both while the first read is held.
+  await service.checkQuietly();
   server.route("/stable", feed("1.1.0"));
-  await service.check("stable", service.get().revision);
-  expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" });
+  const press = service.check("stable", service.get().revision);
+  expect(state(service)).toEqual({ kind: "checking" });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(requests()).toEqual(["/stable"]);
   held.resolve();
+  expect((await press).outcome).toBe("accepted");
   await quiet;
+  // The press read after the first read ended, and its answer stands.
+  expect(requests()).toEqual(["/stable", "/stable"]);
   expect(state(service)).toMatchObject({ kind: "offered", version: "1.1.0" });
 });

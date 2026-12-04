@@ -90,6 +90,8 @@ export class DesktopUpdateService {
   /** The download under way was started by the app itself (background downloads). */
   private downloadingInBackground = false;
   private quietChecks: ReturnType<typeof setInterval> | null = null;
+  /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
+  private quietRead: Promise<unknown> | null = null;
   /** The attempt handed off in this run, and when the app was asked to quit for it. */
   private handoff: { time: string; quitAskedAt: number | null } | null = null;
   private readonly shutdownSignal = new AbortController();
@@ -517,15 +519,15 @@ export class DesktopUpdateService {
   /**
    * The check the app makes by itself. It reads the feed without showing Checking, and a
    * failure changes nothing. It changes the screen only when there was nothing to show yet or
-   * when the feed offers a newer build than the one shown: that build then replaces it, and an
-   * older download is dropped, so Restart never installs a build that is no longer the newest.
-   * Nothing downloads unless background downloads are on.
+   * when the feed no longer offers the build shown: a different build then replaces it, or
+   * nothing newer does, and its download is dropped, so Restart only ever installs what the
+   * feed offers now. Nothing downloads unless background downloads are on.
    */
   async checkQuietly(): Promise<void> {
     const before = this.snapshot;
     const current = this.engine;
     const { runningVersion, selectedTrack, state } = before;
-    if (this.closed || this.restarting || this.switching || this.work) return;
+    if (this.closed || this.restarting || this.switching || this.work || this.quietRead) return;
     if (
       !selectedTrack ||
       !runningVersion ||
@@ -538,7 +540,11 @@ export class DesktopUpdateService {
     const engine = this.newEngine(offerId, selectedTrack, runningVersion, () => {
       checkedAt = new Date().toISOString();
     });
-    const result = await engine.check().catch(() => null);
+    const read = engine.check().catch(() => null);
+    this.quietRead = read;
+    const result = await read.finally(() => {
+      if (this.quietRead === read) this.quietRead = null;
+    });
     // Anything that happened meanwhile, a press included, wins over what this read found.
     if (
       this.closed ||
@@ -558,10 +564,12 @@ export class DesktopUpdateService {
     }
     const blank =
       state.kind === "not-checked" || state.kind === "nothing-newer" || state.kind === "failed";
-    const newer =
-      result?.kind === "available" &&
-      (blank || !("version" in state) || result.version !== state.version);
-    if (!newer && !(blank && result?.kind === "up-to-date")) {
+    const shown = state.kind === "offered" || state.kind === "verified" ? state.version : null;
+    const changed =
+      result?.kind === "available"
+        ? blank || result.version !== shown
+        : result?.kind === "up-to-date" && (blank || shown !== null);
+    if (!changed) {
       engine.cancel();
       if (checkedAt) this.republish();
       return;
@@ -575,20 +583,14 @@ export class DesktopUpdateService {
       this.options.loopbackHttpForTests,
     );
     if (feed.ok) void this.readNotes(engine, selectedTrack, feed.url, runningVersion);
-    if (result.kind !== "available") {
-      this.publish({ kind: "nothing-newer" });
-      return;
-    }
-    const offered: DesktopUpdateState = {
-      kind: "offered",
-      version: result.version,
-      releaseDate: result.releaseDate,
-      offerId,
-    };
+    const next: DesktopUpdateState =
+      result.kind === "available"
+        ? { kind: "offered", version: result.version, releaseDate: result.releaseDate, offerId }
+        : { kind: "nothing-newer" };
     // The older download goes before anything else may start: no Download until it is gone.
     await this.runWork(
       engine,
-      offered,
+      next,
       async () => {
         try {
           await this.clearDownloads();
@@ -598,9 +600,9 @@ export class DesktopUpdateService {
         }
         return undefined;
       },
-      offered,
+      next,
     );
-    if (this.snapshot.backgroundDownload && this.engine === engine)
+    if (next.kind === "offered" && this.snapshot.backgroundDownload && this.engine === engine)
       await this.download(offerId, true);
   }
 
@@ -651,6 +653,9 @@ export class DesktopUpdateService {
       engine,
       { kind: "checking" },
       async () => {
+        // A quiet read under way finishes first; it then gives way to this check.
+        await this.quietRead;
+        if (this.engine !== engine) return;
         try {
           await this.clearDownloads();
         } catch {
