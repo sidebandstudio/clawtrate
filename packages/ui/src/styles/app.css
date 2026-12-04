@@ -2977,6 +2977,42 @@ textarea {
   margin-top: var(--space-6);
 }
 
+/* A card's "i" opens inside it, under its row; the row after it keeps its hairline. */
+.b-settings .facts > .info-tip-card,
+.b-settings .facts > .form-error {
+  margin: 0 0 10px;
+}
+
+.b-settings .facts > .info-tip-card + div,
+.b-settings .facts > .form-error + div {
+  border-top: 1px solid var(--border);
+}
+
+.b-settings .facts > .quiet-hours-times {
+  margin: 0;
+  padding: 10px 0;
+}
+
+/* A row's name that opens its page, beside the switch at the row's right. */
+.settings-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-row-name .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
 /* The Gateway's first row: its name, its state, and its one action. */
 .settings-gateway-row > dt {
   min-width: 0;

@@ -9,6 +9,7 @@ import {
   type CheckInDefaults,
   type CheckInJob,
   type CheckInSetting,
+  type CheckInsState,
 } from "@clawtrate/core";
 
 export type Choice = "off" | "daily" | "asneeded" | "every";
@@ -46,6 +47,20 @@ export function cadence(ms: number): string {
 
 const checksIn = (job: CheckInJob | undefined): job is CheckInJob & { everyMs: number } =>
   job !== undefined && job.enabled && job.everyMs !== null;
+
+/** General's "Check-ins" row: how many of the bots check in; nothing until it is read. */
+export function checkInsCount(
+  checkIns: CheckInsState | undefined,
+  bots: ReadonlyArray<{ id: string }>,
+): string | null {
+  if (!checkIns || checkIns.model === "routines") return null;
+  const count = bots.filter(
+    (bot) =>
+      checkIns.readBotIds.includes(bot.id) &&
+      checksIn(checkIns.jobs.find((job) => job.botId === bot.id)),
+  ).length;
+  return count === 0 ? "None" : count === 1 ? "1 bot" : `${count} bots`;
+}
 
 /** The short line at the right of a bot's name. */
 export function summary(job: CheckInJob | undefined): string {

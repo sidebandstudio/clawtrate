@@ -35,6 +35,7 @@ import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
+import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
 import { ConnectPhoneButton } from "./ConnectPhone.tsx";
@@ -156,9 +157,12 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
 ];
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "checkins" | "details" | "t3" | "openclaw";
+export type SettingsPage =
+  "models" | "otherchats" | "voice" | "checkins" | "details" | "t3" | "openclaw";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
+  otherchats: ["general", "Other chats"],
+  voice: ["general", "Bot voice"],
   checkins: ["general", "Check-ins"],
   details: ["gateway", "Details"],
   t3: ["gateway", "T3 Code"],
@@ -210,28 +214,29 @@ function OpenRow({
 }
 
 /**
- * A switch kept on this device, off by default, that changes what the
- * conversation shows (conversation.md, 7.11). It applies at once.
+ * A row with a switch kept on this device, off by default, that changes what the conversation or
+ * the lists show (conversation.md, 7.11). It applies at once; its explanation is behind its "i".
  */
-function DeviceSwitch({
+function SwitchRow({
   id,
   label,
   note,
-  said,
-  value: [shown, setShown],
-  announce,
+  on,
+  onToggle,
+  error = null,
+  testId = id,
 }: {
   id: string;
   label: string;
   note: string;
-  /** What is announced once it is on, and once it is off. */
-  said: [string, string];
-  value: [boolean, (shown: boolean) => void];
-  announce: (text: string) => void;
+  on: boolean;
+  onToggle: () => void;
+  error?: string | null;
+  testId?: string | undefined;
 }) {
   return (
-    <div className="b-field device-switch">
-      <span className="device-switch-row">
+    <>
+      <div className="b-row">
         <span>
           <span id={`${id}-label`}>{label}</span>
           <InfoTip id={`${id}-note`} about={label} />
@@ -240,166 +245,14 @@ function DeviceSwitch({
           type="button"
           className="b-switch"
           role="switch"
-          aria-checked={shown}
+          aria-checked={on}
           aria-labelledby={`${id}-label`}
           aria-describedby={`${id}-note`}
-          data-testid={id}
-          onClick={() => {
-            setShown(!shown);
-            announce(shown ? said[1] : said[0]);
-          }}
+          data-testid={testId}
+          onClick={onToggle}
         />
-      </span>
+      </div>
       <InfoCard id={`${id}-note`}>{note}</InfoCard>
-    </div>
-  );
-}
-
-/**
- * "Show commands" and "Show thinking", both off by default (conversation.md, 7.11), whether
- * chats from Discord, Telegram and other channels are listed, off by default (F-519), and
- * whether sessions other tools opened are listed, off by default (F-563).
- */
-function AdvancedPane({ announce }: { announce: (text: string) => void }) {
-  const commands = useShowCommands();
-  const thinking = useShowThinking();
-  const send = useCommand();
-  const state = useClawtrateState();
-  const showChannelChats = state.showChannelChats === true;
-  const [channelError, setChannelError] = useState<string | null>(null);
-  const showOtherTools = state.showOtherToolSessions === true;
-  const [otherToolsError, setOtherToolsError] = useState<string | null>(null);
-  const toggleOtherTools = () => {
-    const on = !showOtherTools;
-    setOtherToolsError(null);
-    void send({ type: "setShowOtherToolSessions", on }).then(
-      () => announce(on ? "Sessions from other tools shown" : "Sessions from other tools hidden"),
-      (failure: unknown) =>
-        setOtherToolsError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  const toggleChannelChats = () => {
-    const on = !showChannelChats;
-    setChannelError(null);
-    void send({ type: "setShowChannelChats", on }).then(
-      () => announce(on ? "Channel chats shown" : "Channel chats hidden"),
-      (failure: unknown) =>
-        setChannelError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <>
-      <DeviceSwitch
-        id="show-commands"
-        label="Show commands"
-        note="Shows each action as its own card with its command or call, in the conversation and the Computer tab."
-        said={["Commands shown", "Commands hidden"]}
-        value={commands}
-        announce={announce}
-      />
-      <DeviceSwitch
-        id="show-thinking"
-        label="Show thinking"
-        note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
-        said={["Thinking shown", "Thinking hidden"]}
-        value={thinking}
-        announce={announce}
-      />
-      <div className="b-field channel-chats-field">
-        <span>
-          <span id="channel-chats-label">Show external channel chats</span>
-          <InfoTip id="channel-chats-note" about="Show external channel chats" />
-        </span>
-        <button
-          type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={showChannelChats}
-          aria-labelledby="channel-chats-label"
-          aria-describedby="channel-chats-note"
-          data-testid="channel-chats"
-          onClick={toggleChannelChats}
-        />
-      </div>
-      <InfoCard id="channel-chats-note">
-        Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or
-        another channel. While it&apos;s off they stay out of the task list, its previews and its
-        unread marks. A bot&apos;s main conversation always shows, with any channel messages the
-        gateway puts in it.
-      </InfoCard>
-      {channelError && (
-        <div className="form-error" role="alert">
-          {channelError}
-        </div>
-      )}
-      <div className="b-field channel-chats-field">
-        <span>
-          <span id="other-tools-label">Show sessions from other tools</span>
-          <InfoTip id="other-tools-note" about="Show sessions from other tools" />
-        </span>
-        <button
-          type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={showOtherTools}
-          aria-labelledby="other-tools-label"
-          aria-describedby="other-tools-note"
-          data-testid="other-tool-sessions"
-          onClick={toggleOtherTools}
-        />
-      </div>
-      <InfoCard id="other-tools-note">
-        Sessions an API client, a scheduled routine or another tool started with a bot. While
-        it&apos;s off they stay out of the task list, its previews and its unread marks. A
-        routine&apos;s runs open from Routines, and one waiting for your approval or answer always
-        shows.
-      </InfoCard>
-      {otherToolsError && (
-        <div className="form-error" role="alert">
-          {otherToolsError}
-        </div>
-      )}
-      <GatewayBotSwitch announce={announce} />
-    </>
-  );
-}
-
-/** "Show the gateway's own bot", off by default and kept by the host (F-562). */
-function GatewayBotSwitch({ announce }: { announce: (text: string) => void }) {
-  const send = useCommand();
-  const shown = useClawtrateState().showGatewayBot === true;
-  const [error, setError] = useState<string | null>(null);
-  const toggle = () => {
-    const on = !shown;
-    setError(null);
-    void send({ type: "setShowGatewayBot", on }).then(
-      () => announce(on ? "The gateway's own bot shown" : "The gateway's own bot hidden"),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <>
-      <div className="b-field channel-chats-field">
-        <span>
-          <span id="gateway-bot-label">Show the gateway&apos;s own bot</span>
-          <InfoTip id="gateway-bot-note" about="Show the gateway's own bot" />
-        </span>
-        <button
-          type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={shown}
-          aria-labelledby="gateway-bot-label"
-          aria-describedby="gateway-bot-note"
-          data-testid="gateway-bot"
-          onClick={toggle}
-        />
-      </div>
-      <InfoCard id="gateway-bot-note">
-        Every gateway has a default bot: channel messages, other tools&apos; calls and scheduled
-        runs that name no bot land on it. While it&apos;s off and you have another bot, it stays out
-        of the sidebar unless it is waiting on you.
-      </InfoCard>
       {error && (
         <div className="form-error" role="alert">
           {error}
@@ -409,20 +262,126 @@ function GatewayBotSwitch({ announce }: { announce: (text: string) => void }) {
   );
 }
 
-/**
- * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100).
- * Quiet hours, on the desktop (F-203). How the bots talk (F-527).
- */
-function ConversationPane({
+/** "Show thinking" and "Show commands", both off by default (conversation.md, 7.11). */
+function ShownSwitches({ announce }: { announce: (text: string) => void }) {
+  const [commands, setCommands] = useShowCommands();
+  const [thinking, setThinking] = useShowThinking();
+  return (
+    <>
+      <SwitchRow
+        id="show-thinking"
+        label="Show thinking"
+        note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
+        on={thinking}
+        onToggle={() => {
+          setThinking(!thinking);
+          announce(thinking ? "Thinking hidden" : "Thinking shown");
+        }}
+      />
+      <SwitchRow
+        id="show-commands"
+        label="Show commands"
+        note="Shows each action as its own card with its command or call, in the conversation and the Computer tab."
+        on={commands}
+        onToggle={() => {
+          setCommands(!commands);
+          announce(commands ? "Commands hidden" : "Commands shown");
+        }}
+      />
+    </>
+  );
+}
+
+/** One of Other chats' switches: kept by the host, which may refuse a change. */
+function HostSwitch({
+  id,
+  label,
+  note,
+  on,
+  command,
+  said,
   announce,
-  canWrite,
-  canAdmin,
+  testId,
 }: {
+  id: string;
+  testId?: string;
+  label: string;
+  note: string;
+  on: boolean;
+  command: (on: boolean) => Parameters<ReturnType<typeof useCommand>>[0];
+  /** What is announced once it is on, and once it is off. */
+  said: [string, string];
   announce: (text: string) => void;
-  canWrite: boolean;
-  /** Whether this device writes the bots' files: admin access, and not a read-only viewer. */
-  canAdmin: boolean;
 }) {
+  const send = useCommand();
+  const [error, setError] = useState<string | null>(null);
+  const toggle = () => {
+    const next = !on;
+    setError(null);
+    void send(command(next)).then(
+      () => announce(next ? said[0] : said[1]),
+      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
+    );
+  };
+  return (
+    <SwitchRow
+      id={id}
+      testId={testId}
+      label={label}
+      note={note}
+      on={on}
+      onToggle={toggle}
+      error={error}
+    />
+  );
+}
+
+/**
+ * Other chats: whether chats from Discord, Telegram and other channels are listed (F-519),
+ * whether sessions other tools opened are (F-563), and whether the gateway's own bot is in the
+ * sidebar (F-562). All off by default, and kept by the host.
+ */
+function OtherChatsPane({ announce }: { announce: (text: string) => void }) {
+  const state = useClawtrateState();
+  return (
+    <div className="facts">
+      <HostSwitch
+        id="channel-chats"
+        label="Chats from channels"
+        note="Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or another channel. While it's off they stay out of the task list, its previews and its unread marks. A bot's main conversation always shows, with any channel messages the gateway puts in it."
+        on={state.showChannelChats === true}
+        command={(on) => ({ type: "setShowChannelChats", on })}
+        said={["Channel chats shown", "Channel chats hidden"]}
+        announce={announce}
+      />
+      <HostSwitch
+        id="other-tools"
+        testId="other-tool-sessions"
+        label="Sessions other tools started"
+        note="Sessions an API client, a scheduled routine or another tool started with a bot. While it's off they stay out of the task list, its previews and its unread marks. A routine's runs open from Routines, and one waiting for your approval or answer always shows."
+        on={state.showOtherToolSessions === true}
+        command={(on) => ({ type: "setShowOtherToolSessions", on })}
+        said={["Sessions from other tools shown", "Sessions from other tools hidden"]}
+        announce={announce}
+      />
+      <HostSwitch
+        id="gateway-bot"
+        label="The gateway's own bot"
+        note="Every gateway has a default bot: channel messages, other tools' calls and scheduled runs that name no bot land on it. While it's off and you have another bot, it stays out of the sidebar unless it is waiting on you."
+        on={state.showGatewayBot === true}
+        command={(on) => ({ type: "setShowGatewayBot", on })}
+        said={["The gateway's own bot shown", "The gateway's own bot hidden"]}
+        announce={announce}
+      />
+    </div>
+  );
+}
+
+/**
+ * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100),
+ * edited in place on its row.
+ */
+function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   const send = useCommand();
   const state = useClawtrateState();
   const minutes = state.turnLimitMinutes ?? 50;
@@ -445,7 +404,7 @@ function ConversationPane({
   };
   return (
     <>
-      <div className="b-field">
+      <div className="b-row">
         <span>
           <label htmlFor="turn-limit-input" id="turn-limit-label">
             Turn time limit
@@ -488,9 +447,6 @@ function ConversationPane({
           {error}
         </div>
       )}
-      <QuietHoursRow announce={announce} />
-      <BotVoicePane canWrite={canWrite} announce={announce} />
-      <BotGuidesPane canWrite={canAdmin} />
     </>
   );
 }
@@ -547,9 +503,14 @@ function HookSetting({
 function BotVoicePane({
   canWrite,
   announce,
+  part,
+  onOpen,
 }: {
   canWrite: boolean;
   announce: (text: string) => void;
+  /** General's row, with the switch; or its page, with the hook, the guide and its limits. */
+  part: "row" | "page";
+  onOpen: () => void;
 }) {
   const bridge = useBridge();
   const { connection, voiceChanges } = useClawtrateState();
@@ -639,6 +600,12 @@ function BotVoicePane({
     </div>
   );
 
+  // General's row when there is no switch to offer: the state in a word, opening the page.
+  const openRow = (value: string) => (
+    <OpenRow name="Bot voice" value={value} page="voice" onOpen={onOpen} testId="bot-voice-row" />
+  );
+  if (!voice && part === "row")
+    return openRow(error ? "Couldn't read" : connected ? "Reading…" : "Not connected");
   if (!voice)
     return error ? (
       <div className="b-note" data-tone="danger" role="alert" data-testid="bot-voice">
@@ -656,6 +623,8 @@ function BotVoicePane({
     );
 
   // A gateway that doesn't say which gateway it is: a change can't be tied to it, so none is offered.
+  if (stored?.stamp.gatewayId === null && connected && fresh && part === "row")
+    return openRow("Not available");
   if (stored?.stamp.gatewayId === null && connected && fresh)
     return (
       <div className="b-note" data-tone="warn" data-testid="bot-voice">
@@ -691,6 +660,7 @@ function BotVoicePane({
   // answers: nothing to show.
   if (voice.status === "missing" || (voice.status === "refused" && voice.advertised === null))
     return null;
+  if (voice.status === "refused" && part === "row") return openRow("Not available");
   if (voice.status === "refused")
     return (
       <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
@@ -747,6 +717,43 @@ function BotVoicePane({
   };
   const onOff = voice.on ? "On" : "Off";
   const settings = voice.hookSettings;
+  if (part === "row") {
+    // One grey line at most: what keeps the switch from mattering, or from being pressed.
+    const line = !confirmed
+      ? connected
+        ? "Checking with the gateway…"
+        : "Not connected"
+      : voice.hook !== "allowed"
+        ? "The gateway's config blocks it"
+        : !canWrite
+          ? "Changing it needs write access"
+          : null;
+    return (
+      <div className="b-row" data-testid="bot-voice-row">
+        <span className="b-row-main">
+          <button type="button" className="settings-row-name" data-page="voice" onClick={onOpen}>
+            <span id="bot-voice-label">Bot voice</span>
+            <ChevronIcon />
+          </button>
+          {line && <small data-testid="bot-voice-line">{line}</small>}
+        </span>
+        <button
+          type="button"
+          className="b-switch"
+          role="switch"
+          aria-checked={voice.on}
+          aria-labelledby="bot-voice-label"
+          aria-busy={saving || undefined}
+          aria-disabled={saving || undefined}
+          disabled={!canWrite || !confirmed}
+          data-testid="bot-voice-switch"
+          onClick={() => {
+            if (!saving) change(!voice.on);
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
       <div className="facts">
@@ -1345,12 +1352,28 @@ export function Settings({
             ? openClawPages.all
             : page === "checkins"
               ? checkInsSection
-              : page === "t3"
-                ? {
-                    body: <T3CodeConnect connection={connection} info={info} announce={announce} />,
-                    foot: null,
-                  }
-                : { body: detailsPane, foot: null };
+              : page === "otherchats"
+                ? { body: <OtherChatsPane announce={announce} />, foot: null }
+                : page === "voice"
+                  ? {
+                      body: (
+                        <BotVoicePane
+                          part="page"
+                          canWrite={connection.canWrite && !info.readOnly}
+                          announce={announce}
+                          onOpen={() => {}}
+                        />
+                      ),
+                      foot: null,
+                    }
+                  : page === "t3"
+                    ? {
+                        body: (
+                          <T3CodeConnect connection={connection} info={info} announce={announce} />
+                        ),
+                        foot: null,
+                      }
+                    : { body: detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1376,13 +1399,24 @@ export function Settings({
           back: toNav,
           body: (
             <>
-              <ConversationPane
-                announce={announce}
-                canWrite={connection.canWrite && !info.readOnly}
-                canAdmin={connection.canAdmin && !info.readOnly}
-              />
-              <AdvancedPane announce={announce} />
-              <dl className="facts settings-more-rows">{pageRow("checkins")}</dl>
+              <h4 className="b-group">Conversation</h4>
+              <div className="facts">
+                <ShownSwitches announce={announce} />
+                <TurnLimitRow announce={announce} />
+                {pageRow("otherchats")}
+              </div>
+              <h4 className="b-group">Bots</h4>
+              <div className="facts">
+                <BotVoicePane
+                  part="row"
+                  canWrite={connection.canWrite && !info.readOnly}
+                  announce={announce}
+                  onOpen={() => openPage("voice")}
+                />
+                {pageRow("checkins", checkInsCount(checkIns, bots))}
+              </div>
+              <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
+              <QuietHoursRow announce={announce} />
             </>
           ),
           foot: null,
