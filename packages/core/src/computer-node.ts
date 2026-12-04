@@ -124,21 +124,21 @@ const EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3
 /** Fields every act may carry, then each action's own (the contract's closed objects). */
 const COMMON = ["action", "executionId", "screenIndex", "refWidth"];
 const REFERENCES = ["windowRef", "elementRef", "observationId", "deliveryMode"];
-const POINTER = ["displayFrameId", "x", "y"];
-const FIELDS: Record<string, string[]> = {
-  left_click: [...POINTER, "modifiers"],
-  right_click: [...POINTER, "modifiers"],
-  middle_click: [...POINTER, "modifiers"],
-  double_click: [...POINTER, "modifiers"],
-  triple_click: [...POINTER, "modifiers"],
-  mouse_move: [...POINTER, "modifiers"],
-  left_click_drag: [...POINTER, "fromX", "fromY", "durationMs"],
-  left_mouse_down: [...POINTER, "modifiers"],
-  left_mouse_up: [...POINTER, "modifiers"],
-  scroll: [...POINTER, "modifiers", "scrollDirection", "scrollAmount"],
-  type: ["text"],
-  key: ["keys"],
-  hold_key: ["keys", "durationMs"],
+const POINTER = "displayFrameId x y";
+const FIELDS: Record<string, string> = {
+  left_click: `${POINTER} modifiers`,
+  right_click: `${POINTER} modifiers`,
+  middle_click: `${POINTER} modifiers`,
+  double_click: `${POINTER} modifiers`,
+  triple_click: `${POINTER} modifiers`,
+  mouse_move: `${POINTER} modifiers`,
+  left_click_drag: `${POINTER} fromX fromY durationMs`,
+  left_mouse_down: `${POINTER} modifiers`,
+  left_mouse_up: `${POINTER} modifiers`,
+  scroll: `${POINTER} modifiers scrollDirection scrollAmount`,
+  type: "text",
+  key: "keys",
+  hold_key: "keys durationMs",
 };
 const NUMBERS = new Set(["x", "y", "fromX", "fromY"]);
 const COUNTS = new Set(["screenIndex", "refWidth", "durationMs", "scrollAmount"]);
@@ -202,7 +202,7 @@ export function parseAct(paramsJSON: string | null | undefined): ActParams {
   if (typeof action !== "string") throw invalid("COMPUTER_INVALID_REQUEST: invalid params");
   const own = FIELDS[action];
   if (!own) throw invalid(`COMPUTER_UNSUPPORTED_ACTION: ${action.slice(0, 64)}`);
-  const allowed = new Set([...COMMON, ...REFERENCES, ...own]);
+  const allowed = new Set([...COMMON, ...REFERENCES, ...own.split(" ")]);
   for (const key of Object.keys(value))
     if (!allowed.has(key)) throw invalid("COMPUTER_INVALID_REQUEST: invalid params");
   checkTypes(value);
@@ -582,7 +582,8 @@ export const IDLE_MS = 120_000;
 
 export class ThisComputer {
   private owner: (ComputerUse & { lastAt: number }) | null = null;
-  private readonly stopped = new Set<string>();
+  /** The execution a person last stopped: refused from then on. Its run is stopped with it. */
+  private stopped: string | null = null;
   /** A left button held between a `left_mouse_down` and its `left_mouse_up`. */
   private heldButton: { flags: number } | null = null;
   /** Posts run one at a time, `stop`'s release included. */
@@ -664,7 +665,7 @@ export class ThisComputer {
   async stop(): Promise<string | null> {
     const owner = this.owner;
     if (!owner) return null;
-    this.stopped.add(owner.executionId);
+    this.stopped = owner.executionId;
     await this.release(owner.executionId);
     return owner.sessionKey;
   }
@@ -694,7 +695,7 @@ export class ThisComputer {
   }
 
   private admit(executionId: string | undefined, sessionKey: string | null): void {
-    if (executionId && this.stopped.has(executionId)) throw REFUSALS.stopped();
+    if (executionId && this.stopped === executionId) throw REFUSALS.stopped();
     const now = (this.options.now ?? Date.now)();
     if (this.owner && this.owner.executionId !== executionId) throw REFUSALS.busy();
     if (!executionId) return;
@@ -707,7 +708,7 @@ export class ThisComputer {
 
   /** The execution is still the computer's after a wait: a Stop in between ends it here. */
   private assertCurrent(executionId: string | undefined): void {
-    if (executionId && this.stopped.has(executionId)) throw REFUSALS.stopped();
+    if (executionId && this.stopped === executionId) throw REFUSALS.stopped();
     if (this.owner && executionId !== undefined && this.owner.executionId !== executionId)
       throw REFUSALS.busy();
   }
