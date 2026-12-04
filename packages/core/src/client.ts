@@ -3224,8 +3224,8 @@ export class ClawtrateClient {
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
       if (switched) this.requireNoPendingGatewayMessages();
-      // T3 Code's sign-in window is closed on the gateway it was opened on, before leaving it.
-      if (switched && this.t3Open()) await this.t3.leaving();
+      // T3 Code's sign-in window is shut on its gateway before the socket goes.
+      if (this.t3Open()) await this.t3.leaving();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -3290,7 +3290,10 @@ export class ClawtrateClient {
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
-      if (this.settings?.url !== url && this.t3Open()) await this.t3.leaving();
+      if (this.t3Open()) {
+        await this.t3.leaving();
+        if (external?.signal.aborted || (external && stops !== this.stops)) return;
+      }
       this.selectionApplied = selection;
       // The person chose to connect, and that choice is now the attempt: a new pairing may ask
       // for full access, unless a refusal or loss accepted since this Connect began says not.
@@ -3350,7 +3353,7 @@ export class ClawtrateClient {
     return this.changeConnection(async () => {
       const target = validateGatewayUrl(url);
       if (!this.isAllowed(target)) throw new GatewayNotAllowedError(target);
-      if (this.settings?.url !== target && this.t3Open()) await this.t3.leaving();
+      if (this.t3Open()) await this.t3.leaving();
       this.selectionApplied = selection;
       if (this.settings?.url !== target) this.abandonAccessRequest("Switched to another gateway.");
       this.setupCode = null;
@@ -3600,6 +3603,7 @@ export class ClawtrateClient {
           });
         }
       }
+      if (this.t3Open()) await this.t3.leaving();
       if (stops !== this.stops) return;
       // Counted once it opens: one whose open failed, or was stopped, leaves startup to open the
       // saved gateway. A stop frees the queue at once: the open, still reading this device's
@@ -10463,7 +10467,7 @@ export class ClawtrateClient {
     await this.t3.check();
   }
 
-  /** T3 Code's sign-in window is open on this gateway: leaving it waits for its switch-off. */
+  /** T3 Code's sign-in window is held on this gateway: leaving it waits for it to be shut. */
   private t3Open(): boolean {
     return this.state.t3Code?.waiting === true;
   }

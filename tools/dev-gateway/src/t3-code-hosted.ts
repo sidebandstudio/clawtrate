@@ -199,13 +199,31 @@ async function readApprovalPage(page: Page) {
   };
 }
 
+/** T3 Code's authorize page, opened again once when the first navigation fails. */
+async function openAuthorize(page: Page, url: string): Promise<void> {
+  await page.goto(url).catch(() => page.goto(url));
+}
+
 /** Choose a level on the approval page, press Approve, and land on the gateway's own page. */
 async function approveAt(page: Page, level: string, redirectUrl: string): Promise<string> {
   await page.getByRole("radio", { name: new RegExp(`^${level}`) }).click();
   const approve = page.locator("form button[type=submit]");
-  await until("Approve to switch on", 10_000, async () =>
+  await until("Approve to switch on", 30_000, async () =>
     (await approve.isEnabled()) ? true : null,
-  );
+  ).catch(async (error: unknown) => {
+    // What the page showed, so a failure here says why.
+    const shown = {
+      heading: await page
+        .getByRole("heading")
+        .first()
+        .innerText({ timeout: 1_000 })
+        .catch(() => ""),
+      codeField: (await page.getByLabel("Sign-in code").count()) > 0,
+      approveLabel: await approve.innerText({ timeout: 1_000 }).catch(() => ""),
+      approveEnabled: await approve.isEnabled({ timeout: 1_000 }).catch(() => false),
+    };
+    throw new Error(`${String(error)}; the page showed ${clean(JSON.stringify(shown))}`);
+  });
   await Promise.all([
     page.waitForURL((url) => url.href.startsWith(redirectUrl), { timeout: 60_000 }),
     approve.click(),
@@ -466,7 +484,7 @@ async function main(): Promise<number> {
         answers.cliRedirect = redirectUrl;
         const context = await browser!.newContext({ colorScheme: "dark" });
         const page = await context.newPage();
-        await page.goto(url);
+        await openAuthorize(page, url);
         answers.signedOutPage = await readApprovalPage(page);
         const issued = t3(home, ["auth", "pairing", "create", "--json"]);
         expect(issued.status === 0, `t3 auth pairing create failed: ${clean(issued.out)}`);
@@ -519,7 +537,7 @@ async function main(): Promise<number> {
     const signedOut = await browser.newContext({ colorScheme: "dark" });
     const outPage = await signedOut.newPage();
     await step("a signed-out browser meets T3 Code's page", async () => {
-      await outPage.goto(link.authorizationUrl);
+      await openAuthorize(outPage, link.authorizationUrl);
       answers.signedOutPage = {
         ...(await readApprovalPage(outPage)),
         path: new URL(outPage.url()).pathname,
@@ -534,7 +552,7 @@ async function main(): Promise<number> {
       const next = await login();
       expect(next.status === "redirect", `after a refusal the gateway answers ${next.status}`);
       expect(next.authorizationUrl === link.authorizationUrl, "a refusal used the link");
-      await outPage.goto(link.authorizationUrl);
+      await openAuthorize(outPage, link.authorizationUrl);
       await readApprovalPage(outPage);
     });
     await step("a signed-out browser approves with a sign-in code", async () => {
@@ -574,7 +592,7 @@ async function main(): Promise<number> {
         (await owner.cookies()).length > 0 ? true : null,
       );
       const pending = await login();
-      await page.goto(pending.authorizationUrl);
+      await openAuthorize(page, pending.authorizationUrl);
       answers.signedInPage = await readApprovalPage(page);
     });
     await step("the callback is refused while the entry is off", async () => {
@@ -602,7 +620,7 @@ async function main(): Promise<number> {
           return route.continue({ url: url.href });
         },
       );
-      await page.goto(used.authorizationUrl);
+      await openAuthorize(page, used.authorizationUrl);
       await readApprovalPage(page);
       const landed = await approveAt(page, level, used.redirectUrl);
       await page.unrouteAll();
@@ -617,7 +635,7 @@ async function main(): Promise<number> {
     // Supervised, below the thread's full access, T3 Code refuses the send.
     await step("a signed-in browser approves", async () => {
       const next = await login();
-      await page.goto(next.authorizationUrl);
+      await openAuthorize(page, next.authorizationUrl);
       await readApprovalPage(page);
       const landed = await approveAt(page, "Supervised", next.redirectUrl);
       answers.signedInApproval = { level: "Supervised", landed };
