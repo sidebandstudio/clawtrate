@@ -314,7 +314,7 @@ export function T3CodeConnect({
     setProblem(null);
   };
   const editing =
-    canAdmin && editAddress && ((action === "connect" && address !== null) || busy === "connect");
+    canAdmin && editAddress && address !== null && (action === "connect" || busy === "connect");
   const notFound = ended === "unreachable" || retry === "";
   const setup = editing || asking || showStatus || problem !== null;
   return (
