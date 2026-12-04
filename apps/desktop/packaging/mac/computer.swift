@@ -11,14 +11,15 @@
 //                             -> {"base64"}, with every window of the excluded processes left out
 //   {"id":6,"op":"cursor"}    -> {"x","y"}
 //   {"id":7,"op":"post","use":u,"exclude":[pid],"event":{...}}
-//                             -> {"refused":null|"stopped"|"locked"|"unknown"|"own-window"|"own-focus"}
+//                             -> {"refused":null|"stopped"|"locked"|"unknown"|"own-window"|"own-focus"|"unchecked"}
 //   {"id":8,"op":"release","events":[...]} -> {}: only events that let go (up, keyup, a text up)
 //   {"id":9,"op":"stop","use":u} -> {}; answered at once, and that use's posts are refused from then on
 //
 // A post is one event, and it is checked just before it is posted, every time: that its use was
 // not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
 // window under a pointer event's point, the scroll's at the cursor; the app in front for a key or
-// a character going down). A capture is refused while the screen is locked. A failure answers
+// a character going down). A lookup that fails refuses ("unchecked"): it never counts as finding
+// nothing. A capture is refused while the screen is locked. A failure answers
 // {"id","error":"<words>"}. Nothing is written anywhere; the only state kept is the stopped uses.
 //
 // Capture, the console's lock state and the input events are ported from OpenClaw's macOS
@@ -275,20 +276,26 @@ func build(_ event: [String: Any]) throws -> CGEvent {
 /// Whether a global point is on a window of an excluded process: the on-screen windows under it,
 /// front to back, up to the first ordinary window of another app. Another app's window above the
 /// ordinary level can be see-through where it is not drawn (the Dock's covers the whole screen), so
-/// it is passed over and an excluded window under it still counts.
-func onExcludedWindow(_ point: CGPoint, exclude: Set<Int>) -> Bool {
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        as? [[String: Any]]) ?? []
+/// it is passed over and an excluded window under it still counts. "own-window" if it is on one,
+/// "unchecked" if the list or a window that may be under the point could not be read, nil if not.
+func windowRefusal(_ point: CGPoint, exclude: Set<Int>) -> String? {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]]
+    else { return "unchecked" }
     for info in list {
-        guard let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
-              let raw = info[kCGWindowBounds as String] as? NSDictionary,
-              let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point),
-              let owner = info[kCGWindowOwnerPID as String] as? Int
-        else { continue }
-        if exclude.contains(owner) { return true }
-        if ((info[kCGWindowLayer as String] as? Int) ?? 0) <= 0 { return false }
+        guard let raw = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: raw)
+        else { return "unchecked" }
+        guard bounds.contains(point) else { continue }
+        guard let owner = info[kCGWindowOwnerPID as String] as? Int,
+              let alpha = info[kCGWindowAlpha as String] as? Double,
+              let layer = info[kCGWindowLayer as String] as? Int
+        else { return "unchecked" }
+        if exclude.contains(owner) { return "own-window" }
+        if alpha <= 0 { continue }
+        if layer <= 0 { return nil }
     }
-    return false
+    return nil
 }
 
 /// What refuses this event now, or nil: checked just before it is posted.
@@ -298,16 +305,20 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
     if desktop != "unlocked" { return desktop }
     let type = event["type"] as? String
     let goingDown = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
-    if goingDown, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-       exclude.contains(Int(front)) { return "own-focus" }
-    let point: CGPoint? = switch type {
-    case "move", "drag", "down", "up":
-        CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
-    case "scroll": CGEvent(source: nil)?.location
-    default: nil
+    if goingDown {
+        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "unchecked" }
+        if exclude.contains(Int(front)) { return "own-focus" }
     }
-    if let point, onExcludedWindow(point, exclude: exclude) { return "own-window" }
-    return nil
+    switch type {
+    case "move", "drag", "down", "up":
+        let point = CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
+        return windowRefusal(point, exclude: exclude)
+    case "scroll":
+        guard let point = CGEvent(source: nil)?.location else { return "unchecked" }
+        return windowRefusal(point, exclude: exclude)
+    default:
+        return nil
+    }
 }
 
 func post(_ request: [String: Any]) throws -> [String: Any] {

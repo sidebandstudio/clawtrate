@@ -118,6 +118,8 @@ export const REFUSALS = {
     unavailable(
       "COMPUTER_REFUSED: Clawtrate is the app in front; click the app to type into first",
     ),
+  unchecked: () =>
+    unavailable("COMPUTER_REFUSED: this Mac could not check that the input would miss Clawtrate"),
 };
 
 const EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -484,7 +486,14 @@ export type HandEvent =
   | { type: "text"; text: string; up?: boolean; delayMs?: number };
 
 /** What refused one event, just before it would have been posted. */
-export type HandRefusal = "stopped" | "locked" | "unknown" | "own-window" | "own-focus";
+export type HandRefusal =
+  | "stopped"
+  | "locked"
+  | "unknown"
+  | "own-window"
+  | "own-focus"
+  /** A window or focus lookup failed, so whether the event would reach Clawtrate is not known. */
+  | "unchecked";
 
 /** The native part: never anything a bot asks for directly, only what this module decided. */
 export type Hands = {
@@ -621,6 +630,7 @@ const HAND_REFUSALS: Record<HandRefusal, () => ComputerRefusal> = {
   unknown: REFUSALS.unknown,
   "own-window": REFUSALS.ownWindow,
   "own-focus": REFUSALS.ownFocus,
+  unchecked: REFUSALS.unchecked,
 };
 
 export class ThisComputer {

@@ -200,6 +200,17 @@ describe("Clawtrate's own windows", () => {
     expect(h.posts).toHaveLength(3);
   });
 
+  it("refuses an event the helper could not check, and posts nothing after it", async () => {
+    const h = hands();
+    h.judge((index) => (index === 1 ? "unchecked" : null));
+    const c = computer(h);
+    const refused = await refusal(
+      c.act(act({ action: "key", executionId: A, keys: "a b c" }), null),
+    );
+    expect(refused.message).toMatch(/^COMPUTER_REFUSED: this Mac could not check/);
+    expect(h.posts).toHaveLength(2);
+  });
+
   it("leaves them out of every screenshot", async () => {
     const h = hands();
     await computer(h).snapshot(act({ executionId: A, maxWidth: REF }), null);
