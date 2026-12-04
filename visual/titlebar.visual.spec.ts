@@ -317,3 +317,106 @@ test.describe("1440 dark", () => {
     await expect(page.getByRole("menuitem", { name: "Rename gateway…" })).toBeVisible();
   });
 });
+
+// A press on window-drag area moves the window and never reaches the page. Only the real app
+// shows that (e2e-updates presses with the system's mouse), but the computed style says what is
+// drag area: the bands that move the window are there, and while anything is open over the
+// window, nothing is.
+const dragging = (page: Page) =>
+  page.evaluate(() => {
+    const drags = (el: Element, pseudo?: string) =>
+      getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region") === "drag";
+    return [
+      ...[...document.querySelectorAll("body *")]
+        .filter((el) => drags(el))
+        .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}`),
+      ...[...document.querySelectorAll("dialog[open]")]
+        .filter((el) => drags(el, "::backdrop"))
+        .map(() => "a dialog's backdrop"),
+    ];
+  });
+/** The elements that start a drag band: they drag, their parent doesn't. */
+const bands = (page: Page) =>
+  page.evaluate(() => {
+    const drags = (el: Element) =>
+      getComputedStyle(el).getPropertyValue("-webkit-app-region") === "drag";
+    return [...document.querySelectorAll("body *")]
+      .filter((el) => drags(el) && !drags(el.parentElement!))
+      .map((el) => el.classList[0]);
+  });
+
+test.describe("window dragging", () => {
+  test.use(contextFor(DESKTOP, "dark"));
+
+  test("F-524: the welcome screen's top edge drags the window", async ({ page }) => {
+    await openFixture(page, "scene=connect", "dark");
+    expect(await bands(page)).toEqual(["connect-drag"]);
+  });
+
+  for (const [what, query, open] of [
+    [
+      "the title bar's restart confirmation",
+      "scene=main&updates=ready",
+      async (page: Page) => {
+        await updateButton(page).click();
+        await expect(page.getByRole("alertdialog", { name: "Restart to update?" })).toBeVisible();
+      },
+    ],
+    [
+      "a bot's menu",
+      "scene=main",
+      async (page: Page) => {
+        await page.getByTestId("bot").first().click({ button: "right" });
+        await expect(page.getByRole("menu")).toBeVisible();
+      },
+    ],
+    [
+      "the gateway's rename dialog",
+      "scene=main",
+      async (page: Page) => {
+        await card(page).click();
+        await page.getByRole("menuitem", { name: "Name this gateway…" }).click();
+        await expect(page.getByRole("dialog", { name: "Name this gateway" })).toBeVisible();
+      },
+    ],
+    [
+      "Work in the whole window",
+      `scene=artifact-pane&${OTTO_DISK}&panel=closed`,
+      async (page: Page) => {
+        await page
+          .getByTestId("bot-file")
+          .filter({ has: page.getByText("reviews-draft.pdf", { exact: true }) })
+          .locator(".bot-file-open")
+          .click();
+        await page
+          .getByTestId("artifact-reader")
+          .getByRole("button", { name: "Show in the whole window" })
+          .click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      },
+    ],
+  ] as const)
+    test(`F-524: the bands drag the window, and nothing does under ${what}`, async ({ page }) => {
+      await openFixture(page, query, "dark");
+      // Each band that should drag does, so the check below can't pass by losing them.
+      expect(await bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
+      await open(page);
+      expect(await dragging(page)).toEqual([]);
+      // Closed, the bands drag again.
+      await page.keyboard.press("Escape");
+      await expect.poll(() => bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
+    });
+
+  test.describe("1100", () => {
+    test.use({ viewport: { width: 1100, height: 700 } });
+    test("F-524: nothing drags the window under the Work drawer and its dimmed side", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main", "dark");
+      expect(await bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
+      await page.getByRole("button", { name: "Show work panel" }).click();
+      await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+      expect(await dragging(page)).toEqual([]);
+    });
+  });
+});
