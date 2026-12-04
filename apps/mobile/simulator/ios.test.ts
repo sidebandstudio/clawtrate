@@ -4978,7 +4978,7 @@ describe("the iOS app", () => {
     await steps("t3-code-cancel", [
       tap({ id: "t3-code-cancel" }),
       waitGone(sheet),
-      waitFor(connect, 90_000),
+      scrollTo(connect, "UP", 90_000),
       see(notConnected),
     ]);
     expect(returns.size).toBe(0);
