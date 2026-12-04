@@ -45,8 +45,10 @@ import {
 } from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
+import { planReply } from "../tools/dev-gateway/src/scripts.ts";
 import {
   appNotes,
+  computerMessage,
   conversationFacts,
   modelSawOf,
   rowWordOf,
@@ -1287,5 +1289,44 @@ describe("The this-Mac phase's account of the app's windows", () => {
       mainWindow: null,
       coveredBy: [],
     });
+  });
+});
+
+describe("The this-Mac phase's messages to the scripted computer scenarios", () => {
+  /** The scripted model's first answer to a message, as the gateway would send it. */
+  const answer = (text: string) =>
+    planReply(
+      [
+        { role: "system", content: "Runtime: agent=juniper | session=agent:juniper:main" },
+        { role: "user", content: text },
+      ],
+      new Set(["computer"]),
+    );
+
+  it("parse to the points the scenario needs: its first answer is the screenshot", () => {
+    for (const message of [
+      computerMessage("#computer", [700, 400, 860, 480]),
+      computerMessage("#computer-hold", [700, 400, 860, 480]),
+      computerMessage("#computer", [500, 980, 500, 980]),
+    ]) {
+      expect(message).not.toMatch(/\d \d/);
+      expect(answer(message)).toMatchObject([
+        { kind: "tool", name: "computer", arguments: { action: "screenshot" } },
+      ]);
+    }
+    // As the hosted Mac changed spaced points: the scenario asks for them again.
+    expect(answer("#computer. 700 400 860480")).toMatchObject([
+      { kind: "text", text: expect.stringMatching(/^Name the points/) },
+    ]);
+    // A period macOS may add after the marker leaves comma-joined points whole.
+    expect(answer("#computer. 700,400,860,480")[0]).toMatchObject({ kind: "tool" });
+  });
+
+  it("are found in the conversation's dump once sent as typed, and not when changed", () => {
+    const message = computerMessage("#computer", [700, 400, 860, 480]);
+    const dump = (words: string) =>
+      ["0\tAXGroup\tAXLandmarkRegion\tconversation\t", `3\tAXStaticText\t\t\t${words}`].join("\n");
+    expect(conversationFacts(dump(message), message).messageShown).toBe(true);
+    expect(conversationFacts(dump("#computer. 700,400,860480"), message).messageShown).toBe(false);
   });
 });

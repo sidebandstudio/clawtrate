@@ -286,7 +286,16 @@ const WINDOW_KINDS = ["ready", "click", "drag", "up", "text", "key-up", "scroll"
 
 /** The test window's place, in thousandths of the screen, and where the bot works in it. */
 export const TEST_WINDOW = [620, 300, 940, 560] as const;
-const POINTS = "700 400 860 480";
+const POINTS = [700, 400, 860, 480];
+
+/**
+ * A message for the scripted `computer` scenarios, which read every number after their marker
+ * (tools/dev-gateway/src/scenarios.ts): the marker, one space, then the points in thousandths
+ * joined by commas. Typed as spaces between them, a space reached the composer early on the
+ * hosted Mac and macOS made the two in a row a period ("#computer. 700 400 860480").
+ */
+export const computerMessage = (marker: "#computer" | "#computer-hold", points: number[]) =>
+  `${marker} ${points.join(",")}`;
 
 type Screen = { width: number; height: number };
 type Box = { X: number; Y: number; Width: number; Height: number };
@@ -494,8 +503,19 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // The driver's compose finds nothing silently: typing would go wherever focus is.
     need("the conversation's composer is there", composerIn(await d.read()), "the composer");
     await d.compose();
-    await d.type(message);
+    // The marker and its one space, then the rest: no run of keys for macOS to reorder across it.
+    const space = message.indexOf(" ") + 1;
+    await d.type(message.slice(0, space));
+    await d.type(message.slice(space));
     await d.enter();
+    need(
+      "the message was sent as typed",
+      await until(
+        async () => conversationFacts(await d.conversation().catch(() => ""), message).messageShown,
+        15,
+      ),
+      "the message as typed",
+    );
   };
   const reply = async (pattern: RegExp, seconds: number) =>
     until(async () => pattern.test(await d.conversation().catch(() => "")), seconds);
@@ -506,7 +526,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   /** A drag held across turns: the pill is up during it, `act` runs, and the button is let go. */
   const held = async (label: string, act: (pill: Box) => Promise<void>) => {
     const from = windowLog(d.testWindowLog).length;
-    await send(`#computer-hold ${POINTS}`);
+    await send(computerMessage("#computer-hold", POINTS));
     need(
       `${label}: the bot's drag reached the test window`,
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"), 90),
@@ -580,7 +600,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // A click and typing land in the test window.
     await step("a bot clicks and types", async () => {
       const from = windowLog(d.testWindowLog).length;
-      await send(`#computer ${POINTS}`);
+      await send(computerMessage("#computer", POINTS));
       need("the bot's run ends", await reply(RUN_ENDED, 120), "the bot's reply");
       need(
         "the bot's run used the computer",
@@ -643,9 +663,12 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // (the window server's place for it), then clicks its middle.
     await step("the bot's press on the pill", async () => {
       const pill = shown!;
-      const middle = `${Math.round(((pill.X + pill.Width / 2) / screen.width) * 1000)} ${Math.round(((pill.Y + pill.Height / 2) / screen.height) * 1000)}`;
+      const middle = [
+        Math.round(((pill.X + pill.Width / 2) / screen.width) * 1000),
+        Math.round(((pill.Y + pill.Height / 2) / screen.height) * 1000),
+      ];
       const from = windowLog(d.testWindowLog).length;
-      await send(`#computer ${middle} ${middle}`);
+      await send(computerMessage("#computer", [...middle, ...middle]));
       need(
         "the bot's press on the pill is refused",
         await reply(/that point is on Clawtrate's own window/, 120),
