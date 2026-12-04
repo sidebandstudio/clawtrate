@@ -25,6 +25,12 @@ async function openPane(page: Page, query = "", theme: "light" | "dark" = "light
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
   if (/voice=(missing|unclear)/.test(query)) return settings;
+  // General's row reads the setting once; the page's reads count from here.
+  await expect.poll(() => allReads(page)).toBeGreaterThan(0);
+  const before = await allReads(page);
+  await page.evaluate((n) => {
+    (window as unknown as { voiceReadsBefore: number }).voiceReadsBefore = n;
+  }, before);
   await settings
     .getByRole("button", { name: /^Bot voice/ })
     .first()
@@ -33,19 +39,27 @@ async function openPane(page: Page, query = "", theme: "light" | "dark" = "light
   return settings;
 }
 
-const sent = (page: Page) =>
-  page.evaluate(() =>
-    (
-      window as unknown as { clawtrateFixture: { sent: { type: string; on?: boolean }[] } }
-    ).clawtrateFixture.sent.filter((command) => command.type === "setBotVoice"),
-  );
-const reads = (page: Page) =>
+/** Every read of the setting this page sent, General's row's among them. */
+const allReads = (page: Page) =>
   page.evaluate(
     () =>
       (
         window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
       ).clawtrateFixture.sent.filter((command) => command.type === "readBotVoice").length,
   );
+
+const sent = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: { type: string; on?: boolean }[] } }
+    ).clawtrateFixture.sent.filter((command) => command.type === "setBotVoice"),
+  );
+/** The reads the Bot voice page sent since it opened. */
+const reads = async (page: Page) =>
+  (await allReads(page)) -
+  (await page.evaluate(
+    () => (window as unknown as { voiceReadsBefore?: number }).voiceReadsBefore ?? 0,
+  ));
 const README =
   "https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md";
 const LIMITS = `${README}#where-the-guide-doesnt-reach`;
@@ -497,6 +511,10 @@ test.describe("bot voice", () => {
     await expect(settings.getByTestId("bot-voice")).toHaveCount(0);
     await page.evaluate(() => (window as unknown as FixtureWindow).voiceServerSet!(true));
     await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings
+      .getByRole("button", { name: /^Bot voice/ })
+      .first()
+      .click();
     const voice = settings.getByRole("switch", { name: "Bot voice" });
     await expect(settings.getByTestId("bot-voice-state")).toHaveText(
       "On, as the gateway reads it.",

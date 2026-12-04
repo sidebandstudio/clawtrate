@@ -13,27 +13,27 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
-    - heading "Subscriptions" [level=4]
+    - button "Default model gpt-5.5, OpenAI"
+    - heading "Subscriptions About Accounts" [level=4]:
+      - text: Subscriptions
+      - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI openai:work, Subscription, Marlow, Otto. Open.": OpenAI openai:work Subscription · Marlow, Otto
+        - button "OpenAI openai:work, Connected. Open.": OpenAI work Connected
       - listitem:
-        - button "OpenAI openai:home, Subscription, Pip. Open.": OpenAI openai:home Subscription · Pip
+        - button "OpenAI openai:home, Connected. Open.": OpenAI home Connected
       - listitem:
-        - button "xAI xai:personal, Subscription, Not used yet. Open.": xAI xai:personal Subscription · Not used yet
+        - button "xAI xai:personal, Connected. Open.": xAI Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
+        - button "GitHub Copilot github-copilot:github, Expires in 3 days. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic anthropic:manual, API key, Not used yet. Open.": Anthropic anthropic:manual API key · Not used yet
+        - button "Anthropic anthropic:manual, Connected. Open.": Anthropic manual Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic anthropic:pip, API key, Only Pip can use it. Open.": Anthropic anthropic:pip API key · Only Pip can use it
-    - paragraph: Labels are shown to admin connections only, so accounts are named by provider and id here.
+        - button "Anthropic anthropic:pip, Connected. Open.": Anthropic pip Connected
     - region "Access":
       - text: Read-only. Connecting and changing accounts needs admin access.
       - button "Request admin access"

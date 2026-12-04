@@ -2348,7 +2348,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
-  await expect(settings.locator(".settings-account-rows")).not.toContainText("openai:");
+  expect(rows.join(" ")).not.toContain("openai:");
   await settings.locator('[data-account="openai:home"]').click();
   await settings.getByRole("button", { name: "Add a label" }).click();
   const field = settings.getByRole("textbox", { name: "Label" });

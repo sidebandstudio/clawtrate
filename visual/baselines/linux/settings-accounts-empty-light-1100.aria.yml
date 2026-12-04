@@ -13,8 +13,7 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
+    - button "Default model gpt-5.5, OpenAI"
     - heading "No accounts yet" [level=4]
     - paragraph: Connect a subscription you already have, and choose it when you create a bot.
     - button "Connect an account"

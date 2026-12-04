@@ -87,6 +87,18 @@ test.describe("F-613: the explanation behind an i", () => {
     for (const [id, words] of [
       ["show-commands", WORDS.commands],
       ["show-thinking", WORDS.thinking],
+    ] as const) {
+      await expect(settings.getByTestId(id)).toHaveAccessibleDescription(words);
+    }
+    await expect(
+      settings.getByRole("spinbutton", { name: "Turn time limit" }),
+    ).toHaveAccessibleDescription(WORDS.turnLimit);
+    await expect(settings.getByText(WORDS.turnLimit)).toBeHidden();
+    // The "i" says what it explains, and the card's words are the same.
+    await expect(info(settings, "Turn time limit")).toHaveAccessibleDescription(WORDS.turnLimit);
+    // Other chats, one level down.
+    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+    for (const [id, words] of [
       ["channel-chats", WORDS.channels],
       ["other-tool-sessions", WORDS.otherTools],
       ["gateway-bot", WORDS.gatewayBot],
@@ -95,16 +107,15 @@ test.describe("F-613: the explanation behind an i", () => {
     }
     // Nothing of it shows until the "i" is opened.
     await expect(settings.getByText(WORDS.channels)).toBeHidden();
+    // Bot voice's explanation is on its page.
     settings = await section(page, "General");
-    await expect(
-      settings.getByRole("spinbutton", { name: "Turn time limit" }),
-    ).toHaveAccessibleDescription(WORDS.turnLimit);
+    await settings
+      .getByRole("button", { name: /^Bot voice/ })
+      .first()
+      .click();
     await expect(settings.getByRole("switch", { name: "Bot voice" })).toHaveAccessibleDescription(
       WORDS.voice,
     );
-    await expect(settings.getByText(WORDS.turnLimit)).toBeHidden();
-    // The "i" says what it explains, and the card's words are the same.
-    await expect(info(settings, "Turn time limit")).toHaveAccessibleDescription(WORDS.turnLimit);
   });
 
   test("hover opens it, and leaving puts it away", async ({ page }) => {
@@ -204,8 +215,8 @@ test.describe("F-613: the explanation behind an i", () => {
     const settings = await section(page, "General");
     await info(settings, "Turn time limit").focus();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
-    await info(settings, "Bot voice").hover();
-    await expect(card(settings, "bot-voice-note")).toBeVisible();
+    await info(settings, "Show thinking").hover();
+    await expect(card(settings, "show-thinking-note")).toBeVisible();
     await expect(card(settings, "turn-limit-note")).toBeHidden();
     await expect(settings.locator(".info-tip-card:not([hidden])")).toHaveCount(1);
   });
@@ -214,7 +225,7 @@ test.describe("F-613: the explanation behind an i", () => {
     let settings = await section(page, "General");
     for (const [about, id] of [
       ["Turn time limit", "turn-limit-note"],
-      ["Bot voice", "bot-voice-note"],
+      ["Show thinking", "show-thinking-note"],
     ] as const) {
       await info(settings, about).click();
       await expect(card(settings, id)).toBeVisible();
@@ -256,7 +267,11 @@ test.describe("F-613: the explanation behind an i", () => {
         "turn-limit-note",
         settings.getByRole("spinbutton", { name: "Turn time limit" }),
       ],
-      ["Bot voice", "bot-voice-note", settings.getByRole("switch", { name: "Bot voice" })],
+      [
+        "Show thinking",
+        "show-thinking-note",
+        settings.getByRole("switch", { name: "Show thinking" }),
+      ],
     ] as const) {
       await info(settings, about).click();
       await expect(card(settings, id)).toBeVisible();

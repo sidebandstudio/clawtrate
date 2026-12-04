@@ -13,34 +13,34 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
-    - button "Connect an account"
-    - heading "Subscriptions" [level=4]
+    - button "Default model gpt-5.5, OpenAI"
+    - heading "Subscriptions About Accounts" [level=4]:
+      - text: Subscriptions
+      - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI · Work, Subscription, Marlow, Otto. Open.": OpenAI · Work Subscription · Marlow, Otto
+        - button "OpenAI · Work, Connected. Open.": OpenAI · Work Connected
       - listitem:
-        - button "OpenAI · Home, Subscription, Pip. Open.": OpenAI · Home Subscription · Pip
+        - button "OpenAI · Home, Connected. Open.": OpenAI · Home Connected
       - listitem:
-        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Subscription · Not used yet
+        - button "xAI · Personal, Connected. Open.": xAI · Personal Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
-        - button "Add a label to GitHub Copilot github-copilot:github": Add a label
+        - button "GitHub Copilot github-copilot:github, Expires in 3 days. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic · Lab key API key · Not used yet
+        - button "Anthropic · Lab key, Connected. Open.": Anthropic · Lab key Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key API key · Only Pip can use it
-    - heading "Found on 127.0.0.1:18789" [level=4]
-    - list "Found on 127.0.0.1:18789":
+        - button "Anthropic · Pip's key, Connected. Open.": Anthropic · Pip's key Connected
+    - heading "Found on this computer" [level=4]
+    - list "Found on this computer":
       - listitem:
         - button "Anthropic API key"
       - listitem:
         - button "OpenAI Codex"
+    - button "Connect an account"
   - status
 - navigation "Bots":
   - button "Routines"

@@ -854,6 +854,18 @@ function BotVoicePane({
   );
 }
 
+/**
+ * General's Check-ins row: how many bots check in. Check-ins that can't be drawn fail on their
+ * page, where the failure is said, never on General: the row then shows no value.
+ */
+function checkInsValue(...args: Parameters<typeof checkInsCount>): string | null {
+  try {
+    return checkInsCount(...args);
+  } catch {
+    return null;
+  }
+}
+
 /** ⌘, opens on the section last shown, Accounts the first time. */
 const SHOWN_LAST = "settings-section";
 
@@ -1413,7 +1425,7 @@ export function Settings({
                   announce={announce}
                   onOpen={() => openPage("voice")}
                 />
-                {pageRow("checkins", checkInsCount(checkIns, bots))}
+                {pageRow("checkins", checkInsValue(checkIns, bots))}
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
               <QuietHoursRow announce={announce} />
