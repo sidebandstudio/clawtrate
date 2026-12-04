@@ -3601,6 +3601,26 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
     }
   });
 
+  it("a run the person asked to stop is never sent again, when the fault comes before the stop settles", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    // The abort is still out when the gateway's error arrives.
+    gateway.handlers["chat.abort"] = () => new Promise(() => {});
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Check the disk.");
+      await until(() => transcript().runs[0]?.bound === true);
+      void client.stopRun(KEY, id);
+      await until(() => transcript().runs[0]?.stopRequestedAt != null);
+      fail(gateway, id, UNAVAILABLE);
+      await until(() => transcript().runs[0]?.state === "failed");
+      expect(neverRan(transcript().runs[0]!)).toBe(true);
+      await sleep(100);
+      expect(gateway.calls("chat.send")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("two devices on the conversation cause one run: only the sender sends it again, and the other's Try again shares its key", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
     // The gateway runs a key once (`respondChatSendRetry`).

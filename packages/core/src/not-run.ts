@@ -418,11 +418,13 @@ export function isNotRunRetry(runId: string): boolean {
 /**
  * A message this device sent that the gateway couldn't run for a passing fault of its own: it is
  * sent again once, by itself, under the key every device's Try again uses, so the gateway runs it
- * once however many devices or presses send it. Never a message that was itself sent again.
+ * once however many devices or presses send it. Never a message that was itself sent again, nor
+ * one whose run the person asked to stop: Stop wins over the fault.
  */
 export function resendsByItself(run: Run): boolean {
   return (
     run.origin === "local" &&
+    run.stopRequestedAt === null &&
     !isNotRunRetry(run.id) &&
     !isNotRunRetry(run.messageId ?? "") &&
     !run.retryGatewayChanged &&
