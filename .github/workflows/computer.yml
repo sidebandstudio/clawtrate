@@ -87,10 +87,10 @@ jobs:
       - name: A picture of the runner's desktop afterwards
         if: always() && runner.environment == 'github-hosted'
         run: /usr/sbin/screencapture -x "$RUNNER_TEMP/after.png" || true
-      - if: always()
+      - if: always() && runner.environment == 'github-hosted'
         run: pnpm dev-gateway stop --instance computer || true
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && runner.environment == 'github-hosted'
         with:
           name: computer-on-a-mac
           if-no-files-found: warn
