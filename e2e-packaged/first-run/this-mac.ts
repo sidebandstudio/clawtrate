@@ -376,9 +376,20 @@ export function placeFor(
     : null;
 }
 
+/** The part two boxes share, or null. */
+export function within(a: Box, b: Box): Box | null {
+  const X = Math.max(a.X, b.X);
+  const Y = Math.max(a.Y, b.Y);
+  const Width = Math.min(a.X + a.Width, b.X + b.Width) - X;
+  const Height = Math.min(a.Y + a.Height, b.Y + b.Height) - Y;
+  return Width > 0 && Height > 0 ? { X, Y, Width, Height } : null;
+}
+
 /**
  * The bot's two points, in thousandths of the screen: inside the test window, away from its edges,
  * and off every window of the app, once rounded as the scenario rounds them; null if there are none.
+ * Give it the test window's part in the visible area: the borderless test window keeps its own
+ * size, and may reach under the Dock.
  */
 export function pointsIn(test: Box, appWindows: Box[], screen: Screen): number[] | null {
   const at = (fx: number, fy: number) => [
@@ -512,12 +523,27 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   };
   /** The `#computer` message the running step sent, for what came after it. */
   let sentNow: string | null = null;
-  /** What the phase is pressing, in its own words, for a press that fails. */
-  let pressing: string | null = null;
-  const press = async (name: string, said = `"${name}"`) => {
-    pressing = said;
-    await d.press(name);
-    pressing = null;
+  /** What the phase is doing with the driver, in its own words, for an action that fails. */
+  let acting: string | null = null;
+  const act = async <T>(said: string, action: () => Promise<T>): Promise<T> => {
+    acting = said;
+    const done = await action();
+    acting = null;
+    return done;
+  };
+  const press = (name: string, said = `"${name}"`) =>
+    act(`the press of ${said}`, () => d.press(name));
+  /**
+   * Clawtrate in front, as the window server says, before any key goes: macOS brings an app to the
+   * front after it is asked, not as it is asked, and a bot's click leaves the test window in front.
+   */
+  const toFront = async () => {
+    for (let tries = 0; tries < 10; tries++) {
+      await act("bringing Clawtrate to the front", () => d.focus());
+      if (await until(async () => (await frontmost().catch(() => null))?.pid === d.appPid, 1))
+        return;
+    }
+    need("Clawtrate is in front before keys are sent", false, "Clawtrate in front");
   };
   /** One step, logged as it starts and ends; the phase stops at the first that fails. */
   const step = async (name: string, body: () => Promise<void>) => {
@@ -527,6 +553,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     const seconds = () => Math.round((Date.now() - at) / 100) / 10;
     console.log(`this-mac: start ${name}`);
     sentNow = null;
+    acting = null;
     try {
       await body();
     } catch (error) {
@@ -541,8 +568,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         status: "failed",
         seconds: seconds(),
         outcome: error instanceof Missed ? "missed" : (d.outcomeOf(error) ?? "error"),
-        waitingFor:
-          error instanceof Missed ? error.waitingFor : pressing ? `the press of ${pressing}` : null,
+        waitingFor: error instanceof Missed ? error.waitingFor : acting,
         lastHeading:
           seen.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))
             ?.text ?? null,
@@ -623,15 +649,15 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   };
   const send = async (message: string) => {
     sentNow = message;
-    await d.focus();
+    await toFront();
     // The driver's compose finds nothing silently: typing would go wherever focus is.
     need("the conversation's composer is there", composerIn(await d.read()), "the composer");
-    await d.compose();
+    await act("focusing the composer", () => d.compose());
     // The marker and its one space, then the rest: no run of keys for macOS to reorder across it.
     const space = message.indexOf(" ") + 1;
-    await d.type(message.slice(0, space));
-    await d.type(message.slice(space));
-    await d.enter();
+    await act("typing the message", () => d.type(message.slice(0, space)));
+    await act("typing the message", () => d.type(message.slice(space)));
+    await act("sending the message", () => d.enter());
     need(
       "the message was sent as typed",
       await until(
@@ -747,7 +773,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
           !after.app.some((box) => overlaps(box, test)),
         "the test window apart from Clawtrate's",
       );
-      const points = pointsIn(test!, after.app, screen);
+      const inView = within(test!, area);
+      const points = inView ? pointsIn(inView, after.app, screen) : null;
       geometry.points = points ?? [];
       need(
         "a point in the test window off Clawtrate's windows",
@@ -869,10 +896,12 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
           "a picture without the pill",
         );
         // A real click on the pill's Stop, near its right end.
-        await run("/usr/bin/osascript", [
-          "-e",
-          `tell application "System Events" to click at {${Math.round(pill.X + pill.Width - 30)}, ${Math.round(pill.Y + pill.Height / 2)}}`,
-        ]);
+        await act("clicking the pill's Stop", () =>
+          run("/usr/bin/osascript", [
+            "-e",
+            `tell application "System Events" to click at {${Math.round(pill.X + pill.Width - 30)}, ${Math.round(pill.Y + pill.Height / 2)}}`,
+          ]),
+        );
         need(
           "Stop takes the pill down",
           await until(async () => (await pillOf()) === null, 10),
@@ -929,11 +958,13 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // Quitting during a held drag lets go of the button.
     await step("quit during a held drag", async () => {
       await held("quitting", async () => {
-        await d.focus();
-        await run("/usr/bin/osascript", [
-          "-e",
-          'tell application "System Events" to keystroke "q" using command down',
-        ]);
+        await toFront();
+        await act("pressing Command-Q", () =>
+          run("/usr/bin/osascript", [
+            "-e",
+            'tell application "System Events" to keystroke "q" using command down',
+          ]),
+        );
         need("the app quits", await until(() => !d.alive(), 30), "the app to quit");
       });
     });

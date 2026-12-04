@@ -54,6 +54,7 @@ import {
   overlaps,
   placeFor,
   pointsIn,
+  within,
   rowWordOf,
   windowFacts,
 } from "../e2e-packaged/first-run/this-mac.ts";
@@ -1390,6 +1391,20 @@ describe("The this-Mac phase's geometry", () => {
     expect(place.box.Y).toBeGreaterThanOrEqual(app.Y + app.Height);
     expect(place.box.Y + place.box.Height).toBeLessThanOrEqual(visible.Y + visible.Height);
     expect(pointsIn(place.box, [app], small)).not.toBeNull();
+  });
+
+  it("takes the points from the test window's visible part, never under the Dock", () => {
+    // As the hosted Mac had them: 1024 by 768, visible to 711; the test window kept 328 by 200.
+    const hosted = { width: 1024, height: 768 };
+    const visible = box(0, 25, 1024, 686);
+    const test = box(16, 601, 328, 200);
+    const part = within(test, visible)!;
+    expect(part).toEqual(box(16, 601, 328, 110));
+    const points = pointsIn(part, [app], hosted)!;
+    for (const my of [points[1]!, points[3]!])
+      expect((my / 1000) * hosted.height).toBeLessThan(visible.Y + visible.Height);
+    // The points the hosted run gave were under the visible area's bottom.
+    expect((939 / 1000) * hosted.height).toBeGreaterThan(visible.Y + visible.Height);
   });
 
   it("says there is no room when the app's window fills the visible area", () => {
