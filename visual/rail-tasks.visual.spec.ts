@@ -60,7 +60,8 @@ export const RAIL_TASK_SCENES: Scene[] = [
     },
   },
   {
-    // "Regenerate name" on its way: the row's title breathes until the answer comes (#1673).
+    // "Regenerate name" on its way, on a task Clawtrate made: the row's title breathes until the
+    // answer comes (#1673).
     name: "rail-regenerating",
     rows: "F-056",
     query: `scene=rail-write&${OTTO}`,
@@ -73,10 +74,13 @@ export const RAIL_TASK_SCENES: Scene[] = [
         };
         clawtrateFixture.holdRail("regenerateTaskName");
       });
-      await taskMenu(page, "Certificate renewal");
+      await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+      await expect(page.locator(".title-pill-task")).toHaveText("New task");
+      await taskMenu(page, "New task");
       await page.getByRole("menuitem", { name: "Regenerate name" }).click();
       await page.mouse.move(0, 0);
-      await expect(taskRow(page, "Certificate renewal")).toHaveAttribute("aria-busy", "true");
+      await expect(taskRow(page, "New task")).toHaveAttribute("aria-busy", "true");
     },
   },
   {
@@ -125,8 +129,6 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await showList(page);
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
-      // The closed menu leaves the pointer over another row; its title would show.
-      await page.mouse.move(0, 0);
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
     },
   },

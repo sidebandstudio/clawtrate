@@ -548,7 +548,8 @@ test("F-054: Regenerate name puts a model's name back over a typed one, and says
         { timeout: 60_000, intervals: [1_000] },
       )
       .toBe(true);
-    await expect(row).toContainText(again, { timeout: 20_000 });
+    // The row itself changes, on this device and the other.
+    await expect(row).toContainText(again, { timeout: 5_000 });
     await expect(row).not.toContainText(typed);
     await expect(row).not.toHaveAttribute("aria-busy", "true");
     await unfold(second, "Pip");
@@ -603,18 +604,13 @@ test("F-054: a task the gateway's models can't name gets a name with no model, a
     )
     .toMatch(/^agent:pip:dashboard:/);
   made.add(key);
-  // The chain's last step: the name made from the message's opening words, kept on the gateway.
+  // The floor: the name the message's opening words make, shown and kept nowhere.
   const plain = plainTaskName(words)!;
-  await gateway
-    .poll(async () => (await listed("pip")).find((each) => each.key === key)?.autoLabel ?? "", {
-      timeout: 60_000,
-      intervals: [1_000],
-    })
-    .toBe(plain);
   const row = page.locator(`.task[data-key="${key}"]`);
   await expect(page.locator(".title-pill-task")).toHaveText(plain, { timeout: 20_000 });
   await expect(row).toContainText(plain);
-  // The other device shows the same name, never the gateway's own or "New task".
+  // The other device shows it too once it reads the list, never the gateway's own or "New task".
+  await reload(second);
   await unfold(second, "Pip");
   await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(plain, {
     timeout: 20_000,
@@ -628,6 +624,9 @@ test("F-054: a task the gateway's models can't name gets a name with no model, a
   );
   await expect(row).not.toHaveAttribute("aria-busy", "true");
   await expect(row).toContainText(plain);
+  // Nothing was written to the task: no name a model didn't write.
+  const kept = (await listed("pip")).find((each) => each.key === key);
+  expect([kept?.autoLabel, kept?.label]).toEqual([undefined, undefined]);
   // Nothing was written to the gateway's settings for naming: this bot isn't on Codex.
   const after = await gatewayCall<{ config: { agents?: { defaults?: { models?: object } } } }>(
     "config.get",
