@@ -22,6 +22,7 @@ import { Txt } from "../src/components/ui.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
+import { S } from "../src/theme/index.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
 
 const LINE = "The gateway started a turn by itself";
@@ -37,11 +38,12 @@ const NOTE =
 const useState = vi.hoisted(() =>
   vi.fn<(initial: unknown) => [unknown, (next: unknown) => void]>(),
 );
+const useRef = vi.hoisted(() => vi.fn((initial: unknown) => ({ current: initial })));
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
 vi.mock("react", async (load) => ({
   ...(await load<typeof ReactModule>()),
   useState,
-  useRef: (initial: unknown) => ({ current: initial }),
+  useRef,
   useEffect: () => {},
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   useLayoutEffect: () => {},
@@ -122,6 +124,7 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): NativeElement;
 }>("../src/screens/Chat.tsx");
+const READING_TOP = 42;
 
 function renderEvent(line = LINE, text: string | undefined = EXEC): NativeElement {
   return GatewayEvent({ line, text });
@@ -236,10 +239,14 @@ function renderChild(element: NativeElement): NativeElement {
 /** Drive the real Chat and RowView while native sections are plain elements. */
 function eventInChat(raw: unknown) {
   const useDisclosureState = useState.getMockImplementation()!;
+  const useDisclosureRef = useRef.getMockImplementation()!;
   // Chat's state, kept in call order, so a later draw shows what its callbacks set.
   const states: unknown[] = [];
+  const refs: { current: unknown }[] = [];
   const draw = (): NativeElement => {
     let slot = 0;
+    let ref = 0;
+    useRef.mockImplementation((initial) => (refs[ref++] ??= { current: initial }));
     useState.mockImplementation((initial) => {
       const index = slot++;
       if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
@@ -265,6 +272,7 @@ function eventInChat(raw: unknown) {
       });
     } finally {
       useState.mockImplementation(useDisclosureState);
+      useRef.mockImplementation(useDisclosureRef);
     }
   };
   const pane = (node: NativeElement): NativeElement | undefined => {
@@ -275,8 +283,10 @@ function eventInChat(raw: unknown) {
       if (found) return found;
     }
   };
+  childrenOf(pane(draw())!).find((element) => element.props.testID === "chat-header-overlay")!.props
+    .onLayout!(layout(0, READING_TOP - S["space-2"]));
   const scroller = (childrenOf(pane(draw())!) as ReactElement<ScrollProps>[]).find(
-    (child) => child.props.testID === "transcript",
+    (element) => element.props.testID === "transcript",
   );
   expect(scroller?.props.testID).toBe("transcript");
   const [, body] = childrenOf(scroller!);
@@ -433,7 +443,7 @@ describe("iPhone gateway events (#699)", () => {
       added: 780,
     });
     expect(scrollToEnd).not.toHaveBeenCalled();
-    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400, animated: false });
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400 - READING_TOP, animated: false });
 
     scroll.onScrollBeginDrag();
     sendScroll(1_780, 2_280);
@@ -479,7 +489,7 @@ describe("iPhone gateway events (#699)", () => {
     );
     // The hold is unchanged: the button stays under the header, with no Jump to latest yet.
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      y: 1_400,
+      y: 1_400 - READING_TOP,
       animated: false,
     });
     expect(jumpShown()).toBe(false);

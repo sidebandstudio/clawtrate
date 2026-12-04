@@ -32,7 +32,9 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
         onLayoutChange={({ nativeEvent }) => setShape(nativeEvent)}
       />
       <VerticalBarHost.Provider value={{ shape, BarView }}>
-        <ChatBackdropHost.Provider value={ChatBackdrop}>{children}</ChatBackdropHost.Provider>
+        <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
+          {children}
+        </ChatBackdropHost.Provider>
       </VerticalBarHost.Provider>
     </ShapeContext.Provider>
   );

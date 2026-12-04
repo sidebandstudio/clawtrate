@@ -7,16 +7,18 @@ export type ChatBackdropProps = ViewProps & {
   fadeHeight: number;
 };
 
-export const ChatBackdropHost = createContext<ComponentType<ChatBackdropProps> | null>(null);
+export const ChatBackdropHost = createContext<{
+  BackdropView: ComponentType<ChatBackdropProps>;
+} | null>(null);
 
 const FADE = 24;
 
 export function ChatBackdrop() {
-  const Backdrop = useContext(ChatBackdropHost);
+  const host = useContext(ChatBackdropHost);
   const { scheme } = useTheme();
   return (
-    Backdrop && (
-      <Backdrop
+    host && (
+      <host.BackdropView
         appearance={scheme}
         fadeHeight={FADE}
         pointerEvents="none"
