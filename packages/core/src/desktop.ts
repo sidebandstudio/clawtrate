@@ -630,9 +630,14 @@ export class DesktopView {
     const record = asRecord(answer);
     let password: string | null = null;
     if (record?.auth === "vnc-password" && record.preauthenticated !== true) {
-      // What the person typed wins over the gateway's own, which may be out of date.
+      // A password the person typed for it wins over the gateway's own, which may be out of
+      // date; an account's kept password is tried last.
       const typed = signIn && !signIn.username ? signIn.password : null;
-      password = typed ?? (typeof record.vncPassword === "string" ? record.vncPassword : null);
+      password =
+        typed ??
+        (typeof record.vncPassword === "string" ? record.vncPassword : null) ??
+        signIn?.password ??
+        null;
       if (!password) {
         this.release(wsPath);
         return this.patch({ status: "sign-in", asks: "password", control: false });
