@@ -1,6 +1,7 @@
 // The native helper (apps/desktop/packaging/mac/computer.swift) as the computer node's `Hands`: one
-// process, started on first use and again after it ends, one JSON request per line and its answer
-// on the line it writes back. `cancel` is answered by the helper at once, even while a post runs.
+// process, started on first use and again after it ends, so a release after the helper died goes
+// to a fresh one; one JSON request per line and its answer on the line it writes back. `stop` is
+// answered by the helper at once, ahead of anything queued.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -78,10 +79,14 @@ export function helperHands(path: string): HelperHands {
     status: () => call("status"),
     displays: () => call("displays"),
     capture: (request) => call("capture", request),
-    windows: () => call("windows"),
     cursor: () => call("cursor"),
-    post: (events) => call("post", { events }),
-    cancel: () => call("cancel"),
+    post: (event, guard) => call("post", { event, ...guard }),
+    release: async (events) => {
+      await call("release", { events });
+    },
+    stop: async (use) => {
+      await call("stop", { use });
+    },
     ask: () => call("ask"),
     close: () => {
       // Its stdin closing ends it; nothing is signalled.

@@ -9,13 +9,17 @@
 //   {"id":3,"op":"displays"}  -> [{"id","x","y","width","height","sourceWidth","sourceHeight"}]
 //   {"id":4,"op":"capture","display":n,"width":w,"height":h,"format":"jpeg"|"png","quality":q,"exclude":[pid]}
 //                             -> {"base64"}, with every window of the excluded processes left out
-//   {"id":5,"op":"windows"}   -> {"frontmost":pid|null,"windows":[{"pid","x","y","width","height"}]}, front to back
 //   {"id":6,"op":"cursor"}    -> {"x","y"}
-//   {"id":7,"op":"post","events":[...]} -> {"posted":n,"cancelled":b}
-//   {"id":8,"op":"cancel"}    -> {}; answered at once, and a post under way stops before its next event
+//   {"id":7,"op":"post","use":u,"exclude":[pid],"event":{...}}
+//                             -> {"refused":null|"stopped"|"locked"|"unknown"|"own-window"|"own-focus"}
+//   {"id":8,"op":"release","events":[...]} -> {}: only events that let go (up, keyup, a text up)
+//   {"id":9,"op":"stop","use":u} -> {}; answered at once, and that use's posts are refused from then on
 //
-// A failure answers {"id","error":"<words>"}. Nothing here keeps state between requests
-// but the cancel mark, and nothing is written anywhere.
+// A post is one event, and it is checked just before it is posted, every time: that its use was
+// not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
+// window under a pointer event's point, the scroll's at the cursor; the app in front for a key or
+// a character going down). A capture is refused while the screen is locked. A failure answers
+// {"id","error":"<words>"}. Nothing is written anywhere; the only state kept is the stopped uses.
 //
 // Capture, the console's lock state and the input events are ported from OpenClaw's macOS
 // app (ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift,
@@ -52,17 +56,23 @@ import Foundation
 import IOKit
 @preconcurrency import ScreenCaptureKit
 
-/// Set by `cancel` on the reading thread; read between posted events.
-final class CancelMark: @unchecked Sendable {
+/// The uses stopped, set by `stop` on the reading thread and read before every post. A later post
+/// never clears one; the oldest is let go past 64, far more than one app's uses that can still call.
+final class StoppedUses: @unchecked Sendable {
     private let lock = NSLock()
-    private var cancelled = false
-    func set(_ value: Bool) { lock.lock(); cancelled = value; lock.unlock() }
-    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+    private var uses: [String] = []
+    func add(_ use: String) {
+        lock.lock()
+        if !uses.contains(use) { uses.append(use) }
+        if uses.count > 64 { uses.removeFirst(uses.count - 64) }
+        lock.unlock()
+    }
+    func contains(_ use: String) -> Bool { lock.lock(); defer { lock.unlock() }; return uses.contains(use) }
 }
 
 struct Failure: Error { let words: String }
 
-let cancelMark = CancelMark()
+let stoppedUses = StoppedUses()
 let output = FileHandle.standardOutput
 let outputLock = NSLock()
 
@@ -172,6 +182,8 @@ func capture(_ request: [String: Any]) async throws -> [String: Any] {
     guard let id = request["display"] as? Int, let width = request["width"] as? Int,
           let height = request["height"] as? Int, width > 0, height > 0
     else { throw Failure(words: "invalid capture") }
+    let desktop = desktopState()
+    guard desktop == "unlocked" else { throw Failure(words: desktop) }
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     guard let display = content.displays.first(where: { Int($0.displayID) == id }) else {
         throw Failure(words: "display changed")
@@ -192,22 +204,6 @@ func capture(_ request: [String: Any]) async throws -> [String: Any] {
         properties: png ? [:] : [.compressionFactor: quality])
     else { throw Failure(words: "encode failed") }
     return ["base64": data.base64EncodedString(), "width": image.width, "height": image.height]
-}
-
-func windows() -> [String: Any] {
-    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        as? [[String: Any]]) ?? []
-    let rows: [[String: Any]] = list.compactMap { info in
-        guard let pid = info[kCGWindowOwnerPID as String] as? Int,
-              let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
-              let raw = info[kCGWindowBounds as String] as? NSDictionary,
-              let bounds = CGRect(dictionaryRepresentation: raw)
-        else { return nil }
-        return ["pid": pid, "x": bounds.origin.x, "y": bounds.origin.y,
-                "width": bounds.width, "height": bounds.height]
-    }
-    let frontmost = NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
-    return ["frontmost": frontmost as Any? ?? NSNull(), "windows": rows]
 }
 
 func cursor() -> [String: Any] {
@@ -276,22 +272,60 @@ func build(_ event: [String: Any]) throws -> CGEvent {
     }
 }
 
-func post(_ request: [String: Any]) throws -> [String: Any] {
-    let events = (request["events"] as? [[String: Any]]) ?? []
-    let built = try events.map { (event: $0, made: try build($0)) }
-    var posted = 0
-    for item in built {
-        if cancelMark.isSet { return ["posted": posted, "cancelled": true] }
-        item.made.post(tap: .cghidEventTap)
-        posted += 1
-        // A wait is slept in short slices, so a cancel during a held key is seen at once.
-        var left = min((item.event["delayMs"] as? Int) ?? 0, 10_000)
-        while left > 0, !cancelMark.isSet {
-            usleep(useconds_t(min(left, 20) * 1000))
-            left -= 20
-        }
+/// The process owning the frontmost on-screen window under a global point, if any.
+func ownerAt(_ point: CGPoint) -> Int? {
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]]) ?? []
+    for info in list {
+        guard let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
+              let raw = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point)
+        else { continue }
+        return info[kCGWindowOwnerPID as String] as? Int
     }
-    return ["posted": posted, "cancelled": false]
+    return nil
+}
+
+/// What refuses this event now, or nil: checked just before it is posted.
+func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? {
+    if stoppedUses.contains(use) { return "stopped" }
+    let desktop = desktopState()
+    if desktop != "unlocked" { return desktop }
+    let type = event["type"] as? String
+    let goingDown = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
+    if goingDown, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+       exclude.contains(Int(front)) { return "own-focus" }
+    let point: CGPoint? = switch type {
+    case "move", "drag", "down", "up":
+        CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
+    case "scroll": CGEvent(source: nil)?.location
+    default: nil
+    }
+    if let point, let owner = ownerAt(point), exclude.contains(owner) { return "own-window" }
+    return nil
+}
+
+func post(_ request: [String: Any]) throws -> [String: Any] {
+    guard let use = request["use"] as? String, !use.isEmpty, let event = request["event"] as? [String: Any]
+    else { throw Failure(words: "invalid post") }
+    let made = try build(event)
+    if let refused = refusal(event, use: use, exclude: Set((request["exclude"] as? [Int]) ?? [])) {
+        return ["refused": refused]
+    }
+    made.post(tap: .cghidEventTap)
+    return ["refused": NSNull()]
+}
+
+/// Lets go of what a use held: only events that release, posted whatever else is true.
+func release(_ request: [String: Any]) throws -> [String: Any] {
+    let events = (request["events"] as? [[String: Any]]) ?? []
+    for event in events {
+        let type = event["type"] as? String
+        guard type == "up" || type == "keyup" || (type == "text" && (event["up"] as? Bool) == true)
+        else { throw Failure(words: "a release only lets go") }
+    }
+    for made in try events.map(build) { made.post(tap: .cghidEventTap) }
+    return [:]
 }
 
 func handle(_ request: [String: Any]) async throws -> Any {
@@ -300,16 +334,14 @@ func handle(_ request: [String: Any]) async throws -> Any {
     case "ask": return ["screen": CGRequestScreenCaptureAccess()]
     case "displays": return try await displays()
     case "capture": return try await capture(request)
-    case "windows": return windows()
     case "cursor": return cursor()
-    case "post":
-        cancelMark.set(false)
-        return try post(request)
+    case "post": return try post(request)
+    case "release": return try release(request)
     default: throw Failure(words: "unknown op")
     }
 }
 
-// Requests are read on their own thread so `cancel` is seen while a post is under way;
+// Requests are read on their own thread so `stop` takes effect before anything queued behind it;
 // everything else runs one at a time, in order.
 let (requests, queue) = AsyncStream<[String: Any]>.makeStream()
 Thread.detachNewThread {
@@ -318,8 +350,8 @@ Thread.detachNewThread {
               let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let id = request["id"]
         else { continue }
-        if request["op"] as? String == "cancel" {
-            cancelMark.set(true)
+        if request["op"] as? String == "stop", let use = request["use"] as? String {
+            stoppedUses.add(use)
             answer(id, ["result": [String: Any]()])
         } else {
             queue.yield(request)

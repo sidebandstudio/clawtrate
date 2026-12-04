@@ -1,7 +1,7 @@
 // The window the computer check's bot uses on a GitHub-hosted Mac (check.ts): it covers the part
 // of the main screen from 250 to 550 thousandths across and 350 to 500 down, takes the keyboard,
 // and writes one JSON line for what reaches it, to the file named first: a click, each key's
-// characters, a scroll and the start of a drag. "ready" once it is in front.
+// characters, a scroll, each step of a drag and the button's release. "ready" once it is in front.
 //
 //   test-window <log file>
 
@@ -18,17 +18,17 @@ func record(_ event: [String: Any]) {
 }
 
 final class Pad: NSView {
-    private var dragging = false
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        dragging = false
         record(["kind": "click", "clicks": event.clickCount])
     }
     override func mouseDragged(with event: NSEvent) {
-        if !dragging { record(["kind": "drag"]) }
-        dragging = true
+        record(["kind": "drag"])
+    }
+    override func mouseUp(with event: NSEvent) {
+        record(["kind": "up"])
     }
     override func keyDown(with event: NSEvent) {
         record(["kind": "text", "text": event.characters ?? ""])

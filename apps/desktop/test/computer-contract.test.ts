@@ -16,6 +16,7 @@ import {
   REFUSALS,
   ThisComputer,
   type Display,
+  type HandEvent,
   type Hands,
 } from "@clawtrate/core/computer-node";
 
@@ -87,7 +88,7 @@ const DISPLAY: Display = {
 };
 const EXECUTION = "33333333-3333-4333-8333-333333333333";
 
-function stillHands(): Hands {
+function stillHands(displays: Display[] = [DISPLAY], posts: HandEvent[] = []): Hands {
   return {
     status: async () => ({
       screen: true,
@@ -95,12 +96,15 @@ function stillHands(): Hands {
       postEvent: true,
       desktop: "unlocked",
     }),
-    displays: async () => [DISPLAY],
+    displays: async () => displays,
     capture: async () => ({ base64: "/9j/4AAQSkZJRgABAQ==" }),
-    windows: async () => ({ frontmost: 9, windows: [] }),
     cursor: async () => ({ x: 10, y: 10 }),
-    post: async (events) => ({ posted: events.length, cancelled: false }),
-    cancel: async () => {},
+    post: async (event) => {
+      posts.push(event);
+      return { refused: null };
+    },
+    release: async () => {},
+    stop: async () => {},
   };
 }
 

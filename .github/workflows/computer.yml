@@ -67,6 +67,7 @@ jobs:
       - name: Open the test window
         run: |
           "$RUNNER_TEMP/test-window" "$RUNNER_TEMP/window.log" > /dev/null 2>&1 &
+          echo "TEST_WINDOW_PID=$!" >> "$GITHUB_ENV"
           for _ in $(seq 1 50); do grep -q ready "$RUNNER_TEMP/window.log" 2> /dev/null && break; sleep 0.2; done
           grep -q ready "$RUNNER_TEMP/window.log"
       - run: pnpm dev-gateway start --instance computer --with-computer --no-seed
@@ -74,6 +75,7 @@ jobs:
         run: >-
           node e2e-packaged/computer/check.ts --instance computer
           --hands "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
+          --own-pid "$TEST_WINDOW_PID"
           | tee "$RUNNER_TEMP/computer-check.txt"
       - name: A picture of the runner's desktop afterwards
         if: always()

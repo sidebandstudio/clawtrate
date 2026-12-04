@@ -475,22 +475,8 @@ export type HandEvent =
   | { type: "keydown" | "keyup"; key: number; flags?: number; delayMs?: number }
   | { type: "text"; text: string; up?: boolean; delayMs?: number };
 
-/** What is still pressed after the first `posted` events, as the events that release it. */
-export function stillPressed(events: readonly HandEvent[], posted: number): HandEvent[] {
-  const down = new Map<string, HandEvent>();
-  for (const event of events.slice(0, posted)) {
-    if (event.type === "down")
-      down.set(`b:${event.button ?? "left"}`, { ...event, type: "up", delayMs: 0 });
-    else if (event.type === "up") down.delete(`b:${event.button ?? "left"}`);
-    else if (event.type === "keydown")
-      down.set(`k:${event.key}`, { type: "keyup", key: event.key, flags: 0 });
-    else if (event.type === "keyup") down.delete(`k:${event.key}`);
-    else if (event.type === "text" && !event.up)
-      down.set(`t:${event.text}`, { type: "text", text: event.text, up: true });
-    else if (event.type === "text") down.delete(`t:${event.text}`);
-  }
-  return [...down.values()];
-}
+/** What refused one event, just before it would have been posted. */
+export type HandRefusal = "stopped" | "locked" | "unknown" | "own-window" | "own-focus";
 
 /** The native part: never anything a bot asks for directly, only what this module decided. */
 export type Hands = {
@@ -501,6 +487,7 @@ export type Hands = {
     desktop: "unlocked" | "locked" | "unknown";
   }>;
   displays(): Promise<Display[]>;
+  /** Refused ("locked" or "unknown") unless the screen is unlocked when it starts. */
   capture(request: {
     display: number;
     width: number;
@@ -509,16 +496,49 @@ export type Hands = {
     quality: number;
     exclude: number[];
   }): Promise<{ base64: string }>;
-  /** On-screen windows front to back, and the app in front. */
-  windows(): Promise<{
-    frontmost: number | null;
-    windows: { pid: number; x: number; y: number; width: number; height: number }[];
-  }>;
   cursor(): Promise<{ x: number; y: number }>;
-  post(events: HandEvent[]): Promise<{ posted: number; cancelled: boolean }>;
-  /** Answered at once: a post under way stops before its next event. */
-  cancel(): Promise<void>;
+  /**
+   * One event, posted only if just before it the use is not stopped, the screen is unlocked and
+   * the event cannot land on an excluded process: the window under its point, or the app in front
+   * for a key or character going down.
+   */
+  post(
+    event: HandEvent,
+    guard: { use: string; exclude: number[] },
+  ): Promise<{ refused: HandRefusal | null }>;
+  /** Lets go: events that release only, posted whatever else is true. */
+  release(events: HandEvent[]): Promise<void>;
+  /** Answered at once: the use's posts are refused from then on, whatever is queued. */
+  stop(use: string): Promise<void>;
 };
+
+/** The release that undoes a press, or null for an event that presses nothing. */
+function releaseOf(event: HandEvent): { key: string; up: HandEvent } | null {
+  if (event.type === "down")
+    return {
+      key: `b:${event.button ?? "left"}`,
+      up: {
+        type: "up",
+        x: event.x,
+        y: event.y,
+        button: event.button ?? "left",
+        flags: event.flags ?? 0,
+      },
+    };
+  if (event.type === "keydown")
+    return { key: `k:${event.key}`, up: { type: "keyup", key: event.key, flags: 0 } };
+  if (event.type === "text" && !event.up)
+    return { key: `t:${event.text}`, up: { type: "text", text: event.text, up: true } };
+  return null;
+}
+
+/** The press an event lets go of, by the same key `releaseOf` gives it. */
+function releasedBy(event: HandEvent): string | null {
+  if (event.type === "up") return `b:${event.button ?? "left"}`;
+  if (event.type === "keyup") return `k:${event.key}`;
+  if (event.type === "text" && event.up) return `t:${event.text}`;
+  return null;
+}
 
 // Input sequences, as OpenClaw's executor builds them ------------------------------------------
 
@@ -579,15 +599,34 @@ export type ThisComputerOptions = {
 };
 
 export const IDLE_MS = 120_000;
+/**
+ * The stopped uses remembered, refused from then on (`COMPUTER_OWNERS.stopped`): far more than
+ * one Mac's uses whose runs can still call, since each use holds the whole computer.
+ */
+export const MAX_STOPPED_USES = 64;
+/** What one use can hold at once: three buttons, a key and a character (`COMPUTER_OWNERS.held`). */
+export const MAX_HELD = 8;
+
+const HAND_REFUSALS: Record<HandRefusal, () => ComputerRefusal> = {
+  stopped: REFUSALS.stopped,
+  locked: REFUSALS.locked,
+  unknown: REFUSALS.unknown,
+  "own-window": REFUSALS.ownWindow,
+  "own-focus": REFUSALS.ownFocus,
+};
 
 export class ThisComputer {
-  private owner: (ComputerUse & { lastAt: number }) | null = null;
-  /** The execution a person last stopped: refused from then on. Its run is stopped with it. */
-  private stopped: string | null = null;
-  /** A left button held between a `left_mouse_down` and its `left_mouse_up`. */
-  private heldButton: { flags: number } | null = null;
-  /** Posts run one at a time, `stop`'s release included. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private owner: ComputerUse | null = null;
+  /** A use's ending under way: the computer is free only once it has finished. */
+  private ending: Promise<void> | null = null;
+  /** Uses a person stopped, oldest first, at most `MAX_STOPPED_USES`. */
+  private readonly stopped = new Set<string>();
+  /** What the current use has pressed and not let go, as the events that let go: recorded before the press is posted. */
+  private readonly held = new Map<string, HandEvent>();
+  /** The current use's acts, one at a time. */
+  private acting: Promise<unknown> = Promise.resolve();
+  /** Wakes a wait between events when the use ends. */
+  private wake: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly options: ThisComputerOptions;
@@ -597,9 +636,7 @@ export class ThisComputer {
   }
 
   get use(): ComputerUse | null {
-    return this.owner
-      ? { executionId: this.owner.executionId, sessionKey: this.owner.sessionKey }
-      : null;
+    return this.owner ? { ...this.owner } : null;
   }
 
   /** `screen.snapshot`. Without an execution it is a one-off, still refused while another holds the computer. */
@@ -607,19 +644,28 @@ export class ThisComputer {
     const params = parseSnapshot(paramsJSON);
     this.admit(params.executionId, sessionKey);
     const status = await this.ready();
-    if (!status.screen) throw this.missing("screen");
+    if (!status.screen) throw REFUSALS.screen();
     const { display, index } = await this.display(params.screenIndex);
     const format = params.format ?? "jpeg";
     const maxWidth = params.maxWidth ?? (format === "png" ? 900 : 1600);
     const frame = frameId(display, maxWidth);
     const size = capturedSize(display, maxWidth);
-    const { base64 } = await this.options.hands.capture({
-      display: display.id,
-      ...size,
-      format,
-      quality: Math.min(1, Math.max(0.05, params.quality ?? 0.72)),
-      exclude: this.options.ownPids(),
-    });
+    this.assertCurrent(params.executionId);
+    let base64: string;
+    try {
+      ({ base64 } = await this.options.hands.capture({
+        display: display.id,
+        ...size,
+        format,
+        quality: Math.min(1, Math.max(0.05, params.quality ?? 0.72)),
+        exclude: this.options.ownPids(),
+      }));
+    } catch (error) {
+      const words = error instanceof Error ? error.message : "";
+      if (words === "locked") throw REFUSALS.locked();
+      if (words === "unknown") throw REFUSALS.unknown();
+      throw unavailable("UNAVAILABLE: screen snapshot failed");
+    }
     // Geometry is part of the coordinate contract: a display that changed during capture has no frame.
     const { display: after } = await this.display(index);
     if (frameId(after, maxWidth) !== frame)
@@ -645,19 +691,12 @@ export class ThisComputer {
       return { ok: true };
     }
     const params = parseAct(paramsJSON);
-    this.admit(params.executionId, sessionKey);
-    const status = await this.ready();
-    if (!status.screen) throw this.missing("screen");
-    if (!status.accessibility) throw this.missing("accessibility");
-    if (!status.postEvent) throw REFUSALS.postEvent();
-    const events = await this.events(params);
-    await this.guard(params, events);
-    this.assertCurrent(params.executionId);
-    await this.post(events);
-    this.assertCurrent(params.executionId);
-    if (params.action === "left_mouse_down")
-      this.heldButton = { flags: parseModifiers(params.modifiers) };
-    if (params.action === "left_mouse_up") this.heldButton = null;
+    const use = params.executionId!;
+    this.admit(use, sessionKey);
+    // One act of the use at a time; each starts only once the one before it has finished.
+    const run = this.acting.then(() => this.perform(params, use));
+    this.acting = run.catch(() => {});
+    await run;
     return { ok: true };
   }
 
@@ -665,50 +704,126 @@ export class ThisComputer {
   async stop(): Promise<string | null> {
     const owner = this.owner;
     if (!owner) return null;
-    this.stopped = owner.executionId;
-    await this.release(owner.executionId);
+    this.stopped.delete(owner.executionId);
+    this.stopped.add(owner.executionId);
+    for (const old of this.stopped) {
+      if (this.stopped.size <= MAX_STOPPED_USES) break;
+      this.stopped.delete(old);
+    }
+    await this.end(owner.executionId);
     return owner.sessionKey;
   }
 
-  /** Releases what an execution holds and lets the computer go; for an execution not holding it, nothing. */
+  /** Ends an execution's use, releasing what it holds; for an execution not holding the computer, nothing. */
   async close(executionId?: string): Promise<void> {
     if (!this.owner || (executionId !== undefined && this.owner.executionId !== executionId))
       return;
-    await this.release(this.owner.executionId);
+    await this.end(this.owner.executionId);
   }
 
-  private async release(executionId: string): Promise<void> {
-    if (this.owner?.executionId !== executionId) return;
-    this.owner = null;
+  /**
+   * The one way a use ends (Stop, close, idle, the gateway's connection dropping, the app
+   * quitting): the helper refuses its posts from then on, the act under way settles, what is held
+   * is let go, and only then is the computer free.
+   */
+  private end(executionId: string): Promise<void> {
+    if (this.ending) return this.ending;
+    if (this.owner?.executionId !== executionId) return Promise.resolve();
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
-    this.options.onUse?.(null);
-    await this.options.hands.cancel();
-    const held = this.heldButton;
-    this.heldButton = null;
-    if (held) {
-      const at = await this.options.hands.cursor();
-      await this.enqueue(() =>
-        this.options.hands.post([{ type: "up", ...at, button: "left", flags: held.flags }]),
-      );
+    this.ending = (async () => {
+      await this.options.hands.stop(executionId).catch(() => {});
+      this.wake?.();
+      await this.acting;
+      await this.letGo();
+    })().finally(() => {
+      this.owner = null;
+      this.ending = null;
+      this.options.onUse?.(null);
+    });
+    return this.ending;
+  }
+
+  /** Lets go of everything recorded as held, on a fresh helper if the last one has gone. */
+  private async letGo(): Promise<void> {
+    const events = [...this.held.values()];
+    this.held.clear();
+    if (!events.length) return;
+    try {
+      await this.options.hands.release(events);
+    } catch {
+      await this.options.hands.release(events).catch(() => {});
     }
   }
 
+  private async perform(params: ActParams, use: string): Promise<void> {
+    this.assertCurrent(use);
+    const status = await this.ready();
+    if (!status.screen) throw REFUSALS.screen();
+    if (!status.accessibility) throw REFUSALS.accessibility();
+    if (!status.postEvent) throw REFUSALS.postEvent();
+    const events = await this.events(params);
+    try {
+      for (const event of events) {
+        this.assertCurrent(use);
+        const press = releaseOf(event);
+        // What is about to be held is recorded before it is posted, so every ending lets it go.
+        if (press) this.held.set(press.key, press.up);
+        let refused: HandRefusal | null;
+        try {
+          ({ refused } = await this.options.hands.post(event, {
+            use,
+            exclude: this.options.ownPids(),
+          }));
+        } catch {
+          throw unavailable("UNAVAILABLE: computer helper failed");
+        }
+        if (refused) {
+          if (press) this.held.delete(press.key);
+          throw HAND_REFUSALS[refused]();
+        }
+        const released = releasedBy(event);
+        if (released) this.held.delete(released);
+        // A held button lets go where the pointer last went: a point that passed the guard.
+        if ("x" in event)
+          for (const [key, up] of this.held)
+            if (up.type === "up") this.held.set(key, { ...up, x: event.x, y: event.y });
+        if (event.delayMs) await this.pause(event.delayMs);
+      }
+    } catch (error) {
+      // A refusal, an error or a Stop part way: nothing this act pressed stays down.
+      await this.letGo();
+      throw error;
+    }
+  }
+
+  /** A wait between events that a use's ending cuts short. */
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(done, ms);
+      function done() {
+        clearTimeout(timer);
+        resolve();
+      }
+      this.wake = done;
+    });
+  }
+
   private admit(executionId: string | undefined, sessionKey: string | null): void {
-    if (executionId && this.stopped === executionId) throw REFUSALS.stopped();
-    const now = (this.options.now ?? Date.now)();
+    if (executionId && this.stopped.has(executionId)) throw REFUSALS.stopped();
     if (this.owner && this.owner.executionId !== executionId) throw REFUSALS.busy();
     if (!executionId) return;
     const fresh = !this.owner;
-    this.owner = { executionId, sessionKey, lastAt: now };
+    this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
     if (fresh) this.options.onUse?.(this.use);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }
 
-  /** The execution is still the computer's after a wait: a Stop in between ends it here. */
+  /** The execution is still the computer's: a Stop or an ending in between ends it here. */
   private assertCurrent(executionId: string | undefined): void {
-    if (executionId && this.stopped === executionId) throw REFUSALS.stopped();
+    if (executionId && this.stopped.has(executionId)) throw REFUSALS.stopped();
+    if (this.ending && executionId !== undefined) throw REFUSALS.stopped();
     if (this.owner && executionId !== undefined && this.owner.executionId !== executionId)
       throw REFUSALS.busy();
   }
@@ -723,10 +838,6 @@ export class ThisComputer {
     return status;
   }
 
-  private missing(which: "screen" | "accessibility"): ComputerRefusal {
-    return which === "screen" ? REFUSALS.screen() : REFUSALS.accessibility();
-  }
-
   private async display(
     screenIndex: number | undefined,
   ): Promise<{ display: Display; index: number }> {
@@ -739,6 +850,12 @@ export class ThisComputer {
     if (!validGeometry(display))
       throw invalid("INVALID_REQUEST: no displays available for screen snapshot");
     return { display, index };
+  }
+
+  /** A left button held between a `left_mouse_down` and its `left_mouse_up`. */
+  private heldButton(): { flags: number } | undefined {
+    const up = this.held.get("b:left");
+    return up?.type === "up" ? { flags: up.flags ?? 0 } : undefined;
   }
 
   private async events(params: ActParams): Promise<HandEvent[]> {
@@ -771,7 +888,7 @@ export class ThisComputer {
       if (!at) throw invalid("INVALID_REQUEST: coordinate is required for this action");
       return at;
     };
-    const held = this.heldButton;
+    const held = this.heldButton();
     if (
       held &&
       ["left_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down"].includes(
@@ -862,42 +979,6 @@ export class ThisComputer {
         ]);
       }
     }
-  }
-
-  /** Clawtrate's own windows: never clicked, and never typed into. */
-  private async guard(params: ActParams, events: readonly HandEvent[]): Promise<void> {
-    const own = new Set(this.options.ownPids());
-    const { frontmost, windows } = await this.options.hands.windows();
-    if (["type", "key", "hold_key"].includes(params.action)) {
-      if (frontmost !== null && own.has(frontmost)) throw REFUSALS.ownFocus();
-      return;
-    }
-    const points: { x: number; y: number }[] = events.flatMap((event) =>
-      "x" in event ? [{ x: event.x, y: event.y }] : [],
-    );
-    if (params.action === "scroll" && !points.length)
-      points.push(await this.options.hands.cursor());
-    for (const at of points) {
-      const top = windows.find(
-        (w) => at.x >= w.x && at.x < w.x + w.width && at.y >= w.y && at.y < w.y + w.height,
-      );
-      if (top && own.has(top.pid)) throw REFUSALS.ownWindow();
-    }
-  }
-
-  private async post(events: HandEvent[]): Promise<void> {
-    const done = await this.enqueue(() => this.options.hands.post(events));
-    if (!done.cancelled) return;
-    // Stopped part way: release whatever the posted part left pressed, then say so.
-    const release = stillPressed(events, done.posted);
-    if (release.length) await this.enqueue(() => this.options.hands.post(release));
-    throw REFUSALS.stopped();
-  }
-
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work);
-    this.queue = run.catch(() => {});
-    return run;
   }
 }
 

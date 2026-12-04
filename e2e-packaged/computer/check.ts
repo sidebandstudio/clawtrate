@@ -2,10 +2,11 @@
 // (packages/core/src/computer-node.ts): an admin connection asks the gateway for a node-only setup
 // code, the node pairs on a key of its own and declares the Computer Use pair, and a seeded bot's
 // scripted `#computer` run takes a screenshot, clicks, types, scrolls and drags through OpenClaw's
-// own `computer` tool. A second run is stopped part way, as the pill's Stop does.
+// own `computer` tool. A second run is stopped in the middle of its drag, as the pill's Stop does,
+// and with `--own-pid` a third finds the test window counted as Clawtrate's own and is refused.
 //
 //   node e2e-packaged/computer/check.ts --instance <name> --hands double
-//   node e2e-packaged/computer/check.ts --instance <name> --hands <helper> --window-log <file>
+//   node e2e-packaged/computer/check.ts --instance <name> --hands <helper> --window-log <file> --own-pid <pid>
 //
 // The instance is started first with `--with-computer`. `double` captures, clicks and types
 // nothing: its screenshot is a blank JPEG of the asked size and its posts are recorded. A helper
@@ -40,6 +41,8 @@ const { values } = parseArgs({
     instance: { type: "string" },
     hands: { type: "string" },
     "window-log": { type: "string" },
+    // The test window's process, counted as Clawtrate's own for the last run.
+    "own-pid": { type: "string" },
     // Thousandths of the screenshot: the test window's own spot, and where the drag ends.
     points: { type: "string", default: "300 400 500 450" },
   },
@@ -88,7 +91,7 @@ function blankJpeg(width: number, height: number, dir: string): string {
   return readFileSync(output).toString("base64");
 }
 
-function doubleHands(dir: string): Hands & { posts: HandEvent[][] } {
+function doubleHands(dir: string): Hands {
   const display: Display = {
     id: 1,
     x: 0,
@@ -99,9 +102,8 @@ function doubleHands(dir: string): Hands & { posts: HandEvent[][] } {
     sourceHeight: 1800,
   };
   const pictures = new Map<string, string>();
-  const posts: HandEvent[][] = [];
+  const stopped = new Set<string>();
   return {
-    posts,
     status: async () => ({
       screen: true,
       accessibility: true,
@@ -114,13 +116,10 @@ function doubleHands(dir: string): Hands & { posts: HandEvent[][] } {
       if (!pictures.has(key)) pictures.set(key, blankJpeg(width, height, dir));
       return { base64: pictures.get(key)! };
     },
-    windows: async () => ({ frontmost: null, windows: [] }),
     cursor: async () => ({ x: 0, y: 0 }),
-    post: async (events) => {
-      posts.push(events);
-      return { posted: events.length, cancelled: false };
-    },
-    cancel: async () => {},
+    post: async (_event, { use }) => ({ refused: stopped.has(use) ? "stopped" : null }),
+    release: async () => {},
+    stop: async (use) => void stopped.add(use),
   };
 }
 
@@ -147,19 +146,45 @@ const admin = await openOperator(
 const double = values.hands === "double" ? doubleHands(scratch) : null;
 const helper = double ? null : helperHands(values.hands);
 const base: Hands = double ?? helper!;
-// Stop the second run at its first input, as the pill's Stop would.
-let stopAtFirstPost: (() => void) | null = null;
+/** Every post, release and stop, in order, with whether a post went through. */
+const trace: {
+  kind: "post" | "release" | "stop";
+  event?: HandEvent;
+  events?: HandEvent[];
+  refused?: string | null;
+}[] = [];
+// The second run is stopped once this many of its drag events have been posted, as the pill's Stop would.
+let stopAtDrag: number | null = null;
+let drags = 0;
 const hands: Hands = {
   ...base,
-  post: async (events) => {
-    const done = await base.post(events);
-    const stop = stopAtFirstPost;
-    stopAtFirstPost = null;
-    stop?.();
+  post: async (event, guard) => {
+    const done = await base.post(event, guard);
+    trace.push({ kind: "post", event, refused: done.refused });
+    if (event.type === "drag" && !done.refused && stopAtDrag !== null && ++drags === stopAtDrag) {
+      stopAtDrag = null;
+      trace.push({ kind: "stop" });
+      void computer.stop();
+    }
     return done;
   },
+  release: async (events) => {
+    trace.push({ kind: "release", events });
+    await base.release(events);
+  },
 };
-const computer = new ThisComputer({ hands, ownPids: () => [process.pid] });
+const own = [process.pid];
+const computer = new ThisComputer({ hands, ownPids: () => own });
+const posted = (from: number) =>
+  trace.slice(from).flatMap((t) => (t.kind === "post" && !t.refused ? [t.event!] : []));
+const windowLog = () =>
+  existsSync(values["window-log"] ?? "")
+    ? readFileSync(values["window-log"]!, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => rec(JSON.parse(l)))
+    : [];
 
 let node: { stop(): void } | null = null;
 try {
@@ -226,27 +251,21 @@ try {
     /Used the computer: \d+ calls/.test(first.text),
     first,
   );
-  if (double) {
-    const all = double.posts.flat();
-    note(
-      "a click went down and up",
-      all.some((e) => e.type === "down") && all.some((e) => e.type === "up"),
-    );
-    const typed = all.flatMap((e) => (e.type === "text" && !e.up ? [e.text] : [])).join("");
-    note("the computer text was typed", typed === COMPUTER_TEXT, typed);
-    note(
-      "a scroll went down",
-      all.some((e) => e.type === "scroll" && e.dy < 0),
-    );
-    note("a drag moved with the button down", all.filter((e) => e.type === "drag").length >= 20);
-  } else {
-    const log = existsSync(values["window-log"] ?? "")
-      ? readFileSync(values["window-log"]!, "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((l) => rec(JSON.parse(l)))
-      : [];
+  const all = posted(0);
+  note(
+    "a click went down and up",
+    all.some((e) => e.type === "down") && all.some((e) => e.type === "up"),
+  );
+  const typed = all.flatMap((e) => (e.type === "text" && !e.up ? [e.text] : [])).join("");
+  note("the computer text was typed", typed === COMPUTER_TEXT, typed);
+  note(
+    "a scroll went down",
+    all.some((e) => e.type === "scroll" && e.dy < 0),
+  );
+  const fullDrag = all.filter((e) => e.type === "drag").length;
+  note("a drag moved with the button down", fullDrag >= 20, fullDrag);
+  if (!double) {
+    const log = windowLog();
     note(
       "the test window was clicked",
       log.some((e) => e.kind === "click"),
@@ -263,27 +282,60 @@ try {
       log.some((e) => e.kind === "scroll"),
     );
     note(
-      "the test window saw a drag",
-      log.some((e) => e.kind === "drag"),
+      "the test window saw the drag, and its release",
+      log.some((e) => e.kind === "drag") && log.at(-1)?.kind === "up",
     );
   }
 
-  const before = double?.posts.length ?? 0;
-  // A bot's node call names no task (OpenClaw's invokeAgentNodeCommand sends no session key), so
-  // the app finds the task to stop itself; here only the use is ended.
-  stopAtFirstPost = () => void computer.stop();
+  // Stop in the middle of a long post: the drag, after five of its moves.
+  const from = trace.length;
+  const logFrom = windowLog().length;
+  stopAtDrag = 5;
+  drags = 0;
   const second = await run("stop");
   note(
     "Stop ends the use: the run's later calls are refused as stopped",
     /COMPUTER_EXECUTION_CLOSED/.test(second.text),
     second,
   );
-  if (double)
+  const stopAt = trace.findIndex((t, i) => i >= from && t.kind === "stop");
+  const afterStop = trace.slice(stopAt + 1);
+  note(
+    "the drag ended where Stop came: nothing was posted after it",
+    stopAt >= 0 && afterStop.every((t) => t.kind !== "post" || t.refused),
+    afterStop.map((t) => t.kind),
+  );
+  note(
+    "what the drag held was let go",
+    afterStop.some((t) => t.kind === "release" && t.events!.some((e) => e.type === "up")),
+  );
+  if (!double) {
+    const log = windowLog().slice(logFrom);
+    const dragged = log.filter((e) => e.kind === "drag").length;
     note(
-      "no input went after Stop but the one under way",
-      double.posts.length - before === 1,
-      double.posts.length - before,
+      "the test window saw the drag stop part way, then the button let go",
+      dragged > 0 && dragged < fullDrag && log.at(-1)?.kind === "up",
+      { dragged, of: fullDrag },
     );
+  }
+
+  if (!double && values["own-pid"]) {
+    // The helper's own check, for real: the test window counted as Clawtrate's.
+    own.push(Number(values["own-pid"]));
+    const logBefore = windowLog().length;
+    const third = await run("own");
+    note(
+      "a click on a window counted as Clawtrate's own is refused by the helper",
+      /COMPUTER_REFUSED: that point is on Clawtrate's own window/.test(third.text),
+      third,
+    );
+    note(
+      "and nothing reached that window",
+      windowLog()
+        .slice(logBefore)
+        .every((e) => e.kind !== "click" && e.kind !== "text"),
+    );
+  }
 } finally {
   (node as { stop(): void } | null)?.stop();
   helper?.close();

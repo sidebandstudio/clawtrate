@@ -25,6 +25,7 @@ import {
 } from "./accounts.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
+import { MAX_HELD, MAX_STOPPED_USES } from "./computer-node.ts";
 import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
@@ -747,6 +748,7 @@ export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
 export function ownerClassFields(): Record<string, string[]> {
   const fields: Record<string, Set<string>> = {
     ClawtrateClient: new Set(),
+    ThisComputer: new Set(Object.keys(COMPUTER_OWNERS)),
     ViewerSession: new Set(Object.keys(VIEWER_OWNERS)),
     AttachmentStore: new Set(Object.keys(ATTACHMENT_OWNERS)),
     PendingSaves: new Set(Object.keys(SAVE_OWNERS)),
@@ -785,6 +787,16 @@ export const UPDATE_PREFERENCE_OWNERS: Record<string, Owner> = {
     each: JSON.stringify({ track: "nightly", readAt: "2000-01-01T00:00:00.000Z" }).length,
     row: "updatePreferences",
   },
+};
+
+/**
+ * This computer as a bot's computer (`ThisComputer`, computer-node.ts): the uses a person stopped,
+ * refused from then on, and what the current use holds pressed, as the events that let it go. Not
+ * held by a bridge session, so counted in no row of the host's worst case.
+ */
+export const COMPUTER_OWNERS: Record<string, Owner> = {
+  stopped: { max: MAX_STOPPED_USES, each: ID, row: null },
+  held: { max: MAX_HELD, each: SHORT + 4 * N, row: null },
 };
 
 /** JSON characters each registry row adds to the host's worst case, with `viewers` bridge sessions. */
