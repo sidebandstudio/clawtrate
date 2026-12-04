@@ -72,7 +72,12 @@ it("checks at launch and every hour by itself, and downloads nothing", async () 
   expect(snapshots.map((s) => s.state.kind)).not.toContain("checking");
   expect(service.get().lastCheck).toMatchObject({ track: "stable" });
   server.route("/stable", feed("1.2.0"));
-  vi.advanceTimersByTime(QUIET_CHECK_EVERY_MS);
+  // "Offered" shows before the older downloads are cleared; an hour that passes during that
+  // clearing is skipped, and the next one reads.
+  await vi.waitFor(() => {
+    if (requests().length < 2) vi.advanceTimersByTime(QUIET_CHECK_EVERY_MS);
+    expect(requests()).toHaveLength(2);
+  }, settled);
   await vi.waitFor(
     () => expect(state(service)).toMatchObject({ kind: "offered", version: "1.2.0" }),
     settled,
