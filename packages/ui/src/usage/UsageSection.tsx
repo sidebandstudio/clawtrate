@@ -18,8 +18,9 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
-import { Bars, PeriodChoice, ShownOnly, useNow, useUsageReport } from "./parts.tsx";
+import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   botBars,
   botsLeftOut,
@@ -35,7 +36,6 @@ import {
   refreshFailed,
   sourceBars,
   sourcesNote,
-  silentLimit,
   stillCounted,
   USAGE_COUNTING,
   USAGE_LOADING,
@@ -116,15 +116,16 @@ function Limits() {
         )),
       )}
       {silent.length > 0 && (
-        <p className="b-hint">
-          {silent.map((each) => silentLimit(each.displayName, each.error)).join(" ")}
-        </p>
-      )}
-      {limits.providers.length > 0 && (
-        <p className="b-hint">
-          The gateway doesn't say which of your accounts a limit is about, and a limit says nothing
-          about what a run will do.
-        </p>
+        <dl className="facts c-silent" data-testid="limits-silent">
+          {silent.map((each) => (
+            <div key={each.provider}>
+              <dt>{each.displayName}</dt>
+              <dd title={each.error ?? undefined}>
+                {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
     </div>
   );
@@ -168,7 +169,7 @@ function Budgets({
   const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? botId;
   if (usage?.budgetsStatus === "unavailable")
     return (
-      <p className="b-hint" style={{ marginTop: 0 }}>
+      <p className="b-hint" role="status" style={{ marginTop: 0 }}>
         This gateway keeps no preferences for this connection, so a budget can't be kept.
       </p>
     );
@@ -200,55 +201,76 @@ function Budgets({
   };
   return (
     <>
-      {budgets.length === 0 ? (
-        <p className="b-hint" style={{ marginTop: 0 }} data-testid="budgets-none">
-          No budgets. A budget is a warning: nothing on the gateway stops a bot at it.
-        </p>
-      ) : (
-        <dl className="facts" data-testid="budgets">
-          {budgets.map((budget) => {
-            const count = currentCount(usage, budget, now);
-            const percent = budgetPercent(budget, count?.used ?? null);
-            const line = `${who(budget)} · ${kindWord(budget.period)} · ${budgetLine(budget, count)} · ${zoneWords(budget.timeZone)}${
-              percent !== null && percent >= 100
-                ? " · reached"
-                : percent !== null && percent >= 80
-                  ? ` · ${percent}%`
-                  : ""
-            }`;
-            const main = (
+      <div className="facts" data-testid="budgets">
+        {budgets.length === 0 && (
+          <div data-testid="budgets-none">
+            <span>No budgets</span>
+          </div>
+        )}
+        {budgets.map((budget) => {
+          const count = currentCount(usage, budget, now);
+          const percent = budgetPercent(budget, count?.used ?? null);
+          const reached =
+            percent !== null && percent >= 100
+              ? " · reached"
+              : percent !== null && percent >= 80
+                ? ` · ${percent}%`
+                : "";
+          // Said whole to a screen reader and on its form; the row shows who, and the count.
+          const line = `${who(budget)} · ${kindWord(budget.period)} · ${budgetLine(budget, count)} · ${zoneWords(budget.timeZone)}${reached}`;
+          const main = (
+            <>
               <span className="b-row-main">
-                <span>{line}</span>
-                {count?.partial && <small>{PARTIAL_COUNT}</small>}
-                <small>
-                  <ShownOnly />
-                </small>
+                <span>{who(budget)}</span>
+                {count?.partial && <small title={PARTIAL_COUNT}>Partial count</small>}
               </span>
-            );
-            // A saved budget's row opens its own form; read-only, it is a value only.
-            return canSet ? (
-              <div key={budget.id} data-budget={budget.id}>
-                <button
-                  type="button"
-                  className="b-open"
-                  aria-label={`${line}. Shown only. Change.`}
-                  onClick={() => {
-                    setAdding(false);
-                    setEditing(budget.id);
-                  }}
-                >
-                  {main}
-                  <ChevronIcon />
-                </button>
-              </div>
-            ) : (
-              <div className="b-row" key={budget.id} data-budget={budget.id}>
+              <span className="b-open-value">
+                <span>
+                  {budgetLine(budget, count)}
+                  {reached}
+                </span>
+              </span>
+            </>
+          );
+          // A saved budget's row opens its own form; read-only, it is a value only.
+          return canSet ? (
+            <div key={budget.id} data-budget={budget.id}>
+              <button
+                type="button"
+                className="b-open"
+                aria-label={`${line}. Shown only. Change.`}
+                onClick={() => {
+                  setAdding(false);
+                  setEditing(budget.id);
+                }}
+              >
                 {main}
-              </div>
-            );
-          })}
-        </dl>
-      )}
+                <ChevronIcon />
+              </button>
+            </div>
+          ) : (
+            <div className="b-row" key={budget.id} data-budget={budget.id} aria-label={line}>
+              {main}
+            </div>
+          );
+        })}
+        {canSet && !adding && !edited && (
+          <div>
+            <button
+              type="button"
+              className="b-open"
+              data-testid="budget-add"
+              onClick={() => {
+                setEditing(null);
+                setAdding(true);
+              }}
+            >
+              <span>Add a budget</span>
+              <ChevronIcon />
+            </button>
+          </div>
+        )}
+      </div>
       {canSet && edited && (
         <div data-testid="budget-edit-form">
           <BudgetForm
@@ -266,22 +288,6 @@ function Budgets({
             announce={announce}
             onDone={() => closeEditor(edited.id)}
           />
-        </div>
-      )}
-      {canSet && !adding && !edited && (
-        <div className="b-actions" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-testid="budget-add"
-            onClick={() => {
-              setEditing(null);
-              setAdding(true);
-            }}
-          >
-            Add a budget
-          </button>
         </div>
       )}
       {canSet && adding && (
@@ -380,7 +386,7 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
         </div>
       )}
       {!r && report.status === "error" && (
-        <p className="b-hint" data-testid="usage-error">
+        <p className="b-hint" role="status" data-testid="usage-error">
           {usageError(report.error)}{" "}
           <button type="button" className="link-button" onClick={report.retry}>
             Try again
@@ -398,7 +404,12 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
             </p>
           )}
           {stillCounted(r) && (
-            <p className="b-hint" style={{ marginTop: 0 }} data-testid="usage-counting">
+            <p
+              className="b-hint"
+              role="status"
+              style={{ marginTop: 0 }}
+              data-testid="usage-counting"
+            >
               {USAGE_COUNTING}
             </p>
           )}
@@ -406,24 +417,35 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
             testId="usage-bots"
             rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
           />
-          <p className="b-hint" data-testid="usage-all-total">
-            Every bot: {figureLine(r.figure)}.
-            {left > 0
-              ? ` ${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`
-              : ""}
-          </p>
-          <h4 className="b-group">By source</h4>
+          <dl className="facts c-total">
+            <div data-testid="usage-all-total">
+              <dt>Every bot</dt>
+              <dd>
+                {figureLine(r.figure)}
+                {/* Said in full to a screen reader; the row shows the figure. */}
+                {left > 0 && (
+                  <span className="visually-hidden">
+                    {` ${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`}
+                  </span>
+                )}
+              </dd>
+            </div>
+          </dl>
+          <h4 className="b-group">
+            By source
+            {r.sources && <InfoTip id="usage-sources-note" about="By source" />}
+          </h4>
           {r.sources ? (
             <>
-              <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
-              <p className="b-hint">
-                Messages from other bots counts only runs a send's result names. The rest is not
-                attributed, never charged to one message.
+              <InfoCard id="usage-sources-note">
+                Messages from other bots counts only runs a send&apos;s result names. The rest is
+                not attributed, never charged to one message.
                 {sourcesNote(r.sources, stillCounted(r))}
-              </p>
+              </InfoCard>
+              <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
             </>
           ) : (
-            <p className="b-hint" style={{ marginTop: 0 }}>
+            <p className="b-hint" role="status" style={{ marginTop: 0 }}>
               Unavailable{r.detailError ? `: ${r.detailError}` : "."}
             </p>
           )}
@@ -456,9 +478,21 @@ export function useUsageSection({
     <div className="c-usage" data-testid="usage-section">
       <h4 className="b-group" style={{ marginTop: 0 }}>
         Provider limits
+        <InfoTip id="limits-note" about="Provider limits" />
       </h4>
+      <InfoCard id="limits-note">
+        The gateway doesn&apos;t say which of your accounts a limit is about, and a limit says
+        nothing about what a run will do.
+      </InfoCard>
       <Limits />
-      <h4 className="b-group">Budgets</h4>
+      <h4 className="b-group">
+        Budgets
+        <InfoTip id="budgets-note" about="Budgets" />
+      </h4>
+      <InfoCard id="budgets-note">
+        A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts in
+        your time unless it was set in another time zone.
+      </InfoCard>
       <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
       <ByBot bots={bots} shown={shown} />
     </div>

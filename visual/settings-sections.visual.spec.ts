@@ -44,6 +44,9 @@ for (const size of [WIDE, PHONE]) {
 
       for (const [name, open_] of [
         ["general", ["General"]],
+        ["computer", ["Computer"]],
+        ["usage", ["Usage"]],
+        ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
         ["details", ["Gateway", "Details"]],
         ["page", ["Accounts", "Default model"]],
@@ -145,12 +148,11 @@ test.describe("settings sections, how they move and where they open", () => {
   });
 
   // The row rule: a row is a name and at most one short grey line or value; an explanation is
-  // behind its "i"; no address, id, scope, protocol or hook on the first level. Computer and Usage
-  // come under it next.
-  test("Accounts, General and Gateway keep the row rule on their first level", async ({ page }) => {
+  // behind its "i"; no address, id, scope, protocol or hook on the first level.
+  test("every section but Updates keeps the row rule on its first level", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
-    for (const section of ["Accounts", "General", "Gateway"]) {
+    for (const section of ["Accounts", "General", "Computer", "Usage", "Gateway"]) {
       await settings.getByRole("button", { name: section, exact: true }).click();
       await expect(heading(page)).toHaveText(section);
       await settle(page);
@@ -186,6 +188,7 @@ test.describe("settings sections, how they move and where they open", () => {
         /scopes?\b/i,
         /\b[0-9a-f]{8}\b/,
         /github-copilot:/,
+        /system\.run|node ID|allowlist|approvals file/i,
       ])
         expect(found.text, `${section}: ${word}`).not.toMatch(word);
     }

@@ -1434,7 +1434,7 @@ export function Settings({
           foot: null,
         };
       case "computer":
-        return { ...machinesSection, title: "Computer" };
+        return machinesSection;
       case "usage":
         return usageSection;
       case "updates":
