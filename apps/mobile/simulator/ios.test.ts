@@ -4742,12 +4742,25 @@ describe("the iOS app", () => {
       scrollTo(row, "DOWN"),
     ];
 
-    await steps("t3-code-ask", [
+    await steps("t3-code-open-access", [
       ...settings,
-      waitFor(connect),
+      waitFor(connect, 120_000),
       tap(connect),
-      scrollTo(access, "DOWN"),
-      tap(access),
+      waitGone(connect),
+      {
+        scrollUntilVisible: {
+          element: access,
+          direction: "DOWN",
+          timeout: 120_000,
+          centerElement: true,
+        },
+      },
+      still,
+    ]);
+    await steps("t3-code-request-admin", [
+      ...tapUntilShown(access, { id: "t3-code-access-wait" }, "Request admin access", {
+        ms: 20_000,
+      }),
     ]);
     const requestId = await until("the phone's live admin request", async () => {
       const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
@@ -4838,7 +4851,8 @@ describe("the iOS app", () => {
     await steps("t3-code-update", [
       tap({ id: "settings-button" }),
       waitFor({ id: "settings" }),
-      scrollTo(update, "DOWN"),
+      scrollTo({ id: "t3-code-row" }, "DOWN", 120_000),
+      waitFor(update, 120_000),
       notSee({ id: "t3-code-connect" }),
     ]);
     await shoot("t3-code-update");
