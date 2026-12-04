@@ -64,6 +64,7 @@ export type T3Shown =
   | "expired"
   | "not-completed"
   | "unreachable"
+  | "port-taken"
   | "needs-update"
   | "unapplied"
   | "theirs";
@@ -95,6 +96,7 @@ export const T3_STATE_WORDS: Record<T3Shown, string> = {
   expired: "Sign-in expired",
   "not-completed": "Sign-in wasn't completed",
   unreachable: "Couldn't reach T3 Code at this address",
+  "port-taken": "The sign-in's port is in use on this computer",
   "needs-update": "OpenClaw needs an update for this",
   unapplied: "Saved, not applied yet",
   theirs: "Added outside Clawtrate",
@@ -238,7 +240,8 @@ export function T3CodeConnect({
     (shown === "not-connected" ||
       shown === "expired" ||
       shown === "not-completed" ||
-      shown === "unreachable");
+      shown === "unreachable" ||
+      shown === "port-taken");
   const ours = view?.entry === "ours";
   const actions = !readFailed;
 

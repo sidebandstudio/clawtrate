@@ -89,6 +89,7 @@ describe("T3 Code in Settings", () => {
       expired: "Sign-in expired",
       "not-completed": "Sign-in wasn't completed",
       unreachable: "Couldn't reach T3 Code at this address",
+      "port-taken": "The sign-in's port is in use on this computer",
       "needs-update": "OpenClaw needs an update for this",
       unapplied: "Saved, not applied yet",
       theirs: "Added outside Clawtrate",

@@ -21,7 +21,13 @@ import {
   type T3Gateway,
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
-import { initialT3Code, T3_CHECK_MS, T3SignInEngine, type T3CodeState } from "../src/t3-sign-in.ts";
+import {
+  initialT3Code,
+  T3_CHECK_MS,
+  T3SignInEngine,
+  type T3CatchReturn,
+  type T3CodeState,
+} from "../src/t3-sign-in.ts";
 
 /** A user name and password in an address, built in parts so no address-shaped text is written. */
 const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
@@ -444,6 +450,11 @@ function signingGateway(
     offLost?: boolean;
     /** Runs as the proof is asked for: another device's change meanwhile. */
     duringProof?: () => void;
+    /** The gateway's own callback, as it names it, and whether it has a public origin. */
+    redirectUrl?: string;
+    publicOrigin?: boolean;
+    /** How it answers a whole return handed to it (`callbackUrl`): its status, or a refusal. */
+    callback?: "authorized" | "expired" | "refused";
   } = {},
   config: Json = clone(BEFORE),
 ) {
@@ -476,8 +487,19 @@ function signingGateway(
       if (!on()) throw new AnswerError("This MCP server has no shared OAuth sign-in.");
       if (options.loginFails) throw new AnswerError("MCP sign-in could not be started.");
       if (options.authorized) return { status: "authorized", serverName: "t3code" };
+      if (typeof params.callbackUrl === "string") {
+        if (options.callback === "refused")
+          throw new AnswerError("MCP sign-in could not be completed. Try connecting again.");
+        return { status: options.callback ?? "authorized", serverName: "t3code" };
+      }
       const link = links.length > 1 ? links.shift()! : links[0]!;
-      return { status: "redirect", serverName: "t3code", authorizationUrl: link };
+      return {
+        status: "redirect",
+        serverName: "t3code",
+        authorizationUrl: link,
+        redirectUrl: options.redirectUrl ?? "http://127.0.0.1:19400/oauth/mcp/callback",
+        usesPublicOrigin: options.publicOrigin === true,
+      };
     }
     if (method === "tools.invoke") {
       extra.push({ method, params: clone(params) });
@@ -536,7 +558,13 @@ const STAMP = { gatewayId: "gw-1", target: 1 };
 /** The engine on a signing gateway, its time and timers driven by the test. */
 function engineOn(
   gw: ReturnType<typeof signingGateway>,
-  options: { canWrite?: boolean; linkSignIn?: boolean; devBuild?: boolean } = {},
+  options: {
+    canWrite?: boolean;
+    linkSignIn?: boolean;
+    devBuild?: boolean;
+    local?: boolean;
+    catchReturn?: T3CatchReturn;
+  } = {},
 ) {
   let state: T3CodeState = initialT3Code;
   const due: { at: number; run: () => void; handle: number }[] = [];
@@ -551,6 +579,8 @@ function engineOn(
     canWrite: () => options.canWrite ?? true,
     linkSignIn: () => options.linkSignIn ?? true,
     devBuild: () => options.devBuild ?? false,
+    local: () => options.local ?? true,
+    catchReturn: () => options.catchReturn,
     now: () => gw.at(),
     timers: {
       after: (run, ms) => {
@@ -848,6 +878,80 @@ describe("signing in to T3 Code", () => {
     expect(await engine.end(STAMP)).toMatchObject({ status: "refused", reason: "theirs" });
     await engine.connected();
     expect(gw.patches()).toEqual([]);
+  });
+
+  it("a gateway on another computer: this one listens for the return and the gateway's answer decides, with no asking meanwhile", async () => {
+    for (const [answer, connected] of [
+      ["authorized", true],
+      ["expired", false],
+      ["refused", false],
+    ] as const) {
+      const gw = signingGateway({ callback: answer });
+      const caught: string[] = [];
+      let give: (address: string | null) => void = () => {};
+      const { engine, state, pass } = engineOn(gw, {
+        local: false,
+        catchReturn: async (returnTo) => {
+          caught.push(returnTo);
+          return { listening: true, returned: new Promise((resolve) => (give = resolve)) };
+        },
+      });
+      expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "link", link: LINK });
+      expect(caught).toEqual(["http://127.0.0.1:19400/oauth/mcp/callback"]);
+      await pass(5 * T3_CHECK_MS);
+      await engine.check();
+      expect(gw.logins()).toHaveLength(1);
+      const back = "http://127.0.0.1:19400/oauth/mcp/callback?code=c-1&state=s-1";
+      give(back);
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+      expect(gw.logins().at(-1)!.params).toEqual({ serverName: "t3code", callbackUrl: back });
+      expect(gw.on()).toBe(false);
+      expect(state()).toMatchObject({
+        waiting: false,
+        ended: connected ? null : "not-completed",
+        view: { signedInAt: connected ? gw.at() : null },
+      });
+    }
+  });
+
+  it("a port in use here closes the window and says so; Cancel stops the listening", async () => {
+    const taken = signingGateway();
+    const busy = engineOn(taken, { local: false, catchReturn: async () => ({ taken: true }) });
+    expect(await busy.engine.start(ADDRESS, STAMP)).toEqual({ status: "ended" });
+    expect(busy.state()).toMatchObject({ ended: "port-taken", view: { on: false } });
+    const gw = signingGateway();
+    let signal: AbortSignal | null = null;
+    const { engine } = engineOn(gw, {
+      local: false,
+      catchReturn: async (_returnTo, given) => {
+        signal = given;
+        return { listening: true, returned: new Promise(() => {}) };
+      },
+    });
+    await engine.start(ADDRESS, STAMP);
+    expect(signal!.aborted).toBe(false);
+    await engine.end(STAMP);
+    expect(signal!.aborted).toBe(true);
+  });
+
+  it("listens only for a gateway elsewhere whose callback is its own loopback address", async () => {
+    for (const [local, publicOrigin, redirectUrl] of [
+      [true, false, undefined],
+      [false, true, undefined],
+      [false, false, "https://gateway.example.net/oauth/mcp/callback"],
+    ] as const) {
+      const gw = signingGateway({ publicOrigin, ...(redirectUrl ? { redirectUrl } : {}) });
+      let asked = 0;
+      const { engine } = engineOn(gw, {
+        local,
+        catchReturn: async () => {
+          asked += 1;
+          return { taken: true };
+        },
+      });
+      expect(await engine.start(ADDRESS, STAMP)).toMatchObject({ status: "link" });
+      expect(asked).toBe(0);
+    }
   });
 
   it("a sign-in counts for 30 days from its proof", () => {

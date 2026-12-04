@@ -258,7 +258,12 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { type T3CodeView, type T3Gateway, type T3Outcome } from "./t3-code.ts";
-import { initialT3Code, T3SignInEngine, type T3StartAnswer } from "./t3-sign-in.ts";
+import {
+  initialT3Code,
+  T3SignInEngine,
+  type T3CatchReturn,
+  type T3StartAnswer,
+} from "./t3-sign-in.ts";
 import {
   asRecord,
   botIdFromSessionKey,
@@ -433,6 +438,7 @@ import { capId, enforce, jsonLength, jsonTextLength } from "./bounds.ts";
 import {
   endpointSpellings,
   gatewayEndpoint,
+  loopbackHost,
   protectedGatewayUrl,
   validateGatewayUrl,
 } from "./gateway-url.ts";
@@ -1134,6 +1140,11 @@ export type ClientOptions = {
   settingsWaits?: { restartMs: number; pauseMs: number };
   /** A development build: T3 Code's own port on this machine is never used, whoever typed it. */
   devBuild?: boolean;
+  /**
+   * The desktop app catching the browser's return from T3 Code's sign-in for a gateway on another
+   * computer, on this computer's loopback (`t3-sign-in.ts`, `T3CatchReturn`).
+   */
+  catchT3Return?: T3CatchReturn;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -2696,6 +2707,8 @@ export class ClawtrateClient {
       this.state.connection.scopes.includes(ADMIN_SCOPE),
     linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
     devBuild: () => this.options.devBuild === true,
+    local: () => this.gatewayHere(),
+    catchReturn: () => this.options.catchT3Return,
     now: () => this.now(),
   });
   /**
@@ -17270,6 +17283,17 @@ export class ClawtrateClient {
    * gateway was saved with, as the host gives it. The one place a proved route is named, for the
    * full-access gate.
    */
+  /** The gateway runs on this computer: a loopback address, or local connect's proved route. */
+  private gatewayHere(): boolean {
+    const url = this.state.connection.gatewayUrl;
+    if (url === null || this.socketsProved(url)) return true;
+    try {
+      return loopbackHost(new URL(url).hostname);
+    } catch {
+      return true;
+    }
+  }
+
   private socketsProved(url: string): boolean {
     const check = this.setupCheck?.url === url ? this.setupCheck : null;
     // The setup's own factory, when it has one, makes every socket: its last proof decides.

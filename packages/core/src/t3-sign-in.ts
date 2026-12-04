@@ -37,8 +37,11 @@ export type T3CodeState = {
   readFailed: string | null;
   /** This run of the app has a sign-in window open on this gateway. */
   waiting: boolean;
-  /** How this run's last attempt ended, when it ended without a sign-in. */
-  ended: "not-completed" | "unreachable" | null;
+  /**
+   * How this run's last attempt ended, when it ended without a sign-in; `port-taken`: the gateway
+   * is on another computer and this one couldn't listen for the browser's return.
+   */
+  ended: "not-completed" | "unreachable" | "port-taken" | null;
   /** The address an attempt couldn't reach T3 Code at, for the person to correct. */
   tried: string | null;
 };
@@ -72,6 +75,16 @@ const realTimers: T3Timers = {
   clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
+/**
+ * The host listening on this computer for the browser's return to a gateway on another computer:
+ * on the loopback port of `returnTo`, for one request on its path, until `signal` aborts. The
+ * address the browser came back to, whole, or null when none came.
+ */
+export type T3CatchReturn = (
+  returnTo: string,
+  signal: AbortSignal,
+) => Promise<{ taken: true } | { listening: true; returned: Promise<string | null> }>;
+
 export type T3EngineDeps = {
   get: () => T3CodeState;
   set: (next: T3CodeState) => void;
@@ -85,6 +98,10 @@ export type T3EngineDeps = {
   linkSignIn: () => boolean;
   /** A development build: T3 Code's own port on this machine is never used. */
   devBuild?: () => boolean;
+  /** The gateway runs on this computer (a loopback address, or local connect's proved route). */
+  local?: () => boolean;
+  /** How the host catches the browser's return here, when it can (the desktop app). */
+  catchReturn?: () => T3CatchReturn | undefined;
   now?: () => number;
   timers?: T3Timers;
 };
@@ -94,6 +111,8 @@ type Live = T3Attempt & {
   gateway: T3Gateway;
   poll: unknown;
   bound: unknown;
+  /** Ends this computer's listening for the return, for a gateway on another computer. */
+  listening: AbortController | null;
 };
 
 const said = (error: unknown) =>
@@ -236,17 +255,35 @@ export class T3SignInEngine {
       await this.close(gateway, { windowAt: null }, attempt);
       return { status: "ended" };
     }
+    // A gateway on another computer: the browser can't reach its loopback callback, so this
+    // computer listens on that port for the return and hands it to the gateway.
+    const catcher = this.deps.catchReturn?.();
+    let listening: AbortController | null = null;
+    let returned: Promise<string | null> | null = null;
+    if (login.returnTo && catcher && !(this.deps.local?.() ?? true)) {
+      listening = new AbortController();
+      const caught = await catcher(login.returnTo, listening.signal);
+      if ("taken" in caught) {
+        await this.close(gateway, { windowAt: null }, attempt);
+        this.patch({ ended: "port-taken" });
+        return { status: "ended" };
+      }
+      returned = caught.returned;
+    }
     this.live = {
       ...attempt,
       link: login.link,
       gateway,
+      listening,
       poll: null,
       bound: this.timers.after(
         () => void this.check(),
         Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
       ),
     };
-    this.tick(this.live);
+    const live = this.live;
+    if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
+    else this.tick(live);
     this.patch({ waiting: true });
     return { status: "link", link: login.link };
   }
@@ -262,6 +299,8 @@ export class T3SignInEngine {
     this.checking = true;
     try {
       if (this.now() - live.windowAt >= T3_WINDOW_MS) return await this.finish(live, "timed-out");
+      // A return this computer listens for answers for itself: nothing is asked meanwhile.
+      if (live.listening) return;
       let login: ReturnType<typeof readLogin>;
       try {
         login = readLogin(await live.gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
@@ -277,6 +316,32 @@ export class T3SignInEngine {
       await this.finish(live, proved ? "proved" : "not-completed");
     } catch {
       // The connection changed under the step: the next connect switches the window off.
+      this.drop();
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /**
+   * The browser came back to this computer: its whole address goes to the gateway, which finishes
+   * the sign-in and says so for certain. Nothing is asked again.
+   */
+  private async returned(live: Live, callbackUrl: string | null): Promise<void> {
+    if (this.live !== live || callbackUrl === null) return;
+    this.checking = true;
+    try {
+      const answer = await live.gateway
+        .request("mcp.authLogin", { serverName: T3_SERVER, callbackUrl })
+        .then(
+          (out) => (out as { status?: unknown } | null)?.status,
+          (error: unknown) => {
+            if (live.gateway.stopped?.(error)) throw error;
+            return null;
+          },
+        );
+      if (this.live !== live) return;
+      await this.finish(live, answer === "authorized" ? "proved" : "not-completed");
+    } catch {
       this.drop();
     } finally {
       this.checking = false;
@@ -353,6 +418,7 @@ export class T3SignInEngine {
     this.live = null;
     this.timers.clear(live.poll);
     this.timers.clear(live.bound);
+    live.listening?.abort();
     this.patch({ waiting: false });
   }
 }

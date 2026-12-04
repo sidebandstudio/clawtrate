@@ -492,7 +492,9 @@ export function signedIn(view: T3CodeView, now: number): boolean {
 }
 
 /** A gateway's answer to `mcp.authLogin {serverName}`: done, or the link to open. */
-export function readLogin(answer: unknown): { authorized: true } | { link: string } | null {
+export function readLogin(
+  answer: unknown,
+): { authorized: true } | { link: string; returnTo: string | null } | null {
   const read = rec(answer);
   if (read.status === "authorized") return { authorized: true };
   const link = read.authorizationUrl;
@@ -500,7 +502,24 @@ export function readLogin(answer: unknown): { authorized: true } | { link: strin
     return null;
   try {
     const url = new URL(link);
-    return url.protocol === "https:" || url.protocol === "http:" ? { link } : null;
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  } catch {
+    return null;
+  }
+  return { link, returnTo: loopbackReturn(read) };
+}
+
+/**
+ * Where the browser's return lands when only the gateway's own computer can reach it: the
+ * gateway's loopback callback (`http://127.0.0.1:<port>/…`) and no public origin. Null otherwise.
+ */
+function loopbackReturn(read: RawRecord): string | null {
+  if (read.usesPublicOrigin === true || typeof read.redirectUrl !== "string") return null;
+  try {
+    const url = new URL(read.redirectUrl);
+    return url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== ""
+      ? url.toString()
+      : null;
   } catch {
     return null;
   }
