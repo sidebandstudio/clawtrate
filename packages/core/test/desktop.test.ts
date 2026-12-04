@@ -14,8 +14,9 @@ import {
 } from "../src/desktop.ts";
 import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
-import { openTask } from "./client-harness.ts";
-import { memoryStorage } from "./fake-gateway.ts";
+import { FAST, openTask, URL_A } from "./client-harness.ts";
+import { FakeGateway, memoryStorage, testHost } from "./fake-gateway.ts";
+import { ClawtrateClient } from "../src/client.ts";
 
 const KEY = "agent:pip:trip";
 // Invented, built here so no literal looks like a secret.
@@ -81,10 +82,14 @@ function harness(
     enabled?: boolean;
     /** A computer that signs in with a VNC password the gateway doesn't hold. */
     vnc?: boolean;
+    /** The VNC password the gateway's own config gives, for such a computer. */
+    gatewayPassword?: string;
   } = {},
 ) {
   let state: ComputerState = initialComputerState;
   let enabled = options.enabled ?? true;
+  /** Reads left before a setting switched on elsewhere applies. */
+  let unappliedReads = 0;
   let hash = 1;
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const streams: Stream[] = [];
@@ -92,13 +97,17 @@ function harness(
   let kept: DesktopSignIn | null = null;
   const store = { saves: 0, clears: 0 };
   const handlers: Record<string, (p: Record<string, unknown>) => unknown> = {
-    "config.get": () => ({
-      hash: `h${hash}`,
-      valid: true,
-      config: { desktop: { host: { enabled, port: 19209 } } },
-      configRevisionHash: `r${hash}`,
-      appliedConfigHash: `r${hash}`,
-    }),
+    "config.get": () => {
+      const unapplied = unappliedReads > 0;
+      if (unapplied) unappliedReads -= 1;
+      return {
+        hash: `h${hash}`,
+        valid: true,
+        config: { desktop: { host: { enabled, port: 19209 } } },
+        configRevisionHash: `r${hash}`,
+        appliedConfigHash: unapplied ? `r${hash - 1}` : `r${hash}`,
+      };
+    },
     "config.patch": (p) => {
       if (p.baseHash !== `h${hash}`) throw new Error("config changed since last load");
       const patch = JSON.parse(String(p.raw)) as { desktop: { host: { enabled: boolean } } };
@@ -107,6 +116,7 @@ function harness(
       return { ok: true };
     },
     "desktop.observe": (p) => {
+      if (!enabled || unappliedReads > 0) throw new Error("desktop is disabled");
       const credentials = p.credentials as DesktopSignIn | undefined;
       if (options.vnc)
         return {
@@ -115,6 +125,7 @@ function harness(
           expiresAtMs: Date.now() + 60_000,
           control: p.control,
           auth: "vnc-password",
+          ...(options.gatewayPassword ? { vncPassword: options.gatewayPassword } : {}),
         };
       if (!credentials)
         throw Object.assign(new Error("macOS account credentials are required"), {
@@ -194,6 +205,12 @@ function harness(
     },
     state: () => state,
     show: () => engine.show(viewer, KEY),
+    /** Host Desktop switched on by another device, applied after `reads` more reads. */
+    enableElsewhere: (reads: number) => {
+      enabled = true;
+      hash += 1;
+      unappliedReads = reads;
+    },
   };
 }
 
@@ -387,6 +404,7 @@ describe("the gateway's own computer", () => {
       secure: async () => true,
       gatewayId: () => gatewayId,
       deviceId: () => "device-1",
+      gatewayUrl: () => "wss://gateway.example:443",
       session: new Map(),
     });
     await store.save(SIGN_IN);
@@ -405,9 +423,57 @@ describe("the gateway's own computer", () => {
     await store.save(SIGN_IN);
     expect(await store.load()).toBeNull();
     gatewayId = "gateway-a";
-    await store.forget("gateway-a");
+    await store.forget({ gatewayId: "gateway-a", gatewayUrl: "wss://gateway.example:443" });
     expect(storage.data.has(desktopSignInKey("gateway-a", "device-1"))).toBe(false);
     expect(await store.load()).toBeNull();
+  });
+
+  it("leaves no sign-in behind a forget that lands while it is being saved", async () => {
+    const storage = memoryStorage();
+    let release!: () => void;
+    const slow = new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    let gatewayId: string | null = "gateway-a";
+    const store = desktopSignIns({
+      storage,
+      secure: () => slow,
+      gatewayId: () => gatewayId,
+      deviceId: () => "device-1",
+      gatewayUrl: () => "wss://gateway.example:443",
+      session: new Map(),
+    });
+    const saving = store.save(SIGN_IN);
+    const forgetting = store.forget({
+      gatewayId: "gateway-a",
+      gatewayUrl: "wss://gateway.example:443",
+    });
+    gatewayId = null;
+    release();
+    await Promise.all([saving, forgetting]);
+    expect([...storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual([]);
+  });
+
+  it("forgets the sign-in of a gateway whose identity this run never learnt", async () => {
+    const storage = memoryStorage();
+    const saved = desktopSignIns({
+      storage,
+      secure: async () => true,
+      gatewayId: () => "gateway-a",
+      deviceId: () => "device-1",
+      gatewayUrl: () => "wss://gateway.example:443",
+      session: new Map(),
+    });
+    await saved.save(SIGN_IN);
+    // The next start, disconnected: no identity yet.
+    const later = desktopSignIns({
+      storage,
+      secure: async () => true,
+      gatewayId: () => null,
+      deviceId: () => "device-1",
+      gatewayUrl: () => "wss://gateway.example:443",
+      session: new Map(),
+    });
+    await later.forget({ gatewayId: null, gatewayUrl: "wss://gateway.example:443" });
+    expect([...storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual([]);
   });
 
   it("forgets the computer's sign-in with the gateway", async () => {
@@ -424,6 +490,32 @@ describe("the gateway's own computer", () => {
     );
     await client.disconnect();
     expect(storage.data.has(key)).toBe(false);
+    client.stop();
+  });
+
+  it("forgets the computer's sign-in of a gateway after a start that didn't connect", async () => {
+    // A first run: connected, its computer's sign-in kept for it.
+    const first = await openTask();
+    await expect.poll(() => first.client.state.connection.gatewayId).toBe("gateway-test");
+    const deviceId = first.client.state.connection.deviceId!;
+    const store = desktopSignIns({
+      storage: first.storage,
+      secure: async () => true,
+      gatewayId: () => "gateway-test",
+      deviceId: () => deviceId,
+      gatewayUrl: () => URL_A,
+      session: new Map(),
+    });
+    await store.save(SIGN_IN);
+    first.client.stop();
+    // The next start doesn't connect, so the gateway's identity is unknown when it is forgotten.
+    const client = new ClawtrateClient(testHost(new FakeGateway(), first.storage), FAST);
+    await client.start({ resume: "disconnected" });
+    expect(client.state.connection.gatewayId).toBeNull();
+    await client.disconnect();
+    expect([...first.storage.data.keys()].filter((key) => key.includes("desktop-sign-in"))).toEqual(
+      [],
+    );
     client.stop();
   });
 
@@ -534,6 +626,54 @@ describe("the gateway's own computer", () => {
     expect(stream.closed).toBe(1000);
     expect(h.store.clears).toBe(1);
     expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
+  });
+
+  it("tries the password the person typed over the gateway's own, which may be out of date", async () => {
+    const h = harness({ vnc: true, gatewayPassword: "stale" });
+    h.show();
+    await flush();
+    let stream = h.streams[0]!;
+    stream.open();
+    stream.server([...VERSION, 1, 2, ...Array(16).fill(1), 0, 0, 0, 1]);
+    await flush();
+    expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
+    const typed = { username: "", password: "fresh-password" };
+    await h.engine.desktopSignIn(h.viewer, typed);
+    await flush();
+    stream = h.streams[1]!;
+    stream.open();
+    const challenge = Array.from({ length: 16 }, (_, i) => i + 3);
+    stream.server([...VERSION, 1, 2, ...challenge]);
+    await flush();
+    const answer = vncResponse(utf8Bytes(typed.password), Uint8Array.from(challenge));
+    expect(stream.sent.slice(-16)).toEqual([...answer]);
+    // And on the next observer too (Take control), once kept.
+    stream.server([0, 0, 0, 0]);
+    await flush();
+    h.write(VERSION);
+    h.write([1]);
+    await flush();
+    await h.engine.desktopControl(h.viewer, true);
+    await flush();
+    stream = h.streams.at(-1)!;
+    stream.open();
+    stream.server([...VERSION, 1, 2, ...challenge]);
+    await flush();
+    expect(stream.sent.slice(-16)).toEqual([...answer]);
+  });
+
+  it("waits for Host Desktop another device switched on to apply before watching", async () => {
+    const h = harness({ enabled: false });
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("off");
+    // Switched on elsewhere meanwhile, not applied for two more reads.
+    h.enableElsewhere(2);
+    await h.engine.desktopSetUp(h.viewer);
+    await flush(40);
+    expect(h.calls("config.patch")).toEqual([]);
+    expect(h.calls("desktop.observe")).toHaveLength(1);
+    expect(h.desktop().status).not.toBe("off");
   });
 
   it("watches again when the tab is shown again, for the same task or another", async () => {

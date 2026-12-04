@@ -127,17 +127,45 @@ export function desktopSignIns(deps: {
   deviceId(): string | null;
   /** Where a host without secure storage keeps one, in this process only: its owner's. */
   session: Map<string, DesktopSignIn>;
-}): DesktopSignIns & { forget(gatewayId: string | null): Promise<void> } {
+  /** The gateway's address now: a sign-in saved for it is found again by it when forgotten. */
+  gatewayUrl(): string | null;
+}): DesktopSignIns & {
+  forget(gateway: { gatewayId: string | null; gatewayUrl: string | null }): Promise<void>;
+} {
   const session = deps.session;
   const at = (gatewayId = deps.gatewayId()) => {
     const deviceId = deps.deviceId();
     return gatewayId && deviceId ? { key: desktopSignInKey(gatewayId, deviceId), gatewayId } : null;
   };
-  const forget = async (gatewayId: string | null) => {
-    const place = gatewayId ? at(gatewayId) : null;
-    if (!place) return;
-    session.delete(place.key);
-    await deps.storage.delete(place.key);
+  /** Which gateway's sign-in was saved at an address: forgetting needs no identity learnt now. */
+  const byAddress = (url: string | null) => {
+    const deviceId = deps.deviceId();
+    return url && deviceId
+      ? `deviceToken:${encodeURIComponent(url)}:${deviceId}:desktop-sign-in-gateway`
+      : null;
+  };
+  // One at a time, in the order asked: a forget waits for a save already under way, and a save
+  // that a forget overtook writes nothing.
+  let chain: Promise<unknown> = Promise.resolve();
+  let forgets = 0;
+  const serial = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = chain.then(run, run);
+    chain = next.catch(() => undefined);
+    return next;
+  };
+  const forget = (gateway: { gatewayId: string | null; gatewayUrl: string | null }) => {
+    forgets += 1;
+    return serial(async () => {
+      const index = byAddress(gateway.gatewayUrl);
+      const kept = index ? await deps.storage.get(index).catch(() => null) : null;
+      for (const gatewayId of new Set([gateway.gatewayId, kept])) {
+        const place = gatewayId ? at(gatewayId) : null;
+        if (!place) continue;
+        session.delete(place.key);
+        await deps.storage.delete(place.key);
+      }
+      if (index) await deps.storage.delete(index);
+    });
   };
   return {
     load: async () => {
@@ -157,10 +185,21 @@ export function desktopSignIns(deps: {
         ? { username: record.username, password: record.token }
         : null;
     },
-    save: async (signIn) => {
+    save: (signIn) => {
       const place = at();
-      if (!place) return;
-      if (await deps.secure())
+      const index = byAddress(deps.gatewayUrl());
+      const asked = forgets;
+      return serial(async () => {
+        if (!place) return;
+        const secure = await deps.secure();
+        // Forgotten since, or another gateway now: nothing is written.
+        if (forgets !== asked || deps.gatewayId() !== place.gatewayId) return;
+        if (!secure) {
+          session.clear();
+          session.set(place.key, signIn);
+          return;
+        }
+        if (index) await deps.storage.set(index, place.gatewayId);
         await deps.storage.set(
           place.key,
           JSON.stringify({
@@ -169,12 +208,9 @@ export function desktopSignIns(deps: {
             gatewayId: place.gatewayId,
           }),
         );
-      else {
-        session.clear();
-        session.set(place.key, signIn);
-      }
+      });
     },
-    clear: () => forget(deps.gatewayId()),
+    clear: () => forget({ gatewayId: deps.gatewayId(), gatewayUrl: deps.gatewayUrl() }),
     forget,
   };
 }
@@ -505,11 +541,14 @@ export class DesktopView {
     const before = await this.ctx.request("config.get", {}).then(readHostDesktop, () => null);
     if (turn !== this.turn) return;
     if (!before) return fail();
-    if (!before.enabled) {
+    // Switched on and applied already: watched at once. Else read back until it applies, after
+    // switching it on here, or as another client switched it on.
+    if (!before.enabled || !before.applied) {
       // A lost answer may have been taken: the read back below says which.
-      await this.ctx
-        .request("config.patch", { raw: HOST_DESKTOP_PATCH, baseHash: before.hash })
-        .catch(() => undefined);
+      if (!before.enabled)
+        await this.ctx
+          .request("config.patch", { raw: HOST_DESKTOP_PATCH, baseHash: before.hash })
+          .catch(() => undefined);
       const started = this.ctx.now();
       for (;;) {
         if (turn !== this.turn) return;
@@ -591,8 +630,9 @@ export class DesktopView {
     const record = asRecord(answer);
     let password: string | null = null;
     if (record?.auth === "vnc-password" && record.preauthenticated !== true) {
-      password =
-        typeof record.vncPassword === "string" ? record.vncPassword : (signIn?.password ?? null);
+      // What the person typed wins over the gateway's own, which may be out of date.
+      const typed = signIn && !signIn.username ? signIn.password : null;
+      password = typed ?? (typeof record.vncPassword === "string" ? record.vncPassword : null);
       if (!password) {
         this.release(wsPath);
         return this.patch({ status: "sign-in", asks: "password", control: false });
@@ -687,6 +727,10 @@ export class DesktopView {
         return;
       }
       if (this.greeting !== null) {
+        if (this.early.length + bytes.length > MAX_DESKTOP_BUFFER) {
+          this.close();
+          return this.patch({ status: "unreachable", control: false });
+        }
         this.early = concat([this.early, bytes]);
         return;
       }
@@ -703,9 +747,13 @@ export class DesktopView {
       // An upgrade refused before it opened (by a proxy, say) leaves its ticket unused: given back.
       if (this.unused) this.release(this.unused);
       this.unused = null;
-      // The screen's bytes no one read yet go with the stream.
+      // The screen's bytes no one read yet go with the stream, and the sign-in with it.
       this.chunks.length = 0;
       this.buffered = 0;
+      this.signing = null;
+      this.greeting = null;
+      this.swallow = 0;
+      this.early = new Uint8Array(0);
       this.end();
       // The computer refused the sign-in: it is forgotten, and the form shows again.
       if (event.code === 1008 && !signedIn && /denied|authentication/i.test(event.reason)) {
@@ -827,6 +875,11 @@ export class DesktopView {
     if (this.unused) this.release(this.unused);
     this.unused = null;
     this.filter = null;
+    // The sign-in under way (it holds the password) and what came before the viewer was ready.
+    this.signing = null;
+    this.greeting = null;
+    this.swallow = 0;
+    this.early = new Uint8Array(0);
     this.pending = [];
     this.pendingBytes = 0;
     this.chunks.length = 0;

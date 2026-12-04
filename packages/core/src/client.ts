@@ -2820,6 +2820,7 @@ export class ClawtrateClient {
     secure: () => this.secureCredentials(),
     gatewayId: () => this.state.connection.gatewayId,
     deviceId: () => this.state.connection.deviceId,
+    gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
@@ -3377,7 +3378,10 @@ export class ClawtrateClient {
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
-      const forgotten = this.state.connection.gatewayId;
+      const forgotten = {
+        gatewayId: this.state.connection.gatewayId,
+        gatewayUrl: this.settings.url,
+      };
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
