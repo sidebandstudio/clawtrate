@@ -573,9 +573,12 @@ export function notRunWords(
   }
 }
 
-/** Words of the gateway's own that name a model: only then does the card point at the model. */
+/**
+ * Words of the gateway's own that name a model: only then does the card point at the model. Its
+ * settings' "Models" section, as in "Sign in again under Models", names none.
+ */
 function namesModel(cause: NotRunCause | null): boolean {
-  return /\bmodels?\b/i.test(cause?.words ?? "");
+  return /\bmodels?\b|^Models?\b/.test(cause?.words ?? "");
 }
 
 /**

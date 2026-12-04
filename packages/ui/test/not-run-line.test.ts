@@ -131,10 +131,18 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
     expect(words(failed("Error: The session is locked by another device."))).toBe(
       "The gateway couldn't run this message | The gateway's reason is under Details.",
     );
-    // Words that do keep the way to change it.
-    expect(words(failed("Error: The model is overloaded."))).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
-    );
+    // Words that do keep the way to change it; the settings' Models section is no model.
+    for (const said of ["Error: The model is overloaded.", "Model overloaded."])
+      expect(words(failed(said))).toBe(
+        "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+      );
+    expect(
+      words(
+        failed(
+          "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
+        ),
+      ),
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
     // 2026.11.10's history, after a reload, for a message it failed at dispatch.
     expect(
       words(
