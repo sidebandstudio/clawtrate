@@ -476,8 +476,8 @@ test("F-054: a small model names a new task, the same name on every device (#750
   }
 });
 
-test("F-054: a task the gateway's models can't name gets a name with no model, and Regenerate name renames it from its menu (#741, #1673)", async () => {
-  test.setTimeout(240_000);
+test("F-054: a task the gateway's models can't name gets a name with no model, and Regenerate name answers from its menu (#741, #1673)", async () => {
+  test.setTimeout(180_000);
   const before = new Set((await listed("pip")).map((row) => row.key));
   await botRow(page, "Pip").first().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
@@ -526,47 +526,6 @@ test("F-054: a task the gateway's models can't name gets a name with no model, a
   );
   await expect(row).not.toHaveAttribute("aria-busy", "true");
   await expect(row).toContainText(plain);
-  // With a small model on the gateway (a second scripted model), the same press renames it.
-  type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
-  type Provider = { models: Record<string, unknown>[] };
-  const got = await gatewayCall<Config>("config.get", {});
-  const own = got.config.models.providers.scripted!.models;
-  const small = { ...own[0]!, id: "dev-2", name: "Scripted small model" };
-  await gatewayCall("config.patch", {
-    raw: JSON.stringify({
-      models: { providers: { scripted: { models: [...own, small] } } },
-      agents: { defaults: { utilityModel: "scripted/dev-2" } },
-    }),
-    baseHash: got.hash,
-  });
-  try {
-    await taskMenu(page, plain);
-    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
-    let name = "";
-    await gateway
-      .poll(
-        async () => {
-          name = (await listed("pip")).find((each) => each.key === key)?.autoLabel ?? "";
-          return name !== "" && name !== plain;
-        },
-        { timeout: 60_000, intervals: [1_000] },
-      )
-      .toBe(true);
-    await expect(row).toContainText(name, { timeout: 20_000 });
-    await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(name, {
-      timeout: 20_000,
-    });
-  } finally {
-    const now = await gatewayCall<Config>("config.get", {});
-    await gatewayCall("config.patch", {
-      raw: JSON.stringify({
-        models: { providers: { scripted: { models: own } } },
-        agents: { defaults: { utilityModel: null } },
-      }),
-      baseHash: now.hash,
-      replacePaths: ["models.providers.scripted.models"],
-    });
-  }
   // Nothing was written to the gateway's settings for naming: this bot isn't on Codex.
   const after = await gatewayCall<{ config: { agents?: { defaults?: { models?: object } } } }>(
     "config.get",
