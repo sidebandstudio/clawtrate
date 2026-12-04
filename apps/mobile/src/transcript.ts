@@ -2,9 +2,8 @@
 // centred stamps, your messages with the files they carried, the bot's with the
 // files it handed over under the row that carried them, and each
 // of the bot's actions as one line in the engine's own words (`lineOf`, `foldLineOf`, grouped by
-// `groupFeed` as the desktop groups them), with the calls it opens to (`ActionCard`), as this
-// connection sees them. Reasoning stays folded away, as the
-// design says; it is not drawn here. A run that is going on shows its streaming
+// `groupFeed` as the desktop groups them), with their calls and any shared reasoning. The chat
+// puts those rows inside the run's disclosure after it has placed questions and queued messages. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
@@ -57,7 +56,6 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import type { ChatShownRow } from "./presentation/questions.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
@@ -133,22 +131,12 @@ export type ChatRow =
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
   | EndingRow;
 
-/** The row a tap on the status line brings into view. */
-export function runningActionRow(rows: readonly ChatShownRow[], callId: string | null) {
-  if (callId === null) return undefined;
-  return rows.find(
-    (row) =>
-      (row.kind === "action" && row.calls.some((call) => call.id === callId)) ||
-      (row.kind === "messaged" && row.callId === callId),
-  );
-}
-
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
  * status line's words, and the avatar's state and badge. `tone` is the connection's: live while
  * connected and the task is caught up, lost while it reconnects or catches up, off when the person
  * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
- * or works, as the desktop's phrase. `callId` is the running call the line brings into view.
+ * or works, as the desktop's phrase. `callId` names the running call.
  * `name` is the bot's, as the line says it to VoiceOver.
  */
 export type RunningLine = {
@@ -488,6 +476,15 @@ function rowsOf(
   // (`placeFiles`); the rest go under the turn.
   const turn: ChatRow[] = [];
   const rowOf = new Map<string, number>();
+  const thought = (value: Thought | null) => {
+    if (value)
+      turn.push({
+        kind: "thought",
+        id: value.id,
+        thought: value,
+        revision: run?.reasoningRevision ?? 0,
+      });
+  };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
@@ -498,14 +495,10 @@ function rowsOf(
         ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
         ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
       });
-    } else if (group.type === "thought" && group.place === "reply") {
-      turn.push({
-        kind: "thought",
-        id: group.key,
-        thought: group.thought,
-        revision: run?.reasoningRevision ?? 0,
-      });
+    } else if (group.type === "thought") {
+      thought(group.thought);
     } else if (group.type === "action") {
+      thought(group.thought);
       const call = seen(group.call, link);
       const line = lineOf(call, ctx);
       turn.push({
@@ -516,8 +509,10 @@ function rowsOf(
         calls: [call],
       });
     } else if (group.type === "card") {
+      thought(group.thought);
       turn.push({ kind: "messaged", id: group.key, callId: group.key });
     } else if (group.type === "fold") {
+      for (const member of group.members) thought(member.thought);
       const calls = group.members.map((member) => seen(member.call, link));
       const line = foldLineOf(calls, ctx);
       turn.push({ kind: "action", id: group.key, text: line.title, spoken: line.spoken, calls });
@@ -627,15 +622,13 @@ export function chatRows(
     const from = incoming.get(item.id);
     const steered = isSteerRow(item, transcript);
     if (item.role === "user") previousUser = item.id;
+    const showThinking = ends.showThinking === true && item.role === "assistant";
     const thoughtRun =
-      ends.showThinking && item.role === "assistant" && !item.runless && previousUser
-        ? started.get(previousUser)
+      showThinking && !item.runless
+        ? (item.blocks
+            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
         : undefined;
-    const showThinking =
-      ends.showThinking === true &&
-      item.role === "assistant" &&
-      !item.blocks.some((block) => block.kind === "tool-call") &&
-      !(thoughtRun?.omittedTools || thoughtRun?.steps.some((step) => step.kind === "tool"));
     const read = [
       showThinking,
       thoughtRun,

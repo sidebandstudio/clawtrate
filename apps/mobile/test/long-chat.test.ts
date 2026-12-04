@@ -326,6 +326,8 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
   await act(async () => {
     renderer = create(tree(first), { createNodeMock });
   });
+  for (const line of all(renderer, "run-line"))
+    if (line.props.accessibilityState?.expanded === false) await press(line);
   /** The chat drawn again, with this bot and state. */
   const redraw = (screen: Screen) => act(async () => renderer.update(tree(screen)));
   let seq = 0;
@@ -653,7 +655,7 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
 
-  it("draws a kept row again when what it draws beside itself changes: your pictures coming on screen, the card under it, the connection its bot's files load on, and the bot's name", async () => {
+  it("draws a kept row again when pictures come on screen, the files' connection or the bot's name changes", async () => {
     const shelf = {
       kind: "image",
       fileName: "shelf.png",
@@ -717,7 +719,7 @@ describe("#55: a long chat while a reply streams", () => {
     await redraw({ state: copied });
     expect(host("BotFiles")[0]!.props.drawnOn).not.toBe(read0);
 
-    // The read's card touches the command's under it; without it, it has its own corners.
+    // Actions from separate runs have separate disclosures and keep their own corners.
     const read = () =>
       all(renderer, "action-card").find((node) =>
         (
@@ -726,14 +728,14 @@ describe("#55: a long chat while a reply streams", () => {
       )!;
     const corner = () =>
       (read().props.style as { borderBottomLeftRadius: number }).borderBottomLeftRadius;
-    const touching = corner();
+    const rounded = corner();
     const without = (state: ClawtrateState) => {
       const transcript = state.transcripts[KEY]!;
       const items = transcript.items.filter((item) => !item.id.startsWith("a2"));
       return { ...secure(state), transcripts: { [KEY]: { ...transcript, items } } };
     };
     await redraw({ state: without });
-    expect(corner()).not.toBe(touching);
+    expect(corner()).toBe(rounded);
 
     // The bot is renamed: a reply to its message names it as it is called now.
     await redraw({ state: without, bot: { ...BOT, name: "Pip" } });

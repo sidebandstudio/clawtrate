@@ -139,6 +139,7 @@ import {
   expectWarning,
   farPictureSteps,
   farReadProblems,
+  frame,
   gatewayCall,
   gatewayLines,
   gatewayLog,
@@ -7454,6 +7455,7 @@ describe("the iOS app", () => {
     await gatewayCall("sessions.patch", { key, reasoningLevel: "on" });
     const thinking = "This will take a while, so I will stream it slowly.";
     const line = { id: "thought-line", text: "Thought for .+" };
+    const activity = { id: "run-line", text: line.text };
     const body = { id: "thought-text", text: lit(thinking) };
     const task = { id: `task-${lit(key)}` };
     let event: Record<string, unknown> | undefined;
@@ -7538,22 +7540,23 @@ describe("the iOS app", () => {
     await answered("thought-reply", key, [
       waitFor({ id: "turn-bot" }, 120_000),
       waitGone({ id: "running" }, 90_000),
-      scrollTo(line, "UP"),
+      scrollTo(activity, "UP"),
+      notSee(line),
       still,
       notSee({ id: "thought-text" }),
       notSee({ id: "thought-raw-toggle" }),
     ]);
     expect(event, "the last cumulative thinking event delivered to this phone").toBeDefined();
     const closed = await layout();
-    expect(closed.get("thought-line")).toHaveLength(1);
+    expect(closed.get("run-line")).toHaveLength(1);
     expect(closed.get("turn-bot")).toHaveLength(1);
-    expect(closed.get("thought-line")![0]!.y2).toBeLessThanOrEqual(
-      closed.get("turn-bot")![0]!.y1 + 1,
-    );
-    for (const id of ["action-line", "run-line"]) expect(closed.has(id), id).toBe(false);
-    await annotate(closed.get("thought-line")![0]!.text, "notice");
+    expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1 + 1);
+    for (const id of ["action-line", "thought-line"]) expect(closed.has(id), id).toBe(false);
+    await annotate(closed.get("run-line")![0]!.text, "notice");
     await shoot("thought-closed");
     await steps("thought-open", [
+      tap(activity),
+      waitFor(line),
       tap(line),
       waitFor(body),
       see({ id: "thought-raw-toggle" }),
@@ -7609,6 +7612,75 @@ describe("the iOS app", () => {
     ]);
   });
 
+  it("F-655: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
+    annotate,
+  }) => {
+    await firstRun("otto", annotate);
+    const { key } = await gatewayTask("otto", "Activity check");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(async () => {
+      await front.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    });
+    await pairWritingPhone(front.url);
+    await steps("activity-chat", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("otto"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+
+    const prompt = "#steps";
+    const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
+    const reply = { text: "I listed my workspace and read my instructions.*" };
+    await answered("activity-reply", key, [
+      typeInto("composer-field", prompt),
+      tap({ id: "send" }),
+      waitFor(reply, 180_000),
+      waitGone({ id: "running" }, 90_000),
+    ]);
+    await steps("activity-closed", [
+      scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
+      still,
+      notSee({ id: "action-line" }),
+      notSee({ id: "thought-line" }),
+    ]);
+    const closed = await layout();
+    expect(closed.get("run-line")).toHaveLength(1);
+    expect(closed.get("turn-user")![0]!.y2).toBeLessThanOrEqual(closed.get("run-line")![0]!.y1);
+    expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
+    await shoot("activity");
+    if (frame().pointsWide === 375) {
+      textSize("accessibility-extra-extra-extra-large");
+      await steps("activity-largest-text", [
+        "hideKeyboard",
+        scrollTo(line, "UP", LARGEST_TEXT_SCROLL_MS),
+        still,
+        see(line),
+      ]);
+      await shoot("activity-ax5");
+      textSize("large");
+      await steps("activity-normal-text", [scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS), still]);
+    }
+    await steps("activity-open", [tap(line), waitFor({ id: "action-line" })]);
+    await shoot("activity-open");
+    await steps("activity-reclose", [tap(line), waitGone({ id: "action-line" }), see(line)]);
+
+    // One action before the question and another after it.
+    await answered("activity-question", key, [
+      typeInto("composer-field", "#read #ask #read"),
+      tap({ id: "send" }),
+      waitFor({ id: "question-card" }, 180_000),
+      scrollTo(
+        { id: "question-title", text: lit("Which route should I plan for Saturday?") },
+        "DOWN",
+      ),
+      notSee({ id: "action-line" }),
+    ]);
+    await shoot("activity-question");
+  });
+
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
     const key = "agent:otto:disk-space";
     // The seeded task's read of Otto's own instructions, as its card's line starts.
@@ -7635,6 +7707,8 @@ describe("the iOS app", () => {
       // From the title at the top, so that the line comes up from below: a line under the header's
       // band counts as in view.
       scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      scrollTo({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      tap({ id: "run-line", text: ".*actions?.*" }),
       scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
       still,
       notSee({ id: "action-readable" }),
@@ -7838,7 +7912,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason, then its run line with its action; Dismiss folds the card to its line, which opens it again", async () => {
+  it("F-090 F-102: on iPhone, a turn that fails ends in its card, the triangle, the bot couldn't finish it and the gateway's reason beside the run's closed activity line; Dismiss folds the card to its line, which opens it again", async () => {
     const { key } = await gatewayTask("otto", "Endings check");
     try {
       // One file read, then the model request fails (the scripted model's `#model-error`).
@@ -7864,6 +7938,7 @@ describe("the iOS app", () => {
         see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
         see({ id: "turn-error-reason", text: ".*scripted model was asked to fail.*" }),
         see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+        notSee({ id: "action-line" }),
       ]);
       await shoot("turn-error");
       await steps("endings-dismiss", [
@@ -8038,6 +8113,8 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-bot" }, 60_000),
         scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
         still,
+        scrollTo({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
         see({ id: "jump-to-latest" }),
