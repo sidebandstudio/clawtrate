@@ -522,18 +522,18 @@ function HookSetting({
  * instructions, and there is nothing a person could do from here until Clawtrate installs its
  * plugins itself.
  */
-function BotVoicePane({
+function useBotVoice({
   canWrite,
   announce,
-  part,
+  shown,
   onOpen,
 }: {
   canWrite: boolean;
   announce: (text: string) => void;
-  /** General's row, with the switch; or its page, with the hook, the guide and its limits. */
-  part: "row" | "page";
+  /** General or its Bot voice page is on screen: one reading serves both. */
+  shown: boolean;
   onOpen: () => void;
-}) {
+}): { row: ReactNode; page: ReactNode } {
   const bridge = useBridge();
   const { connection, voiceChanges } = useClawtrateState();
   const connected = connection.status === "connected";
@@ -582,16 +582,28 @@ function BotVoicePane({
   useEffect(() => {
     keyNow.current = readKey;
   }, [readKey]);
-  // A save's answer that arrives after the pane closed belongs to no screen: it is dropped.
+  // A save's answer that arrives once General and its page are left belongs to no screen: it is
+  // dropped, and what was read is let go, so coming back reads it afresh.
   const mounted = useRef(false);
   useEffect(() => {
-    mounted.current = true;
+    mounted.current = shown;
     return () => {
       mounted.current = false;
     };
-  }, []);
+  }, [shown]);
+  const [wasShown, setWasShown] = useState(shown);
+  if (wasShown !== shown) {
+    setWasShown(shown);
+    if (!shown) {
+      setVoice(null);
+      setReadsDone(null);
+      setReadError(null);
+      setSaveError(null);
+      setPending(null);
+    }
+  }
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || !shown) return;
     let live = true;
     bridge.invoke({ type: "readBotVoice" }).then(
       (read) => {
@@ -610,97 +622,13 @@ function BotVoicePane({
     return () => {
       live = false;
     };
-  }, [bridge, readKey, connected]);
+  }, [bridge, readKey, connected, shown]);
   // True while the value shown is the gateway's latest answer to this connection.
   const fresh = readsDone === readKey;
   const confirmed = connected && fresh;
-  const retry = (
-    <div className="b-actions">
-      <button type="button" className="button" onClick={() => setReads((n) => n + 1)}>
-        Try again
-      </button>
-    </div>
-  );
-
-  // General's row when there is no switch to offer: the state in a word, opening the page.
-  const openRow = (value: string) => (
-    <OpenRow name="Bot voice" value={value} page="voice" onOpen={onOpen} testId="bot-voice-row" />
-  );
-  if (!voice && part === "row")
-    return openRow(error ? "Couldn't read" : connected ? "Reading…" : "Not connected");
-  if (!voice)
-    return error ? (
-      <div className="b-note" data-tone="danger" role="alert" data-testid="bot-voice">
-        <div>
-          <p>Couldn't read the bots' voice setting. {error}</p>
-          {retry}
-        </div>
-      </div>
-    ) : (
-      <p className="b-hint" data-testid="bot-voice">
-        {connected
-          ? "Reading the bots' voice setting from the gateway…"
-          : "The bots' voice setting is read once Clawtrate is connected."}
-      </p>
-    );
-
-  // A gateway that doesn't say which gateway it is: a change can't be tied to it, so none is offered.
-  if (stored?.stamp.gatewayId === null && connected && fresh && part === "row")
-    return openRow("Not available");
-  if (stored?.stamp.gatewayId === null && connected && fresh)
-    return (
-      <div className="b-note" data-tone="warn" data-testid="bot-voice">
-        <div>
-          <p data-testid="bot-voice-unidentified">
-            The gateway didn't say which gateway it is, so Clawtrate can't tie a change to it. Bot
-            voice isn't available on this connection.
-          </p>
-          {retry}
-        </div>
-      </div>
-    );
-
-  // Whether what follows is the gateway's latest answer, for every kind of answer.
-  const freshness = confirmed ? null : (
-    <div data-testid="bot-voice-freshness">
-      {!connected ? (
-        <p className="b-hint">Not connected. This is what the gateway said when last read.</p>
-      ) : error ? (
-        <>
-          <div className="form-error" role="alert">
-            Couldn't read the setting again. {error} This is what the gateway said when last read.
-          </div>
-          {retry}
-        </>
-      ) : (
-        <p className="b-hint">Checking with the gateway. This is what it said when last read.</p>
-      )}
-    </div>
-  );
-
-  // No plugin, or a refusal from a gateway that lists no methods, which is how one without it
-  // answers: nothing to show.
-  if (voice.status === "missing" || (voice.status === "refused" && voice.advertised === null))
-    return null;
-  if (voice.status === "refused" && part === "row") return openRow("Not available");
-  if (voice.status === "refused")
-    return (
-      <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
-        {freshness}
-        <div className="b-note" data-tone="warn">
-          <div>
-            <p data-testid="bot-voice-refused">
-              The gateway has Clawtrate's voice plugin, but it won't show this connection the
-              setting. The plugin on the gateway may be a different version from the one this
-              Clawtrate works with. The gateway said: {voice.message}
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  const change = (on: boolean) => {
+  const change = (on: boolean, stamp: GatewayStamp) => {
     // Bound to the gateway whose setting is on screen: the host refuses it for any other.
-    const asked = { key: readKey, stamp: voice.stamp };
+    const asked = { key: readKey, stamp };
     setPending(asked);
     lastSave.current = asked;
     setSaveError(null);
@@ -737,61 +665,156 @@ function BotVoicePane({
       },
     );
   };
-  const onOff = voice.on ? "On" : "Off";
-  const settings = voice.hookSettings;
-  if (part === "row") {
-    // One grey line at most: what keeps the switch from mattering, or from being pressed.
-    const line = !confirmed
-      ? connected
-        ? "Checking with the gateway…"
-        : "Not connected"
-      : voice.hook !== "allowed"
-        ? "The gateway's config blocks it"
-        : !canWrite
-          ? "Changing it needs write access"
-          : null;
-    return (
+  const view = (part: "row" | "page"): ReactNode => {
+    const retry = (
+      <div className="b-actions">
+        <button type="button" className="button" onClick={() => setReads((n) => n + 1)}>
+          Try again
+        </button>
+      </div>
+    );
+
+    // General's row when there is no switch to offer: the state in a word, opening the page.
+    const openRow = (value: string) => (
+      <OpenRow name="Bot voice" value={value} page="voice" onOpen={onOpen} testId="bot-voice-row" />
+    );
+    // A read that failed: its line on the row, with Try again, as on the page.
+    const readFailedRow = (words: string) => (
       <div className="b-row" data-testid="bot-voice-row">
         <span className="b-row-main">
-          <button type="button" className="settings-row-name" data-page="voice" onClick={onOpen}>
-            <span id="bot-voice-label">Bot voice</span>
+          <button
+            type="button"
+            className="settings-row-name"
+            data-page="voice"
+            aria-label="Bot voice details"
+            onClick={onOpen}
+          >
+            <span>Bot voice</span>
             <ChevronIcon />
           </button>
-          {line && <small data-testid="bot-voice-line">{line}</small>}
+          <small data-testid="bot-voice-line" role="alert">
+            {words}
+          </small>
         </span>
         <button
           type="button"
-          className="b-switch"
-          role="switch"
-          aria-checked={voice.on}
-          aria-labelledby="bot-voice-label"
-          aria-busy={saving || undefined}
-          aria-disabled={saving || undefined}
-          disabled={!canWrite || !confirmed}
-          data-testid="bot-voice-switch"
-          onClick={() => {
-            if (!saving) change(!voice.on);
-          }}
-        />
+          className="button"
+          data-size="sm"
+          onClick={() => setReads((n) => n + 1)}
+        >
+          Try again
+        </button>
       </div>
     );
-  }
-  return (
-    <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
-      <div className="facts">
-        <div className="b-row">
+    if (!voice && part === "row")
+      return error
+        ? readFailedRow("Couldn't read it from the gateway")
+        : openRow(connected ? "Reading…" : "Not connected");
+    if (!voice)
+      return error ? (
+        <div className="b-note" data-tone="danger" role="alert" data-testid="bot-voice">
+          <div>
+            <p>Couldn't read the bots' voice setting. {error}</p>
+            {retry}
+          </div>
+        </div>
+      ) : (
+        <p className="b-hint" data-testid="bot-voice">
+          {connected
+            ? "Reading the bots' voice setting from the gateway…"
+            : "The bots' voice setting is read once Clawtrate is connected."}
+        </p>
+      );
+
+    // A gateway that doesn't say which gateway it is: a change can't be tied to it, so none is offered.
+    if (stored?.stamp.gatewayId === null && connected && fresh && part === "row")
+      return openRow("Not available");
+    if (stored?.stamp.gatewayId === null && connected && fresh)
+      return (
+        <div className="b-note" data-tone="warn" data-testid="bot-voice">
+          <div>
+            <p data-testid="bot-voice-unidentified">
+              The gateway didn't say which gateway it is, so Clawtrate can't tie a change to it. Bot
+              voice isn't available on this connection.
+            </p>
+            {retry}
+          </div>
+        </div>
+      );
+
+    // Whether what follows is the gateway's latest answer, for every kind of answer.
+    const freshness = confirmed ? null : (
+      <div data-testid="bot-voice-freshness">
+        {!connected ? (
+          <p className="b-hint">Not connected. This is what the gateway said when last read.</p>
+        ) : error ? (
+          <>
+            <div className="form-error" role="alert">
+              Couldn't read the setting again. {error} This is what the gateway said when last read.
+            </div>
+            {retry}
+          </>
+        ) : (
+          <p className="b-hint">Checking with the gateway. This is what it said when last read.</p>
+        )}
+      </div>
+    );
+
+    // No plugin, or a refusal from a gateway that lists no methods, which is how one without it
+    // answers: nothing to show.
+    if (voice.status === "missing" || (voice.status === "refused" && voice.advertised === null))
+      return null;
+    if (voice.status === "refused" && part === "row") return openRow("Not available");
+    if (voice.status === "refused")
+      return (
+        <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
+          {freshness}
+          <div className="b-note" data-tone="warn">
+            <div>
+              <p data-testid="bot-voice-refused">
+                The gateway has Clawtrate's voice plugin, but it won't show this connection the
+                setting. The plugin on the gateway may be a different version from the one this
+                Clawtrate works with. The gateway said: {voice.message}
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    const onOff = voice.on ? "On" : "Off";
+    const settings = voice.hookSettings;
+    if (part === "row") {
+      // One grey line at most: what keeps the switch from mattering, or from being pressed.
+      // A refused change: the switch stays as the gateway holds it, and the row says so.
+      if (saveError === null && error && connected) return readFailedRow("Couldn't check it again");
+      const line = saveError
+        ? `Not changed. ${saveError}`
+        : !confirmed
+          ? connected
+            ? "Checking with the gateway…"
+            : "Not connected"
+          : voice.hook !== "allowed"
+            ? "The gateway's config blocks it"
+            : !canWrite
+              ? "Changing it needs write access"
+              : null;
+      return (
+        <div className="b-row" data-testid="bot-voice-row">
           <span className="b-row-main">
-            <span>
+            <button
+              type="button"
+              className="settings-row-name"
+              data-page="voice"
+              aria-label="Bot voice details"
+              onClick={onOpen}
+            >
               <span id="bot-voice-label">Bot voice</span>
-              <InfoTip id="bot-voice-note" about="Bot voice" />
-            </span>
-            <small data-testid="bot-voice-state">
-              {confirmed
-                ? `${onOff}, as the gateway reads it${voice.changedAt === null ? ", by default" : ""}.`
-                : connected
-                  ? `${onOff} when last read. Checking with the gateway…`
-                  : `${onOff} when last read. Not connected, so it isn't confirmed.`}
-            </small>
+              <ChevronIcon />
+            </button>
+            {line && (
+              <small data-testid="bot-voice-line" role={saveError ? "alert" : undefined}>
+                {line}
+              </small>
+            )}
           </span>
           <button
             type="button"
@@ -799,81 +822,117 @@ function BotVoicePane({
             role="switch"
             aria-checked={voice.on}
             aria-labelledby="bot-voice-label"
-            aria-describedby={canWrite ? "bot-voice-note" : "bot-voice-note bot-voice-write"}
             aria-busy={saving || undefined}
-            // Unavailable while its own save is on its way, and still focused.
             aria-disabled={saving || undefined}
             disabled={!canWrite || !confirmed}
             data-testid="bot-voice-switch"
             onClick={() => {
-              if (!saving) change(!voice.on);
+              if (!saving) change(!voice.on, voice.stamp);
             }}
           />
         </div>
-      </div>
-      <InfoCard id="bot-voice-note">
-        While it&apos;s on, a voice guide is added to a bot&apos;s system prompt each time the
-        gateway runs the plugin&apos;s hook, if its config permits the hook. The guide asks the bots
-        to talk plainly and kindly, with no em dashes.
-      </InfoCard>
-      {/* Why the switch can't be pressed: status, so it stays in view. */}
-      {!canWrite && (
-        <p className="b-hint" id="bot-voice-write">
-          Changing it needs write access.
-        </p>
-      )}
-      <dl className="facts bot-voice-hook">
-        <div>
-          <dt>Prompt hook permitted</dt>
-          <dd data-testid="bot-voice-hook" className="b-wrap-value">
-            {!confirmed ? "Not confirmed yet." : voice.hook === "allowed" ? "Yes" : "No"}
-          </dd>
-        </div>
-      </dl>
-      <div className="b-actions bot-voice-limits">
-        <VoiceLink href={VOICE_LIMITS}>Where the guide doesn't reach</VoiceLink>
-      </div>
-      {confirmed && voice.hook !== "allowed" && (
-        <div className="b-note" data-tone="warn" data-testid="bot-voice-blocked">
-          <div>
-            <p>
-              The gateway's config doesn't permit the voice plugin's prompt hook, so the plugin adds
-              its guide to no bot's system prompt. Under{" "}
-              <code>plugins.entries.clawtrate-voice.hooks</code> both of these must permit it:
-            </p>
-            <ul>
-              <HookSetting
-                name="allowConversationAccess"
-                rule="must be true."
-                permits={settings?.allowConversationAccess}
-              />
-              <HookSetting
-                name="allowPromptInjection"
-                rule="must not be false."
-                permits={settings?.allowPromptInjection}
-              />
-            </ul>
-            <p>Then restart the gateway. Clawtrate doesn't change the gateway's config.</p>
+      );
+    }
+    return (
+      <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
+        <div className="facts">
+          <div className="b-row">
+            <span className="b-row-main">
+              <span>
+                <span id="bot-voice-label">Bot voice</span>
+                <InfoTip id="bot-voice-note" about="Bot voice" />
+              </span>
+              <small data-testid="bot-voice-state">
+                {confirmed
+                  ? `${onOff}, as the gateway reads it${voice.changedAt === null ? ", by default" : ""}.`
+                  : connected
+                    ? `${onOff} when last read. Checking with the gateway…`
+                    : `${onOff} when last read. Not connected, so it isn't confirmed.`}
+              </small>
+            </span>
+            <button
+              type="button"
+              className="b-switch"
+              role="switch"
+              aria-checked={voice.on}
+              aria-labelledby="bot-voice-label"
+              aria-describedby={canWrite ? "bot-voice-note" : "bot-voice-note bot-voice-write"}
+              aria-busy={saving || undefined}
+              // Unavailable while its own save is on its way, and still focused.
+              aria-disabled={saving || undefined}
+              disabled={!canWrite || !confirmed}
+              data-testid="bot-voice-switch"
+              onClick={() => {
+                if (!saving) change(!voice.on, voice.stamp);
+              }}
+            />
           </div>
         </div>
-      )}
-      {saveError !== null && (
-        <div className="form-error" role="alert">
-          {saveError}
+        <InfoCard id="bot-voice-note">
+          While it&apos;s on, a voice guide is added to a bot&apos;s system prompt each time the
+          gateway runs the plugin&apos;s hook, if its config permits the hook. The guide asks the
+          bots to talk plainly and kindly, with no em dashes.
+        </InfoCard>
+        {/* Why the switch can't be pressed: status, so it stays in view. */}
+        {!canWrite && (
+          <p className="b-hint" id="bot-voice-write">
+            Changing it needs write access.
+          </p>
+        )}
+        <dl className="facts bot-voice-hook">
+          <div>
+            <dt>Prompt hook permitted</dt>
+            <dd data-testid="bot-voice-hook" className="b-wrap-value">
+              {!confirmed ? "Not confirmed yet." : voice.hook === "allowed" ? "Yes" : "No"}
+            </dd>
+          </div>
+        </dl>
+        <div className="b-actions bot-voice-limits">
+          <VoiceLink href={VOICE_LIMITS}>Where the guide doesn't reach</VoiceLink>
         </div>
-      )}
-      {freshness}
-      <details className="b-disclosure" data-testid="bot-voice-guide">
-        <summary>
-          <ChevronIcon />
-          What the guide asks the bots to do
-        </summary>
-        <div className="b-disclosure-body">
-          <pre className="bot-voice-guide">{voice.guide}</pre>
-        </div>
-      </details>
-    </div>
-  );
+        {confirmed && voice.hook !== "allowed" && (
+          <div className="b-note" data-tone="warn" data-testid="bot-voice-blocked">
+            <div>
+              <p>
+                The gateway's config doesn't permit the voice plugin's prompt hook, so the plugin
+                adds its guide to no bot's system prompt. Under{" "}
+                <code>plugins.entries.clawtrate-voice.hooks</code> both of these must permit it:
+              </p>
+              <ul>
+                <HookSetting
+                  name="allowConversationAccess"
+                  rule="must be true."
+                  permits={settings?.allowConversationAccess}
+                />
+                <HookSetting
+                  name="allowPromptInjection"
+                  rule="must not be false."
+                  permits={settings?.allowPromptInjection}
+                />
+              </ul>
+              <p>Then restart the gateway. Clawtrate doesn't change the gateway's config.</p>
+            </div>
+          </div>
+        )}
+        {saveError !== null && (
+          <div className="form-error" role="alert">
+            {saveError}
+          </div>
+        )}
+        {freshness}
+        <details className="b-disclosure" data-testid="bot-voice-guide">
+          <summary>
+            <ChevronIcon />
+            What the guide asks the bots to do
+          </summary>
+          <div className="b-disclosure-body">
+            <pre className="bot-voice-guide">{voice.guide}</pre>
+          </div>
+        </details>
+      </div>
+    );
+  };
+  return { row: view("row"), page: view("page") };
 }
 
 /**
@@ -1149,6 +1208,12 @@ export function Settings({
     allShown: section === "gateway" && page === "openclaw",
     showGatewayBot,
   });
+  const botVoice = useBotVoice({
+    canWrite: connection.canWrite && !info.readOnly,
+    announce,
+    shown: section === "general" && (page === null || page === "voice"),
+    onOpen: () => openPage("voice"),
+  });
   const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
@@ -1386,14 +1451,7 @@ export function Settings({
                 ? { body: <OtherChatsPane announce={announce} />, foot: null }
                 : page === "voice"
                   ? {
-                      body: (
-                        <BotVoicePane
-                          part="page"
-                          canWrite={connection.canWrite && !info.readOnly}
-                          announce={announce}
-                          onOpen={() => {}}
-                        />
-                      ),
+                      body: botVoice.page,
                       foot: null,
                     }
                   : page === "t3"
@@ -1437,12 +1495,7 @@ export function Settings({
               </div>
               <h4 className="b-group">Bots</h4>
               <div className="facts">
-                <BotVoicePane
-                  part="row"
-                  canWrite={connection.canWrite && !info.readOnly}
-                  announce={announce}
-                  onOpen={() => openPage("voice")}
-                />
+                {botVoice.row}
                 {pageRow("checkins", checkInsValue(checkIns, bots))}
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
