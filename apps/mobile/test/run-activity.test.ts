@@ -62,7 +62,7 @@ const event = (stream: string, data: object, ts: number) => ({
   ts,
 });
 
-it("F-655: one completed summary counts calls and keeps the reply, results and run ending visible", () => {
+it("F-670: one completed summary counts calls and keeps the reply, results and run ending visible", () => {
   const raw = new RawTable();
   const activity = [
     event("lifecycle", { phase: "start", startedAt: 1_000 }, 1_000),
@@ -113,7 +113,7 @@ it("F-655: one completed summary counts calls and keeps the reply, results and r
   expect(rows.indexOf(summary!)).toBeLessThan(rows.findIndex((row) => row.kind === "bot"));
 });
 
-it("F-655: a question between actions and a waiting approval stay outside the disclosure", () => {
+it("F-670: a question between actions and a waiting approval stay outside the disclosure", () => {
   const t = transcript({ items: [items[0]!], runs: [{ ...run, anchorItemId: items[0]!.id }] });
   const running = chatRows(TASK, t, "Otto", 1_000, LINK).find((row) => row.kind === "running")!;
   const action = (id: string, status: "waiting" | "returned"): ChatShownRow => ({

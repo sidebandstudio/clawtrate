@@ -139,7 +139,6 @@ import {
   expectWarning,
   farPictureSteps,
   farReadProblems,
-  frame,
   gatewayCall,
   gatewayLines,
   gatewayLog,
@@ -7612,7 +7611,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-655: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
+  it("F-670: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
     annotate,
   }) => {
     await firstRun("otto", annotate);
@@ -7651,7 +7650,8 @@ describe("the iOS app", () => {
     expect(closed.get("turn-user")![0]!.y2).toBeLessThanOrEqual(closed.get("run-line")![0]!.y1);
     expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
     await shoot("activity");
-    if (frame().pointsWide === 375) {
+    const viewport = closed.get("transcript")?.[0];
+    if (viewport && viewport.x2 - viewport.x1 === 375) {
       const task = { id: `task-${lit(key)}` };
       await steps("activity-reopen", [
         tap({ id: "back" }),
