@@ -12,6 +12,7 @@
 import type { ComputerUse, Hands } from "./computer-node.ts";
 import { startComputerNode, ThisComputer } from "./computer-node.ts";
 import type { DeviceSigner, KeyValueStore, WebSocketFactory } from "./host.ts";
+import type { ClawtrateState } from "./types.ts";
 
 export type ThisMacStatus =
   /** No helper serves this app here, or the gateway is on another computer: the row is as before. */
@@ -53,8 +54,15 @@ export type ThisMacHost = {
   version: string;
 };
 
-/** The running task whose latest step is a `computer` call, as the app knows its tasks. */
+/** A task, and its bot's name. */
 export type ComputerTask = { key: string; bot: string | null };
+
+/**
+ * What ties a use of this computer to a task, as the node itself knows it: the task key the
+ * gateway's call carried, when it carried one, and this node's own id, which the gateway's tool
+ * names as the node of each `computer` call it made (its result's `details.node`).
+ */
+export type UseTie = { sessionKey: string | null; nodeId: string };
 
 export type ThisMacContext = {
   host: ThisMacHost;
@@ -68,8 +76,12 @@ export type ThisMacContext = {
   pairingWaits(): boolean;
   /** A node-only setup code (`device.pair.setupCode`), from this app's admin connection. */
   nodeCode(url: string): Promise<string | null>;
-  /** The tasks running a `computer` step now. */
-  computerTasks(): ComputerTask[];
+  /**
+   * The one task this use belongs to: the task the call named, or else the one task whose running
+   * run's latest `computer` call the gateway sent to this node. Null when nothing ties it, or when
+   * more than one does.
+   */
+  tiedTask(tie: UseTie): ComputerTask | null;
   stopTask(key: string): Promise<void>;
   set(pane: ThisMacPane): void;
   get(): ThisMacPane;
@@ -93,9 +105,22 @@ export class ThisMac {
   private wanted = false;
   private turn = 0;
   private stopping: Promise<string | null> | null = null;
+  /** Every node of this run letting go of what it held: quitting waits for all of them. */
+  private releasing: Promise<unknown> = Promise.resolve();
+  /** A node ran in this run: quitting asks it to let go, whatever the row says now. */
+  private ran = false;
+  /** The gateway confirmed the node's pairing on its connection now: only then is it Awake. */
+  private connected = false;
+  /** This node's own id, read from its key when it starts. */
+  private nodeId: string | null = null;
 
   constructor(ctx: ThisMacContext) {
     this.ctx = ctx;
+  }
+
+  /** A node ran in this run, so the app's quit lets go of whatever it may still hold. */
+  get hasRun(): boolean {
+    return this.ran;
   }
 
   /** A bot is using this computer through Clawtrate right now: the node stops with the app. */
@@ -128,8 +153,10 @@ export class ThisMac {
     if (turn !== this.turn) return;
     if (!this.wanted) return this.patch({ status: "off" });
     if (!status.screen) return this.patch({ status: "needs-screen" });
-    if (!this.ctx.host.accessibility(false)) return this.patch({ status: "needs-accessibility" });
-    if (this.node) return this.patch({ status: this.inUse ? "working" : "awake" });
+    // What the helper itself reports counts: Accessibility, and posting events, as it posts them.
+    if (!status.accessibility || !status.postEvent || !this.ctx.host.accessibility(false))
+      return this.patch({ status: "needs-accessibility" });
+    if (this.node) return this.patch({ status: this.readyWord() });
     await this.pair(url);
   }
 
@@ -169,13 +196,19 @@ export class ThisMac {
     await this.refresh();
   }
 
+  /** Awake or Working once the gateway confirmed the pairing; Setting up until then. */
+  private readyWord(): ThisMacStatus {
+    return !this.connected ? "setting-up" : this.inUse ? "working" : "awake";
+  }
+
   private async pair(url: string): Promise<void> {
+    // Never while this app's own pairing or a scope request of its own waits, on any start, a
+    // saved set-up's included: the next refresh.
+    if (this.ctx.pairingWaits()) return this.patch({ status: "setting-up" });
     const setUp = (await this.ctx.storage.get(THIS_MAC_SET_UP_KEY)) === "1";
     let code: string | null = null;
     if (!setUp) {
       if (!this.ctx.canAdmin()) return this.patch({ status: "needs-admin" });
-      // Never while this app's own pairing or a scope request of its own waits: the next refresh.
-      if (this.ctx.pairingWaits()) return this.patch({ status: "setting-up" });
       this.patch({ status: "setting-up" });
       code = await this.ctx.nodeCode(url);
       if (!code) return this.patch({ status: "failed" });
@@ -191,12 +224,18 @@ export class ThisMac {
       hands,
       ownPids: () => this.ctx.host.ownPids(),
       onUse: (use) => this.used(use),
+      onCall: (use) => this.used(use),
       onPermission: (missing) => {
         if (missing)
           this.patch({ status: missing === "screen" ? "needs-screen" : "needs-accessibility" });
       },
     });
     this.nodeUrl = url;
+    this.ran = true;
+    // A helper that dies ends the use at once: the pill comes down, and what was held is let go on
+    // a fresh helper.
+    this.unwatch = hands.onGone?.(() => void this.computer?.close()) ?? null;
+    void this.ctx.host.signer.loadIdentity().then(({ deviceId }) => (this.nodeId = deviceId));
     const turn = this.turn;
     const timer = setTimeout(() => {
       if (turn === this.turn && this.ctx.get().status === "setting-up")
@@ -215,8 +254,12 @@ export class ThisMac {
       onState: (state) => {
         if (state === "connected") {
           clearTimeout(timer);
+          this.connected = true;
           void this.ctx.storage.set(THIS_MAC_SET_UP_KEY, "1");
-          this.patch({ status: this.inUse ? "working" : "awake" });
+          this.patch({ status: this.readyWord() });
+        } else if (state === "closed") {
+          this.connected = false;
+          if (this.node) this.patch({ status: "setting-up" });
         } else if (state === "pairing-refused") {
           clearTimeout(timer);
           this.stopNode();
@@ -227,29 +270,34 @@ export class ThisMac {
     });
   }
 
+  /** The task this use is tied to (`ThisMacContext.tiedTask`), or null. */
+  private tied(use: ComputerUse | null): ComputerTask | null {
+    if (!use || this.nodeId === null) return null;
+    return this.ctx.tiedTask({ sessionKey: use.sessionKey, nodeId: this.nodeId });
+  }
+
   private used(use: ComputerUse | null): void {
     if (!use) {
       this.ctx.host.onUse(null);
-      if (this.node) this.patch({ status: "awake", bot: null });
+      if (this.node) this.patch({ status: this.readyWord(), bot: null });
       return;
     }
-    // The node's calls name no task: the one task running a `computer` step is its task.
-    const tasks = this.ctx.computerTasks();
-    const bot = tasks.length === 1 ? tasks[0]!.bot : null;
+    // The pill names a bot only once the use is tied to its task; until then, "a bot".
+    const bot = this.tied(use)?.bot ?? null;
+    if (this.ctx.get().status === "working" && this.ctx.get().bot === bot) return;
     this.ctx.host.onUse({ bot });
     this.patch({ status: "working", bot });
   }
 
   /**
    * The pill's Stop: ends the use at once (nothing more of it is posted, what it held is let go),
-   * then stops its task the way the app's own Stop does, when exactly one task is running a
-   * `computer` step. Returns that task's key, or null when it can't be told.
+   * then stops its task the way the app's own Stop does, when the use is tied to one
+   * (`ThisMacContext.tiedTask`). Returns that task's key, or null when nothing ties it.
    */
   stop(): Promise<string | null> {
     this.stopping ??= (async () => {
-      const tasks = this.ctx.computerTasks();
+      const task = this.tied(this.computer?.use ?? null);
       await this.computer?.stop();
-      const task = tasks.length === 1 ? tasks[0]! : null;
       if (task) await this.ctx.stopTask(task.key).catch(() => {});
       return task?.key ?? null;
     })().finally(() => {
@@ -258,21 +306,37 @@ export class ThisMac {
     return this.stopping;
   }
 
+  /** Stops listening for the helper's end: set while a node runs. */
+  private unwatch: (() => void) | null = null;
+
   private stopNode(): void {
-    // What a use held is let go before the node goes (ThisComputer.close).
-    void this.computer?.close();
+    this.unwatch?.();
+    this.unwatch = null;
+    // What a use held is let go before the node goes (ThisComputer.close); quitting waits for it.
+    if (this.computer) this.releasing = Promise.all([this.releasing, this.computer.close()]);
     this.node?.stop();
     this.node = null;
+    this.connected = false;
     this.nodeUrl = null;
     this.computer = null;
     this.ctx.host.onUse(null);
   }
 
-  /** The app quits: the node stops with it and what it held is let go. */
+  /**
+   * The app leaves this gateway (another one chosen, a disconnect, a stop): its node ends first,
+   * the use stopped and what it held let go. The next hello reads the row again.
+   */
+  leave(): void {
+    this.turn++;
+    this.stopNode();
+    if (this.ctx.get().status !== "unavailable") this.patch({ status: "unavailable", bot: null });
+  }
+
+  /** The app quits: every node of this run stops and lets go of what it held. */
   async close(): Promise<void> {
     this.turn++;
-    await this.computer?.close();
     this.stopNode();
+    await this.releasing.catch(() => {});
     this.ctx.host.hands()?.close();
   }
 }
@@ -283,4 +347,29 @@ export class ThisMac {
  */
 export function thisComputerInUse(state: { computer?: { thisMac: ThisMacPane } }): boolean {
   return state.computer?.thisMac.status === "working";
+}
+
+/**
+ * The task a use of this computer belongs to (`ThisMacContext.tiedTask`): the task its call named,
+ * when the app follows it; or else the one task whose running run's latest answered `computer`
+ * call the gateway's tool sent to this node, as that call's result names it (`details.node`).
+ * Null when nothing ties the use to a task, or when more than one task does.
+ */
+export function tiedTaskOf(
+  state: Pick<ClawtrateState, "transcripts" | "bots">,
+  tie: UseTie,
+): ComputerTask | null {
+  const task = (key: string) => {
+    const agentId = /^agent:([^:]+):/.exec(key)?.[1];
+    return { key, bot: state.bots.find((bot) => bot.id === agentId)?.name ?? null };
+  };
+  if (tie.sessionKey && state.transcripts[tie.sessionKey]) return task(tie.sessionKey);
+  const keys = Object.entries(state.transcripts).flatMap(([key, transcript]) => {
+    const run = transcript.runs.find(
+      (each) => each.state === "running" || each.state === "waiting",
+    );
+    const last = run?.steps.findLast((step) => step.toolName === "computer" && step.details);
+    return last?.details?.node === tie.nodeId ? [key] : [];
+  });
+  return keys.length === 1 ? task(keys[0]!) : null;
 }

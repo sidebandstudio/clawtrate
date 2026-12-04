@@ -4,6 +4,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 import { MODEL_ID } from "./env.ts";
 import { ScriptedAccounts, type FailureStatus, type ScriptedFailure } from "./scripted-accounts.ts";
@@ -63,6 +64,8 @@ export type FakeProviderOptions = {
   skillReview?: boolean;
   /** How long a held reply waits for its check (`ReplyHolds`); fifteen minutes unless set. */
   replyHoldLimitMs?: number;
+  /** The exact host and port of the named iPhone check's local TLS stand-in. */
+  t3HttpsAuthority?: string;
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -609,12 +612,23 @@ export function startFakeProvider(options: FakeProviderOptions) {
       else res.end();
     });
   });
-  // An HTTPS request through the proxy asks for a tunnel first, and gets none.
-  server.on("connect", (req: IncomingMessage, socket: Duplex) => {
+  // The iPhone check's own TLS fixture is the only tunnel this proxy can open.
+  server.on("connect", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     // A client may reset the tunnel before or while the refusal is written. That ends this socket
     // alone: Node hands a tunnel's socket over with no 'error' listener, and an error on it would
     // otherwise end the whole scripted model, and every check after it with "fetch failed".
     socket.on("error", () => socket.destroy());
+    if (options.t3HttpsAuthority && req.url === options.t3HttpsAuthority) {
+      const [host, port] = options.t3HttpsAuthority.split(":");
+      const peer = connect({ host, port: Number(port) }, () => {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length > 0) peer.write(head);
+        socket.pipe(peer).pipe(socket);
+      });
+      peer.on("error", () => socket.destroy());
+      socket.on("close", () => peer.destroy());
+      return;
+    }
     log(`refused a request beyond loopback: CONNECT ${req.url ?? ""}`);
     socket.end("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
   });

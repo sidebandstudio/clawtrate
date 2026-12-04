@@ -88,7 +88,7 @@ import {
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
-import { computerHost, PILL_STOP } from "./computer.ts";
+import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import { SetupController } from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
@@ -167,22 +167,11 @@ const thisMacHost = computerHost(
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
 function makePill(html: string, onStop: () => void): { close(): void } {
-  const width = 300;
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
-    width,
-    height: 40,
-    x: workArea.x + Math.round((workArea.width - width) / 2),
+    ...PILL_WINDOW,
+    x: workArea.x + Math.round((workArea.width - PILL_WINDOW.width) / 2),
     y: workArea.y + 12,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   pill.setAlwaysOnTop(true, "screen-saver");
   pill.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -196,14 +185,20 @@ function makePill(html: string, onStop: () => void): { close(): void } {
   return {
     close: () => {
       if (pill.isDestroyed()) return;
-      // It leaves as it came, then goes.
-      void pill.webContents
-        .executeJavaScript("document.body.dataset.leaving = ''")
-        .catch(() => {})
-        .finally(() => setTimeout(() => pill.isDestroyed() || pill.destroy(), 150));
+      // It fades from here, as it came, then goes; under reduced motion it just goes.
+      const steps = systemPreferences.getAnimationSettings().prefersReducedMotion ? [] : PILL_FADE;
+      let step = 0;
+      const fade = () => {
+        if (pill.isDestroyed()) return;
+        if (step === steps.length) return pill.destroy();
+        pill.setOpacity(steps[step++]!);
+        setTimeout(fade, 35);
+      };
+      fade();
     },
   };
 }
+
 let window: BrowserWindow | null = null;
 /** The programs setup started, ended by PID when the app quits. */
 const programs = new ProgramRunner();
@@ -1013,8 +1008,7 @@ app.on("before-quit", (event) => {
     return;
   }
   // The node stops with the app; a key or button a bot held is let go before the app ends.
-  const node = runtime?.client.state.computer?.thisMac.status;
-  if (!thisMacClosed && runtime && (node === "awake" || node === "working")) {
+  if (!thisMacClosed && runtime?.client.thisMacRan) {
     event.preventDefault();
     const bound = new Promise<void>((done) => setTimeout(done, 2_000));
     void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {

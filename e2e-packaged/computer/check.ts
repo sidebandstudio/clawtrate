@@ -207,7 +207,9 @@ const mac = new ThisMac({
     );
     return typeof answer.setupCode === "string" ? answer.setupCode : null;
   },
-  computerTasks: () => (running ? [running] : []),
+  // The check knows which task it started: that is its tie. The app ties a use to its task by
+  // the node the gateway's tool names (tiedTaskOf); a test of that is in this-mac.test.ts.
+  tiedTask: () => running,
   stopTask: async (key) => void (await admin.request("chat.abort", { sessionKey: key })),
   get: () => pane,
   set: (next) => {

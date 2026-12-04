@@ -527,6 +527,8 @@ export type Hands = {
   release(events: HandEvent[]): Promise<void>;
   /** Answered at once: the use's posts are refused from then on, whatever is queued. */
   stop(use: string): Promise<void>;
+  /** Calls `gone` when the native part ends by itself (not closed on purpose); returns the unsubscribe. */
+  onGone?(gone: () => void): () => void;
 };
 
 /** The release that undoes a press, or null for an event that presses nothing. */
@@ -609,6 +611,8 @@ export type ThisComputerOptions = {
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
   onUse?: (use: ComputerUse | null) => void;
+  /** Each call of the current use, after its first: what ties it to a task may be known by now. */
+  onCall?: (use: ComputerUse) => void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -834,6 +838,7 @@ export class ThisComputer {
     const fresh = !this.owner;
     this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
     if (fresh) this.options.onUse?.(this.use);
+    else this.options.onCall?.(this.use!);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }

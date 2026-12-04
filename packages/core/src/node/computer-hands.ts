@@ -13,6 +13,7 @@ const REQUEST_MS = 30_000;
 export type HelperHands = Hands & {
   /** macOS's Screen Recording prompt, from the helper so that it names the app that started it. */
   ask(): Promise<{ screen: boolean }>;
+  onGone(gone: () => void): () => void;
   close(): void;
 };
 
@@ -20,6 +21,8 @@ export type HelperHands = Hands & {
 export function helperHands(path: string, args: string[] = []): HelperHands {
   let child: ChildProcess | null = null;
   let next = 1;
+  /** Told when a helper ends that was not closed on purpose. */
+  const listeners = new Set<() => void>();
   const pending = new Map<
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -33,8 +36,10 @@ export function helperHands(path: string, args: string[] = []): HelperHands {
     if (child) return child;
     const made = spawn(path, args, { stdio: ["pipe", "pipe", "ignore"] });
     made.on("exit", () => {
-      if (child === made) child = null;
+      const unasked = child === made;
+      if (unasked) child = null;
       failAll("the computer helper ended");
+      if (unasked) for (const gone of [...listeners]) gone();
     });
     made.on("error", () => {
       if (child === made) child = null;
@@ -89,6 +94,10 @@ export function helperHands(path: string, args: string[] = []): HelperHands {
       await call("stop", { use });
     },
     ask: () => call("ask"),
+    onGone: (gone) => {
+      listeners.add(gone);
+      return () => listeners.delete(gone);
+    },
     close: () => {
       // Its stdin closing ends it; nothing is signalled.
       child?.stdin?.end();

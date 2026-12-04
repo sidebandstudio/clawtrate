@@ -1,4 +1,4 @@
-import { request, type Server } from "node:http";
+import { createServer, request, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { connect } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,8 +10,13 @@ afterEach(async () => {
   for (const server of servers.splice(0)) await new Promise((resolve) => server.close(resolve));
 });
 
-async function provider(log: string[]) {
-  const server = startFakeProvider({ port: 0, chunkDelayMs: 0, log: (line) => log.push(line) });
+async function provider(log: string[], t3HttpsAuthority?: string) {
+  const server = startFakeProvider({
+    port: 0,
+    chunkDelayMs: 0,
+    log: (line) => log.push(line),
+    ...(t3HttpsAuthority ? { t3HttpsAuthority } : {}),
+  });
   servers.push(server);
   await new Promise((resolve) => server.once("listening", resolve));
   const address = server.address();
@@ -46,6 +51,37 @@ describe("nothing beyond loopback", () => {
     });
     expect(status).toBe(403);
     expect(log).toContain("refused a request beyond loopback: CONNECT catalog.example:443");
+  });
+
+  it("tunnels only to the exact iPhone fixture when one is configured", async () => {
+    const fixture = createServer((_req, res) => res.end("fixture"));
+    servers.push(fixture);
+    await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+    const address = fixture.address();
+    if (!address || typeof address === "string") throw new Error("No fixture port");
+    const authority = `127.0.0.1:${address.port}`;
+    const port = await provider([], authority);
+    const tunnel = (path: string) =>
+      new Promise<string>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, method: "CONNECT", path });
+        req.on("connect", (res, socket) => {
+          if (res.statusCode !== 200) {
+            socket.destroy();
+            resolve(String(res.statusCode));
+            return;
+          }
+          let answer = "";
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk) => (answer += chunk));
+          socket.on("end", () => resolve(answer));
+          socket.on("error", reject);
+          socket.write(`GET / HTTP/1.1\r\nhost: ${authority}\r\nconnection: close\r\n\r\n`);
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    expect(await tunnel(authority)).toContain("fixture");
+    expect(await tunnel(`localhost:${address.port}`)).toBe("403");
   });
 
   it("keeps serving when the client resets a refused tunnel", async () => {
