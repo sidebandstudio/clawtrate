@@ -11,3 +11,11 @@ export const READS_STORE: ReadsStore = {
   },
   set: (key, value) => Settings.set({ [key]: value }),
 };
+
+/** These settings belonged to the switches replaced by run activity on iPhone. */
+export function removeLegacyConversationSettings(): void {
+  const keys = ["clawtrate.thinking", "clawtrate.commands"];
+  const obsolete = keys.filter((key) => Settings.get(key) != null);
+  // iOS Settings removes the UserDefaults key when its value is null.
+  if (obsolete.length > 0) Settings.set(Object.fromEntries(obsolete.map((key) => [key, null])));
+}

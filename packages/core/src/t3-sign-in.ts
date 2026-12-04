@@ -18,6 +18,8 @@ import {
   strayWindow,
   switchT3Code,
   t3Address,
+  t3AddressAway,
+  t3LinkAt,
   T3_SERVER,
   T3_WINDOW_MS,
   type T3Attempt,
@@ -39,8 +41,13 @@ export type T3CodeState = {
   waiting: boolean;
   /** How this run's last attempt ended, when it ended without a sign-in. */
   ended: "not-completed" | "unreachable" | null;
-  /** The address an attempt couldn't reach T3 Code at, for the person to correct. */
+  /**
+   * The address for the person to correct in the field: one an attempt couldn't reach T3 Code at;
+   * on a gateway not known to be on this computer, after any press that didn't connect.
+   */
   tried: string | null;
+  /** This run's last press was on a gateway not known to be on this computer. */
+  away: boolean;
 };
 
 export const initialT3Code: T3CodeState = {
@@ -49,11 +56,17 @@ export const initialT3Code: T3CodeState = {
   waiting: false,
   ended: null,
   tried: null,
+  away: false,
 };
 
 export type T3StartAnswer =
   /** The link to open in the person's browser, once; the engine keeps it only for the window. */
-  | { status: "link"; link: string }
+  | {
+      status: "link";
+      link: string;
+      /** The address this attempt chose and asked the gateway at: the link is for it. */
+      url: string;
+    }
   /** The attempt ended at once; the state says how. */
   | { status: "ended" }
   /** Saving the address or recording the window didn't go through: nothing more was sent. */
@@ -102,8 +115,13 @@ export type T3EngineDeps = {
   linkSignIn: () => boolean;
   /** A development build: T3 Code's own port on this machine is never used. */
   devBuild?: () => boolean;
-  /** The gateway runs on this computer (a loopback address, or local connect's proved route). */
+  /**
+   * The gateway is known to run on this computer (a loopback address, or local connect's proved
+   * route). Unknown is another computer.
+   */
   local?: () => boolean;
+  /** The host this app reaches the gateway at, for T3 Code published beside it. */
+  gatewayHost?: () => string;
   /** How the host catches the browser's return here, when it can (the desktop app). */
   catchReturn?: () => T3CatchReturn | undefined;
   now?: () => number;
@@ -116,7 +134,7 @@ type Marks = { windowAt: null; signedInAt?: number };
 type Closing = {
   marks: Marks;
   /** Once the window is shut, or left on: with the last answer the gateway gave. */
-  after: ((last: T3Outcome | null) => void) | undefined;
+  after: ((last: T3Outcome | null, off: boolean) => void) | undefined;
   ticks: number;
   asking: Promise<T3Outcome> | null;
   last: T3Outcome | null;
@@ -125,6 +143,8 @@ type Closing = {
 };
 
 type Live = T3Attempt & {
+  /** On a gateway not known to be here: what the field holds if this press doesn't connect. */
+  retry: string | null;
   /** The link to open; null until the gateway gives it. */
   link: string | null;
   gateway: T3Gateway;
@@ -145,6 +165,8 @@ const said = (error: unknown) =>
 export class T3SignInEngine {
   /** The one open window of this run: its link, its bound and the entry it started on. */
   private live: Live | null = null;
+  /** A press under way, from its first line: a second press meanwhile gets its answer. */
+  private starting: Promise<T3StartAnswer> | null = null;
   private rereading: Promise<unknown> | null = null;
   private rereadAgain = false;
   private readonly deps: T3EngineDeps;
@@ -244,11 +266,26 @@ export class T3SignInEngine {
     }
   }
 
-  /** The person's press: the address saved, the window recorded, then opened, then the link. */
-  async start(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
+  /**
+   * The person's press: the address saved, the window recorded, then opened, then the link. One
+   * at a time. `remembered`: the address is the one saved or offered, not one the person gave for
+   * this press.
+   */
+  start(address: string, stamp: GatewayStamp, remembered = false): Promise<T3StartAnswer> {
+    this.starting ??= this.press(address, stamp, remembered).finally(() => (this.starting = null));
+    return this.starting;
+  }
+
+  private async press(
+    address: string,
+    stamp: GatewayStamp,
+    remembered: boolean,
+  ): Promise<T3StartAnswer> {
     const held = this.live;
     if (held)
-      return held.link && !held.closing ? { status: "link", link: held.link } : { status: "ended" };
+      return held.link && !held.closing
+        ? { status: "link", link: held.link, url: held.url }
+        : { status: "ended" };
     const checked = t3Address(address);
     if ("problem" in checked)
       return {
@@ -260,16 +297,34 @@ export class T3SignInEngine {
         status: "stopped",
         outcome: { status: "refused", reason: "address", problem: "own-port" },
       };
-    this.patch({ ended: null, tried: null });
+    // A gateway not known to be on this computer: its loopback isn't this computer's, so one
+    // address is chosen before anything is written (`t3AddressAway`), and only a link a browser
+    // here can follow is opened (`t3LinkAt`).
+    const away = !(this.deps.local?.() ?? false);
+    this.patch({ ended: null, tried: null, away });
     const gateway = await this.deps.gateway("Connecting T3 Code", stamp);
-    const stop = (outcome: T3Outcome): T3StartAnswer => {
+    let view = await loadT3Code(gateway.request);
+    const choice = away
+      ? t3AddressAway(
+          remembered ? null : checked.url,
+          view.entry === "ours" && view.signedInAt !== null ? view.url : null,
+          this.deps.gatewayHost?.() ?? "",
+        )
+      : { url: checked.url, inferred: false, retry: null };
+    if (!choice) {
+      this.patch({ tried: "" });
+      return { status: "ended" };
+    }
+    const chosen = choice.url;
+    // The field shows at once only when no window is held; otherwise once it is shut.
+    const stop = (outcome: T3Outcome, held = false): T3StartAnswer => {
       if ("view" in outcome) this.show(outcome.view);
+      if (!held && choice.retry !== null) this.patch({ tried: choice.retry });
       return { status: "stopped", outcome };
     };
-    let view = await loadT3Code(gateway.request);
     if (view.entry === "theirs") return stop({ status: "refused", reason: "theirs" });
     // Another address than the one saved: the saved entry is taken out, switched off, first.
-    if (view.entry === "ours" && view.url !== shownAddress(checked.url)) {
+    if (view.entry === "ours" && view.url !== shownAddress(chosen)) {
       if (view.on) {
         const off = await switchT3Code(gateway, false, { windowAt: null });
         if (off.status !== "done") return stop(off);
@@ -279,15 +334,16 @@ export class T3SignInEngine {
       view = removed.view;
     }
     if (view.entry === "none") {
-      const saved = await connectT3Code(gateway, checked.url);
+      const saved = await connectT3Code(gateway, chosen);
       if (saved.status !== "done") return stop(saved);
     }
-    const attempt: T3Attempt = { url: checked.url, windowAt: this.now() };
+    const attempt: T3Attempt = { url: chosen, windowAt: this.now() };
     const marked = await markT3Window(gateway, attempt.windowAt);
     if (marked.status !== "done") return stop(marked);
     // Held from its record: from here a switch, the bound and Cancel shut the window.
     const live: Live = {
       ...attempt,
+      retry: choice.retry,
       link: null,
       gateway,
       listening: null,
@@ -305,8 +361,8 @@ export class T3SignInEngine {
     if (shutMeanwhile()) return { status: "ended" };
     if (opened.status !== "done") {
       // Whatever went on goes off again; the window recorded goes with it.
-      await this.shut(live, { windowAt: null }).catch(() => {});
-      return stop(opened);
+      await this.shut(live, { windowAt: null }, this.fieldOnceShut(live)).catch(() => {});
+      return stop(opened, true);
     }
     this.show(opened.view);
     let login: ReturnType<typeof readLogin>;
@@ -317,6 +373,15 @@ export class T3SignInEngine {
       login = null;
     }
     if (shutMeanwhile()) return { status: "ended" };
+    if (away && login && "link" in login && !t3LinkAt(login.link, chosen, choice.inferred))
+      login = null;
+    if (login === null && away) {
+      // "Type it" only once a read shows the window shut: until then it reads as being shut.
+      await this.shut(live, { windowAt: null }, (_last, off) => {
+        if (off) this.patch({ ended: "unreachable", tried: choice.retry });
+      });
+      return { status: "ended" };
+    }
     if (login === null) {
       await this.shut(live, { windowAt: null });
       this.patch({ ended: "unreachable", tried: checked.url });
@@ -334,7 +399,7 @@ export class T3SignInEngine {
     const catcher = this.deps.catchReturn?.();
     let listening: AbortController | null = null;
     let returned: Promise<string | null> | null = null;
-    if (login.returnTo && login.state && catcher && !(this.deps.local?.() ?? true)) {
+    if (login.returnTo && login.state && catcher && away) {
       listening = new AbortController();
       const caught = await catcher(login.returnTo, login.state, listening.signal);
       if ("taken" in caught) listening = null;
@@ -348,7 +413,7 @@ export class T3SignInEngine {
     live.listening = listening;
     if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
     else this.tick(live);
-    return { status: "link", link: login.link };
+    return { status: "link", link: login.link, url: chosen };
   }
 
   /**
@@ -443,7 +508,7 @@ export class T3SignInEngine {
       live.ticked += ms;
       const closing = live.closing;
       if (closing && ++closing.ticks >= CLOSE_TICKS) {
-        this.shutDone(live);
+        this.shutDone(live, false);
         void this.read().catch(() => {});
         return;
       }
@@ -470,7 +535,7 @@ export class T3SignInEngine {
   async end(stamp: GatewayStamp): Promise<T3Outcome> {
     const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
     this.patch({ ended: null, tried: null });
-    if (this.live) return this.shut(this.live, { windowAt: null });
+    if (this.live) return this.shut(this.live, { windowAt: null }, this.fieldOnceShut(this.live));
     return this.close(gateway, { windowAt: null });
   }
 
@@ -495,11 +560,12 @@ export class T3SignInEngine {
     // this attempt started on.
     const marks =
       how === "proved" ? { windowAt: null, signedInAt: this.now() } : { windowAt: null };
-    await this.shut(live, marks, (last) => {
+    await this.shut(live, marks, (last, off) => {
       const connected = how === "proved" && last?.status === "done";
       this.patch({
         ended:
           last?.status === "changed" || connected || how === "authorized" ? null : "not-completed",
+        ...(connected || live.retry === null || !off ? {} : { tried: live.retry }),
       });
     });
   }
@@ -528,18 +594,25 @@ export class T3SignInEngine {
         const view = "view" in outcome ? outcome.view : null;
         if (this.live === live) closing.last = outcome;
         if (this.live === live && view && !(view.on && sameAttempt(view, live)))
-          this.shutDone(live);
+          this.shutDone(live, true);
         return outcome;
       })
       .finally(() => (closing.asking = null));
     return closing.asking;
   }
 
-  /** The window is shut, or left on: it is no longer held. */
-  private shutDone(live: Live): void {
+  /** The window is shut (`off`: a read showed it), or left on: it is no longer held. */
+  private shutDone(live: Live, off: boolean): void {
     const closing = live.closing!;
     this.drop();
-    closing.after?.(closing.last);
+    closing.after?.(closing.last, off);
+  }
+
+  /** On a gateway not known to be here: once a read shows the window shut, the field. */
+  private fieldOnceShut(live: Live): Closing["after"] {
+    return (_last, off) => {
+      if (off && live.retry !== null) this.patch({ tried: live.retry });
+    };
   }
 
   /** Switch off, on `attempt`'s entry only when given; what is shown is what the gateway holds. */

@@ -58,6 +58,7 @@ export function GatewaysPage({
   inSettings,
   fullScreen,
   vertical = false,
+  settingsBackLabel = "Back to Settings",
 }: {
   connection: ConnectionState;
   onBack: () => void;
@@ -66,6 +67,7 @@ export function GatewaysPage({
   inSettings?: boolean;
   fullScreen?: boolean;
   vertical?: boolean;
+  settingsBackLabel?: string;
 }) {
   const { gateways, client, send, redact } = useRuntime();
   const { c, scheme } = useTheme();
@@ -134,7 +136,7 @@ export function GatewaysPage({
       >
         {!vertical && (
           <RoundButton
-            label={inSettings ? "Back to Settings" : "Back"}
+            label={inSettings ? settingsBackLabel : "Back"}
             onPress={onBack}
             testID="gateways-back"
           >
