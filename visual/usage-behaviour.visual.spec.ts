@@ -280,10 +280,9 @@ test("a read-only connection sees every figure and budget, and is offered no bud
   );
   await expect(page.getByTestId("raise-from-composer")).toHaveCount(0);
   const settings = await settingsUsage(page);
-  // Read-only, a row is a value: its whole line is its name.
-  await expect(settings.locator('[data-budget="bot:otto"]')).toHaveAttribute(
-    "aria-label",
-    /^Otto · weekly · 1,640,000 of 1,600,000 tokens this week/,
+  // Read-only, a row is a value, heard as it reads.
+  await expect(settings.locator('[data-budget="bot:otto"]')).toContainText(
+    /^Otto.*1,640,000 of 1,600,000 tokens this week/,
   );
   await expect(settings.getByTestId("budget-add")).toHaveCount(0);
 });
@@ -295,7 +294,7 @@ test("S17 a saved budget's row in Settings opens its own form; Escape returns to
   const settings = await settingsUsage(page);
   const row = settings.locator('[data-budget="bot:otto"] button');
   await expect(row).toHaveAccessibleName(
-    /^Otto · weekly · .* tokens this week · your time\. Shown only\. Change\.$/,
+    /^Otto · weekly · .* tokens this week\. Shown only\. Change\.$/,
   );
   await row.click();
   const form = settings.getByTestId("budget-edit-form");
@@ -349,12 +348,12 @@ test("F-237: each settled bar names its own time, and each saved budget its own 
   await expect(
     bots.getByRole("listitem", { name: "Otto: 1,640,000 tokens, as of 5:39 PM" }),
   ).toHaveCount(1);
-  // The time zone is in each row's whole line, and on its form.
+  // A time zone not this device's is in its row's value and its whole line; this device's is not.
   await expect(
     settings.locator('[data-budget="routine:weekly-cleanup"] button'),
   ).toHaveAccessibleName(/200,000 tokens today · Asia\/Tokyo/);
   await expect(settings.locator('[data-budget="bot:otto"] button')).toHaveAccessibleName(
-    /2,500,000 tokens this week · your time/,
+    /2,500,000 tokens this week\. Shown only/,
   );
 });
 

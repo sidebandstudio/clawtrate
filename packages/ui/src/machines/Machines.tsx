@@ -454,7 +454,7 @@ export function useMachinesSection({
           <div className="skeleton" style={{ height: 160, width: "100%", marginTop: 12 }} />
         </div>
       ) : (
-        <div className="work-empty" data-testid="machines-error">
+        <div className="work-empty" role="status" data-testid="machines-error">
           <span className="empty-mark">
             <WarnIcon />
           </span>
