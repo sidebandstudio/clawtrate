@@ -107,9 +107,8 @@
     - alert:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
-      - paragraph: Try again, or choose another model for this bot.
+      - paragraph: The gateway's reason is under Details.
       - button "Try again"
-      - button "Change model"
       - button "Get help"
       - button "Details"
     - status

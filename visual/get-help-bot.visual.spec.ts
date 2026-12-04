@@ -1,6 +1,6 @@
 // Get help on a bot's failure (#1649, docs/parity.md F-654), in the fixture mode: the panel the
 // failed message's Get help opens, for a provider refusing the account's sign-in (the owner's
-// case: the card says to choose another model) and for one refusing it for billing. Each check is
+// case) and for one refusing it for billing. Each check is
 // one line with its reason behind its "i"; a repair opens the bot's own settings. Dark first, at
 // 1440 and phone width. Every name here is made up.
 import type { ClawtrateState } from "../packages/core/src/index.ts";

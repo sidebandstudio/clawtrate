@@ -313,13 +313,9 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, sending, reason } = turnErrorOf(
-    run,
-    ending,
-    transcript,
-    taskKey,
-    bot.name,
-  );
+  const { notRun, repeated, cause, title, retry, resend, sending, reason, resentAway } =
+    turnErrorOf(run, ending, transcript, taskKey, bot.name);
+  if (resentAway) return null;
   const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
