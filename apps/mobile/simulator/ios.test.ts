@@ -6,8 +6,9 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ADMIN_SCOPES,
@@ -91,6 +92,11 @@ import {
   mustApprove,
   openInstance,
 } from "../../../tools/dev-gateway/src/cli.ts";
+import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
+import {
+  DESKTOP_ACCOUNT,
+  type DesktopInput,
+} from "../../../tools/dev-gateway/src/scripted-desktop.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -213,6 +219,7 @@ import {
   type HeldRun,
 } from "./held-runs.ts";
 import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { serveScriptedDesktop } from "./desktop-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
 import { instanceReads, ranOn } from "./openclaw-version.ts";
 import { coverWhileBlocked } from "./switcher-block.ts";
@@ -7159,6 +7166,282 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }),
     ]);
   });
+
+  it(
+    "F-660 F-661: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
+    {
+      tags: ["host-desktop"],
+    },
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clawtrate-ios-desktop-"));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const record = join(dir, "input.jsonl");
+      appendFileSync(record, "");
+      const inputs = () =>
+        readFileSync(record, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as DesktopInput);
+      const { gatewayPort } = instancePorts(openInstance(env.instance));
+      const port = gatewayPort + DESKTOP_PORT_OFFSET;
+      const admin = await operator("Clawtrate computer check", ["operator.admin"]);
+      onTestFinished(() => admin.close());
+      let upgradeId: string | undefined;
+      const writes: unknown[] = [];
+      const front = await protectedFront(gatewayPort, undefined, undefined, {
+        fromPhone(frame) {
+          if (frame.method === "config.patch")
+            writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "device.scopes.waitUpgrade")
+            upgradeId = (frame.params as { requestId: string }).requestId;
+          return null;
+        },
+      });
+      onTestFinished(() => front.close());
+      // The password server takes the instance's reserved port. The account server gets its own.
+      let closeDesktop: (() => Promise<void>) | undefined;
+      onTestFinished(() => closeDesktop?.());
+
+      const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
+      const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
+      const watching = { id: "phone-computer-watching", selected: true };
+      const control = { id: "phone-computer-control" };
+      const controlling = { ...control, selected: true, enabled: true };
+      const back = { id: "phone-computer-back" };
+      const password = { id: "phone-computer-password" };
+      const name = { id: "phone-computer-name" };
+      const signIn = { pressKey: "Enter" };
+      const privateSteps = { discardArtifacts: true };
+      const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
+      const observerClosed = () =>
+        until("the phone's desktop observer to close", async () => front.desktopObservers() === 0);
+      const startDesktop = async (kind: "password" | "account", account = DESKTOP_ACCOUNT) => {
+        const desktop = await serveScriptedDesktop({
+          kind,
+          port: kind === "password" ? port : 0,
+          record,
+          account,
+        });
+        closeDesktop = desktop.close;
+        if (kind === "account") {
+          // OpenClaw caches the source's authentication type. A new port tells it this is a
+          // different desktop and makes it read the account fixture's authentication offer.
+          const before = await admin.request<{ hash: string }>("config.get", {});
+          await admin.request("config.patch", {
+            raw: JSON.stringify({ desktop: { host: { port: desktop.port } } }),
+            baseHash: before.hash,
+          });
+          await until("the gateway to apply the account desktop's port", async () => {
+            const current = await admin.request<{
+              appliedConfigHash: string;
+              configRevisionHash: string;
+              config: { desktop: { host: { port: number } } };
+            }>("config.get", {});
+            return (
+              current.config.desktop.host.port === desktop.port &&
+              current.appliedConfigHash === current.configRevisionHash
+            );
+          });
+        }
+        // Listening on TCP doesn't say the gateway completed its short RFB probe. On a busy
+        // runner it can time out with UNAVAILABLE even when the fixture is serving.
+        await until("the gateway to recognize the scripted desktop", async () => {
+          try {
+            const ticket = await admin.request<{ wsPath: string; auth: string }>(
+              "desktop.observe",
+              {
+                source: { kind: "host" },
+                control: false,
+              },
+            );
+            await admin.request("desktop.release", { wsPath: ticket.wsPath });
+            expect(kind).toBe("password");
+            expect(ticket.auth).toBe("vnc-password");
+            return true;
+          } catch (error) {
+            const refusal = error as { gatewayCode?: string; details?: { code?: string } };
+            if (refusal.gatewayCode === "UNAVAILABLE") return null;
+            if (kind === "account" && refusal.details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
+              return true;
+            throw error;
+          }
+        });
+        return desktop.close;
+      };
+      const retryButton = { id: "phone-computer-retry" };
+      const retry = (shown: { id: string; text?: string }) =>
+        tapUntilShown(retryButton, shown, "Retry gateway computer", {
+          ms: 25_000,
+        });
+      // Put fixture credentials into the fields through the system pasteboard. The flow files,
+      // logs and screenshots carry none of the typed values.
+      const fill = async (
+        label: string,
+        field: { id: string },
+        value: string,
+        { before = [], after = [] }: { before?: Step[]; after?: Step[] } = {},
+      ) => {
+        setPasteboard("computer sign-in", value);
+        try {
+          await steps(
+            label,
+            [
+              ...before,
+              tap(field),
+              still,
+              { longPressOn: field },
+              waitFor("Paste", 15_000),
+              tap("Paste"),
+              ...after,
+            ],
+            privateSteps,
+          );
+        } finally {
+          setPasteboard("clear sign-in pasteboard", "");
+        }
+      };
+
+      const phone = await pairWritingPhone(front.url);
+      await steps("computer-access", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }),
+        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "gateways-open" }),
+        waitFor({ id: "saved-gateway-0" }),
+        tap({ id: "saved-gateway-0" }),
+        tap(lit("Rename gateway…")),
+        typeInto("gateway-name-field", "Studio gateway"),
+        tap({ id: "gateway-name-save" }),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: "bot-tasks-otto" }),
+        tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+        waitFor({ id: "title-pill" }),
+        ...info,
+        waitFor(state("Needs full control")),
+        notSee({ id: "phone-computer-thumbnail" }),
+        tap({ id: "phone-computer-access-ask" }),
+      ]);
+      expect(writes).toEqual([]);
+      const requestId = await until(
+        "the phone waiting for approval of its desktop access",
+        async () => {
+          if (!upgradeId) return null;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === upgradeId &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
+      );
+      await admin.request("device.pair.approve", { requestId });
+      await steps("computer-first-press", [
+        waitFor(row("Not set up"), 120_000),
+        tap(row("Not set up")),
+        waitFor(state("Can't reach it"), 120_000),
+      ]);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
+      const { config } = await admin.request<{
+        config: { desktop: { host: { enabled: boolean; port: number } } };
+      }>("config.get", {});
+      expect(config.desktop.host).toMatchObject({ enabled: true, port });
+      const stopPassword = await startDesktop("password");
+      await steps("computer-retry", [...retry(password), notSee(name)]);
+      await fill("computer-refuses-password", password, "refused", {
+        after: [
+          signIn,
+          waitFor({ id: "phone-computer-refused" }),
+          see(password),
+          notSee(retryButton),
+        ],
+      });
+      await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
+        after: [signIn, waitFor(row("Awake"), 120_000)],
+      });
+      expect(front.dropDesktopObservers()).toBe(1);
+      await steps("computer-retries-kept-password", [
+        waitFor(state("Can't reach it")),
+        ...retry(row("Awake")),
+        notSee(password),
+      ]);
+      expect(front.desktopObservers()).toBe(1);
+      await shoot("computer-row");
+
+      const click = { tapOn: { point: "50%,45%" } };
+      const before = inputs().length;
+      await steps("computer-watching", [
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+      ]);
+      await shoot("computer-watching");
+      expect(inputs().slice(before)).toEqual([]);
+      await steps("computer-control", [
+        tap(control),
+        waitFor(controlling),
+        click,
+        tap(controlling),
+        { inputText: "a" },
+      ]);
+      await until("the desktop receiving a click and its release", async () => {
+        const pointer = inputs()
+          .slice(before)
+          .filter((event) => event.kind === "pointer");
+        const down = pointer.findIndex((event) => event.buttons === 1);
+        return down >= 0 && pointer.slice(down + 1).some((event) => event.buttons === 0);
+      });
+      await until("the desktop receiving the key and its release", async () => {
+        const events = inputs()
+          .slice(before)
+          .filter((event) => event.kind === "key");
+        return (
+          events.some((event) => event.keysym === 97 && event.down) &&
+          events.some((event) => event.keysym === 97 && !event.down)
+        );
+      });
+      const after = inputs().length;
+      await steps("computer-back-to-watching", [
+        tap(back),
+        waitFor(row("Awake")),
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+        tap(back),
+        waitFor(row("Awake")),
+        ...backToChat,
+      ]);
+      await observerClosed();
+      expect(inputs()).toHaveLength(after);
+
+      await stopPassword();
+      const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
+      await startDesktop("account", account);
+      await fill("computer-account-name", name, account.username, {
+        before: [...info, waitFor(name)],
+      });
+      await fill("computer-account-live", password, account.password, {
+        after: [
+          signIn,
+          waitFor(row("Awake"), 120_000),
+          tap(row("Awake")),
+          waitFor(watching),
+          tap(back),
+          waitFor(row("Awake")),
+          ...backToChat,
+        ],
+      });
+      await observerClosed();
+    },
+  );
 
   it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
     const { key } = await gatewayTask("otto", "Reasoning check");

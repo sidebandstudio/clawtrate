@@ -14,6 +14,7 @@
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",
     "test/task-and-chat.test.ts",
+    "test/task-computer.test.ts",
     "test/attachments.test.ts",
     "test/question-card.test.ts",
     "test/held-messages.test.ts",

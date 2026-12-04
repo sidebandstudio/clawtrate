@@ -34,7 +34,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
+import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
 import {
   callGateway,
   openInstance,
@@ -116,50 +116,60 @@ export async function steps(
     appId?: string;
     /** The whole run's bound, past which the driver is stopped and the steps fail. */
     timeoutMs?: number;
+    /** A screen with a filled sign-in form stays out of uploaded artifacts and failure output. */
+    discardArtifacts?: boolean;
   } = {},
 ): Promise<string> {
-  const dir = join(OUTPUT, name);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "flow.yaml");
-  writeFileSync(
-    file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
-      .map((c) => `- ${JSON.stringify(c)}`)
-      .join("\n")}\n`,
-    { mode: 0o600 },
-  );
-  // The driver's runner is installed once and kept between flows. When it
-  // does not start (a loaded machine), that is no result of the app's: the
-  // flow is run once more, with the runner installed afresh.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const { stdout } = await run(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "test",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-          "--debug-output",
-          dir,
-          file,
-        ],
-        {
-          maxBuffer: 16 * 1024 * 1024,
-          // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
-          timeout: options.timeoutMs ?? 25 * 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
-      return stdout;
-    } catch (error) {
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      const output = `${stdout}${stderr}`;
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
-      throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
-        cause: error,
-      });
+  const dir = options.discardArtifacts
+    ? mkdtempSync(join(tmpdir(), "maestro-private-"))
+    : join(OUTPUT, name);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "flow.yaml");
+    writeFileSync(
+      file,
+      `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+        .map((c) => `- ${JSON.stringify(c)}`)
+        .join("\n")}\n`,
+      { mode: 0o600 },
+    );
+    // The driver's runner is installed once and kept between flows. When it
+    // does not start (a loaded machine), that is no result of the app's: the
+    // flow is run once more, with the runner installed afresh.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const { stdout } = await run(
+          need("CLAWTRATE_IOS_MAESTRO"),
+          [
+            "--device",
+            env.device,
+            "test",
+            attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+            "--debug-output",
+            dir,
+            file,
+          ],
+          {
+            maxBuffer: 16 * 1024 * 1024,
+            // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
+            timeout: options.timeoutMs ?? 25 * 60_000,
+            killSignal: "SIGKILL",
+          },
+        );
+        return stdout;
+      } catch (error) {
+        const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+        const output = `${stdout}${stderr}`;
+        if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
+        if (options.discardArtifacts) break;
+        throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
+          cause: error,
+        });
+      }
     }
+    throw new Error(`Steps "${name}" failed during sign-in.`);
+  } finally {
+    if (options.discardArtifacts) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -3406,6 +3416,9 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  desktopObservers(): number;
+  /** Drops the picture streams while the phone stays connected to the gateway. */
+  dropDesktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3472,6 +3485,7 @@ export async function serveFront(
   let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const desktop = new Set<WebSocket>();
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
@@ -3486,6 +3500,27 @@ export async function serveFront(
     }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      if (req.url?.startsWith(`${DESKTOP_OBSERVE_PATH}?`)) {
+        // No RPC tracing on the binary stream. Its ticket and bytes stay between the sockets.
+        desktop.add(phone);
+        for (const [source, target] of [
+          [phone, gateway],
+          [gateway, phone],
+        ] as const) {
+          relays.add(source);
+          source.on("message", (data, binary) => {
+            if (target.readyState === WebSocket.OPEN) target.send(data, { binary });
+          });
+          source.once("close", (code, reason) => {
+            relays.delete(source);
+            desktop.delete(source);
+            if (code === 1006 || target.readyState === WebSocket.CONNECTING) target.terminate();
+            else target.close(code === 1005 ? undefined : code, reason);
+          });
+          source.on("error", () => target.terminate());
+        }
+        return;
+      }
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
@@ -3561,6 +3596,12 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    desktopObservers: () => desktop.size,
+    dropDesktopObservers: () => {
+      const observers = [...desktop];
+      for (const phone of observers) phone.terminate();
+      return observers.length;
+    },
     dropPhones: () => {
       const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
       for (const phone of connected) phone.terminate();

@@ -18,10 +18,12 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type ReactNode,
 } from "react";
 import {
   AccessibilityInfo,
   Image,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   View,
@@ -38,6 +40,7 @@ import { SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
+import { TaskComputer } from "../components/TaskComputer.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
@@ -661,6 +664,7 @@ export function TaskInfo({
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
   const [file, setFile] = useState<FileSelection | null>(null);
   const [pickingModel, setPickingModel] = useState(false);
+  const [computerExpanded, setComputerExpanded] = useState(false);
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   const summary = task ? taskModelSummary(task, redactExcerpt) : "";
@@ -724,15 +728,13 @@ export function TaskInfo({
     file: FileSelection | null,
     backLabel: string,
     preview = false,
-  ) => (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      {!vertical && (
-        <View style={styles.header}>
-          <BackButton label={redact(backLabel)} onPress={goBack} />
-        </View>
-      )}
+    computerRow?: ReactNode,
+    computerSignIn?: ReactNode,
+  ) => {
+    const content = (
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, file?.path])}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
         testID={
           preview
@@ -744,9 +746,15 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
+        {computerSignIn && (
+          <>
+            {computerRow}
+            {computerSignIn}
+          </>
+        )}
         <LevelTitle
           text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          active={!preview}
+          active={!preview && !computerSignIn}
         />
         {file ? (
           <Reader
@@ -890,11 +898,30 @@ export function TaskInfo({
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
-  );
+    );
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+        {!vertical && (
+          <View style={styles.header}>
+            <BackButton label={redact(backLabel)} onPress={goBack} />
+          </View>
+        )}
+        {computerSignIn ? (
+          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+            {content}
+          </KeyboardAvoidingView>
+        ) : (
+          <>
+            {computerRow}
+            {content}
+          </>
+        )}
+      </SafeAreaView>
+    );
+  };
   return (
     <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
-      {vertical && (
+      {vertical && !computerExpanded && (
         <VerticalBar
           actions={[barBack(pickingModel ? "Back to task info" : redact(back), goBack)]}
         />
@@ -902,7 +929,7 @@ export function TaskInfo({
       <SwipeBack
         page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, file?.path])}
         left={left}
-        onBack={goBack}
+        onBack={computerExpanded ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
         preview={
           pickingModel
@@ -953,6 +980,16 @@ export function TaskInfo({
               )}
             </ScrollView>
           </SafeAreaView>
+        ) : task && start && (computerExpanded || state.computer?.desktop === true) ? (
+          <TaskComputer
+            key={task.key}
+            state={state}
+            opened={opened}
+            taskKey={task.key}
+            onExpanded={setComputerExpanded}
+          >
+            {(row, signIn) => page(folder, file, back, false, row, signIn)}
+          </TaskComputer>
         ) : (
           page(folder, file, back)
         )}
