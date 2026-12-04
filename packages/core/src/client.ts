@@ -833,6 +833,8 @@ export const MAX_FIRST_MESSAGE_TITLES = 200;
  * that sent its first message has finished its own chain (`task-names.ts`) or is gone.
  */
 export const UNNAMED_AFTER_MS = 10 * 60_000;
+/** The wait after a task list is read before its old tasks with no name are named (`nameUnnamed`): the connection's own reads go first. */
+export const UNNAMED_WAIT_MS = 30_000;
 /** The tasks with no name one connection names, most recent first, one at a time. */
 export const MAX_UNNAMED_PER_CONNECTION = 12;
 /** The gateways step 2 of naming is remembered for in this run (`repairsTried`); the oldest goes. */
@@ -1160,6 +1162,8 @@ export type ClientOptions = {
   creationCheckMs?: number;
   /** First wait before a read answered as passing is asked again; `READ_AGAIN_MS` unless a test shortens it. */
   readAgainMs?: number;
+  /** The wait after a task list is read before its tasks with no name are named; `UNNAMED_WAIT_MS` unless a test changes it. */
+  unnamedWaitMs?: number;
   /** The wait before an account read refused as superseded is asked again; `SUPERSEDED_WAIT_MS` unless a test shortens it. */
   supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
@@ -2194,6 +2198,8 @@ export class ClawtrateClient {
   /** Bots of this connection whose `AGENTS.md` didn't exist yet at its guide change (`keepGuides`). */
   private readonly guidesMissing = new Set<string>();
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The wait before `nameUnnamed`, once a task list is read. */
+  private unnamedTimer: ReturnType<typeof setTimeout> | null = null;
   private discoveryRead: { sessionsChanged: boolean; botsChanged: boolean } | null = null;
   /**
    * Bots and tasks failed to load, every failure one asked again (`askedAgain`), and the tries
@@ -13945,6 +13951,8 @@ export class ClawtrateClient {
     this.streams.clear();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.refreshTimer = null;
+    if (this.unnamedTimer) clearTimeout(this.unnamedTimer);
+    this.unnamedTimer = null;
     // Disconnect, a stop or a changed route: nothing is left to end a restart, nor to time it.
     // An ordinary lost socket doesn't come here, and keeps its deadline.
     clearTimeout(this.restartTimer);
@@ -14810,7 +14818,13 @@ export class ClawtrateClient {
     // The rows first: between the two, a row shown with the earlier stamp is refused, never sent.
     this.publishTasks();
     this.setDiscovery({ tasksRead: read });
-    void this.nameUnnamed(this.epoch);
+    if (this.unnamedTimer === null) {
+      const listedOn = this.epoch;
+      this.unnamedTimer = setTimeout(() => {
+        this.unnamedTimer = null;
+        if (listedOn === this.epoch) void this.nameUnnamed(listedOn);
+      }, this.options.unnamedWaitMs ?? UNNAMED_WAIT_MS);
+    }
     if (epoch !== this.waitingEpoch && this.waiting.keys().some(this.unheldWait))
       this.scheduleRefresh(this.generation);
   }

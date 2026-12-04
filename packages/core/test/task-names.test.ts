@@ -1669,7 +1669,7 @@ describe("a listed task with no name", () => {
 
   it("gets a name without a press, from its first message, once the list is read", async () => {
     const gateway = listing([OLD]);
-    const { client } = await openTask({ gateway });
+    const { client } = await openTask({ gateway, client: { unnamedWaitMs: 0 } });
     try {
       await until(() => patches(gateway).length === 1);
       expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);
@@ -1687,7 +1687,7 @@ describe("a listed task with no name", () => {
       { ...OLD, key: `${KEY}0`, label: "Our May trip" },
       { ...OLD, key: `${KEY}1`, autoLabel: "Lisbon" },
     ]);
-    const { client } = await openTask({ gateway });
+    const { client } = await openTask({ gateway, client: { unnamedWaitMs: 0 } });
     try {
       await until(() => client.state.tasksByBot.main?.length === 3);
       await sleep(100);
