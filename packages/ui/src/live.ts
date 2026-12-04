@@ -550,15 +550,35 @@ export function notRunWords(
         reason: "The gateway was still setting up this task, so this message didn't run.",
         ways: [],
       };
-    case "other":
+    case "passing-fault":
       return {
         title,
-        reason: "Try again, or choose another model for this bot.",
-        ways: ["model"],
+        // "Try again." follows on the card only where Try again is offered (`turnErrorOf`).
+        reason: "The gateway had a passing fault, so this message didn't run.",
+        ways: [],
       };
+    case "process-permission":
+      return {
+        title,
+        reason:
+          "The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
+        ways: [],
+      };
+    case "other":
+      return namesModel(cause)
+        ? { title, reason: "Try again, or choose another model for this bot.", ways: ["model"] }
+        : { title, reason: "The gateway's reason is under Details.", ways: [] };
     default:
       return { title, reason: "The gateway didn't say why.", ways: [] };
   }
+}
+
+/**
+ * Words of the gateway's own that name a model: only then does the card point at the model. Its
+ * settings' "Models" section, as in "Sign in again under Models", names none.
+ */
+function namesModel(cause: NotRunCause | null): boolean {
+  return /\bmodels?\b|^Models?\b/.test(cause?.words ?? "");
 }
 
 /**
@@ -874,6 +894,7 @@ export function turnErrorOf(
   const repeated =
     ending.kind === "not-run" &&
     ending.cause?.kind !== "still-setting-up" &&
+    ending.cause?.kind !== "passing-fault" &&
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
@@ -898,9 +919,12 @@ export function turnErrorOf(
     retried !== undefined &&
     !["failed", "unknown", "not-sent", "cancelled"].includes(retried.status);
   const reason = notRun
-    ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
+    ? cause?.kind === "other" &&
+      namesModel(cause) &&
+      (repeated || !resend) &&
+      !run.retryGatewayChanged
       ? "Choose another model for this bot."
-      : cause?.kind === "still-setting-up" && resend
+      : (cause?.kind === "still-setting-up" || cause?.kind === "passing-fault") && resend
         ? `${notRun.reason} Try again.`
         : notRun.reason
     : ending.kind === "turn-limit"
@@ -910,7 +934,10 @@ export function turnErrorOf(
         : ending.kind === "failed"
           ? ending.reason
           : null;
-  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason };
+  // A passing fault's message is on its way again, or its send is recorded and speaks for itself:
+  // the conversation shows that send, and no card.
+  const resentAway = cause?.kind === "passing-fault" && (sending || retryRecorded);
+  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason, resentAway };
 }
 
 /**

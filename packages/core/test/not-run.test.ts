@@ -27,6 +27,7 @@ import {
   neverStarted,
   retryPlan,
   notRunCause,
+  notRunRetryKey,
   repeatedNotRun,
   NotRunFiles,
   MAX_NOT_RUN_WORDS,
@@ -3509,6 +3510,213 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
       expect(state).not.toContain("setup-helper");
       expect(state).not.toContain("retry the request");
       client.stop();
+    }
+  });
+});
+
+describe("a passing fault of the gateway's own: sent again once, by itself", () => {
+  // `ProcessInspectionError` in the Codex plugin's stdio transport, word for word: 2026.11.10 and
+  // later say native process inspection where 2026.10.6 says `ps`.
+  const said = (
+    reason: "unavailable" | "deadline" | "permission",
+    macOS = "native process inspection",
+  ) =>
+    `Cannot inspect Codex processes. ${
+      {
+        deadline: "Process inspection exceeded its deadline. Retry when the host is responsive.",
+        permission: `Check process inspection permissions (/proc on Linux, ${macOS} on macOS), then retry.`,
+        unavailable: `Process identity is unavailable or invalid. Check /proc on Linux or ${macOS} on macOS, then retry.`,
+      }[reason]
+    }`;
+  const UNAVAILABLE = `Embedded agent failed before reply: ${said("unavailable")}`;
+
+  it("knows each of the plugin's three reasons from its exact words, whatever the gateway puts around them", () => {
+    for (const macOS of ["native process inspection", "ps"]) {
+      for (const around of [
+        (words: string) => words,
+        (words: string) => `Embedded agent failed before reply: ${words}`,
+        (words: string) =>
+          `⚠️ Agent failed before reply: ${words} Please try again, or use /new to start a fresh session.`,
+        (words: string) => `Your request couldn't be completed: Error: ${words}`,
+      ]) {
+        expect(notRunCause(around(said("unavailable", macOS)))?.kind).toBe("passing-fault");
+        expect(notRunCause(around(said("deadline", macOS)))?.kind).toBe("passing-fault");
+        expect(notRunCause(around(said("permission", macOS)))?.kind).toBe("process-permission");
+      }
+    }
+    // Its words stay for Details.
+    expect(notRunCause(UNAVAILABLE)?.words).toBe(UNAVAILABLE);
+    // Words that are not the plugin's are not its reasons.
+    for (const other of [
+      "Cannot inspect Codex processes.",
+      "Cannot inspect Codex processes. Something else went wrong, then retry.",
+      "Cannot register the Codex child process: its direct-parent identity is unavailable. Retry.",
+    ])
+      expect(notRunCause(other)?.kind).toBe("other");
+  });
+
+  const fail = (gateway: FakeGateway, runId: string, errorMessage: string) =>
+    gateway.emit("chat", { runId, sessionKey: KEY, seq: 1, state: "error", errorMessage });
+
+  it("goes once more under Try again's own key, and a second passing fault is left to the person", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Check the disk.");
+      await until(() => transcript().runs[0]?.bound === true);
+      fail(gateway, id, UNAVAILABLE);
+      const again = notRunRetryKey(KEY, id);
+      await until(() => transcript().runs.some((run) => run.id === again && run.bound));
+      expect(sendsOf(gateway, again)).toEqual([
+        expect.objectContaining({ idempotencyKey: again, message: "Check the disk." }),
+      ]);
+      // It fails the same way: nothing more goes by itself, however the task changes after.
+      fail(gateway, again, UNAVAILABLE);
+      await until(() => transcript().runs.find((run) => run.id === again)?.state === "failed");
+      changed(gateway, "chat.dispatch-error", { hasActiveRun: false, updatedAt: T0 + 1 });
+      await sleep(100);
+      expect(gateway.calls("chat.send")).toHaveLength(2);
+      // The person's Try again on it goes under a key of its own.
+      expect(client.retryNotRun(KEY, again)).toBe(notRunRetryKey(KEY, again));
+      await until(() => gateway.calls("chat.send").length === 3);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("a gateway that may not inspect its Codex processes, or any other reason, sends nothing again", async () => {
+    for (const reason of [said("permission"), "Error: The session is locked by another device."]) {
+      const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+      const { client, transcript } = await openTask({ gateway });
+      try {
+        const id = client.sendMessage(KEY, "Check the disk.");
+        await until(() => transcript().runs[0]?.bound === true);
+        fail(gateway, id, reason);
+        await until(() => transcript().runs[0]?.state === "failed");
+        await sleep(100);
+        expect(gateway.calls("chat.send")).toHaveLength(1);
+      } finally {
+        client.stop();
+      }
+    }
+  });
+
+  it("a run the person asked to stop is never sent again, when the fault comes before the stop settles", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    // The abort is still out when the gateway's error arrives.
+    gateway.handlers["chat.abort"] = () => new Promise(() => {});
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      const id = client.sendMessage(KEY, "Check the disk.");
+      await until(() => transcript().runs[0]?.bound === true);
+      void client.stopRun(KEY, id);
+      await until(() => transcript().runs[0]?.stopRequestedAt != null);
+      fail(gateway, id, UNAVAILABLE);
+      await until(() => transcript().runs[0]?.state === "failed");
+      expect(neverRan(transcript().runs[0]!)).toBe(true);
+      await sleep(100);
+      expect(gateway.calls("chat.send")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("only the live failure decides: a revisit, a settings change or a history read sends nothing", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      // The automatic send is refused at the call, and the person deletes it.
+      const id = client.sendMessage(KEY, "Check the disk.");
+      await until(() => transcript().runs[0]?.bound === true);
+      const again = notRunRetryKey(KEY, id);
+      const send = gateway.handlers["chat.send"]!;
+      gateway.handlers["chat.send"] = (params) => {
+        if ((params as Row).idempotencyKey === again)
+          throw new GatewayError({ code: "INVALID_REQUEST", message: "Refused." });
+        return send(params);
+      };
+      fail(gateway, id, UNAVAILABLE);
+      await until(
+        () => transcript().outbox.find((message) => message.id === again)?.status === "failed",
+      );
+      client.deleteMessage(KEY, again);
+      expect(transcript().outbox.some((message) => message.id === again)).toBe(false);
+      // A change of the turn limit revisits every task.
+      await client.setTurnLimit(30);
+      // A message whose failure this device learns only from history.
+      const later = client.sendMessage(KEY, "Check the disk again.");
+      await until(() => transcript().runs.some((run) => run.id === later && run.bound));
+      gateway.handlers["chat.history"] = () => ({
+        messages: [
+          userRow(later, "Check the disk again."),
+          {
+            ...beforeReplyRow(later),
+            content: `Your request couldn't be completed: ${UNAVAILABLE}`,
+          },
+        ],
+        hasMore: false,
+      });
+      client.reloadSession(KEY);
+      await until(() => {
+        const run = transcript().runs.find((each) => each.id === later);
+        return run?.state === "failed" && notRunCause(run.error?.message)?.kind === "passing-fault";
+      });
+      await sleep(100);
+      expect(gateway.calls("chat.send").map((each) => (each as Row).idempotencyKey)).toEqual([
+        id,
+        again,
+        later,
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("two devices on the conversation cause one run: only the sender sends it again, and the other's Try again shares its key", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    // The gateway runs a key once (`respondChatSendRetry`).
+    const dispatched = vi.fn();
+    const seen = new Set<string>();
+    gateway.handlers["chat.send"] = (params) => {
+      const { idempotencyKey, message } = params as { idempotencyKey: string; message: string };
+      if (!seen.has(idempotencyKey)) dispatched(message);
+      seen.add(idempotencyKey);
+      return { runId: idempotencyKey, status: "started" };
+    };
+    const first = await openTask({ gateway });
+    const second = await openTask({ gateway });
+    try {
+      const id = first.client.sendMessage(KEY, "Check the disk.");
+      await until(() => first.transcript().runs[0]?.bound === true);
+      // What the other device reads of it: the person's message, and the gateway's row for it.
+      gateway.handlers["chat.history"] = () => ({
+        messages: [
+          userRow(id, "Check the disk."),
+          { ...beforeReplyRow(id), content: `Your request couldn't be completed: ${UNAVAILABLE}` },
+        ],
+        hasMore: false,
+      });
+      fail(gateway, id, UNAVAILABLE);
+      const again = notRunRetryKey(KEY, id);
+      await until(() => sendsOf(gateway, again).length === 1);
+      await until(() => {
+        const run = second.transcript().runs.find((each) => each.id === id);
+        return run !== undefined && neverRan(run) && retryPlan(run, second.transcript()) !== null;
+      });
+      await sleep(100);
+      // The other device sent nothing by itself.
+      expect(sendsOf(gateway, again)).toHaveLength(1);
+      expect(second.client.retryNotRun(KEY, id)).toBe(again);
+      await until(() => sendsOf(gateway, again).length === 2);
+      expect(gateway.calls("chat.send").map((send) => (send as Row).idempotencyKey)).toEqual([
+        id,
+        again,
+        again,
+      ]);
+      expect(dispatched.mock.calls).toEqual([["Check the disk."], ["Check the disk."]]);
+    } finally {
+      first.client.stop();
+      second.client.stop();
     }
   });
 });

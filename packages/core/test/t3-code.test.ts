@@ -4,16 +4,24 @@
 // `users.prefs` does.
 import { describe, expect, it } from "vitest";
 import {
+  atT3sOwnPort,
   connectPatch,
   connectT3Code,
   disconnectT3Code,
   loadT3Code,
+  readProof,
   shownAddress,
+  signedIn,
   t3Address,
+  T3_CHECK_TOOL,
   T3_RECEIPT_KEY,
+  T3_SIGN_IN_MS,
+  T3_USUAL_ADDRESS,
+  T3_WINDOW_MS,
   type T3Gateway,
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
+import { initialT3Code, T3_CHECK_MS, T3SignInEngine, type T3CodeState } from "../src/t3-sign-in.ts";
 
 /** A user name and password in an address, built in parts so no address-shaped text is written. */
 const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
@@ -174,7 +182,15 @@ const BEFORE: Json = {
   },
 };
 const OURS = { [T3_RECEIPT_KEY]: { address: ADDRESS, hash: "h2" } };
-const VIEW = { entry: "ours", url: ADDRESS, applied: true, receipts: true };
+const VIEW = {
+  entry: "ours",
+  url: ADDRESS,
+  applied: true,
+  receipts: true,
+  on: false,
+  windowAt: null,
+  signedInAt: null,
+};
 
 describe("saving T3 Code's address", () => {
   it("F-482: writes, in one patch held to the read's hash, the one entry switched off and nothing else, then its receipt", async () => {
@@ -376,7 +392,7 @@ describe("disconnecting T3 Code", () => {
     const outcome = await disconnectT3Code(gw.access);
     expect(outcome).toEqual({
       status: "done",
-      view: { entry: "none", url: null, applied: true, receipts: true },
+      view: { ...VIEW, entry: "none", url: null },
     });
     const sent = gw.patches()[1]!;
     expect(sent.params.baseHash).toBe("h2");
@@ -402,11 +418,442 @@ describe("T3 Code is the person's choice", () => {
   it("F-487: reading what is on the gateway writes nothing, and asks only the gateway", async () => {
     const gw = gateway(clone(BEFORE));
     expect(await loadT3Code(gw.access.request)).toEqual({
+      ...VIEW,
       entry: "none",
       url: null,
-      applied: true,
-      receipts: true,
     });
     expect(gw.calls.map((c) => c.method)).toEqual(["config.get", "users.prefs.get"]);
+  });
+});
+
+/**
+ * A gateway that also signs in as OpenClaw 2026.12.1 does (`mcp.authLogin {serverName}`), refused
+ * while the server is off, and answers the proof (`tools.invoke` of a `t3code__` name no tool has)
+ * as it does: `not_found` while it holds a working sign-in, otherwise that OAuth authorization is
+ * required.
+ */
+function signingGateway(
+  options: Parameters<typeof gateway>[1] & {
+    /** The links the gateway answers in turn; the last one stays. */
+    links?: string[];
+    signedIn?: () => boolean;
+    loginFails?: boolean;
+    authorized?: boolean;
+    /** The next switch-off is refused, or its answer lost. */
+    offRefused?: boolean;
+    offLost?: boolean;
+    /** Runs as the proof is asked for: another device's change meanwhile. */
+    duringProof?: () => void;
+  } = {},
+  config: Json = clone(BEFORE),
+) {
+  const gw = gateway(config, options);
+  const links = [...(options.links ?? [LINK])];
+  let offRefused = options.offRefused === true;
+  let offLost = options.offLost === true;
+  const base = gw.access.request;
+  const extra: { method: string; params: Json }[] = [];
+  let clock = 1_000_000;
+  const on = () =>
+    (gw.config() as { mcp?: { servers?: { t3code?: { enabled?: boolean } } } }).mcp?.servers?.t3code
+      ?.enabled === true;
+  const request = async (method: string, params: Json): Promise<unknown> => {
+    if (method === "config.patch") {
+      const off = String(params.raw) === JSON.stringify(OFF);
+      if (off && offRefused) {
+        offRefused = false;
+        gw.calls.push({ method, params: clone(params) });
+        throw new AnswerError("invalid config");
+      }
+      if (off && offLost) {
+        offLost = false;
+        gw.calls.push({ method, params: clone(params) });
+        throw new Error("timed out");
+      }
+    }
+    if (method === "mcp.authLogin") {
+      extra.push({ method, params: clone(params) });
+      if (!on()) throw new AnswerError("This MCP server has no shared OAuth sign-in.");
+      if (options.loginFails) throw new AnswerError("MCP sign-in could not be started.");
+      if (options.authorized) return { status: "authorized", serverName: "t3code" };
+      const link = links.length > 1 ? links.shift()! : links[0]!;
+      return { status: "redirect", serverName: "t3code", authorizationUrl: link };
+    }
+    if (method === "tools.invoke") {
+      extra.push({ method, params: clone(params) });
+      options.duringProof?.();
+      return on() && (options.signedIn?.() ?? false)
+        ? {
+            ok: false,
+            toolName: params.name,
+            error: { code: "not_found", message: "Tool not available" },
+          }
+        : {
+            ok: false,
+            toolName: params.name,
+            error: {
+              code: "internal_error",
+              message:
+                'MCP server "t3code" is unavailable: MCP server "t3code" requires OAuth authorization.',
+            },
+          };
+    }
+    return base(method, params);
+  };
+  const access: T3Gateway = {
+    ...gw.access,
+    request,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+  };
+  return {
+    ...gw,
+    access,
+    extra,
+    logins: () => extra.filter((c) => c.method === "mcp.authLogin"),
+    switches: () =>
+      gw
+        .patches()
+        .map((c) => String(c.params.raw))
+        .filter((raw) => raw === JSON.stringify(ON) || raw === JSON.stringify(OFF))
+        .map((raw) => JSON.parse(raw) as Json),
+    advance: (ms: number) => {
+      clock += ms;
+    },
+    at: () => clock,
+    on,
+  };
+}
+
+const LINK = "https://code.example.net/oauth/mcp/authorize?state=a";
+const LINK_2 = "https://code.example.net/oauth/mcp/authorize?state=b";
+const ON = { mcp: { servers: { t3code: { enabled: true } } } };
+const OFF = { mcp: { servers: { t3code: { enabled: false } } } };
+const STAMP = { gatewayId: "gw-1", target: 1 };
+
+/** The engine on a signing gateway, its time and timers driven by the test. */
+function engineOn(
+  gw: ReturnType<typeof signingGateway>,
+  options: { canWrite?: boolean; linkSignIn?: boolean; devBuild?: boolean } = {},
+) {
+  let state: T3CodeState = initialT3Code;
+  const due: { at: number; run: () => void; handle: number }[] = [];
+  let next = 0;
+  const engine = new T3SignInEngine({
+    get: () => state,
+    set: (value) => {
+      state = value;
+    },
+    request: gw.access.request,
+    gateway: async () => gw.access,
+    canWrite: () => options.canWrite ?? true,
+    linkSignIn: () => options.linkSignIn ?? true,
+    devBuild: () => options.devBuild ?? false,
+    now: () => gw.at(),
+    timers: {
+      after: (run, ms) => {
+        next += 1;
+        due.push({ at: gw.at() + ms, run, handle: next });
+        return next;
+      },
+      clear: (handle) => {
+        const at = due.findIndex((each) => each.handle === handle);
+        if (at >= 0) due.splice(at, 1);
+      },
+    },
+  });
+  /** Time goes on by `ms`; each timer due runs, and its work settles. */
+  const pass = async (ms: number) => {
+    const end = gw.at() + ms;
+    for (;;) {
+      due.sort((a, b) => a.at - b.at);
+      const first = due[0];
+      if (!first || first.at > end) break;
+      due.shift();
+      gw.advance(first.at - gw.at());
+      first.run();
+      for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    }
+    gw.advance(end - gw.at());
+  };
+  return { engine, state: () => state, pass, timers: () => due.length };
+}
+
+describe("signing in to T3 Code", () => {
+  it("records the window in the receipt, read back, before the server is switched on", async () => {
+    const gw = signingGateway();
+    const { engine } = engineOn(gw);
+    expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "link", link: LINK });
+    const writes = gw.writes().map((c) => ({
+      method: c.method,
+      raw: c.method === "config.patch" ? String(c.params.raw) : null,
+      windowAt: (c.params.entries as Json | undefined)?.[T3_RECEIPT_KEY]
+        ? ((c.params.entries as Json)[T3_RECEIPT_KEY] as Json).windowAt
+        : undefined,
+    }));
+    const marked = writes.findIndex((w) => w.windowAt === gw.at());
+    const opened = writes.findIndex((w) => w.raw === JSON.stringify(ON));
+    expect(marked).toBeGreaterThan(-1);
+    expect(opened).toBeGreaterThan(marked);
+  });
+
+  it("opens the window only from the press: a connect, a read and a check switch nothing on", async () => {
+    const gw = signingGateway();
+    await connectT3Code(gw.access, ADDRESS);
+    const { engine } = engineOn(gw);
+    await engine.connected();
+    await engine.read();
+    await engine.check();
+    expect(gw.switches()).toEqual([]);
+    expect(gw.logins()).toEqual([]);
+  });
+
+  it("writes only `enabled` on the entry, each switch in one patch held to the read's hash", async () => {
+    const gw = signingGateway({ links: [LINK, LINK_2], signedIn: () => true });
+    const { engine, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(T3_CHECK_MS);
+    expect(gw.switches()).toEqual([ON, OFF]);
+    for (const write of gw.patches().slice(1)) {
+      expect(write.params.baseHash).toMatch(/^h\d+$/);
+      expect(write.params.replacePaths).toBeUndefined();
+    }
+    expect((gw.config().mcp as { servers: Json }).servers.t3code).toEqual(ENTRY);
+  });
+
+  it("the engine waits on its own timer while the link is the same, then proves the sign-in and closes the window: connected", async () => {
+    const gw = signingGateway({ links: [LINK, LINK, LINK_2], signedIn: () => true });
+    const { engine, state, pass, timers } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    expect(state()).toMatchObject({ waiting: true, view: { on: true } });
+    await pass(T3_CHECK_MS);
+    expect(gw.on()).toBe(true);
+    const at = gw.at() + T3_CHECK_MS;
+    await pass(T3_CHECK_MS);
+    expect(state()).toMatchObject({
+      waiting: false,
+      ended: null,
+      view: { on: false, windowAt: null, signedInAt: at },
+    });
+    expect(gw.extra.filter((c) => c.method === "tools.invoke")).toEqual([
+      { method: "tools.invoke", params: { name: T3_CHECK_TOOL } },
+    ]);
+    // The window's timers and its link go with it.
+    expect(timers()).toBe(0);
+    await engine.check();
+    expect(gw.logins()).toHaveLength(3);
+  });
+
+  it("a used return the proof doesn't pass is never connected: the window closes, not completed", async () => {
+    const gw = signingGateway({ links: [LINK, LINK_2], signedIn: () => false });
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(T3_CHECK_MS);
+    expect(state()).toMatchObject({
+      ended: "not-completed",
+      view: { on: false, windowAt: null, signedInAt: null },
+    });
+  });
+
+  it("the proof reads only a gateway that reached T3 Code and found no such tool", () => {
+    expect(readProof({ ok: false, error: { code: "not_found" } })).toBe(true);
+    for (const answer of [
+      { ok: false, error: { code: "internal_error", message: "requires OAuth authorization" } },
+      { ok: false, error: { code: "forbidden" } },
+      { ok: true, output: {} },
+      null,
+      "not_found",
+    ])
+      expect(readProof(answer)).toBe(false);
+  });
+
+  it("closes on Cancel, and drops the link", async () => {
+    const gw = signingGateway();
+    const { engine, state, timers } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    expect(await engine.end(STAMP)).toMatchObject({ status: "done" });
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+    expect(timers()).toBe(0);
+    const asked = gw.logins().length;
+    await engine.check();
+    expect(gw.logins()).toHaveLength(asked);
+  });
+
+  it("closes at nine minutes on its own timer and never asks the gateway again from then on", async () => {
+    const gw = signingGateway();
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(T3_WINDOW_MS - 1);
+    expect(gw.on()).toBe(true);
+    const asked = gw.logins().length;
+    await pass(1);
+    // An expired link would also have changed: it is never asked for, so never read as used.
+    expect(gw.logins()).toHaveLength(asked);
+    expect(gw.on()).toBe(false);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+    expect(T3_WINDOW_MS).toBe(9 * 60_000);
+  });
+
+  it("every connect switches off a window the gateway still records, whatever its age; one it doesn't record is left on", async () => {
+    const gw = signingGateway();
+    const first = engineOn(gw);
+    await first.engine.start(ADDRESS, STAMP);
+    // The app quits a second later; the next run connects.
+    gw.advance(1_000);
+    const next = engineOn(gw);
+    await next.engine.connected();
+    expect(gw.on()).toBe(false);
+    expect(next.state()).toMatchObject({ view: { on: false, windowAt: null } });
+    // Someone else switched it on: no window recorded, so it is shown on and left.
+    const raw = (gw.config().mcp as { servers: { t3code: Json } }).servers.t3code;
+    raw.enabled = true;
+    const third = engineOn(gw);
+    await third.engine.connected();
+    expect(gw.on()).toBe(true);
+    expect(third.state()).toMatchObject({ view: { on: true, windowAt: null } });
+  });
+
+  it("a refused switch-off is read back: on for every bot, and tried again at the next connect", async () => {
+    const gw = signingGateway({ offRefused: true });
+    const { engine, state } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    expect(await engine.end(STAMP)).toMatchObject({ status: "refused", reason: "gateway" });
+    expect(state()).toMatchObject({ waiting: false, view: { on: true } });
+    expect(gw.on()).toBe(true);
+    const next = engineOn(gw);
+    await next.engine.connected();
+    expect(gw.on()).toBe(false);
+  });
+
+  it("a lost switch-off is read back, not guessed", async () => {
+    const gw = signingGateway({ offLost: true });
+    const { engine, state } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    expect(await engine.end(STAMP)).toMatchObject({ status: "unsure" });
+    expect(state()).toMatchObject({ view: { on: true } });
+  });
+
+  it("an attempt finishes only on the entry it started: another device's address meanwhile is left as it is", async () => {
+    const other = "https://code.example.net/other/mcp";
+    const gw: ReturnType<typeof signingGateway> = signingGateway({
+      links: [LINK, LINK_2],
+      signedIn: () => true,
+      duringProof: () => {
+        const servers = (gw.config().mcp as { servers: { t3code: Json } }).servers;
+        servers.t3code = { ...servers.t3code, url: other };
+        (gw.prefs()[T3_RECEIPT_KEY] as Json).address = other;
+      },
+    });
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    const written = gw.writes().length;
+    await pass(T3_CHECK_MS);
+    expect(gw.writes()).toHaveLength(written);
+    expect((gw.prefs()[T3_RECEIPT_KEY] as Json).signedInAt).toBeUndefined();
+    expect(state()).toMatchObject({ waiting: false, view: { url: other, signedInAt: null } });
+  });
+
+  it("an `authorized` answer is no new sign-in: the receipt keeps its earlier time", async () => {
+    const gw = signingGateway({ authorized: true });
+    await connectT3Code(gw.access, ADDRESS);
+    (gw.prefs()[T3_RECEIPT_KEY] as Json).signedInAt = 5;
+    const { engine, state } = engineOn(gw);
+    expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "ended" });
+    expect(state()).toMatchObject({ view: { on: false, signedInAt: 5 }, ended: null });
+  });
+
+  it("an `authorized` answer while the window waits is no new sign-in either", async () => {
+    let authorized = false;
+    const gw = signingGateway({ signedIn: () => true });
+    await connectT3Code(gw.access, ADDRESS);
+    (gw.prefs()[T3_RECEIPT_KEY] as Json).signedInAt = 5;
+    const base = gw.access.request;
+    gw.access.request = async (method, params) =>
+      method === "mcp.authLogin" && authorized
+        ? { status: "authorized", serverName: "t3code" }
+        : base(method, params);
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    authorized = true;
+    await pass(T3_CHECK_MS);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, signedInAt: 5 } });
+  });
+
+  it("a sign-in the gateway can't start closes the window again: unreachable, with the address tried", async () => {
+    const gw = signingGateway({ loginFails: true });
+    const { engine, state } = engineOn(gw);
+    expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "ended" });
+    expect(state()).toMatchObject({
+      ended: "unreachable",
+      tried: ADDRESS,
+      view: { on: false, windowAt: null },
+    });
+    expect(gw.switches()).toEqual([ON, OFF]);
+  });
+
+  it("the gateway's settings changing reads them again: a window opened elsewhere shows on", async () => {
+    const gw = signingGateway();
+    await connectT3Code(gw.access, ADDRESS);
+    const { engine, state } = engineOn(gw);
+    await engine.read();
+    (gw.config().mcp as { servers: { t3code: Json } }).servers.t3code.enabled = true;
+    engine.configChanged();
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    expect(state()).toMatchObject({ view: { on: true } });
+  });
+
+  it("a connection that can't write switches nothing off, and a gateway without the link sign-in isn't read on connect", async () => {
+    const gw = signingGateway();
+    const { engine } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    const written = gw.writes().length;
+    await engineOn(gw, { canWrite: false }).engine.connected();
+    await engineOn(gw, { linkSignIn: false }).engine.connected();
+    expect(gw.writes()).toHaveLength(written);
+    expect(gw.on()).toBe(true);
+  });
+
+  it("a development build never uses T3 Code's own port, typed or saved", async () => {
+    const gw = signingGateway();
+    const { engine } = engineOn(gw, { devBuild: true });
+    for (const address of [T3_USUAL_ADDRESS, "http://localhost:3773/mcp", "http://[::1]:3773/x"])
+      expect(await engine.start(address, STAMP)).toEqual({
+        status: "stopped",
+        outcome: { status: "refused", reason: "address", problem: "own-port" },
+      });
+    expect(gw.calls).toEqual([]);
+    expect(atT3sOwnPort("https://code.example.net:3773/mcp")).toBe(false);
+  });
+
+  it("another address replaces Clawtrate's saved one, switched off, before the window opens", async () => {
+    const gw = signingGateway();
+    await connectT3Code(gw.access, ADDRESS);
+    const { engine, state } = engineOn(gw);
+    const other = "https://code.example.net/other/mcp";
+    expect(await engine.start(other, STAMP)).toMatchObject({ status: "link" });
+    expect(state()).toMatchObject({ view: { entry: "ours", url: other, on: true } });
+  });
+
+  it("leaves an entry Clawtrate didn't add alone", async () => {
+    const theirs = clone(BEFORE);
+    (theirs.mcp as { servers: Json }).servers.t3code = { ...ENTRY, enabled: true };
+    const gw = signingGateway({}, theirs);
+    const { engine } = engineOn(gw);
+    expect(await engine.start(ADDRESS, STAMP)).toMatchObject({
+      status: "stopped",
+      outcome: { status: "refused", reason: "theirs" },
+    });
+    expect(await engine.end(STAMP)).toMatchObject({ status: "refused", reason: "theirs" });
+    await engine.connected();
+    expect(gw.patches()).toEqual([]);
+  });
+
+  it("a sign-in counts for 30 days from its proof", () => {
+    const view = { ...VIEW, signedInAt: 0 } as Parameters<typeof signedIn>[0];
+    expect(signedIn(view, T3_SIGN_IN_MS - 1)).toBe(true);
+    expect(signedIn(view, T3_SIGN_IN_MS)).toBe(false);
+    expect(signedIn({ ...view, signedInAt: null }, 0)).toBe(false);
   });
 });

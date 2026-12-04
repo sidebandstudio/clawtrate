@@ -639,6 +639,7 @@ export const CLIENT_PARTS: Record<string, string> = {
   routines: "RoutinesEngine",
   usage: "UsageEngine",
   gatewaySettings: "GatewaySettingsEngine",
+  t3: "T3SignInEngine",
   botNames: "BotNames",
   openclawUpdates: "OpenClawUpdates",
   deviceApprovals: "DeviceApprovals",
