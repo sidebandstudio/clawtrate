@@ -175,6 +175,22 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
   });
 
+  test("F-482: a Connect that fails keeps the address the person typed", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    await expect(field).toHaveValue(ADDRESS);
+    const typed = "https://code.example.net/other/mcp";
+    await field.fill(typed);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByRole("alert")).toHaveText(
+      "The gateway refused it: invalid config: mcp.servers.t3code.url. Nothing changed.",
+    );
+    await expect(field).toHaveValue(typed);
+    expect(await sent(page, ["connectT3Code"])).toHaveLength(2);
+  });
+
   test("F-482: a used return without a working sign-in says so, with Connect again", async ({
     page,
   }) => {

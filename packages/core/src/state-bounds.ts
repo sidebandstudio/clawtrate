@@ -24,6 +24,7 @@ import {
   type DeviceRequestsState,
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
+import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
   HELP_CHECK_IDS,
   MAX_HELP_LINE_CHARS,
@@ -1706,6 +1707,13 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   clear: orderClear,
   modelsRefused: list(MAX_BOTS, refusedBotModel),
   allowed: modelAllowed,
+  found: object<FoundAccounts>()({
+    on: object<FoundAccounts["on"]>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+    rows: list(
+      MAX_FOUND,
+      object<FoundAccount>()({ kind: ID, provider: ID, where: ENUM, model: ID, label: NAME }),
+    ),
+  }),
 });
 
 /** Setting up on the host's computer (`setup.ts`): fixed facts and a few short names. */

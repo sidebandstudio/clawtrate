@@ -12,6 +12,7 @@
 import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
+import type { FoundAccounts } from "./found-accounts.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadStamp } from "./types.ts";
 
@@ -766,6 +767,8 @@ export type AccountsState = {
   modelsRefused: RefusedBotModel[];
   /** The last model Clawtrate added to a bot's model list, for its line and Undo (#799). */
   allowed: ModelAllowed | null;
+  /** What the gateway's finder found on the connection it was asked on (`found-accounts.ts`). */
+  found?: FoundAccounts | null;
 };
 
 /** A bot whose own model its model list refuses for the tasks it starts (#799). */

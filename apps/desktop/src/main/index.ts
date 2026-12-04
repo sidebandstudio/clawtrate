@@ -87,6 +87,7 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { SetupController } from "../setup/controller.ts";
+import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
 import { installTarget, PINS } from "../setup/install-pins.ts";
@@ -605,6 +606,7 @@ async function main(): Promise<void> {
     runtime = await startHostRuntime({
       kind: "desktop",
       displayName: "Clawtrate Desktop",
+      packaged: app.isPackaged,
       dataDir: privateDataDir(),
       // This device's credentials in the Keychain: a person's app on macOS, or a launch check's.
       ...(usesSecureStorage(
@@ -623,6 +625,8 @@ async function main(): Promise<void> {
       autoConnectDev: STARTUP.autoConnectDev,
       // A development build never uses T3 Code's own port here, whoever typed it.
       devBuild: !app.isPackaged,
+      // A gateway on another computer: the browser's return to its sign-in is caught here.
+      catchT3Return,
       // T3 Code's usual address only in the packaged app; a development build, only its instance's stand-in.
       t3CodeAddress: app.isPackaged
         ? T3_USUAL_ADDRESS

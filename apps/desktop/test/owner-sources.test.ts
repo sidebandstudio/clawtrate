@@ -59,6 +59,15 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
     "static, the providers that name a task and their small models",
+  "packages/core/src/computer-node.ts:COMPUTER_CAPS": "static, the node's two capabilities",
+  "packages/core/src/computer-node.ts:COMPUTER_COMMANDS": "static, the node's two commands",
+  "packages/core/src/computer-node.ts:COMPUTER_ACTIONS": "static, the fifteen actions it declares",
+  "packages/core/src/computer-node.ts:COMMON": "static, the four fields every action may carry",
+  "packages/core/src/computer-node.ts:REFERENCES": "static, the contract's four window fields",
+  "packages/core/src/computer-node.ts:NUMBERS": "static, the four coordinate fields",
+  "packages/core/src/computer-node.ts:COUNTS": "static, the four whole-number fields",
+  "packages/core/src/node/computer-hands.ts:helperHands>pending":
+    "the helper's unanswered requests, each removed on its answer, its 30 s limit or the helper's end",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "packages/core/src/openclaw-update.ts:RUN_STATUSES": "static, the gateway's five run statuses",
   "packages/core/src/openclaw-update.ts:UPDATE_ASK_WAITS_MS":

@@ -124,6 +124,17 @@ export class SavedGatewayRefusedError extends Error {
   }
 }
 
+/**
+ * Whether a host asks the gateway's account finder (`found-accounts.ts`), which runs the agent
+ * tools of the computer the gateway runs on. A development build's gateways, any of them, run on
+ * the developer's own computer: only the packaged app asks by itself, and a development build or
+ * the web host asks only when run with CLAWTRATE_DEV_FINDER=1, as the hosted end-to-end check on
+ * a discarded runner is.
+ */
+export function asksAccountFinder(packaged: boolean, env: NodeJS.ProcessEnv): boolean {
+  return packaged || env.CLAWTRATE_DEV_FINDER === "1";
+}
+
 export async function startHostRuntime(options: {
   kind: HostInfo["kind"];
   displayName: string;
@@ -150,10 +161,14 @@ export async function startHostRuntime(options: {
    * alone, never asks for more access, and tells the interface so.
    */
   readOnly?: boolean;
+  /** The packaged desktop app (`app.isPackaged`): the only host that asks the finder by itself. */
+  packaged?: boolean;
   /** `HostInfo.t3CodeAddress`: where Connect first tries T3 Code. */
   t3CodeAddress?: string | undefined;
   /** A build run from the checkout: T3 Code's own port on this machine is never used, whoever typed it. */
   devBuild?: boolean;
+  /** `ClientOptions.catchT3Return`: the browser's return for a gateway on another computer. */
+  catchT3Return?: ClientOptions["catchT3Return"];
   /**
    * The system's secure storage for this device's credentials. Without it they stay
    * in the data folder's files, as before, and the host has no full access.
@@ -208,7 +223,9 @@ export async function startHostRuntime(options: {
       return !options.devOnly;
     },
     ...(options.readOnly ? { readOnly: true } : {}),
+    findAccounts: asksAccountFinder(options.packaged === true, process.env),
     ...(options.devBuild ? { devBuild: true } : {}),
+    ...(options.catchT3Return ? { catchT3Return: options.catchT3Return } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.

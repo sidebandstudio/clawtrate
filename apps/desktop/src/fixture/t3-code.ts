@@ -6,7 +6,8 @@
 //   expired      Clawtrate's entry, signed in 31 days ago
 //   on           Clawtrate's entry switched on, by no window of this app's
 //   pending      Connect: the link waits for an approval that never comes
-//   unreachable  Connect: the gateway can't start a sign-in at the address
+//   unreachable  Connect: the gateway can't start a sign-in at the address; Connect again: the
+//                gateway refuses the write
 //   notcompleted Connect: the return is used, and the proof doesn't pass
 //   old          a gateway without the sign-in by link (before OpenClaw 2026.12.1)
 //   readfails    the gateway's settings can't be read
@@ -44,6 +45,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
     param === "saved" ? now() - DAY : param === "expired" ? now() - 31 * DAY : null;
   let stale = param === "stale";
   let attempt = 0;
+  let presses = 0;
   const view = (): T3CodeView => ({
     entry,
     url,
@@ -112,7 +114,8 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
             return refused({ status: "refused", reason: "address", problem: checked.problem });
           if (param === "noprefs") return refused({ status: "refused", reason: "no-receipts" });
           if (entry === "theirs") return refused({ status: "refused", reason: "theirs" });
-          if (param === "refused")
+          presses += 1;
+          if (param === "refused" || (param === "unreachable" && presses > 1))
             return refused({
               status: "refused",
               reason: "gateway",

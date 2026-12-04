@@ -98,6 +98,7 @@ import {
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
+import { SETUP_DETECT } from "./found-accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -258,7 +259,12 @@ import type {
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { type T3CodeView, type T3Gateway, type T3Outcome } from "./t3-code.ts";
-import { initialT3Code, T3SignInEngine, type T3StartAnswer } from "./t3-sign-in.ts";
+import {
+  initialT3Code,
+  T3SignInEngine,
+  type T3CatchReturn,
+  type T3StartAnswer,
+} from "./t3-sign-in.ts";
 import {
   asRecord,
   botIdFromSessionKey,
@@ -434,6 +440,7 @@ import { capId, enforce, jsonLength, jsonTextLength } from "./bounds.ts";
 import {
   endpointSpellings,
   gatewayEndpoint,
+  loopbackHost,
   protectedGatewayUrl,
   validateGatewayUrl,
 } from "./gateway-url.ts";
@@ -1136,6 +1143,11 @@ export type ClientOptions = {
   settingsWaits?: { restartMs: number; pauseMs: number };
   /** A development build: T3 Code's own port on this machine is never used, whoever typed it. */
   devBuild?: boolean;
+  /**
+   * The desktop app catching the browser's return from T3 Code's sign-in for a gateway on another
+   * computer, on this computer's loopback (`t3-sign-in.ts`, `T3CatchReturn`).
+   */
+  catchT3Return?: T3CatchReturn;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -1150,6 +1162,12 @@ export type ClientOptions = {
    * never requested, so every write fails at once.
    */
   readOnly?: boolean;
+  /**
+   * Ask the gateway's account finder (`found-accounts.ts`) at all; true when absent. The finder
+   * runs the agent tools of the computer the gateway runs on, and a development build's gateway
+   * runs on the developer's own: only a packaged app asks it by itself.
+   */
+  findAccounts?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -2463,7 +2481,9 @@ export class ClawtrateClient {
   private checkInReads = 0;
   /** Provider accounts per bot (`accounts-engine.ts`); its state is `accounts`. */
   private readonly accounts = new AccountsEngine({
-    offers: (method) => method === SETUP_AUTH_START && this.setupAuthAdvertised,
+    offers: (method) =>
+      (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
+      (method === SETUP_DETECT && this.setupDetectAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2698,6 +2718,8 @@ export class ClawtrateClient {
       this.state.connection.scopes.includes(ADMIN_SCOPE),
     linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
     devBuild: () => this.options.devBuild === true,
+    local: () => this.gatewayHere(),
+    catchReturn: () => this.options.catchT3Return,
     now: () => this.now(),
   });
   /**
@@ -2784,6 +2806,8 @@ export class ClawtrateClient {
   private voiceAdvertised: boolean | null = null;
   /** Whether the latest hello's `features.methods` lists the setup sign-in (#932). */
   private setupAuthAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
+  private setupDetectAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -9628,6 +9652,17 @@ export class ClawtrateClient {
     return this.accounts.load();
   }
 
+  /** Ask the gateway's finder for the model accounts its computer has, once a connection. */
+  findAccounts(): Promise<void> {
+    if (
+      this.options.readOnly ||
+      this.options.findAccounts === false ||
+      this.state.connection.status !== "connected"
+    )
+      return Promise.resolve();
+    return this.accounts.findAccounts();
+  }
+
   /** Read one provider's full list for "View more"; the answer is kept nowhere. */
   loadModelCatalog(provider: string): Promise<ModelList> {
     // The gateway's words go to the screen with no credential this client holds.
@@ -14174,6 +14209,7 @@ export class ClawtrateClient {
     this.taskModelsAdvertised =
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
+    this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
@@ -17347,6 +17383,17 @@ export class ClawtrateClient {
    * gateway was saved with, as the host gives it. The one place a proved route is named, for the
    * full-access gate.
    */
+  /** The gateway runs on this computer: a loopback address, or local connect's proved route. */
+  private gatewayHere(): boolean {
+    const url = this.state.connection.gatewayUrl;
+    if (url === null || this.socketsProved(url)) return true;
+    try {
+      return loopbackHost(new URL(url).hostname);
+    } catch {
+      return true;
+    }
+  }
+
   private socketsProved(url: string): boolean {
     const check = this.setupCheck?.url === url ? this.setupCheck : null;
     // The setup's own factory, when it has one, makes every socket: its last proof decides.
