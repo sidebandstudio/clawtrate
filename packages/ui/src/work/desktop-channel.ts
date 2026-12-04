@@ -14,11 +14,30 @@ export class DesktopChannel {
   protocol = "";
   readyState = OPEN;
   onopen: ((event: unknown) => void) | null = null;
-  onmessage: ((event: { data: ArrayBuffer }) => void) | null = null;
   onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
   private readonly bridge: ClawtrateBridge;
   private readonly n: number;
+  private receiver: ((event: { data: ArrayBuffer }) => void) | null = null;
+  /** What arrived before the client listened: its first bytes are the stream's start. */
+  private held: ArrayBuffer[] = [];
+
+  get onmessage() {
+    return this.receiver;
+  }
+  set onmessage(receiver: ((event: { data: ArrayBuffer }) => void) | null) {
+    this.receiver = receiver;
+    // Given once the client has finished attaching, which it does after setting this.
+    if (receiver && this.held.length > 0) setTimeout(() => this.flush(), 0);
+  }
+
+  private flush(): void {
+    const receiver = this.receiver;
+    if (!receiver || this.readyState !== OPEN) return;
+    const held = this.held;
+    this.held = [];
+    for (const data of held) receiver({ data });
+  }
 
   constructor(bridge: ClawtrateBridge, n: number) {
     this.bridge = bridge;
@@ -38,7 +57,11 @@ export class DesktopChannel {
       if (read === null) continue;
       if ("end" in read) return this.close();
       const bytes = fromBase64(read.data);
-      if (bytes) this.onmessage?.({ data: bytes.slice().buffer });
+      if (!bytes) continue;
+      const data = bytes.slice().buffer;
+      // In order: after anything still held for a client that has just attached.
+      if (this.receiver && this.held.length === 0) this.receiver({ data });
+      else this.held.push(data);
     }
   }
 

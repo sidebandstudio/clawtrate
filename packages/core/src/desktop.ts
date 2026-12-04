@@ -27,6 +27,11 @@ export const DESKTOP_OBSERVE_PATH = "/desktop/observe";
 export const MAX_DESKTOP_BUFFER = 32 * 1024 * 1024;
 /** Bytes from the viewer held until the stream opens. */
 const MAX_DESKTOP_PENDING = 256 * 1024;
+/**
+ * The most stream bytes one read answers with: base64 of them fits a web host's result frame
+ * (262,144 characters, apps/desktop/src/web-host/server.ts). The rest waits for the next read.
+ */
+export const DESKTOP_READ_BYTES = 180 * 1024;
 /** A viewer's read waits at most this long, then answers with nothing. */
 export const DESKTOP_READ_WAIT_MS = 15_000;
 /** How long a turned-on Host Desktop may take to apply, read back every `READ_BACK_EVERY_MS`. */
@@ -509,9 +514,23 @@ export class DesktopView {
   }
 
   private take(): DesktopRead {
-    const data = toBase64(concat(this.chunks.splice(0)));
-    this.buffered = 0;
-    return { data };
+    const out: Uint8Array[] = [];
+    let size = 0;
+    while (this.chunks.length > 0 && size < DESKTOP_READ_BYTES) {
+      const chunk = this.chunks[0]!;
+      const room = DESKTOP_READ_BYTES - size;
+      if (chunk.length <= room) {
+        out.push(chunk);
+        this.chunks.shift();
+        size += chunk.length;
+      } else {
+        out.push(chunk.subarray(0, room));
+        this.chunks[0] = chunk.subarray(room);
+        size += room;
+      }
+    }
+    this.buffered -= size;
+    return { data: toBase64(concat(out)) };
   }
 
   private give(): void {

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fromBase64, toBase64 } from "../src/bytes.ts";
 import { ComputerViews, initialComputerState, type ComputerState } from "../src/computer.ts";
-import { HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
+import { DESKTOP_READ_BYTES, HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
 import type { WebSocketLike } from "../src/host.ts";
 
 const KEY = "agent:pip:trip";
@@ -302,6 +302,29 @@ describe("the gateway's own computer", () => {
     // Nothing starts again until the tab is shown again.
     await flush();
     expect(h.streams).toHaveLength(1);
+  });
+
+  it("gives a large picture in order, in reads a web host can carry", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    const stream = h.streams[0]!;
+    stream.open();
+    stream.server(SIGNED_IN);
+    const picture = Array.from({ length: 2 * DESKTOP_READ_BYTES + 5000 }, (_, i) => i % 251);
+    stream.server(picture.slice(0, 1000));
+    stream.server(picture.slice(1000));
+    const n = h.desktop().n;
+    const got: number[] = [];
+    while (got.length < SIGNED_IN.length + picture.length) {
+      const read = await h.engine.desktopRead(h.viewer, n);
+      const bytes = read && "data" in read ? fromBase64(read.data)! : null;
+      expect(bytes).not.toBeNull();
+      expect(bytes!.length).toBeLessThanOrEqual(DESKTOP_READ_BYTES);
+      for (const byte of bytes!) got.push(byte);
+    }
+    expect(got).toEqual([...SIGNED_IN, ...picture]);
   });
 
   it("opens no observer on the gateway's own computer", async () => {
