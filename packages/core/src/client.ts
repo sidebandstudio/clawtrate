@@ -14803,7 +14803,7 @@ export class ClawtrateClient {
     // The rows first: between the two, a row shown with the earlier stamp is refused, never sent.
     this.publishTasks();
     this.setDiscovery({ tasksRead: read });
-    void this.nameUnnamed(epoch);
+    void this.nameUnnamed(this.epoch);
     if (epoch !== this.waitingEpoch && this.waiting.keys().some(this.unheldWait))
       this.scheduleRefresh(this.generation);
   }

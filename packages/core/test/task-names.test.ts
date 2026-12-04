@@ -1,27 +1,49 @@
-// A task's name, written by a small model (#750). The gateway's frames here are each version's as a
-// development gateway sent them (`sessions.title.prepare`'s answer, `sessions.patch {autoLabel}`'s
-// `sessions.changed`), with made-up keys and names.
+// A task's name (#750, #1673): every task gets one. The gateway's frames here are each version's as
+// a development gateway sent them (`sessions.title.prepare`'s answer, `sessions.patch {autoLabel}`'s
+// `sessions.changed`), and OpenClaw 2026.12.1's own `agents.list`, `models.authStatus` and
+// `config.get` answers for a bot on Codex with a ChatGPT sign-in, with made-up keys and names.
 
 import { describe, expect, it } from "vitest";
 import type { CatalogModel } from "../src/accounts.ts";
 import { MAX_NAMED_TASKS, MAX_TEXTLESS_SENDS } from "../src/client.ts";
+import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { groupTasks, mapSessionRow } from "../src/mapping.ts";
 import { readMessageSearch } from "../src/search.ts";
 import { mapArchivedRow } from "../src/task-actions.ts";
 import {
-  MAX_NAMING_CALLS,
+  conversationSource,
   MAX_NAMING_SOURCE_CHARS,
   MAX_TASK_NAME_CHARS,
-  NAMING_MODELS,
   nameTask,
   namingCalls,
   namingSource,
+  needsRepair,
+  PLAIN_NAME_CHARS,
+  PLAIN_NAME_WORDS,
+  plainTaskName,
+  regenerateTaskName,
+  REGENERATE_FAILED,
+  repairNaming,
+  REPAIR_PATCH,
+  replacePlainName,
+  sameProviderModel,
+  TITLE_ATTEMPTS,
 } from "../src/task-names.ts";
-import { grantingGateway, openTask } from "./client-harness.ts";
-import { deferred, GatewayError, sleep, until, type FakeGateway } from "./fake-gateway.ts";
+import { grantingGateway, openTask, URL_A } from "./client-harness.ts";
+import {
+  deferred,
+  GatewayError,
+  memoryStorage,
+  sleep,
+  tokenKey,
+  until,
+  type FakeGateway,
+} from "./fake-gateway.ts";
 
 const KEY = "agent:main:dashboard:3f2a9c1e-6b7d-4e8f-a0b1-c2d3e4f5a6b7";
 const MESSAGE = "Help me plan a four-day trip to Lisbon in May with a small budget";
+/** `plainTaskName(MESSAGE)`. */
+const PLAIN = "Help me plan a four-day trip";
 
 /** `sessions.list` rows of a task the app named: OpenClaw 2026.10.6, then 2026.11.10. */
 const NAMED_1006 = {
@@ -50,6 +72,47 @@ const CATALOGUE = [
   model("anthropic", "claude-sonnet-5-5"),
   model("google", "gemini-3-pro"),
 ];
+
+describe("a name made with no model", () => {
+  it("is the first message's opening words, a few, never a fragment", () => {
+    expect(plainTaskName(MESSAGE)).toBe(PLAIN);
+    expect(plainTaskName("fix the login bug. Then deploy it")).toBe("Fix the login bug");
+    expect(plainTaskName("Summarise this for me and")).toBe("Summarise this for me");
+    expect(plainTaskName("Write a short poem about the sea")).toBe("Write a short poem");
+    // Never past its bounds, never cut inside a word.
+    for (const text of [
+      MESSAGE,
+      "Supercalifragilistic expialidocious ".repeat(5),
+      "a ".repeat(50),
+    ]) {
+      const name = plainTaskName(text);
+      if (name === null) continue;
+      expect([...name].length).toBeLessThanOrEqual(PLAIN_NAME_CHARS);
+      expect(name.split(" ").length).toBeLessThanOrEqual(PLAIN_NAME_WORDS);
+      expect(text.toLowerCase()).toContain(name.toLowerCase().split(" ").at(-1)!);
+    }
+  });
+
+  it("leaves out markup, code, addresses and anything that looks like a secret", () => {
+    expect(plainTaskName("## **Deploy** the `api` [server](https://x.example.com)")).toBe(
+      "Deploy the api server",
+    );
+    expect(plainTaskName("```\nrm -rf /\n```\nClean up the build folder")).toBe(
+      "Clean up the build folder",
+    );
+    expect(plainTaskName("![shot](a.png) What is wrong here?")).toBe("What is wrong here?");
+    expect(plainTaskName("Use sk-proj-abcdefghijklmnop1234 for billing")).toBe("Use for billing");
+    expect(plainTaskName("Check https://example.com/a?b=c now")).toBe("Check now");
+    expect(plainTaskName("Token ghp_abcdefghijklmnopqrstuvwxyz0123 rotate")).toBe("Token rotate");
+    expect(plainTaskName("Hash 9f86d081884c7d659a2feaa0c55ad015 please")).toBe("Hash please");
+  });
+
+  it("is none when nothing is left, and the first line with words otherwise", () => {
+    for (const text of ["", "   ", "```\ncode only\n```", "https://example.com", "the and of"])
+      expect(plainTaskName(text)).toBeNull();
+    expect(plainTaskName("\n\n> quoted plan for May\nmore")).toBe("Quoted plan for May");
+  });
+});
 
 describe("which model writes a name", () => {
   it("for a bot on OpenAI or Anthropic: OpenAI's small model, then Anthropic's, the bot's own among them", () => {
@@ -86,11 +149,14 @@ describe("which model writes a name", () => {
     expect(namingCalls("openai/gpt-6-sol", [])).toEqual([null]);
   });
 
-  it("is one list, keyed by provider, and its length bounds the calls", () => {
-    expect(NAMING_MODELS.map((each) => each.provider)).toEqual(["openai", "anthropic"]);
-    expect(MAX_NAMING_CALLS).toBe(2);
-    for (const bot of [null, "google/gemini-3-pro", "openai/gpt-6-sol", "anthropic/x"])
-      expect(namingCalls(bot, CATALOGUE).length).toBeLessThanOrEqual(MAX_NAMING_CALLS);
+  it("adds another model of the bot's own provider, so its small model writes though the bot runs on it", () => {
+    expect(sameProviderModel("anthropic/claude-sonnet-5-5", CATALOGUE)).toBeNull();
+    expect(sameProviderModel("anthropic/claude-haiku-5-5", CATALOGUE)).toBe(
+      "anthropic/claude-sonnet-5-5",
+    );
+    expect(sameProviderModel("openai/gpt-6-luna", CATALOGUE)).toBe("openai/gpt-6-sol");
+    for (const bot of [null, "google/gemini-3-pro", "ollama/llama-4", "no-slash"])
+      expect(sameProviderModel(bot, CATALOGUE)).toBeNull();
   });
 
   it("is given the person's own words only, cut to what the gateway takes", () => {
@@ -113,6 +179,7 @@ function namingGateway(answers: Array<unknown | Error>, row: Record<string, unkn
   const ctx = {
     row: () => state.row,
     botModel: () => state.botModel,
+    sleep: async () => {},
     request: async (method: string, params: unknown) => {
       asked.push({ method, params: params as Record<string, unknown> });
       if (method === "models.list")
@@ -141,10 +208,8 @@ const TASK = {
 describe("making a name", () => {
   it("keeps the first title in the task's autoLabel, with the gateway's exact request", async () => {
     const g = namingGateway([{ title: "Lisbon trip on a budget" }]);
-    expect(await nameTask(g.ctx, TASK)).toBe("Lisbon trip on a budget");
-    expect(g.titleCalls()).toEqual([
-      { agentId: "main", message: MESSAGE, model: "openai/gpt-6-sol" },
-    ]);
+    expect(await nameTask(g.ctx, TASK)).toEqual({ name: "Lisbon trip on a budget", plain: false });
+    expect(g.titleCalls()).toEqual([{ agentId: "main", message: MESSAGE }]);
     expect(g.patches()).toEqual([
       { key: KEY, autoLabel: "Lisbon trip on a budget", expectedSessionId: SESSION },
     ]);
@@ -160,76 +225,81 @@ describe("making a name", () => {
     expect(g.patches()).toEqual([]);
   });
 
-  it("names no other provider once the bot has moved to one outside the list", async () => {
-    // To Ollama while the person's models are read (from Anthropic: OpenAI is no longer asked),
-    // or during the bot's own call that gave no title (from OpenAI: Anthropic is not asked next).
-    for (const [from, during, answers] of [
-      ["anthropic/claude-sonnet-5-5", "models.list", [{ title: "Lisbon" }]],
-      ["openai/gpt-6-sol", "sessions.title.prepare", [{ title: null }, { title: "Lisbon" }]],
-    ] as const) {
-      const g = namingGateway([...answers]);
-      g.state.botModel = from;
-      const ctx = {
-        ...g.ctx,
-        request: async (method: string, params: unknown) => {
-          const answer = await g.ctx.request(method, params);
-          if (method === during) g.state.botModel = "ollama/llama-4";
-          return answer;
-        },
-      };
-      await nameTask(ctx, TASK);
-      expect(g.titleCalls()).toEqual([{ agentId: "main", message: MESSAGE }]);
+  it("asks the gateway's own call again, twice, past a refusal, an empty answer or a timeout", async () => {
+    // 2026.11.10 refuses a model the person's policy doesn't allow; any version answers a failed or
+    // empty call, or one whose account is out of allowance, with no title; a call can time out.
+    for (const first of [
+      new GatewayError({ code: "UNAVAILABLE", message: "rate limit exceeded" }),
+      { title: null },
+      { title: "  " },
+      new Error("request timed out"),
+    ]) {
+      const g = namingGateway([first, { title: null }, { title: "Lisbon on a budget" }]);
+      expect(await nameTask(g.ctx, TASK)).toEqual({ name: "Lisbon on a budget", plain: false });
+      expect(g.titleCalls()).toEqual(
+        Array.from({ length: TITLE_ATTEMPTS }, () => ({ agentId: "main", message: MESSAGE })),
+      );
     }
+  });
+
+  it("then names another model of the bot's own provider, then the other provider namingCalls allows", async () => {
+    // A bot on OpenAI's small model: the gateway answers its own call with nothing, as the small
+    // model is the bot's own; naming Sol makes it answer with Luna; then Anthropic's, on the
+    // person's own account.
+    const g = namingGateway([]);
+    g.state.botModel = "openai/gpt-6-luna";
+    expect(await nameTask(g.ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([
+      null,
+      null,
+      null,
+      "openai/gpt-6-sol",
+      "anthropic/claude-sonnet-5-5",
+    ]);
+    // A bot on any other provider, or an unknown one: its own provider's alone.
+    for (const botModel of ["ollama/llama-4", null]) {
+      const other = namingGateway([]);
+      other.state.botModel = botModel;
+      await nameTask(other.ctx, TASK);
+      for (const call of other.titleCalls()) expect(call.model).toBeUndefined();
+      expect(other.titleCalls()).toHaveLength(TITLE_ATTEMPTS);
+      expect(other.asked.some((each) => each.method === "models.list")).toBe(false);
+    }
+  });
+
+  it("names no other provider once the bot has moved to one outside the list", async () => {
+    // To Ollama during the bot's own calls: OpenAI is not asked next.
+    const g = namingGateway([]);
+    const ctx = {
+      ...g.ctx,
+      request: async (method: string, params: unknown) => {
+        const answer = await g.ctx.request(method, params);
+        if (method === "sessions.title.prepare") g.state.botModel = "ollama/llama-4";
+        return answer;
+      },
+    };
+    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    for (const call of g.titleCalls()) expect(call.model).toBeUndefined();
   });
 
   it("keeps no title from a provider the bot moved away from while the call was out", async () => {
-    // From Anthropic while OpenAI's call is out: OpenAI's title is dropped, and the bot's own call
-    // goes to its new provider. From OpenAI during its own call: dropped, Anthropic is not asked.
-    for (const [from, answers, kept, models] of [
-      [
-        "anthropic/claude-sonnet-5-5",
-        [{ title: "From OpenAI" }, { title: "From Ollama" }],
-        "From Ollama",
-        ["openai/gpt-6-sol", null],
-      ],
-      ["openai/gpt-6-sol", [{ title: "From OpenAI" }, { title: "z" }], null, [null]],
-    ] as const) {
-      const g = namingGateway([...answers]);
-      g.state.botModel = from;
-      let sent = 0;
-      const ctx = {
-        ...g.ctx,
-        request: async (method: string, params: unknown) => {
-          const answer = await g.ctx.request(method, params);
-          if (method === "sessions.title.prepare" && sent++ === 0)
-            g.state.botModel = "ollama/llama-4";
-          return answer;
-        },
-      };
-      expect(await nameTask(ctx, TASK)).toBe(kept);
-      expect(g.titleCalls().map((each) => each.model ?? null)).toEqual(models);
-      expect(g.patches().map((each) => each.autoLabel)).toEqual(kept ? [kept] : []);
-    }
+    const g = namingGateway([{ title: "From Anthropic" }]);
+    const ctx = {
+      ...g.ctx,
+      request: async (method: string, params: unknown) => {
+        const answer = await g.ctx.request(method, params);
+        if (method === "sessions.title.prepare") g.state.botModel = "ollama/llama-4";
+        return answer;
+      },
+    };
+    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
   });
 
-  it("keeps a title whose provider may still name the bot's tasks when it arrives", async () => {
-    // Unchanged, or moved between the providers that name each other's tasks.
-    for (const to of [
-      "anthropic/claude-sonnet-5-5",
-      "anthropic/claude-opus-5-5",
-      "openai/gpt-6-sol",
-    ]) {
-      const g = namingGateway([{ title: "Lisbon" }]);
-      const ctx = {
-        ...g.ctx,
-        request: async (method: string, params: unknown) => {
-          const answer = await g.ctx.request(method, params);
-          if (method === "sessions.title.prepare") g.state.botModel = to;
-          return answer;
-        },
-      };
-      expect(await nameTask(ctx, TASK)).toBe("Lisbon");
-      expect(g.patches().map((each) => each.autoLabel)).toEqual(["Lisbon"]);
+  it("always ends with a name: the one made with no model when every call gives none", async () => {
+    for (const answers of [[], [new Error("closed"), { title: null }, { title: "" }]]) {
+      const g = namingGateway(answers);
+      expect(await nameTask(g.ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+      expect(g.patches()).toEqual([{ key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION }]);
     }
   });
 
@@ -250,56 +320,292 @@ describe("making a name", () => {
     expect(g.patches()).toEqual([]);
   });
 
-  it("goes on past a refusal, an empty answer or a timeout, to the bot's own provider", async () => {
-    // 2026.11.10 refuses a model the person's policy doesn't allow; any version answers a failed or
-    // empty call, or one whose account is out of allowance, with no title; a call can time out.
-    for (const first of [
-      new GatewayError({ code: "INVALID_REQUEST", message: "model not allowed: openai/gpt-6-sol" }),
+  it("cuts a name to the gateway's title length", async () => {
+    const g = namingGateway([{ title: "A".repeat(80) }]);
+    expect((await nameTask(g.ctx, TASK))?.name).toBe("A".repeat(MAX_TASK_NAME_CHARS));
+  });
+
+  it("replaces a name made with no model once a model writes one, and only that name", async () => {
+    const noted = { ...TASK, plain: PLAIN };
+    const g = namingGateway([{ title: "Lisbon on a budget" }], {
+      sessionId: SESSION,
+      autoLabel: PLAIN,
+    });
+    expect(await replacePlainName(g.ctx, noted)).toBe("Lisbon on a budget");
+    expect(g.patches()).toEqual([
+      { key: KEY, autoLabel: "Lisbon on a budget", expectedSessionId: SESSION },
+    ]);
+    // Renamed by the person, or named otherwise meanwhile: left as it is, and not asked.
+    for (const row of [{ label: "Our May trip", autoLabel: PLAIN }, { autoLabel: "Other" }]) {
+      const kept = namingGateway([{ title: "Lisbon" }], { sessionId: SESSION, ...row });
+      expect(await replacePlainName(kept.ctx, noted)).toBeNull();
+      expect(kept.titleCalls()).toEqual([]);
+      expect(kept.patches()).toEqual([]);
+    }
+  });
+});
+
+/** A bot on Codex with a ChatGPT sign-in, as OpenClaw 2026.12.1 lists it (`agents.list`). */
+const CODEX_BOTS = {
+  defaultId: "main",
+  agents: [
+    {
+      id: "main",
+      name: "Main",
+      model: { primary: "openai/gpt-6-sol" },
+      agentRuntime: { id: "codex" },
+    },
+  ],
+};
+/** Its `models.authStatus {agentId}`: an OpenAI account signed in, with no key. */
+const CHATGPT_AUTH = {
+  providers: [
+    {
+      provider: "openai",
+      displayName: "OpenAI",
+      status: "ok",
+      profiles: [{ profileId: "openai:default", type: "oauth", status: "ok", source: "saved" }],
+      profileOrder: ["openai:default"],
+    },
+  ],
+};
+/** Its `config.get`: no naming model set anywhere. */
+const PLAIN_CONFIG = {
+  hash: "h1",
+  config: {
+    agents: { defaults: { model: { primary: "openai/gpt-6-sol" } }, entries: { main: {} } },
+  },
+};
+
+describe("the gateway's repair (step 2)", () => {
+  it("is for a bot on Codex with a ChatGPT sign-in and no naming model of the person's own", () => {
+    expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, PLAIN_CONFIG, "main")).toBe(true);
+    // Not Codex, an OpenAI key instead of an account, or another provider: nothing to repair.
+    const onOpenClaw = { agents: [{ ...CODEX_BOTS.agents[0], agentRuntime: { id: "openclaw" } }] };
+    expect(needsRepair(onOpenClaw, CHATGPT_AUTH, PLAIN_CONFIG, "main")).toBe(false);
+    const keyed = {
+      providers: [{ ...CHATGPT_AUTH.providers[0], apiKey: { source: "env" }, profiles: [] }],
+    };
+    expect(needsRepair(CODEX_BOTS, keyed, PLAIN_CONFIG, "main")).toBe(false);
+    const claude = { agents: [{ ...CODEX_BOTS.agents[0], model: { primary: "anthropic/x" } }] };
+    expect(needsRepair(claude, CHATGPT_AUTH, PLAIN_CONFIG, "main")).toBe(false);
+  });
+
+  it("never writes over a naming model the person set, nor a runtime already set for it", () => {
+    const set = (agents: Record<string, unknown>) => ({ hash: "h1", config: { agents } });
+    for (const config of [
+      set({ defaults: { utilityModel: "anthropic/claude-haiku-5-5" } }),
+      set({ defaults: { utilityModel: "" } }),
+      set({ entries: { MAIN: { utilityModel: { primary: "openai/gpt-6-terra" } } } }),
+      set({ defaults: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "codex" } } } } }),
+      set({ defaults: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "openclaw" } } } } }),
+      set({
+        entries: { main: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "pi" } } } } },
+      }),
+    ])
+      expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, config, "main")).toBe(false);
+  });
+
+  it("is one config.patch with the hash it read, read back, and nothing else", async () => {
+    const asked: Array<{ method: string; params: unknown }> = [];
+    let config: Record<string, unknown> = PLAIN_CONFIG;
+    const request = async (method: string, params: unknown) => {
+      asked.push({ method, params });
+      if (method === "agents.list") return CODEX_BOTS;
+      if (method === "models.authStatus") return CHATGPT_AUTH;
+      if (method === "config.get") return config;
+      if (method === "config.patch") {
+        config = {
+          hash: "h2",
+          config: {
+            agents: {
+              ...PLAIN_CONFIG.config.agents,
+              defaults: { ...PLAIN_CONFIG.config.agents.defaults, ...REPAIR_PATCH.agents.defaults },
+            },
+          },
+        };
+        return { ok: true };
+      }
+      throw new Error(`unexpected ${method}`);
+    };
+    expect(await repairNaming(request, "main")).toBe(true);
+    expect(asked.filter((each) => each.method === "config.patch")).toEqual([
+      {
+        method: "config.patch",
+        params: {
+          raw: '{"agents":{"defaults":{"models":{"openai/gpt-6-luna":{"agentRuntime":{"id":"openclaw"}}}}}}',
+          baseHash: "h1",
+        },
+      },
+    ]);
+    // Read back once after, then never again: the setting it wrote is its receipt on the gateway.
+    asked.length = 0;
+    expect(await repairNaming(request, "main")).toBe(false);
+    expect(asked.some((each) => each.method === "config.patch")).toBe(false);
+  });
+
+  it("goes on to the name made with no model when the repair didn't help, and asks once more", async () => {
+    let repairs = 0;
+    const g = namingGateway([]);
+    g.state.botModel = "openai/gpt-6-sol";
+    const ctx = { ...g.ctx, repair: async () => (repairs += 1) === 1 };
+    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(repairs).toBe(1);
+    // The gateway's own call three times (Sol is the bot's own, so no other OpenAI model), then
+    // Anthropic's, then once more after the repair.
+    expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([
+      ...Array.from({ length: TITLE_ATTEMPTS }, () => null),
+      "anthropic/claude-sonnet-5-5",
+      null,
+    ]);
+  });
+
+  it("names the task with the title the repaired gateway writes", async () => {
+    const g = namingGateway([
       { title: null },
-      { title: "  " },
-      new Error("request timed out"),
-    ]) {
-      const g = namingGateway([first, { title: "Lisbon on a budget" }]);
-      expect(await nameTask(g.ctx, TASK)).toBe("Lisbon on a budget");
-      expect(g.titleCalls().map((each) => each.model ?? null)).toEqual(["openai/gpt-6-sol", null]);
-    }
+      { title: null },
+      { title: null },
+      { title: null },
+      { title: "Lisbon" },
+    ]);
+    g.state.botModel = "openai/gpt-6-sol";
+    const ctx = { ...g.ctx, repair: async () => true };
+    expect(await nameTask(ctx, TASK)).toEqual({ name: "Lisbon", plain: false });
+  });
+});
+
+/** A task's history as both versions answer `chat.history`. */
+const HISTORY = {
+  sessionKey: KEY,
+  messages: [
+    { role: "user", content: MESSAGE, timestamp: 1 },
+    {
+      role: "assistant",
+      content: [{ type: "text", text: "Here is a plan for Lisbon." }],
+      timestamp: 2,
+    },
+    { role: "user", content: "Add a day trip to Sintra", timestamp: 3 },
+  ],
+  hasMore: false,
+};
+
+describe("Regenerate name", () => {
+  /** A gateway for a Regenerate: the history above, then each title call in turn. */
+  const regenerating = (answers: Array<unknown | Error>, row: Record<string, unknown> = {}) => {
+    const g = namingGateway(answers, { sessionId: SESSION, autoLabel: "Lisbon", ...row });
+    const request = g.ctx.request;
+    g.ctx.request = async (method: string, params: unknown) => {
+      if (method === "chat.history") {
+        g.asked.push({ method, params: params as Record<string, unknown> });
+        return HISTORY;
+      }
+      return request(method, params);
+    };
+    return g;
+  };
+  const press = (g: ReturnType<typeof regenerating>, current: string | null = "Lisbon") =>
+    regenerateTaskName(g.ctx, { key: KEY, botId: "main", current });
+
+  it("reads the conversation so far, and keeps the new name", async () => {
+    const g = regenerating([{ title: "Lisbon and Sintra" }]);
+    expect(await press(g)).toEqual({ status: "renamed", name: "Lisbon and Sintra" });
+    expect(g.titleCalls()).toEqual([{ agentId: "main", message: conversationSource(HISTORY) }]);
+    expect(conversationSource(HISTORY)).toBe(
+      `USER: ${MESSAGE}\n\nASSISTANT: Here is a plan for Lisbon.\n\nUSER: Add a day trip to Sintra`,
+    );
+    expect(g.patches()).toEqual([
+      { key: KEY, autoLabel: "Lisbon and Sintra", expectedSessionId: SESSION },
+    ]);
   });
 
-  it("asks a bot on another provider, or an unknown one, its own small model alone, and reads no other provider", async () => {
-    // OpenAI and Anthropic are both connected (`models.list` would list them): no call names either.
-    for (const botModel of ["ollama/llama-4", null]) {
-      const g = namingGateway([{ title: null }, { title: "z" }]);
-      g.state.botModel = botModel;
-      expect(await nameTask(g.ctx, TASK)).toBeNull();
-      expect(g.titleCalls()).toEqual([{ agentId: "main", message: MESSAGE }]);
-      expect(g.asked.some((each) => each.method === "models.list")).toBe(false);
-    }
-  });
-
-  it("keeps nothing when every call fails, and asks at most once per model", async () => {
-    const g = namingGateway([{ title: null }, new Error("closed"), { title: "z" }]);
-    expect(await nameTask(g.ctx, TASK)).toBeNull();
-    expect(g.titleCalls()).toHaveLength(MAX_NAMING_CALLS);
+  it("says when the name already fits, and writes nothing", async () => {
+    const g = regenerating([{ title: "lisbon " }]);
+    expect(await press(g)).toEqual({ status: "unchanged", name: "Lisbon" });
     expect(g.patches()).toEqual([]);
   });
 
-  it("names the bot's own provider when the person's models can't be read", async () => {
-    const g = namingGateway([{ title: "Lisbon" }]);
-    const failing = {
-      ...g.ctx,
-      request: async (method: string, params: unknown) => {
-        if (method === "models.list") throw new Error("Chat metadata access changed");
-        return g.ctx.request(method, params);
+  it("reports a failure once, as one short sentence, after one try per route", async () => {
+    const g = regenerating([]);
+    const outcome = await press(g);
+    expect(outcome).toEqual({ status: "failed", reason: REGENERATE_FAILED.noModel });
+    // The bot's own once, then OpenAI's once, as `namingCalls` allows for a bot on Anthropic.
+    expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([null, "openai/gpt-6-sol"]);
+    expect(g.patches()).toEqual([]);
+    const empty = namingGateway([]);
+    empty.ctx.request = async () => ({ messages: [], hasMore: false });
+    expect(await regenerateTaskName(empty.ctx, { key: KEY, botId: "main", current: null })).toEqual(
+      {
+        status: "failed",
+        reason: REGENERATE_FAILED.empty,
       },
-    };
-    expect(await nameTask(failing, TASK)).toBe("Lisbon");
-    // OpenAI's wasn't known to be connected: only the bot's own.
-    expect(g.titleCalls()).toEqual([{ agentId: "main", message: MESSAGE }]);
+    );
   });
 
-  it("cuts a name to the gateway's title length", async () => {
-    const g = namingGateway([{ title: "A".repeat(80) }]);
-    expect(await nameTask(g.ctx, TASK)).toBe("A".repeat(MAX_TASK_NAME_CHARS));
+  it("still leaves a task with no name named, with the name made with no model", async () => {
+    const g = regenerating([], { autoLabel: null });
+    expect((await press(g, null)).status).toBe("failed");
+    expect(g.patches()).toEqual([{ key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION }]);
+  });
+
+  it("replaces a name the person typed only because the person pressed it", async () => {
+    const g = regenerating([{ title: "Lisbon and Sintra" }], { label: "Our May trip" });
+    expect(await press(g, "Our May trip")).toEqual({
+      status: "renamed",
+      name: "Lisbon and Sintra",
+    });
+    expect(g.patches()).toEqual([
+      { key: KEY, autoLabel: "Lisbon and Sintra", label: null, expectedSessionId: SESSION },
+    ]);
+  });
+
+  it("on a task Clawtrate didn't make, writes the name as Rename does, so its title follows", async () => {
+    const other = "agent:main:main";
+    const g = regenerating([{ title: "Lisbon and Sintra" }], { key: other, autoLabel: "Pixel" });
+    expect(await regenerateTaskName(g.ctx, { key: other, botId: "main", current: "Main" })).toEqual(
+      {
+        status: "renamed",
+        name: "Lisbon and Sintra",
+      },
+    );
+    expect(g.patches()).toEqual([
+      { key: other, label: "Lisbon and Sintra", expectedSessionId: SESSION },
+    ]);
+    expect(
+      mapSessionRow({ key: other, autoLabel: "Pixel", label: "Lisbon and Sintra" })?.title,
+    ).toBe("Lisbon and Sintra");
+  });
+
+  it("writes no autoLabel outside a task Clawtrate made, from any route", async () => {
+    // There `autoLabel` is the gateway's own field (a device's name), never a task's name.
+    for (const other of [
+      "agent:main:main",
+      "agent:main:node-7c1d",
+      "agent:main:telegram:direct:42",
+    ]) {
+      const named = namingGateway([{ title: "Lisbon" }]);
+      expect(await nameTask(named.ctx, { ...TASK, key: other })).toBeNull();
+      const replaced = namingGateway([{ title: "Lisbon" }], {
+        sessionId: SESSION,
+        autoLabel: PLAIN,
+      });
+      expect(
+        await replacePlainName(replaced.ctx, { ...TASK, key: other, plain: PLAIN }),
+      ).toBeNull();
+      const pressed = regenerating([], { key: other, autoLabel: null });
+      await regenerateTaskName(pressed.ctx, { key: other, botId: "main", current: null });
+      for (const g of [named, replaced, pressed])
+        for (const patch of g.patches()) expect(patch).not.toHaveProperty("autoLabel");
+    }
+  });
+
+  it("names another model only as namingCalls allows", async () => {
+    const g = regenerating([{ title: null }, { title: "Lisbon and Sintra" }]);
+    g.state.botModel = "anthropic/claude-haiku-5-5";
+    expect(await press(g)).toEqual({ status: "renamed", name: "Lisbon and Sintra" });
+    expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([
+      null,
+      "anthropic/claude-sonnet-5-5",
+    ]);
   });
 });
 
@@ -898,7 +1204,7 @@ describe("the device that sends the first message", () => {
     }
   });
 
-  it("names nothing it was given a name for, and nothing when every call fails", async () => {
+  it("names nothing it was given a name for, and with no model when every call fails", async () => {
     const named = creatingGateway();
     const first = await openTask({ gateway: named.gateway });
     try {
@@ -916,9 +1222,11 @@ describe("the device that sends the first message", () => {
     const second = await openTask({ gateway: failing.gateway });
     try {
       await second.client.createTask("main", MESSAGE);
-      await until(() => titleCalls(failing.gateway).length === 1);
-      await sleep(50);
-      expect(patches(failing.gateway)).toEqual([]);
+      await until(() => patches(failing.gateway).length === 1);
+      expect(titleCalls(failing.gateway)).toHaveLength(TITLE_ATTEMPTS);
+      expect(patches(failing.gateway)).toEqual([
+        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
+      ]);
       const outbox = second.client.state.transcripts[KEY]?.outbox ?? [];
       expect(outbox.map((each) => each.text)).toEqual([MESSAGE]);
       expect(outbox.some((each) => each.status === "failed")).toBe(false);
@@ -1244,6 +1552,147 @@ describe("the device that sends the first message", () => {
       await until(() => titleCalls(gateway).length === 1);
       await sleep(50);
       expect(titleCalls(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+/** A device that holds admin, as the owner's does. */
+const adminStorage = () =>
+  memoryStorage({
+    connection: JSON.stringify({ url: URL_A, token: null }),
+    [tokenKey(URL_A)]: JSON.stringify({
+      token: "device-token",
+      grantedScopes: ADMIN_SCOPES,
+      heldScopes: INTERACTIVE_SCOPES,
+      adminHeld: true,
+    }),
+  });
+
+describe("a gateway whose title call answers nothing", () => {
+  /** A Codex bot's gateway (`CODEX_BOTS`) whose titles come only once the repair is in. */
+  function codexGateway(helps: boolean) {
+    const made = creatingGateway([]);
+    const { gateway } = made;
+    let config: Record<string, unknown> = PLAIN_CONFIG;
+    let repaired = false;
+    gateway.handlers["agents.list"] = () => CODEX_BOTS;
+    gateway.handlers["models.authStatus"] = () => CHATGPT_AUTH;
+    gateway.handlers["config.get"] = () => config;
+    gateway.handlers["config.patch"] = () => {
+      repaired = true;
+      config = {
+        hash: "h2",
+        config: {
+          agents: { ...PLAIN_CONFIG.config.agents, defaults: REPAIR_PATCH.agents.defaults },
+        },
+      };
+      return { ok: true };
+    };
+    gateway.handlers["sessions.title.prepare"] = () => ({
+      title: repaired && helps ? "Lisbon trip on a budget" : null,
+    });
+    return made;
+  }
+
+  it("is repaired once on an admin connection, and then names the task", async () => {
+    const { gateway } = codexGateway(true);
+    const { client } = await openTask({ gateway, storage: adminStorage() });
+    try {
+      await until(() => client.state.connection.canAdmin && client.state.bots.length > 0);
+      await client.createTask("main", MESSAGE);
+      await until(() => patches(gateway).length === 1, 6000);
+      expect(gateway.calls("config.patch")).toHaveLength(1);
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: "Lisbon trip on a budget", expectedSessionId: SESSION },
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("is never repaired again when the repair didn't help: the task gets the name made with no model", async () => {
+    const { gateway } = codexGateway(false);
+    const { client } = await openTask({ gateway, storage: adminStorage() });
+    try {
+      await until(() => client.state.connection.canAdmin && client.state.bots.length > 0);
+      await client.createTask("main", MESSAGE);
+      await until(() => patches(gateway).length === 1, 6000);
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
+      ]);
+      const key = await client.newTask("main");
+      client.openSession(key);
+      await until(() => client.state.transcripts[key]?.status === "ready");
+      client.sendMessage(key, "Book a table for Friday");
+      await until(() => patches(gateway).length === 2, 6000);
+      expect(gateway.calls("config.patch")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("is not repaired below admin: the chain goes straight on to the name made with no model", async () => {
+    const { gateway } = codexGateway(true);
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => client.state.bots.length > 0);
+      await client.createTask("main", MESSAGE);
+      await until(() => patches(gateway).length === 1, 6000);
+      expect(gateway.calls("config.get")).toEqual([]);
+      expect(gateway.calls("config.patch")).toEqual([]);
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("a listed task with no name", () => {
+  const OLD = { key: KEY, sessionId: SESSION, updatedAt: 1, label: null, autoLabel: null };
+  function listing(rows: Record<string, unknown>[]) {
+    const gateway = grantingGateway();
+    gateway.handlers["sessions.list"] = () => ({ sessions: rows, hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: rows, hasMore: false },
+    });
+    gateway.handlers["chat.history"] = () => HISTORY;
+    gateway.handlers["models.list"] = () => ({ models: [] });
+    gateway.handlers["sessions.title.prepare"] = () => ({ title: "Lisbon trip on a budget" });
+    gateway.handlers["sessions.patch"] = () => ({ ok: true, key: KEY });
+    return gateway;
+  }
+
+  it("gets a name without a press, from its first message, once the list is read", async () => {
+    const gateway = listing([OLD]);
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => patches(gateway).length === 1);
+      expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: "Lisbon trip on a budget", expectedSessionId: SESSION },
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("is left to the device naming it while it is new, and a name someone gave is never touched", async () => {
+    const gateway = listing([
+      { ...OLD, updatedAt: Date.now() },
+      { ...OLD, key: `${KEY}0`, label: "Our May trip" },
+      { ...OLD, key: `${KEY}1`, autoLabel: "Lisbon" },
+    ]);
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => client.state.tasksByBot.main?.length === 3);
+      await sleep(100);
+      expect(titleCalls(gateway)).toEqual([]);
+      expect(patches(gateway)).toEqual([]);
     } finally {
       client.stop();
     }

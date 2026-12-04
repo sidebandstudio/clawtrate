@@ -349,7 +349,12 @@ export function isExcludedSessionKey(key: string): boolean {
  * which the gateway already shows below its own title.
  */
 export function generatedName(row: RawRecord, key: string): string | null {
-  return /^agent:[^:]+:dashboard:/u.test(key) ? str(row.autoLabel) : null;
+  return namedInAutoLabel(key) ? str(row.autoLabel) : null;
+}
+
+/** Whether a task's `autoLabel` is its name (`generatedName`): only then does Clawtrate write it. */
+export function namedInAutoLabel(key: string): boolean {
+  return /^agent:[^:]+:dashboard:/u.test(key);
 }
 
 /** The bot a session row belongs to: its own `agentId`, else the one its key names. */

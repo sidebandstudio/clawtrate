@@ -6,8 +6,9 @@
 //    provider, or with a utility model set on the gateway. It answers `null` when that small model
 //    is the bot's model itself, when the provider has none, and when the call fails or gives no
 //    text. The call is tried `TITLE_ATTEMPTS` times, then once naming another model of the bot's
-//    own provider, so the small model is not the bot's model. A bot's words never go to another
-//    provider for a name.
+//    own provider, so the small model is not the bot's model. Then, for a bot on OpenAI or
+//    Anthropic, the other of the two when the person connected it (`namingCalls`): no route sends
+//    a bot's words to a provider that rule doesn't allow.
 // 2. On a bot that runs on Codex with a ChatGPT sign-in, the gateway's title call answers nothing:
 //    Codex refuses the call's token limit on that sign-in. An admin connection sets
 //    `agents.defaults.models["openai/gpt-6-luna"].agentRuntime.id = "openclaw"` once
@@ -24,7 +25,7 @@
 // `threadTitleContext.ts`; MIT, Copyright (c) 2025 T3 Tools Inc.).
 
 import { readBotView, readCatalog, type CatalogModel } from "./accounts.ts";
-import { asRecord, plainPreview, type RawRecord } from "./mapping.ts";
+import { asRecord, namedInAutoLabel, plainPreview, type RawRecord } from "./mapping.ts";
 import { contentText } from "./runs.ts";
 
 /**
@@ -42,7 +43,7 @@ export const TITLE_ATTEMPTS = 3;
 /** How long one title call may take before the next step. */
 export const TITLE_CALL_MS = 20_000;
 /** The wait before the second try, doubled before the third. */
-export const TITLE_RETRY_MS = 2_000;
+export const TITLE_RETRY_MS = 500;
 /** How long each read or write of the gateway's repair (step 2) may take. */
 export const REPAIR_CALL_MS = 15_000;
 /** The longest message the gateway takes for a title (`SessionsTitlePrepareParams.message`). */
@@ -58,6 +59,42 @@ export const REGENERATE_ROWS = 60;
 function providerOf(model: string | null): string | null {
   const slash = model?.indexOf("/") ?? -1;
   return slash > 0 ? model!.slice(0, slash).toLowerCase() : null;
+}
+
+/** Whether a bot's provider is one of those above, which may name each other's tasks. */
+export function namesAcross(botModel: string | null): boolean {
+  const own = providerOf(botModel);
+  return NAMING_MODELS.some(({ provider }) => provider === own);
+}
+
+/**
+ * The calls to try for a name, in order. Each call is a `model` to name, or null for none (the
+ * gateway then uses the bot's own provider's small model).
+ * - A bot on a provider above: for each provider above that the person has connected, a model of it
+ *   (none for the bot's own); its person's words may go to the other one, on their own account.
+ * - A bot on any other provider, or one whose provider isn't known (a model the person runs
+ *   themselves, a provider they chose instead): its own provider's alone. Clawtrate names no OpenAI
+ *   or Anthropic model for that task; a utility model set on the gateway is used instead of any
+ *   model the app names, whatever the bot's provider.
+ */
+export function namingCalls(
+  botModel: string | null,
+  catalogue: readonly CatalogModel[],
+): (string | null)[] {
+  if (!namesAcross(botModel)) return [null];
+  const own = providerOf(botModel);
+  const calls: (string | null)[] = [];
+  for (const { provider, small } of NAMING_MODELS) {
+    if (provider === own) {
+      if (!calls.includes(null)) calls.push(null);
+      continue;
+    }
+    const model = catalogue.find(
+      (each) => each.provider === provider && each.available && !small.includes(each.id),
+    );
+    if (model) calls.push(`${model.provider}/${model.id}`);
+  }
+  return calls;
 }
 
 /**
@@ -135,7 +172,7 @@ function cutChars(text: string, max: number): string {
 
 /** Words that end a name badly: a name made with no model never ends on one. */
 const TRAILING =
-  /^(?:a|an|the|and|or|but|so|if|to|of|for|with|in|on|at|by|from|into|about|my|our|your|their|this|that|which|who|is|are|be|me|i|we|it)$/iu;
+  /^(?:a|an|the|and|or|but|so|if|to|of|for|with|in|on|at|by|from|into|about|my|our|your|their|is|are|be)$/iu;
 
 /**
  * A word that looks like a secret or an address: a key's known prefix, a long run of letters and
@@ -174,7 +211,7 @@ export function plainTaskName(text: string): string | null {
       length = next;
     }
     while (words.length > 0) {
-      const last = words[words.length - 1]!.replace(/[\s,;:.!?…—–-]+$/u, "");
+      const last = words[words.length - 1]!.replace(/[\s,;:.…—–-]+$/u, "");
       if (last && !TRAILING.test(last)) {
         words[words.length - 1] = last;
         break;
@@ -251,6 +288,14 @@ export type NamingContext = {
   sleep?: (ms: number) => Promise<void>;
 };
 
+/**
+ * Whether the provider of `writer` (a model named, or the bot's own when sent) may write the name
+ * of a task whose bot is on `now`: its own provider, or the two that name each other's tasks. A
+ * bot that moved while a call was out keeps no title from a provider that may no longer.
+ */
+const mayWrite = (writer: string | null, now: string | null) =>
+  providerOf(writer) === providerOf(now) || (namesAcross(writer) && namesAcross(now));
+
 /** One call that answers in `ms` or fails, so no step waits longer than its bound. */
 async function bounded<T>(call: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -309,23 +354,31 @@ async function modelTitle(
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (stop()) return null;
     if (attempt > 0) await waitFor(ctx, TITLE_RETRY_MS * 2 ** (attempt - 1));
+    const sentFor = ctx.botModel();
     const title = await titleCall(ctx, botId, message, null);
-    if (title) return title;
+    if (title && mayWrite(sentFor, ctx.botModel())) return title;
   }
   let catalogue: CatalogModel[] = [];
   try {
+    // Only a bot whose provider is listed above needs the person's models.
     if (smallOf(ctx.botModel()))
       catalogue = readCatalog(
         await bounded(ctx.request("models.list", { agentId: botId }), TITLE_CALL_MS),
       );
   } catch {
-    // Without the list there is no other model of the bot's provider to name.
+    // Without the list, no other model is named.
   }
-  const named = sameProviderModel(ctx.botModel(), catalogue);
-  // Only ever the bot's own provider, as it is when the call leaves.
-  if (named && !stop() && providerOf(named) === providerOf(ctx.botModel())) {
+  const sentFor = ctx.botModel();
+  const calls = [
+    sameProviderModel(sentFor, catalogue),
+    ...namingCalls(sentFor, catalogue).filter((each) => each !== null),
+  ];
+  for (const named of calls) {
+    if (!named || stop()) continue;
+    // The bot moved meanwhile: a model is named only while `namingCalls` still allows its provider.
+    if (!mayWrite(named, ctx.botModel())) continue;
     const title = await titleCall(ctx, botId, message, named);
-    if (title) return title;
+    if (title && mayWrite(named, ctx.botModel())) return title;
   }
   if (stop() || !ctx.repair) return null;
   let repaired = false;
@@ -361,7 +414,8 @@ export async function nameTask(
   },
 ): Promise<KeptName | null> {
   const message = namingSource(task.text);
-  if (!message || hasName(ctx.row())) return null;
+  // Elsewhere `autoLabel` is the gateway's own field, a device's name: never written there.
+  if (!message || !namedInAutoLabel(task.key) || hasName(ctx.row())) return null;
   // Bound to the session the task was created as: a reset or a delete and recreate since gives
   // the key another session, which this name is not for, and the row read now could already be
   // that one. The gateway refuses the patch for a task deleted meanwhile, which a patch by key
@@ -421,6 +475,7 @@ export async function replacePlainName(
     const row = ctx.row();
     return (
       row !== null &&
+      namedInAutoLabel(task.key) &&
       !(typeof row.label === "string" && row.label.trim() !== "") &&
       row.autoLabel === task.plain &&
       (typeof row.sessionId !== "string" || row.sessionId === task.sessionId)
@@ -463,9 +518,11 @@ const sameName = (a: string, b: string | null) =>
 
 /**
  * "Regenerate name": a model's name for the task from its conversation so far (steps 1 and 2, one
- * try each). The press replaces any name, a typed one too. When no model writes one and the task
- * has no name, it still gets the name made with no model, and the answer says why the model's
- * didn't come. `current` is the task's title as shown, for "already fits".
+ * try each). The press replaces any name, a typed one too. On a task Clawtrate made it writes the
+ * task's `autoLabel`. On any other task it writes `label`, as Rename does: the press is the
+ * person's own choice of a name. When no model writes one and a task Clawtrate made has no name,
+ * that task still gets the name made with no model, and the answer says why the model's didn't
+ * come. `current` is the task's title as shown, for "already fits".
  */
 export async function regenerateTaskName(
   ctx: NamingContext,
@@ -496,8 +553,10 @@ export async function regenerateTaskName(
       ...fields,
       ...(sessionId ? { expectedSessionId: sessionId } : {}),
     });
+  const ours = namedInAutoLabel(task.key);
   if (!title) {
-    const plain = hasName(ctx.row()) ? null : plainTaskName(historyFirstText(history) ?? "");
+    const plain =
+      !ours || hasName(ctx.row()) ? null : plainTaskName(historyFirstText(history) ?? "");
     if (plain) await patch({ autoLabel: plain }).catch(() => null);
     return { status: "failed", reason: REGENERATE_FAILED.noModel };
   }
@@ -505,7 +564,7 @@ export async function regenerateTaskName(
   const row = ctx.row();
   const typed = typeof row?.label === "string" && row.label.trim() !== "";
   try {
-    await patch({ autoLabel: title, ...(typed ? { label: null } : {}) });
+    await patch(ours ? { autoLabel: title, ...(typed ? { label: null } : {}) } : { label: title });
   } catch (error) {
     const said = error instanceof Error ? error.message.split("\n").at(-1)!.trim() : "";
     return { status: "failed", reason: said ? cutChars(said, 200) : REGENERATE_FAILED.noModel };
