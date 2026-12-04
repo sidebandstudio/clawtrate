@@ -17,7 +17,8 @@
 //
 // A post is one event, and it is checked just before it is posted, every time: that its use was
 // not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
-// window under a pointer event's point, the scroll's at the cursor; the app keys go to, by
+// window and the Accessibility element under a pointer event's point, the scroll's at the
+// cursor; the app keys go to, by
 // Accessibility's focused application, for a key or a character going down). A lookup that
 // fails refuses ("unchecked"): it never counts as finding nothing. A capture is refused while
 // the screen is locked. It serves only the app that started
@@ -80,7 +81,7 @@ struct Failure: Error { let words: String }
 let stoppedUses = StoppedUses()
 
 /// The process each key or character that went down was posted to, by the key or the character:
-/// its release goes there too. Posts and releases run one at a time on the work queue.
+/// its release goes there too. Posts run on the work queue and releases on the reading thread.
 final class KeyTargets: @unchecked Sendable {
     private let lock = NSLock()
     private var pids: [String: pid_t] = [:]
@@ -387,6 +388,28 @@ func keyTarget() -> Int? {
     return Int(pid)
 }
 
+/// The process whose element Accessibility finds at a global point, or nil if it can't be read.
+func elementOwner(_ point: CGPoint) -> Int? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 1)
+    var element: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
+          let found = element
+    else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(found, &pid) == .success, pid > 0 else { return nil }
+    return Int(pid)
+}
+
+/// Whether a pointer event at a point could land on an excluded process: the window list first
+/// (`windowRefusal`), then the element Accessibility finds there, so a window that lets the mouse
+/// through to one of the app's can't hide it. A lookup that fails refuses ("unchecked").
+func pointRefusal(_ point: CGPoint, exclude: Set<Int>) -> String? {
+    if let refused = windowRefusal(point, exclude: exclude) { return refused }
+    guard let owner = elementOwner(point) else { return "unchecked" }
+    return exclude.contains(owner) ? "own-window" : nil
+}
+
 /// What refuses this event now, or nil: checked just before it is posted. A key or a character
 /// is checked, and sent, by `post`: to the one process it was checked for.
 func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? {
@@ -397,10 +420,10 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
     switch type {
     case "move", "drag", "down", "up":
         let point = CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
-        return windowRefusal(point, exclude: exclude)
+        return pointRefusal(point, exclude: exclude)
     case "scroll":
         guard let point = CGEvent(source: nil)?.location else { return "unchecked" }
-        return windowRefusal(point, exclude: exclude)
+        return pointRefusal(point, exclude: exclude)
     default:
         return nil
     }
@@ -474,13 +497,12 @@ func handle(_ request: [String: Any]) async throws -> Any {
     case "capture": return try await capture(request)
     case "cursor": return cursor()
     case "post": return try post(request)
-    case "release": return try release(request)
     default: throw Failure(words: "unknown op")
     }
 }
 
-// Requests are read on their own thread so `stop` takes effect before anything queued behind it;
-// everything else runs one at a time, in order.
+// Requests are read on their own thread so `stop` takes effect, and `release` lets go, before
+// anything queued behind them; everything else runs one at a time, in order.
 let (requests, queue) = AsyncStream<[String: Any]>.makeStream()
 Thread.detachNewThread {
     while let line = readLine(strippingNewline: true) {
@@ -491,6 +513,16 @@ Thread.detachNewThread {
         if request["op"] as? String == "stop", let use = request["use"] as? String {
             stoppedUses.add(use)
             answer(id, ["result": [String: Any]()])
+        } else if request["op"] as? String == "release" {
+            // What a bot held is let go at once, never behind a capture that has stalled.
+            guard serving else { answer(id, ["error": "caller-refused"]); continue }
+            do {
+                answer(id, ["result": try release(request)])
+            } catch let failure as Failure {
+                answer(id, ["error": failure.words])
+            } catch {
+                answer(id, ["error": "\(error.localizedDescription)"])
+            }
         } else {
             queue.yield(request)
         }

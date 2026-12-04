@@ -719,3 +719,25 @@ describe("Stop never aborts another task (review A4)", () => {
     expect(w.stops).toContain(USE);
   });
 });
+
+describe("the row after a use (review B3)", () => {
+  it("never says Awake over a permission taken away during the use, and reads it again", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    expect(w.pane().status).toBe("working");
+    // Screen Recording taken away while the bot works: its next picture finds it missing.
+    w.status.screen = false;
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null).catch(() => {});
+    expect(w.pane().status).toBe("needs-screen");
+    const reads = w.hands.status.mock.calls.length;
+    await w.nodes[0]!.computer.close();
+    expect(w.pane().status).toBe("needs-screen");
+    // The end of the use reads the state again: still missing, still said.
+    await vi.waitFor(() => expect(w.hands.status.mock.calls.length).toBeGreaterThan(reads));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    expect(w.pane().status).toBe("needs-screen");
+  });
+});
