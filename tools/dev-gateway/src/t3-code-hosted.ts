@@ -18,8 +18,9 @@
 // read back from T3 Code; the sign-in still used after the entry is switched off and on again; a
 // callback refused while the entry is off; a failed exchange; and a signed-in browser's approval
 // at Supervised, which T3 Code holds below the thread's full access, so its send is refused; and,
-// asked through an HTTPS proxy at another name (as Tailscale Serve publishes it), T3 Code's sign-in
-// is at that name.
+// with T3 Code published at another name over HTTPS (as Tailscale Serve publishes it), its sign-in
+// is at that name, and the gateway signs in there: its link, a browser's approval, the return, and
+// a call that shows the sign-in.
 // Before 2026.12.1 the paired app gets no link: on the pin the host CLI (`openclaw mcp login`)
 // signs in and a bot sends; on later versions the CLI is refused while the gateway runs.
 
@@ -35,12 +36,14 @@ import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type Page } from "@playwright/test";
 import { ACCOUNT_CLIENTS } from "./account-checks.ts";
 import { instancePorts, openInstance, openOperator } from "./cli.ts";
-import { OpenclawRunner } from "./env.ts";
+import { HOSTED_T3_INSTANCE, OpenclawRunner, onHostedRunner } from "./env.ts";
 import type { OperatorSession } from "./operator.ts";
 import { OPENCLAW_VERSIONS, PINNED_OPENCLAW, type OpenclawVersion } from "./versions.ts";
 // Through the package's entry: loaded first on its own, t3-code.ts meets a cycle in core.
 import {
   connectPatch,
+  readProof,
+  T3_CHECK_TOOL,
   T3_INCLUDED_TOOL,
   T3_SERVER,
   t3Entry,
@@ -51,7 +54,7 @@ const rec = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const INSTANCE = "t3-hosted";
+const INSTANCE = HOSTED_T3_INSTANCE;
 const CLI = join(import.meta.dirname, "cli.ts");
 const READY_MS = 180_000;
 const T3_BIN = process.env.T3_BIN ?? "";
@@ -262,14 +265,106 @@ async function heading(page: Page): Promise<string> {
   ).trim();
 }
 
+/** A log's last lines about MCP sign-in and the network, each made safe to show. */
+function logLines(file: string): string[] {
+  try {
+    return readFileSync(file, "utf8")
+      .split("\n")
+      .filter((line) => /mcp|oauth|ssrf|blocked|refused|proxy|tls|cert|beyond loopback/i.test(line))
+      .slice(-15)
+      .map(clean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * T3 Code at `https://<the runner's own address>:<a port of 49152 or above>`: a proxy to its
+ * loopback port that forwards the name as it came and says it took HTTPS, with a leaf certificate
+ * from a throwaway authority made in `dir`. What it was asked for is kept, paths alone.
+ */
+async function httpsFront(dir: string, t3Port: number) {
+  const address = Object.values(networkInterfaces())
+    .flat()
+    .find((one) => one && one.family === "IPv4" && !one.internal)?.address;
+  expect(address, "the runner has no address beyond loopback");
+  const file = (name: string) => join(dir, name);
+  const openssl = (args: string) => {
+    const made = spawnSync("openssl", args.split(" "), { encoding: "utf8" });
+    expect(made.status === 0, `openssl failed: ${clean(made.stderr ?? "")}`);
+  };
+  const ca = file("front-ca.pem");
+  openssl(
+    `req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -subj /CN=t3-check-authority -keyout ${file("front-ca-key.pem")} -out ${ca} -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign`,
+  );
+  openssl(
+    `req -newkey rsa:2048 -nodes -sha256 -subj /CN=${address} -keyout ${file("front-key.pem")} -out ${file("front.csr")}`,
+  );
+  writeFileSync(
+    file("front.cnf"),
+    `subjectAltName=IP:${address}\nextendedKeyUsage=serverAuth\nbasicConstraints=critical,CA:FALSE\n`,
+  );
+  openssl(
+    `x509 -req -in ${file("front.csr")} -CA ${ca} -CAkey ${file("front-ca-key.pem")} -set_serial ${Date.now()} -days 1 -sha256 -extfile ${file("front.cnf")} -out ${file("front.pem")}`,
+  );
+  const seen: string[] = [];
+  const server = createHttpsServer(
+    { key: readFileSync(file("front-key.pem")), cert: readFileSync(file("front.pem")) },
+    (request, response) => {
+      seen.push(`${request.method} ${request.url?.split("?")[0]}`);
+      const forwarded = httpRequest(
+        {
+          host: "127.0.0.1",
+          port: t3Port,
+          method: request.method,
+          path: request.url,
+          headers: { ...request.headers, "x-forwarded-proto": "https" },
+        },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.headers);
+          answer.pipe(response);
+        },
+      );
+      forwarded.on("error", () => response.destroy());
+      request.pipe(forwarded);
+    },
+  );
+  server.on("tlsClientError", (error) => seen.push(`TLS ${clean(error.message)}`));
+  let port = 0;
+  for (let tries = 0; port === 0 && tries < 20; tries += 1) {
+    const wanted = 49152 + Math.floor(Math.random() * 16_000);
+    port = await new Promise<number>((resolve) => {
+      server.once("error", () => resolve(0));
+      server.listen(wanted, address, () => resolve(wanted));
+    });
+  }
+  expect(port !== 0, "no port for T3 Code's other name");
+  const origin = `https://${address}:${port}`;
+  return {
+    origin,
+    ca,
+    seen,
+    document: (path: string) =>
+      new Promise<Json>((resolve, reject) => {
+        const asked = httpsRequest(`${origin}${path}`, { ca: readFileSync(ca) }, (answer) => {
+          let body = "";
+          answer.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+          answer.on("end", () => resolve(rec(JSON.parse(body))));
+        });
+        asked.on("error", reject);
+        asked.end();
+      }),
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
 async function main(): Promise<number> {
   // Linux as well as the runner's own variables: a shell on a developer's Mac can set those two,
   // and this must never start T3 Code there.
-  if (
-    process.platform !== "linux" ||
-    process.env.GITHUB_ACTIONS !== "true" ||
-    process.env.RUNNER_ENVIRONMENT !== "github-hosted"
-  ) {
+  if (!onHostedRunner()) {
     console.error(
       "The hosted T3 Code check runs only on a GitHub-hosted Linux runner: it starts T3 Code.",
     );
@@ -288,6 +383,7 @@ async function main(): Promise<number> {
   let op: OperatorSession | null = null;
   let gatewayStarted = false;
   let cliLogin: AbortController | null = null;
+  let front: Awaited<ReturnType<typeof httpsFront>> | null = null;
   try {
     // 1. T3 Code, with a home of its own and no provider account.
     const t3Version = await step("T3 Code installs", async () => {
@@ -399,12 +495,23 @@ async function main(): Promise<number> {
       return id;
     });
 
+    // 3b. T3 Code also published at another name, as Tailscale Serve publishes it: an HTTPS proxy
+    // on the runner's own address that forwards the name as it came and says it took HTTPS. Its
+    // certificate comes from a throwaway authority made here, which the gateway trusts and its
+    // egress proxy lets through to that one address (`--ios-t3-proof-*`, this runner only).
+    front = await step("T3 Code is published at another name", () => httpsFront(scratch, port));
+
     // 4. The gateway, with exactly the entry Clawtrate's Connect writes.
     await step("the gateway starts", async () => {
-      const run = spawnSync(process.execPath, [CLI, "start", "--instance", INSTANCE, "--no-seed"], {
-        stdio: "inherit",
-        timeout: 600_000,
-      });
+      const trust = ["--ios-t3-proof-ca", front!.ca, "--ios-t3-proof-origin", front!.origin];
+      const run = spawnSync(
+        process.execPath,
+        [CLI, "start", "--instance", INSTANCE, "--no-seed", ...trust],
+        {
+          stdio: "inherit",
+          timeout: 600_000,
+        },
+      );
       gatewayStarted = true;
       expect(run.status === 0, `the gateway did not start (${String(run.status)})`);
     });
@@ -540,62 +647,14 @@ async function main(): Promise<number> {
       return { authorizationUrl, redirectUrl };
     });
 
-    // 5b. T3 Code builds its sign-in addresses from the address it was asked at. Asked through an
-    // HTTPS proxy at another name, one that forwards the name as it came and says it took HTTPS (as
-    // Tailscale Serve does), its documents name that name; asked at loopback, loopback (above). The
-    // gateway itself isn't asked there: a development gateway's egress proxy refuses every address
-    // beyond loopback.
+    // 5b. T3 Code builds its sign-in addresses from the address it was asked at: asked at the
+    // other name, its documents name that name; asked at loopback, loopback (above).
     await step("asked at another name, T3 Code's sign-in is at that name", async () => {
-      const name = Object.values(networkInterfaces())
-        .flat()
-        .find((one) => one && one.family === "IPv4" && !one.internal)?.address;
-      expect(name, "the runner has no address beyond loopback");
-      const key = join(scratch, "proxy-key.pem");
-      const cert = join(scratch, "proxy-cert.pem");
-      const made = spawnSync(
-        "openssl",
-        `req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t3-check -keyout ${key} -out ${cert}`
-          .split(" ")
-          .concat(["-addext", `subjectAltName=IP:${name}`]),
-        { encoding: "utf8" },
-      );
-      expect(made.status === 0, `openssl made no certificate: ${clean(made.stderr ?? "")}`);
-      const proxy = createHttpsServer(
-        { key: readFileSync(key), cert: readFileSync(cert) },
-        (request, response) => {
-          const forwarded = httpRequest(
-            {
-              host: "127.0.0.1",
-              port,
-              method: request.method,
-              path: request.url,
-              headers: { ...request.headers, "x-forwarded-proto": "https" },
-            },
-            (answer) => {
-              response.writeHead(answer.statusCode ?? 502, answer.headers);
-              answer.pipe(response);
-            },
-          );
-          forwarded.on("error", () => response.destroy());
-          request.pipe(forwarded);
-        },
-      );
-      await new Promise<void>((resolve) => proxy.listen(0, "0.0.0.0", resolve));
-      const at = `https://${name}:${(proxy.address() as { port: number }).port}`;
-      const document = (path: string) =>
-        new Promise<Json>((resolve, reject) => {
-          const asked = httpsRequest(`${at}${path}`, { ca: readFileSync(cert) }, (answer) => {
-            let body = "";
-            answer.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
-            answer.on("end", () => resolve(rec(JSON.parse(body))));
-          });
-          asked.on("error", reject);
-          asked.end();
-        });
+      const at = front!.origin;
       const [resource, issuer] = await Promise.all([
-        document("/.well-known/oauth-protected-resource/mcp"),
-        document("/.well-known/oauth-authorization-server"),
-      ]).finally(() => proxy.close());
+        front!.document("/.well-known/oauth-protected-resource/mcp"),
+        front!.document("/.well-known/oauth-authorization-server"),
+      ]);
       answers.otherName = {
         resourceAtThatName: resource.resource === `${at}/mcp`,
         issuerAtThatName: issuer.issuer === at,
@@ -740,11 +799,64 @@ async function main(): Promise<number> {
       expect(toolResult.includes("runtime_mode_escalation_denied"), "T3 Code did not refuse it");
       expect(!threadTexts(home, threadId).texts.includes(marker), "the message reached the thread");
     });
+
+    // 13. The owner's own case: the entry at an HTTPS name beyond loopback. The gateway's link is
+    // at that name, a signed-out browser approves there, the return lands on the gateway, and one
+    // call that runs nothing shows the gateway signed in at that name.
+    const there = `${front.origin}/mcp`;
+    const far = await step("the gateway asked at another name gives its link there", async () => {
+      const read = await patch(op!, { mcp: { servers: { [T3_SERVER]: { url: there } } } });
+      expect(rec(entryOf(read)).url === there, "the entry's address reads back differently");
+      const answer = rec(
+        await op!.request("mcp.authLogin", { serverName: T3_SERVER }).catch((error: unknown) => {
+          answers.farLogin = {
+            refused: clean(error instanceof Error ? error.message : String(error)),
+            proxied: front!.seen,
+            gatewayLog: logLines(join(inst.runDir, "gateway.log")),
+            proxyLog: logLines(join(inst.runDir, "provider.log")),
+          };
+          throw error;
+        }),
+      );
+      const authorizationUrl = String(answer.authorizationUrl ?? "");
+      const redirectUrl = String(answer.redirectUrl ?? "");
+      answers.farLogin = {
+        status: answer.status,
+        authorizationAt: clean(authorizationUrl.split("?")[0] ?? ""),
+        redirectUrl: clean(redirectUrl.split("?")[0] ?? ""),
+        proxied: front!.seen,
+      };
+      expect(answer.status === "redirect", `the link's status is ${String(answer.status)}`);
+      expect(
+        URL.parse(authorizationUrl)?.origin === front!.origin,
+        "the link isn't at the name the gateway was asked at",
+      );
+      return { authorizationUrl, redirectUrl };
+    });
+    await step("a browser approves at the other name and the return lands", async () => {
+      const context = await browser!.newContext({ colorScheme: "dark", ignoreHTTPSErrors: true });
+      const farPage = await context.newPage();
+      await openAuthorize(farPage, far.authorizationUrl);
+      answers.farPage = await readApprovalPage(farPage);
+      const issued = t3(home, ["auth", "pairing", "create", "--json"]);
+      expect(issued.status === 0, `t3 auth pairing create failed: ${clean(issued.out)}`);
+      await farPage.getByLabel("Sign-in code").fill(String(json(issued.out).credential ?? ""));
+      const landed = await approveAt(farPage, level, far.redirectUrl);
+      await context.close();
+      answers.farLanded = landed;
+      expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
+    });
+    await step("the gateway is signed in at the other name", async () => {
+      const proof = await op!.request("tools.invoke", { name: T3_CHECK_TOOL });
+      answers.farProof = clean(JSON.stringify(proof));
+      expect(readProof(proof), "the gateway's call to T3 Code at the other name was refused");
+    });
     return 0;
   } catch {
     return 1;
   } finally {
     cliLogin?.abort();
+    front?.close();
     await browser?.close().catch(() => {});
     await op?.close().catch(() => {});
     if (gatewayStarted)
