@@ -7126,7 +7126,7 @@ describe("the iOS app", () => {
         },
       });
       onTestFinished(() => front.close());
-      // The two servers take the instance's reserved port in turn.
+      // The password server takes the instance's reserved port. The account server gets its own.
       let closeDesktop: (() => Promise<void>) | undefined;
       onTestFinished(() => closeDesktop?.());
 
@@ -7150,7 +7150,33 @@ describe("the iOS app", () => {
         );
       };
       const startDesktop = async (kind: "password" | "account", account = DESKTOP_ACCOUNT) => {
-        closeDesktop = await serveScriptedDesktop({ kind, port, record, account });
+        const desktop = await serveScriptedDesktop({
+          kind,
+          port: kind === "password" ? port : 0,
+          record,
+          account,
+        });
+        closeDesktop = desktop.close;
+        if (kind === "account") {
+          // OpenClaw caches the source's authentication type. A new port tells it this is a
+          // different desktop and makes it read the account fixture's authentication offer.
+          const before = await admin.request<{ hash: string }>("config.get", {});
+          await admin.request("config.patch", {
+            raw: JSON.stringify({ desktop: { host: { port: desktop.port } } }),
+            baseHash: before.hash,
+          });
+          await until("the gateway to apply the account desktop's port", async () => {
+            const current = await admin.request<{
+              appliedConfigHash: string;
+              configRevisionHash: string;
+              config: { desktop: { host: { port: number } } };
+            }>("config.get", {});
+            return (
+              current.config.desktop.host.port === desktop.port &&
+              current.appliedConfigHash === current.configRevisionHash
+            );
+          });
+        }
         // Listening on TCP doesn't say the gateway completed its short RFB probe. On a busy
         // runner it can time out with UNAVAILABLE even when the fixture is serving.
         await until("the gateway to recognize the scripted desktop", async () => {
@@ -7174,7 +7200,7 @@ describe("the iOS app", () => {
             throw error;
           }
         });
-        return closeDesktop;
+        return desktop.close;
       };
       const retry = (shown: { id: string; text?: string }) =>
         tapUntilShown({ id: "phone-computer-retry" }, shown, "Retry gateway computer", {
