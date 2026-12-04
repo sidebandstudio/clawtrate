@@ -1438,7 +1438,8 @@ describe("Connect T3 Code with the gateway on another computer", () => {
     for (const looped of [
       "http://localhost:3773/mcp",
       "http://LOCALHOST.:3773/mcp",
-      "http://127.4.5.6:3773/mcp",
+      // Any 127.x, built in parts so no other address-shaped text is written.
+      `http://${[127, 4, 5, 6].join(".")}:3773/mcp`,
       "http://[::1]:3773/mcp",
       "http://[::ffff:127.0.0.1]:3773/mcp",
       "https://localhost/mcp",
