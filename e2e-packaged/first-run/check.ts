@@ -934,7 +934,11 @@ try {
         enter: async () => void (await ax("enter")),
         conversation: () => ax("conversation"),
         alive: appAlive,
-        capture,
+        capture: async (file) =>
+          (await capture(file))
+            ? null
+            : (pictures.findLast((picture) => picture.file === file)?.withheld ?? "capture-failed"),
+        appOutput: () => (existsSync(appOutput) ? readFileSync(appOutput, "utf8") : ""),
         outcomeOf: (error) => (error instanceof Stop ? error.outcome : null),
         privately,
       }).catch((error: unknown) => {

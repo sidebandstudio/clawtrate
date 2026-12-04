@@ -14,8 +14,11 @@
 //
 // Each step says on the job's log when it starts and how it ended. A failed step records, as the
 // walk's own steps do, its fixed outcome, what it was waiting for, the window's last heading, the
-// row's state word and a picture where the walk's rules allow one; an error's own words stay on
-// the runner. this-mac.json carries the same, with the fixed check names and booleans. The bot's
+// row's state word and a picture where the walk's rules allow one, else why none was kept; and
+// what the app's set-up said in its output meanwhile, in its fixed words only (`THIS_MAC_NOTES`:
+// the permissions as the helper and the app read them, whether the app's own pairing waits, the
+// node's setup code, its socket and the gateway's answer). An error's own words stay on the
+// runner. this-mac.json carries the same, with the fixed check names and booleans. The bot's
 // image and the desktop pictures stay on the runner. The two macOS prompts can't be seen here: the
 // runner grants its job's processes both permissions itself.
 
@@ -24,6 +27,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { THIS_MAC_NOTES } from "../../packages/core/src/this-mac.ts";
 
 const run = promisify(execFile);
 
@@ -44,8 +48,13 @@ export type ThisMacDriver = {
   enter(): Promise<void>;
   conversation(): Promise<string>;
   alive(): boolean;
-  /** Captures Clawtrate's window under the walk's rules: true when the picture may be published. */
-  capture(file: string): Promise<boolean>;
+  /**
+   * Captures Clawtrate's window under the walk's rules: null when the picture is published, else
+   * the walk's fixed reason it was kept back.
+   */
+  capture(file: string): Promise<string | null>;
+  /** The app's own output so far (stays on the runner). */
+  appOutput(): string;
   /** The walk's fixed outcome for an error the walk threw, else null. */
   outcomeOf(error: unknown): string | null;
   /** Keeps an error's own words on the runner. */
@@ -62,6 +71,10 @@ export type ThisMacStep = {
   lastHeading: string | null;
   rowSays: string | null;
   screenshot: string | null;
+  /** Why no picture was kept, in the walk's fixed words, for a failed step without one. */
+  pictureWithheld: string | null;
+  /** What the app's set-up said during the step, in `THIS_MAC_NOTES`'s words only. */
+  appSaid: string[];
 };
 export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
 
@@ -90,6 +103,14 @@ const rowWordOf = (elements: { role: string; text: string }[]) =>
     .filter(({ role }) => role === "AXButton")
     .map(({ text }) => text.slice(text.lastIndexOf(", ") + 2))
     .find((word) => ROW_WORDS.includes(word)) ?? null;
+
+/** The set-up's notes in the app's output after `from` (its client logs them, `[core] this-mac: …`). */
+export function appNotes(output: string, from = 0): string[] {
+  return [...output.slice(from).matchAll(/^\[core\] this-mac: (.+)$/gm)]
+    .map(([, words]) => words!)
+    .filter((words) => (THIS_MAC_NOTES as readonly string[]).includes(words))
+    .slice(-30);
+}
 
 /** The test window's place, in thousandths of the screen, and where the bot works in it. */
 export const TEST_WINDOW = [620, 300, 940, 560] as const;
@@ -194,6 +215,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   /** One step, logged as it starts and ends; the phase stops at the first that fails. */
   const step = async (name: string, body: () => Promise<void>) => {
     const at = Date.now();
+    const said = d.appOutput().length;
     const seconds = () => Math.round((Date.now() - at) / 100) / 10;
     console.log(`this-mac: start ${name}`);
     try {
@@ -202,7 +224,9 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       d.privately(`this-mac ${name}`, error);
       const seen = d.alive() ? await d.read().catch(() => []) : [];
       const file = `this-mac-${String(steps.length + 1).padStart(2, "0")}.png`;
-      const shown = d.alive() && (await d.capture(file).catch(() => false));
+      const withheld = d.alive()
+        ? await d.capture(file).catch(() => "capture-failed")
+        : "app-stopped";
       const failed: ThisMacStep = {
         step: name,
         status: "failed",
@@ -214,7 +238,9 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
           seen.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))
             ?.text ?? null,
         rowSays: rowWordOf(seen),
-        screenshot: shown ? file : null,
+        screenshot: withheld === null ? file : null,
+        pictureWithheld: withheld,
+        appSaid: appNotes(d.appOutput(), said),
       };
       steps.push(failed);
       const { step: _, status: __, ...detail } = failed;
@@ -230,6 +256,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       lastHeading: null,
       rowSays: null,
       screenshot: null,
+      pictureWithheld: null,
+      appSaid: [],
     });
     console.log(`this-mac: passed ${name} (${seconds()} s)`);
   };

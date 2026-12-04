@@ -45,6 +45,7 @@ import {
 } from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
+import { appNotes } from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
   settingsReadLog,
@@ -1175,5 +1176,25 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     const published = assertPublic(publicResult(raw));
     expect(published.accountTiming.saveTries).toBe(3);
     expect(published.trace.at(-1)).toMatchObject({ kind: "fixture", id: "account-save-retried" });
+  });
+});
+
+describe("The this-Mac phase's account of the app's set-up", () => {
+  it("keeps the set-up's fixed words after the step began, and nothing else of the app's output", () => {
+    const before = "[core] this-mac: the row's press starts the set-up\n";
+    const output = [
+      before,
+      "[core] this-mac: the helper reads Screen Recording as granted\n",
+      "[core] this-mac: ws://127.0.0.1:18789 token abc\n",
+      "[core] Could not reconnect to the gateway; trying again.\n",
+      "noise [core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket closed before the gateway answered\n",
+    ].join("");
+    expect(appNotes(output, before.length)).toEqual([
+      "the helper reads Screen Recording as granted",
+      "the node's socket opened",
+      "the node's socket closed before the gateway answered",
+    ]);
   });
 });
