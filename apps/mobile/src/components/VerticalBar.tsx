@@ -5,6 +5,7 @@ import { barHoldsItems, type BarAction, type BarItem } from "../presentation/ver
 
 export type BarProps = ViewProps & {
   items: BarItem[];
+  focusItem?: string | undefined;
   onItemPress: (event: { nativeEvent: { id: string } }) => void;
 };
 
@@ -26,7 +27,13 @@ export function useVerticalBar(active = true): boolean {
   return barHoldsItems(host?.shape ?? null, inScope && active);
 }
 
-export function VerticalBar({ actions }: { actions: BarAction[] }) {
+export function VerticalBar({
+  actions,
+  focusItem,
+}: {
+  actions: BarAction[];
+  focusItem?: string | undefined;
+}) {
   const host = useContext(VerticalBarHost);
   if (!host) return null;
   return (
@@ -35,6 +42,7 @@ export function VerticalBar({ actions }: { actions: BarAction[] }) {
       pointerEvents="none"
       collapsable={false}
       accessibilityElementsHidden
+      focusItem={focusItem}
       items={actions.map(({ press: _press, ...item }) => item)}
       onItemPress={({ nativeEvent }) => {
         const action = actions.find((item) => item.id === nativeEvent.id);

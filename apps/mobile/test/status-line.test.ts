@@ -34,7 +34,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
-import { PROTECTED_BAND } from "../src/components/Top.tsx";
+import { STRIP_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { scrollToShow } from "../src/presentation/status-line.ts";
@@ -67,6 +67,7 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     View: "View",
     Text: "Text",
@@ -90,6 +91,7 @@ vi.mock("react-native", async () => {
       },
     },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: (_: string, listener: (on: boolean) => void) => {
@@ -100,26 +102,17 @@ vi.mock("react-native", async () => {
       setAccessibilityFocus: (node: number) => native.focused.push(node),
     },
     findNodeHandle: (view: { handle?: number } | null) => view?.handle ?? null,
+    Easing: motion.Easing,
     Animated: {
-      Value: class {
-        value: number;
-        constructor(value: number) {
-          this.value = value;
-        }
-        setValue(value: number) {
-          this.value = value;
-        }
-      },
+      ...motion.Animated,
       View: "Animated.View",
       add: () => ({}),
       multiply: () => ({}),
-      timing: () => ({}),
       loop: () => ({
         start: () => (native.loops += 1),
         stop: () => (native.loops -= 1),
       }),
     },
-    Easing: { linear: (t: number) => t },
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
@@ -410,7 +403,7 @@ describe("#55: the status line while a bot works", () => {
     native.scrolledTo = [];
     await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([
-      { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
+      { y: 60 + 500 - STRIP_BAND - S["space-2"], animated: true },
     ]);
     expect(all(renderer, "action-body")).toHaveLength(0);
     // VoiceOver goes to the card's line, the element it stands on, once the reveal brings it in.

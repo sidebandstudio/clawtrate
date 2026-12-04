@@ -835,6 +835,7 @@ const item = flagged<TranscriptItem>()({
   idempotencyKey: ID,
   owner: FLAG,
   runless: FLAG,
+  runId: ID,
   skillNote,
   brief: FLAG,
   reportRunId: ID,

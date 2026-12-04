@@ -316,6 +316,51 @@ export function runningWords(
   };
 }
 
+/** The face follows the gateway's run or the task's last reported state. */
+export function chatFaceState(
+  task: Task,
+  transcript: Transcript | undefined,
+  line: RunningLine | null,
+): AvatarState {
+  if (line) return line.state;
+  if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
+  switch (task.status) {
+    case "waiting":
+    case "blocked":
+    case "failed":
+      return task.status;
+    default:
+      return "idle";
+  }
+}
+
+/** Match the live bubble and its saved copy by the reply's place in history. */
+export function chatReplyIdentity(
+  rows: readonly { kind: string; id: string }[],
+  transcript: Pick<Transcript, "items" | "runs"> | undefined,
+): string | null {
+  const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
+  if (!latest) return null;
+  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
+  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  const item = transcript.items.findLast((item) => item.id === itemId);
+  if (item?.runId) return `live:${item.runId}`;
+  const run = transcript.runs.findLast((run) => {
+    const place = replyRow(run, transcript.items);
+    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+  });
+  return run ? `live:${run.id}` : latest.id;
+}
+
+export function chatFaceEnding(runs: readonly Run[] | undefined) {
+  const run = runs?.findLast(
+    ({ outcomeKnown, state }) =>
+      outcomeKnown && (state === "completed" || state === "failed" || state === "stopped"),
+  );
+  if (run && (run.state === "completed" || run.state === "failed" || run.state === "stopped"))
+    return { id: run.id, state: run.state };
+}
+
 /**
  * Whether a run in `transcript` ended, as the gateway confirmed, at or after `since` (a row's
  * time, the gateway's clock as a lifecycle end's is); any confirmed end when the row has no time.
