@@ -716,3 +716,17 @@ it("F-561: the build's date and commit sit in Build details, for both forms, and
   expect(dateOnly).toContain("2026-12-01 10:00 UTC");
   expect(dateOnly).not.toContain("Commit");
 });
+
+it("F-231: offers background downloads only where Download itself is offered", () => {
+  const label = "Download updates in the background";
+  expect(render({ kind: "nothing-newer" }).html).toContain(label);
+  for (const reason of [
+    "build-not-signed",
+    "windows-install-pending-trial",
+    "no-installer-path",
+  ] as const)
+    expect(
+      render({ kind: "nothing-newer" }, { install: { kind: "unavailable-in-this-build", reason } })
+        .html,
+    ).not.toContain(label);
+});

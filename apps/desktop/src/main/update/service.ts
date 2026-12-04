@@ -605,13 +605,24 @@ export class DesktopUpdateService {
       },
       next,
     );
-    if (next.kind === "offered" && this.snapshot.backgroundDownload && this.engine === engine)
+    if (
+      next.kind === "offered" &&
+      this.snapshot.backgroundDownload &&
+      this.installs &&
+      this.engine === engine
+    )
       await this.download(offerId, true);
+  }
+
+  /** Whether this build can install what it downloads: only then does it download unasked. */
+  private get installs(): boolean {
+    return !!this.options.installer && !this.options.installer.unavailable;
   }
 
   /** Whether a newer build the app finds by itself downloads without a press. */
   async setBackgroundDownload(on: unknown): Promise<DesktopUpdateReply> {
     if (this.closed || typeof on !== "boolean") return this.reply("invalid");
+    if (on && !this.installs) return this.reply("invalid");
     try {
       await this.write("backgroundDownload", String(on));
     } catch {

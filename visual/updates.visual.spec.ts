@@ -170,7 +170,7 @@ test("F-231: focusing a track as Updates opens keeps the next arrow key on that 
 });
 
 test("F-231: background downloads stay off until switched on", async ({ page }) => {
-  await openFixture(page, "scene=main&updates=nothing-newer", "dark");
+  await openFixture(page, "scene=main&updates=offered", "dark");
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const background = page.getByRole("switch", { name: "Download updates in the background" });

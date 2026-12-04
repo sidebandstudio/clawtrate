@@ -118,8 +118,15 @@ it("drops a download that is no longer the newest, so Restart can't install it",
   expect(requests()).toEqual(["/stable", "/files/app.zip", "/stable"]);
 });
 
+/** An installer that accepts every download, as a signed build's does. */
+const installer = {
+  unavailable: null,
+  inspect: async () => null,
+  launch: async () => null,
+};
+
 it("downloads by itself only with background downloads on, and replaces an older download", async () => {
-  const service = await start();
+  const service = await start({ installer });
   await service.checkQuietly();
   expect(requests()).toEqual(["/stable"]);
   expect(service.get().backgroundDownload).toBeUndefined();
@@ -134,7 +141,7 @@ it("downloads by itself only with background downloads on, and replaces an older
     snapshots.filter((s) => s.state.kind === "downloading" && !("background" in s.state)),
   ).toEqual([]);
   // Kept across a restart of the app.
-  const next = await start();
+  const next = await start({ installer });
   expect(next.get().backgroundDownload).toBe(true);
   server.route("/stable", feed("1.2.0"));
   await next.checkQuietly();
@@ -198,9 +205,27 @@ it("writes the preferences one at a time, so a track change and the switch both 
     },
   };
   const service = await start({
+    installer,
     store,
     feeds: { stable: server.origin + "/stable", nightly: server.origin + "/nightly" },
   });
   await Promise.all([service.setBackgroundDownload(true), service.chooseTrack("nightly")]);
   expect(saved).toEqual({ backgroundDownload: "true", selectedTrack: "nightly" });
+});
+
+it("never downloads unasked on a build that can't install what it would fetch", async () => {
+  const service = await start({
+    installer: { ...installer, unavailable: "build-not-signed" as const },
+  });
+  expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+  expect(service.get().backgroundDownload).toBeUndefined();
+  // Even with the choice kept from a build that could.
+  const store = createUpdatePreferenceStore(join(dir.path, "preferences.json"));
+  await store.set("backgroundDownload", "true");
+  const kept = await start({
+    installer: { ...installer, unavailable: "no-installer-path" as const },
+  });
+  await kept.checkQuietly();
+  expect(state(kept)).toMatchObject({ kind: "offered", version: "1.1.0" });
+  expect(requests()).toEqual(["/stable"]);
 });

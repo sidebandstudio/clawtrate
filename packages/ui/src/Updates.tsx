@@ -503,7 +503,8 @@ export function Updates({
           </>
         )}
       </div>
-      {source && (
+      {/* Not where Download itself is withheld: nothing would install what it fetched. */}
+      {source && !downloadBlocked(s.install) && (
         <div className="b-field background-download">
           <span id="background-download-label">Download updates in the background</span>
           <button
