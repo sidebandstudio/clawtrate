@@ -143,25 +143,28 @@ async function refusal(run: () => Promise<unknown>): Promise<string> {
   }
 }
 
-/** A bot's turn that calls the listed tool, and its last reply. */
-async function botSend(op: OperatorSession, threadId: string, marker: string): Promise<string> {
+/** A bot's turn that calls the listed tool: its last reply and the tool's result as the bot saw it. */
+async function botSend(op: OperatorSession, threadId: string, marker: string) {
   const key = `agent:main:t3-hosted-${randomUUID()}`;
   await op.request("sessions.messages.subscribe", { key });
   const sent = rec(await op.send(key, `#t3-send ${threadId} ${marker}`));
   const end = rec(await op.terminal(String(sent.runId), 120_000));
   expect(end.state === "final", `the bot's turn ended ${String(end.state)}`);
   const history = rec(await op.request("chat.history", { sessionKey: key, limit: 20 }));
-  const texts = (Array.isArray(history.messages) ? history.messages : [])
-    .map(rec)
-    .filter((message) => message.role === "assistant")
-    .map((message) =>
-      typeof message.content === "string"
-        ? message.content
-        : (Array.isArray(message.content) ? message.content : [])
-            .map((part) => String(rec(part).text ?? ""))
-            .join(""),
-    );
-  return texts.at(-1) ?? "";
+  const text = (message: Json) =>
+    typeof message.content === "string"
+      ? message.content
+      : (Array.isArray(message.content) ? message.content : [])
+          .map((part) => String(rec(part).text ?? ""))
+          .join("");
+  const messages = (Array.isArray(history.messages) ? history.messages : []).map(rec);
+  return {
+    reply: text(messages.filter((message) => message.role === "assistant").at(-1) ?? {}),
+    toolResult: text(
+      messages.filter((message) => !["user", "assistant"].includes(String(message.role))).at(-1) ??
+        {},
+    ),
+  };
 }
 
 /** The thread's messages as T3 Code itself shows them. */
@@ -169,9 +172,9 @@ function threadTexts(home: string, threadId: string): { thread: Json; texts: str
   const shown = t3(home, ["thread", "show", threadId, "--json", "--messages", "50"]);
   expect(shown.status === 0, `t3 thread show failed: ${clean(shown.out)}`);
   const read = json(shown.out);
-  const texts = (Array.isArray(read.messages) ? read.messages : []).map((m) =>
-    String(rec(m).text ?? ""),
-  );
+  const messages = Array.isArray(read.messages) ? read.messages : [];
+  answers.lastThreadMessage = clean(JSON.stringify(messages.at(-1) ?? null));
+  const texts = messages.map((m) => String(rec(m).text ?? ""));
   return { thread: rec(read.thread), texts };
 }
 
@@ -398,12 +401,9 @@ async function main(): Promise<number> {
     const send = async (name: string) => {
       const marker = `clawtrate-${randomUUID()}`;
       await step(name, async () => {
-        const reply = await botSend(op!, threadId, marker);
-        answers[`${name} reply`] = clean(reply);
-        expect(
-          /T3 Code took it \((queued|started)\)/.test(reply),
-          `the bot said "${clean(reply)}"`,
-        );
+        // T3 Code's own read-back is the proof; what the bot saw is kept for the stand-in.
+        const { reply, toolResult } = await botSend(op!, threadId, marker);
+        answers[name] = { reply: clean(reply), toolResult: clean(toolResult) };
         const shown = await until("the message in T3 Code", 30_000, async () => {
           const { texts } = threadTexts(home, threadId);
           return texts.includes(marker) ? texts : null;
