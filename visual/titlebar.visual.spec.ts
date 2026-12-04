@@ -273,62 +273,6 @@ test.describe("1440 dark", () => {
       await expect(page.locator(".updates-section")).toContainText(said);
     });
 
-  // A press on window-drag area moves the window and never reaches the page. Only the real app
-  // shows that, but the browser's computed style says what is drag area.
-  test("F-524: nothing that opens over the window drags it, the title bar's panel and confirmation included", async ({
-    page,
-  }) => {
-    // A message not sent yet: Restart in the panel asks first.
-    await openFixture(page, `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`, "dark");
-    await updateButton(page).click();
-    await expect(panel(page)).toBeVisible();
-    const opened = () =>
-      page.evaluate(() =>
-        [...document.querySelectorAll("dialog[open], :popover-open")].flatMap((open) =>
-          [open, ...open.querySelectorAll("*")]
-            .filter((el) => getComputedStyle(el).getPropertyValue("-webkit-app-region") === "drag")
-            .map((el) => `${open.className}'s ${el.tagName.toLowerCase()}`),
-        ),
-      );
-    expect(await opened()).toEqual([]);
-    await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
-    await expect(page.getByRole("alertdialog", { name: "Restart to update?" })).toBeVisible();
-    expect(await opened()).toEqual([]);
-    const { regions, dragging } = await page.evaluate(() => {
-      const drags = (el: Element, pseudo?: string) =>
-        getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region") === "drag";
-      const dragging: string[] = [];
-      const open = document.querySelector("dialog[open]")!;
-      if (drags(open, "::backdrop")) dragging.push("the confirmation's backdrop");
-      // Every overlay, as if it were ever mounted in each drag region on the screen.
-      const regions = [...document.querySelectorAll("body *")].filter(
-        (el) => drags(el) && !drags(el.parentElement!),
-      );
-      const overlays: [string, string, string][] = [
-        ["dialog", "", ""],
-        ["div", "popover", ""],
-        ["div", "role", "dialog"],
-        ["div", "role", "alertdialog"],
-        ["div", "role", "menu"],
-        ["ul", "role", "listbox"],
-        ["div", "role", "tooltip"],
-      ];
-      for (const region of regions)
-        for (const [tag, name, value] of overlays) {
-          const overlay = document.createElement(tag);
-          if (name) overlay.setAttribute(name, value);
-          const inside = overlay.appendChild(document.createElement("button"));
-          region.append(overlay);
-          if (drags(overlay) || drags(inside))
-            dragging.push(`${tag}${name ? `[${name}="${value}"]` : ""} in .${region.className}`);
-          overlay.remove();
-        }
-      return { regions: regions.map((el) => el.className), dragging };
-    });
-    expect(regions).toContain("titlebar");
-    expect(dragging).toEqual([]);
-  });
-
   test("F-524: an update shows itself in a panel: the version, how far behind, what it adds", async ({
     page,
   }) => {
@@ -439,5 +383,114 @@ test.describe("1440 dark", () => {
     await expect(card(page)).toHaveAccessibleName("Devbox, connected. Open the gateway menu.");
     await card(page).click();
     await expect(page.getByRole("menuitem", { name: "Rename gateway…" })).toBeVisible();
+  });
+});
+
+// A press on window-drag area moves the window and never reaches the page. Only the real app
+// shows that (e2e-updates presses with the system's mouse), but the computed style says what is
+// drag area: the bands that move the window are there, and while anything is open over the
+// window, nothing is.
+const dragging = (page: Page) =>
+  page.evaluate(() => {
+    const drags = (el: Element, pseudo?: string) =>
+      getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region") === "drag";
+    return [
+      ...[...document.querySelectorAll("body *")]
+        .filter((el) => drags(el))
+        .map((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join(".")}`),
+      ...[...document.querySelectorAll("dialog[open]")]
+        .filter((el) => drags(el, "::backdrop"))
+        .map(() => "a dialog's backdrop"),
+    ];
+  });
+/** The elements that start a drag band: they drag, their parent doesn't. */
+const bands = (page: Page) =>
+  page.evaluate(() => {
+    const drags = (el: Element) =>
+      getComputedStyle(el).getPropertyValue("-webkit-app-region") === "drag";
+    return [...document.querySelectorAll("body *")]
+      .filter((el) => drags(el) && !drags(el.parentElement!))
+      .map((el) => el.classList[0]);
+  });
+
+test.describe("window dragging", () => {
+  test.use(contextFor(DESKTOP, "dark"));
+
+  test("F-524: the welcome screen's top edge drags the window", async ({ page }) => {
+    await openFixture(page, "scene=connect", "dark");
+    expect(await bands(page)).toEqual(["connect-drag"]);
+  });
+
+  for (const [what, query, open] of [
+    [
+      "the title bar's update panel",
+      "scene=main&updates=ready",
+      async (page: Page) => {
+        await updateButton(page).click();
+        await expect(panel(page)).toBeVisible();
+      },
+    ],
+    [
+      "the restart confirmation asked from that panel",
+      `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
+      async (page: Page) => {
+        await updateButton(page).click();
+        await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+        await expect(page.getByRole("alertdialog", { name: "Restart to update?" })).toBeVisible();
+      },
+    ],
+    [
+      "a bot's menu",
+      "scene=main",
+      async (page: Page) => {
+        await page.getByTestId("bot").first().click({ button: "right" });
+        await expect(page.getByRole("menu")).toBeVisible();
+      },
+    ],
+    [
+      "the gateway's rename dialog",
+      "scene=main",
+      async (page: Page) => {
+        await card(page).click();
+        await page.getByRole("menuitem", { name: "Name this gateway…" }).click();
+        await expect(page.getByRole("dialog", { name: "Name this gateway" })).toBeVisible();
+      },
+    ],
+    [
+      "Work in the whole window",
+      `scene=artifact-pane&${OTTO_DISK}&panel=closed`,
+      async (page: Page) => {
+        await page
+          .getByTestId("bot-file")
+          .filter({ has: page.getByText("reviews-draft.pdf", { exact: true }) })
+          .locator(".bot-file-open")
+          .click();
+        await page
+          .getByTestId("artifact-reader")
+          .getByRole("button", { name: "Show in the whole window" })
+          .click();
+        await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+      },
+    ],
+  ] as const)
+    test(`F-524: the bands drag the window, and nothing does under ${what}`, async ({ page }) => {
+      await openFixture(page, query, "dark");
+      // Each band that should drag does, so the check below can't pass by losing them.
+      expect(await bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
+      await open(page);
+      expect(await dragging(page)).toEqual([]);
+    });
+
+  test.describe("1100", () => {
+    test.use({ viewport: { width: 1100, height: 700 } });
+    test("F-524: nothing drags the window under the Work drawer and its dimmed side", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main", "dark");
+      expect(await bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
+      await page.getByRole("button", { name: "Show work panel" }).click();
+      await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+      expect(await dragging(page)).toEqual([]);
+    });
   });
 });
