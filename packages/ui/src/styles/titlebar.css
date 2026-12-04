@@ -164,10 +164,11 @@
 .update-panel {
   position: fixed;
   inset: auto;
+  --panel-width: min(320px, calc(100vw - 24px));
   top: calc(anchor(bottom) + 8px);
-  left: anchor(left);
-  position-try-fallbacks: flip-inline;
-  width: min(320px, calc(100vw - 24px));
+  /* Under the button, moved left only as far as it takes to stay in the window. */
+  left: min(anchor(left), calc(100vw - var(--panel-width) - 12px));
+  width: var(--panel-width);
   margin: 0;
   padding: 16px;
   border: 0;

@@ -510,7 +510,7 @@ export function Updates({
               <p id="update-source" className="b-hint update-source">
                 {action === "Download" && state.kind === "offered"
                   ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
-                  : `Checks ${source} for a newer build, only when you choose to.`}
+                  : `Checks ${source} for a newer build.`}
               </p>
             )}
           </>

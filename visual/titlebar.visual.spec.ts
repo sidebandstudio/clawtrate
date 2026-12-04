@@ -1,6 +1,7 @@
 // The title bar, the update button, the Settings gear and the gateway's name
 // (docs/design/titlebar.md).
 import type { BridgeCommand } from "../packages/core/src/bridge.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -18,6 +19,7 @@ const PHONE = SIZES.find((s) => s.phone)!;
 
 const brand = (page: Page) => page.locator('[data-testid="brand"]:visible');
 const updateButton = (page: Page) => page.locator(".update-button:visible");
+const panel = (page: Page) => page.locator('[data-testid="update-panel"]:popover-open');
 const card = (page: Page) => page.getByRole("button", { name: /Open the gateway menu\.$/ });
 const sent = (page: Page) =>
   page.evaluate(() =>
@@ -152,11 +154,11 @@ for (const size of [DESKTOP, PHONE])
     });
 
 // The update button: what each state says, and what pressing it does.
-const STATES: Array<[fixture: string, text: string, press: "updates" | "confirm" | "none"]> = [
-  ["offered", "Update available", "updates"],
+const STATES: Array<[fixture: string, text: string, press: "updates" | "panel" | "none"]> = [
+  ["offered", "Update available", "panel"],
   ["downloading", "Downloading 30%", "updates"],
   ["inspecting", "Checking download…", "updates"],
-  ["ready", "Restart to Update", "confirm"],
+  ["ready", "Restart to Update", "panel"],
   ["verified", "Update downloaded", "updates"],
   ["preparing", "Restarting…", "none"],
   ["handing-off", "Restarting…", "none"],
@@ -174,6 +176,11 @@ for (const size of [DESKTOP, PHONE])
       for (const [fixture, text, press] of STATES)
         test(`F-524: the update button when ${fixture}`, async ({ page }) => {
           await openFixture(page, `scene=main&updates=${fixture}`, theme);
+          // Restarting: one pane is all the bots going on, with no button to show.
+          if (size.phone && press === "none") {
+            await expect(page.getByTestId("restarting")).toBeVisible();
+            return;
+          }
           await showList(page);
           const button = updateButton(page);
           await expect(button).toHaveCount(1);
@@ -198,20 +205,23 @@ for (const size of [DESKTOP, PHONE])
             await page.keyboard.press("Escape");
             await expect(button).toBeFocused();
           } else {
-            // The same confirmation as Settings → Updates; Restart begins the restart.
+            // The update's panel under the button, with one action; Escape gives focus back.
+            const action = fixture === "ready" ? "Restart" : "Download";
             await button.click();
-            const confirm = page.getByRole("alertdialog", { name: "Restart to update?" });
-            await expect(confirm).toContainText("install version 0.2.0 and reopen");
-            await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+            await expect(panel(page)).toContainText("Clawtrate 0.2.0");
+            await expect(panel(page).getByRole("button")).toHaveText([action]);
+            await expect(panel(page).getByRole("button")).toBeFocused();
             await page.keyboard.press("Escape");
-            await expect(confirm).toHaveCount(0);
+            await expect(panel(page)).toHaveCount(0);
             await expect(button).toBeFocused();
             await button.click();
-            await confirm.getByRole("button", { name: "Restart", exact: true }).click();
-            await expect(updateButton(page)).toHaveAccessibleName(/^Restarting…/);
-            await expect(updateButton(page)).toHaveAttribute("aria-disabled", "true");
-            // An accepted restart leaves Settings closed. Two frames first, so a wrong open
-            // after the reply would already show.
+            await panel(page).getByRole("button", { name: action, exact: true }).click();
+            await expect(panel(page)).toHaveCount(0);
+            await expect(updateButton(page)).toHaveAccessibleName(
+              fixture === "ready" ? /^Restarting…/ : /^Restart to Update/,
+            );
+            // Neither opens Settings. Two frames first, so a wrong open after the reply would
+            // already show.
             await settle(page);
             await expect(page.locator(".updates-section")).toHaveCount(0);
           }
@@ -258,29 +268,37 @@ test.describe("1440 dark", () => {
     }) => {
       await openFixture(page, `scene=main&updates=ready&restart=${refusal}`, "dark");
       await updateButton(page).click();
-      await page
-        .getByRole("alertdialog", { name: "Restart to update?" })
-        .getByRole("button", { name: "Restart", exact: true })
-        .click();
+      await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
       await expect(page.locator(".updates-section")).toBeVisible();
       await expect(page.locator(".updates-section")).toContainText(said);
     });
 
   // A press on window-drag area moves the window and never reaches the page. Only the real app
   // shows that, but the browser's computed style says what is drag area.
-  test("F-524: nothing that opens over the window drags it, the title bar's confirmation included", async ({
+  test("F-524: nothing that opens over the window drags it, the title bar's panel and confirmation included", async ({
     page,
   }) => {
-    await openFixture(page, "scene=main&updates=ready", "dark");
+    // A message not sent yet: Restart in the panel asks first.
+    await openFixture(page, `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`, "dark");
     await updateButton(page).click();
+    await expect(panel(page)).toBeVisible();
+    const opened = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll("dialog[open], :popover-open")].flatMap((open) =>
+          [open, ...open.querySelectorAll("*")]
+            .filter((el) => getComputedStyle(el).getPropertyValue("-webkit-app-region") === "drag")
+            .map((el) => `${open.className}'s ${el.tagName.toLowerCase()}`),
+        ),
+      );
+    expect(await opened()).toEqual([]);
+    await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
     await expect(page.getByRole("alertdialog", { name: "Restart to update?" })).toBeVisible();
+    expect(await opened()).toEqual([]);
     const { regions, dragging } = await page.evaluate(() => {
       const drags = (el: Element, pseudo?: string) =>
         getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region") === "drag";
       const dragging: string[] = [];
       const open = document.querySelector("dialog[open]")!;
-      for (const el of [open, ...open.querySelectorAll("*")])
-        if (drags(el)) dragging.push(`the confirmation's ${el.tagName.toLowerCase()}`);
       if (drags(open, "::backdrop")) dragging.push("the confirmation's backdrop");
       // Every overlay, as if it were ever mounted in each drag region on the screen.
       const regions = [...document.querySelectorAll("body *")].filter(
@@ -311,12 +329,73 @@ test.describe("1440 dark", () => {
     expect(dragging).toEqual([]);
   });
 
+  test("F-524: an update shows itself in a panel: the version, how far behind, what it adds", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&updates=offered&buildTrack=nightly", "dark");
+    await updateButton(page).click();
+    await expect(panel(page).getByRole("heading")).toHaveText(/^Clawtrate 0\.2\.0/);
+    await expect(panel(page)).toContainText("2 updates newer than yours");
+    // The newest lines of what the builds add, newest first, a few at most.
+    await expect(panel(page).getByRole("listitem")).toHaveText([
+      "Settings shows what an update adds (#457)",
+      "The download page lists what each beta added (#456)",
+      "Conversations hide a bot's thinking unless you turn it on (#447)",
+      "iPhone Settings can show chats from Discord, Telegram and others (#441)",
+    ]);
+    await expect(panel(page).getByRole("button")).toHaveText(["Download"]);
+    await settle(page);
+    await expect(panel(page)).toHaveScreenshot("titlebar/panel-offered-1440-dark.png");
+    // It settles in, and stands still with reduced motion.
+    await expect(panel(page)).not.toHaveCSS("transition-duration", /^0s/);
+    await openFixture(page, "scene=main&updates=offered&buildTrack=nightly&motion=reduce", "dark");
+    await updateButton(page).click();
+    await expect(panel(page)).toHaveCSS("transition-duration", /^0s/);
+  });
+
+  test("F-524: Restart shows the bots going on, and the app reopens on the same conversation", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&updates=ready&buildTrack=nightly", "dark");
+    await page.getByTestId("bot").filter({ hasText: "Pip" }).first().click();
+    await expect(page.locator(".title-pill-name")).toHaveText("Pip");
+    await updateButton(page).click();
+    await expect(panel(page)).toContainText("Your bots keep working while Clawtrate updates.");
+    await settle(page);
+    await expect(panel(page)).toHaveScreenshot("titlebar/panel-ready-1440-dark.png");
+    await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
+    const restarting = page.getByTestId("restarting");
+    await expect(restarting).toContainText("Your bots keep working while Clawtrate updates.");
+    // The person's own bots, each in its real state: Otto works, the others are calm.
+    const bots = await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { getState: () => ClawtrateState } }
+      ).clawtrateFixture.getState(),
+    );
+    const expected = bots.bots
+      .slice(0, 7)
+      .map(
+        (bot) =>
+          `${bot.name}, ${bots.tasksByBot[bot.id]?.some((t) => t.status === "running") ? "working" : "idle"}`,
+      );
+    expect(expected).toContain("Otto, working");
+    expect(expected.some((name) => name.endsWith(", idle"))).toBe(true);
+    await expect(restarting.getByRole("img")).toHaveCount(expected.length);
+    for (const [index, name] of expected.entries())
+      await expect(restarting.getByRole("img").nth(index)).toHaveAccessibleName(name);
+    await settle(page);
+    await expect(page).toHaveScreenshot("titlebar/restarting-1440-dark.png");
+    // Reopened, it lands where it was.
+    await page.reload();
+    await page.locator(".app").waitFor();
+    await expect(page.locator(".title-pill-name")).toHaveText("Pip");
+  });
+
   test("F-524: while a download runs, the update button still opens Updates", async ({ page }) => {
     await openFixture(page, "scene=main&updates=offered&download=hold", "dark");
     await updateButton(page).click();
-    await page.getByRole("button", { name: "Download", exact: true }).click();
+    await panel(page).getByRole("button", { name: "Download", exact: true }).click();
     await expect(updateButton(page)).toHaveAccessibleName(/^Downloading/);
-    await page.keyboard.press("Escape");
     await expect(page.locator(".updates-section")).toHaveCount(0);
     await expect(updateButton(page)).not.toHaveAttribute("aria-disabled", "true");
     await updateButton(page).click();

@@ -50,6 +50,7 @@ function render(
       check: async () => {},
       restart: async () => {},
       download: async () => {},
+      setBackgroundDownload: async () => {},
     }),
   ).replaceAll("&#x27;", "'");
   return {

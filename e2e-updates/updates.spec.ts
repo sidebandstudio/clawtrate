@@ -6,6 +6,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   statSync,
   mkdtempSync,
   readdirSync,
@@ -74,9 +75,12 @@ type ProbeWindow = Window & {
 const test = base.extend<{
   desktopApp: TestApp;
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
+  /** Whether the app's own checks, at launch and every hour, run. */
+  quietChecks: boolean;
 }>({
   installer: ["manual", { option: true }],
-  desktopApp: async ({ playwright, installer }, use, testInfo) => {
+  quietChecks: [false, { option: true }],
+  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
@@ -190,6 +194,10 @@ const test = base.extend<{
           if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
         });
         return page;
+      }
+      if (quietChecks) {
+        mkdirSync(profile, { recursive: true });
+        writeFileSync(join(profile, "quiet-checks"), "");
       }
       const page = await launch("0.1.0");
       await use({
@@ -305,9 +313,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const line = page.locator(".updates-section dd").last();
   await expect(line).toHaveText("Not checked yet.");
-  await expect(
-    page.getByText("Checks 127.0.0.1 for a newer build, only when you choose to."),
-  ).toBeVisible();
+  await expect(page.getByText("Checks 127.0.0.1 for a newer build.")).toBeVisible();
   await expect(page.getByText("Clawtrate 0.1.0", { exact: false }).first()).toBeVisible();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -788,20 +794,58 @@ async function pressOnScreen(pid: number, page: Page, target: Locator) {
   ]);
 }
 
+/** Connects the app to an in-memory gateway, so the shell and its title bar show. */
+async function connect(page: Page, url: string) {
+  await page.getByRole("button", { name: "Advanced" }).click();
+  await page.getByPlaceholder("Gateway address").fill(url);
+  await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+  await expect(page.locator(".rail")).toBeVisible();
+}
+
+test.describe("the app's own checks", () => {
+  test.use({ installer: "mac", quietChecks: true });
+  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+    desktopApp,
+  }) => {
+    const { page, server, filePath, rendererRequests } = desktopApp;
+    desktopApp.resume();
+    const gateway = await sidebarGateway();
+    try {
+      // Nobody pressed anything: the check at launch read the feed and nothing else.
+      await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+      await connect(page, gateway.url);
+      const button = page.getByTestId("titlebar").getByRole("button", {
+        name: "Update available: Clawtrate 1.1.0",
+      });
+      await expect(button).toBeVisible();
+      expect(feedRequests(server)).toEqual(["/stable"]);
+      await button.click();
+      const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+      await panel.getByRole("button", { name: "Download", exact: true }).click();
+      await expect(
+        page
+          .getByTestId("titlebar")
+          .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+      ).toBeVisible(longWait(checkWait));
+      expect(feedRequests(server)).toEqual(["/stable", filePath]);
+      expect(rendererRequests).toEqual([]);
+    } finally {
+      await gateway.close();
+    }
+  });
+});
+
 if (process.platform === "darwin")
   test.describe("the title bar, pressed with the mouse", () => {
     test.use({ installer: "mac" });
-    test("F-524: the restart confirmation opened from the title bar takes a click", async ({
+    test("F-524: the update's panel opened from the title bar takes a click", async ({
       desktopApp,
     }) => {
-      const { page, pid } = desktopApp;
+      const { page, pid, profile } = desktopApp;
       desktopApp.resume();
       const gateway = await sidebarGateway();
       try {
-        await page.getByRole("button", { name: "Advanced" }).click();
-        await page.getByPlaceholder("Gateway address").fill(gateway.url);
-        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
-        await expect(page.locator(".rail")).toBeVisible();
+        await connect(page, gateway.url);
         await openUpdates(page);
         await requestFile(page);
         await expect(
@@ -811,14 +855,23 @@ if (process.platform === "darwin")
         const button = page.getByTestId("titlebar").getByRole("button", {
           name: "Restart to Update: Clawtrate 1.1.0",
         });
-        const dialog = page.getByRole("alertdialog", { name: "Restart to update?" });
+        const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
         // The button sits in its own no-drag area: the mouse reaches it.
         await pressOnScreen(pid(), page, button);
-        await expect(dialog).toBeVisible();
-        await pressOnScreen(pid(), page, dialog.getByRole("button", { name: "Cancel" }));
-        await expect(dialog).toHaveCount(0);
-        await expect(button).toBeFocused();
+        await expect(panel).toBeVisible();
+        // Held while preparing, so the window stays to show what Restart started.
+        writeFileSync(join(profile, "hold-inspect"), "");
+        await pressOnScreen(
+          pid(),
+          page,
+          panel.getByRole("button", { name: "Restart", exact: true }),
+        );
+        await expect(page.getByTestId("restarting")).toContainText(
+          "Your bots keep working while Clawtrate updates.",
+        );
+        await expect.poll(() => existsSync(join(profile, "restart-calls"))).toBe(true);
       } finally {
+        rmSync(join(profile, "hold-inspect"), { force: true });
         await gateway.close();
       }
     });
@@ -939,9 +992,7 @@ test.describe("unsigned build", () => {
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
     const check = page.getByRole("button", { name: "Check for Updates" });
-    await expect(check).toHaveAccessibleDescription(
-      "Checks 127.0.0.1 for a newer build, only when you choose to.",
-    );
+    await expect(check).toHaveAccessibleDescription("Checks 127.0.0.1 for a newer build.");
     await check.click();
     await expect.poll(() => feedRequests(server)).toEqual(["/stable", "/stable"]);
     await expect(page.locator(".update-result dd")).toHaveText(
