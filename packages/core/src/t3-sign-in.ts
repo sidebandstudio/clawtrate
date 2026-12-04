@@ -268,19 +268,22 @@ export class T3SignInEngine {
       if ("taken" in caught) listening = null;
       else returned = caught.returned;
     }
-    this.live = {
+    const live: Live = {
       ...attempt,
       link: login.link,
       gateway,
       listening,
       checking: false,
       poll: null,
-      bound: this.timers.after(
-        () => void this.check(),
-        Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
-      ),
+      bound: null,
     };
-    const live = this.live;
+    this.live = live;
+    // The bound closes the window by itself, whatever ask or answer is still in flight.
+    live.bound = this.timers.after(
+      // `finish` drops this attempt first; a failure after that has nothing more to end.
+      () => void this.finish(live, "timed-out").catch(() => {}),
+      Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
+    );
     if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
     else this.tick(live);
     this.patch({ waiting: true });

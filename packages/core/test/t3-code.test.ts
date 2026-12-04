@@ -690,6 +690,18 @@ describe("signing in to T3 Code", () => {
     expect(gw.on()).toBe(false);
   });
 
+  it("the bound closes the window by itself while an ask hangs", async () => {
+    const gw = signingGateway({ pollHangs: true });
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(T3_CHECK_MS);
+    // The ask is in flight and never answers.
+    expect(gw.logins()).toHaveLength(2);
+    await pass(T3_WINDOW_MS);
+    expect(gw.on()).toBe(false);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+  });
+
   it("the engine waits on its own timer while the link is the same, then proves the sign-in and closes the window: connected", async () => {
     const gw = signingGateway({ links: [LINK, LINK, LINK_2], signedIn: () => true });
     const { engine, state, pass, timers } = engineOn(gw);
