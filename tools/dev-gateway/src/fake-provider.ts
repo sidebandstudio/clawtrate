@@ -61,7 +61,7 @@ export type FakeProviderOptions = {
   streamHoldFile?: string;
   /** The instance was started with `--with-skill-review`: answer the gateway's skill reviews. */
   skillReview?: boolean;
-  /** How long a held reply waits for its check (`ReplyHolds`); five minutes unless set. */
+  /** How long a held reply waits for its check (`ReplyHolds`); fifteen minutes unless set. */
   replyHoldLimitMs?: number;
 };
 
@@ -69,8 +69,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Where a check holds a task's scripted replies open before their end (`ReplyHolds`). */
 export const HOLD_PATH = "/scripted/hold";
-/** How long a held reply waits for its check before it fails, so a check that died frees its task. */
-const HOLD_LIMIT_MS = 5 * 60_000;
+/**
+ * How long a held reply waits for its check before it fails, so a check that died frees its task.
+ * F-058 holds its first task's reply while the phone opens and sends in the second; on a loaded
+ * hosted runner that took over five minutes (run 47238544121).
+ */
+const HOLD_LIMIT_MS = 15 * 60_000;
 
 /**
  * One reply waiting at its end: whether it must still wait, until when (`limit`), its leaving,
