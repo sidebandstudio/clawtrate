@@ -34,8 +34,6 @@ final class ClawtrateT3ApprovalView: ExpoView, WKNavigationDelegate {
     configuration.websiteDataStore = .nonPersistent()
     browser = WKWebView(frame: .zero, configuration: configuration)
     super.init(appContext: appContext)
-    browser.isOpaque = false
-    browser.backgroundColor = .clear
     browser.navigationDelegate = self
     addSubview(browser)
   }
