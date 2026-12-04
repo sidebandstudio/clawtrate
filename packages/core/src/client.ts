@@ -2404,6 +2404,13 @@ export class ClawtrateClient {
   private unnamedRun: number | null = null;
   /** The tasks the current connection (`epoch`) asked a model to name without a press. */
   private unnamedAsked = { epoch: -1, count: 0 };
+  /**
+   * The tasks a row event queued for `nameUnnamed` on the current connection (`epoch`), by key
+   * and session, oldest first, up to `MAX_FIRST_MESSAGE_TITLES`: none is queued twice.
+   */
+  private unnamedQueued = { epoch: -1, ids: new Set<string>() };
+  /** The queued tasks `nameUnnamed` hasn't reached yet, by key, oldest first. */
+  private readonly unnamedWaiting = new Set<string>();
   /** The gateways step 2 of naming was written on in this run (`repairNaming`). */
   private readonly repairsTried = new Set<string>();
   /** Whether the latest hello's `features.methods` lists the title call, or null when it listed none. */
@@ -13923,6 +13930,7 @@ export class ClawtrateClient {
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
     this.taskNames.clear();
+    this.unnamedWaiting.clear();
     this.firstMessageTitles.clear();
     this.firstMessageGateway = null;
   }
@@ -14820,11 +14828,17 @@ export class ClawtrateClient {
    * waiting key the gateway doesn't list is not read for without end.
    */
   private replaceRows(rows: Map<string, RawRecord>, read: ReadStamp, epoch: number): void {
+    // The rows this connection listed before: a task new since then is named by itself.
+    const before =
+      this.state.discovery.tasksRead !== null && this.rowsReadHere()
+        ? new Set(this.rows.keys())
+        : null;
     this.rows = rows;
     // The rows first: between the two, a row shown with the earlier stamp is refused, never sent.
     this.publishTasks();
     this.setDiscovery({ tasksRead: read });
     void this.nameUnnamed(this.epoch);
+    if (before) for (const key of rows.keys()) if (!before.has(key)) this.queueUnnamed(key);
     if (epoch !== this.waitingEpoch && this.waiting.keys().some(this.unheldWait))
       this.scheduleRefresh(this.generation);
   }
@@ -15265,6 +15279,8 @@ export class ClawtrateClient {
       this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));
     else this.rows.delete(key);
     this.publishTasks();
+    // A task that has its message now and still no name is named here too.
+    this.queueUnnamed(key);
   }
 
   /**
@@ -16609,9 +16625,10 @@ export class ClawtrateClient {
 
   /**
    * Whether this device asked a model to name the task `id` (gateway, key and session) within
-   * `NAMING_AGAIN_MS`; if not, it is noted as asked now, in the host's storage too.
+   * `NAMING_AGAIN_MS`; if not, it is noted as asked now, in the host's storage too, unless `note`
+   * is false.
    */
-  private async askedToday(id: string): Promise<boolean> {
+  private async askedToday(id: string, note = true): Promise<boolean> {
     const tried = this.namingTried;
     if (!this.namingTriedRead) {
       this.namingTriedRead = true;
@@ -16629,6 +16646,7 @@ export class ClawtrateClient {
     const now = this.now();
     const at = tried.get(id);
     if (at !== undefined && now - at >= 0 && now - at < NAMING_AGAIN_MS) return true;
+    if (!note) return false;
     tried.delete(id);
     if (tried.size >= MAX_NAMING_TRIED) {
       const oldest = tried.keys().next();
@@ -16640,66 +16658,121 @@ export class ClawtrateClient {
   }
 
   /**
-   * The listed tasks Clawtrate made that have a message and no name (no `label`, no `autoLabel`):
-   * started by this connection's task list read, newest first, one at a time, at most
-   * `MAX_UNNAMED_PER_CONNECTION` on it. Each one's first message is read from the gateway's
-   * history, so the row shows the floor on this device too; on a connection that writes, a model
-   * is then asked for its name, at most once in `NAMING_AGAIN_MS` by this device.
+   * Whether a listed row is a task Clawtrate made with a message and no name (no `label`, no
+   * `autoLabel`), that this device isn't naming from its own first message.
    */
-  private async nameUnnamed(epoch: number): Promise<void> {
+  private unnamed(row: RawRecord): boolean {
+    const key = sessionRowKey(row);
+    return (
+      key !== null &&
+      namedInAutoLabel(key) &&
+      row.archived !== true &&
+      !hasName(row) &&
+      typeof row.sessionId === "string" &&
+      // A task with no message takes no place.
+      typeof row.lastMessagePreview === "string" &&
+      row.lastMessagePreview.trim() !== "" &&
+      !this.taskNames.has(key)
+    );
+  }
+
+  /** The floor this device holds for a task in `sessionId`, or null (`firstMessageTitles`). */
+  private heldFloor(id: string, sessionId: string): string | null {
+    const kept = this.firstMessageTitles.get(id);
+    return kept && kept.epoch === this.epoch && !otherSession(kept.session, sessionId)
+      ? kept.title
+      : null;
+  }
+
+  /**
+   * A row event left a task with no name and no floor on this device (`unnamed`, `heldFloor`):
+   * that one task goes to `nameUnnamed`'s worker, once per connection, not counted against
+   * `MAX_UNNAMED_PER_CONNECTION`.
+   */
+  private queueUnnamed(id: string): void {
+    const row = this.rows.get(id);
+    if (!row || !this.unnamed(row) || this.heldFloor(id, row.sessionId as string) !== null) return;
+    if (this.unnamedQueued.epoch !== this.epoch)
+      this.unnamedQueued = { epoch: this.epoch, ids: new Set() };
+    const once = `${id}\u0000${row.sessionId as string}`;
+    const queued = this.unnamedQueued.ids;
+    if (queued.has(once)) return;
+    if (queued.size >= MAX_FIRST_MESSAGE_TITLES) {
+      const oldest = queued.values().next();
+      if (!oldest.done) queued.delete(oldest.value);
+    }
+    queued.add(once);
+    this.unnamedWaiting.add(id);
+    void this.nameUnnamed(this.epoch, false);
+  }
+
+  /**
+   * Name the tasks with no name (`unnamed`), one at a time: from a task list read on this
+   * connection, newest first, at most `MAX_UNNAMED_PER_CONNECTION` on it; then each task a row
+   * event queued (`queueUnnamed`). Each one's first message is read from the gateway's history
+   * unless this device holds its floor already, so the row shows the floor on this device too; on
+   * a connection that writes, a model is then asked for its name, at most once in
+   * `NAMING_AGAIN_MS` by this device.
+   */
+  private async nameUnnamed(epoch: number, listed = true): Promise<void> {
     if (this.unnamedRun !== null) return;
     const writes = !this.options.readOnly && this.state.connection.canWrite;
     const gatewayId = this.state.connection.gatewayId;
     if (gatewayId === null) return;
     if (this.unnamedAsked.epoch !== epoch) this.unnamedAsked = { epoch, count: 0 };
     const asked = this.unnamedAsked;
-    if (asked.count >= MAX_UNNAMED_PER_CONNECTION) return;
-    const unnamed = [...this.rows.values()]
-      .filter((row) => {
-        const key = sessionRowKey(row);
-        return (
-          key !== null &&
-          namedInAutoLabel(key) &&
-          row.archived !== true &&
-          !hasName(row) &&
-          typeof row.sessionId === "string" &&
-          // A task with no message takes no place.
-          typeof row.lastMessagePreview === "string" &&
-          row.lastMessagePreview.trim() !== "" &&
-          !this.taskNames.has(key)
-        );
-      })
-      .sort((a, b) => updatedOf(b) - updatedOf(a));
-    if (unnamed.length === 0) return;
+    const fromList = listed
+      ? [...this.rows.values()]
+          .filter((row) => this.unnamed(row))
+          .sort((a, b) => updatedOf(b) - updatedOf(a))
+      : [];
+    if (fromList.length === 0 && this.unnamedWaiting.size === 0) return;
     this.unnamedRun = epoch;
     try {
-      for (const row of unnamed) {
-        if (epoch !== this.epoch || asked.count >= MAX_UNNAMED_PER_CONNECTION) return;
+      /** One task: its floor, then a model's name. False when it took no turn. */
+      const one = async (row: RawRecord): Promise<boolean> => {
         const key = sessionRowKey(row)!;
         const sessionId = row.sessionId as string;
         const botId = rowBotOf(key, row);
         const id = capId(key, MAX_ID_CHARS);
-        if (!botId || hasName(this.rows.get(id) ?? null)) continue;
-        asked.count += 1;
+        const now = this.rows.get(id) ?? null;
+        if (!botId || !now || !this.unnamed(now) || otherSession(sessionId, sessionOfRow(now)))
+          return false;
+        const asking = `${gatewayId}\u0000${key}\u0000${sessionId}`;
+        let text = this.heldFloor(id, sessionId);
+        // The floor is held and no model is to be asked: nothing to do.
+        if (text !== null && (!writes || (await this.askedToday(asking, false)))) return false;
         const request = this.actionContext(null, epoch).request;
-        const text = await request("chat.history", { sessionKey: key, limit: FIRST_CHECK_ROWS })
-          .then(historyFirstText)
-          .catch(() => null);
-        if (!text || epoch !== this.epoch) continue;
-        // The floor, on this device too, while the row is still that session.
-        if (
-          !otherSession(sessionId, sessionOfRow(this.rows.get(id))) &&
-          this.keepFirstMessage(id, text, null, sessionId)
-        )
-          this.publishTasks();
-        if (!writes || (await this.askedToday(`${gatewayId}\u0000${key}\u0000${sessionId}`)))
-          continue;
+        if (text === null) {
+          text = await request("chat.history", { sessionKey: key, limit: FIRST_CHECK_ROWS })
+            .then(historyFirstText)
+            .catch(() => null);
+          if (!text || epoch !== this.epoch) return true;
+          // The floor, on this device too, while the row is still that session.
+          if (
+            !otherSession(sessionId, sessionOfRow(this.rows.get(id))) &&
+            this.keepFirstMessage(id, text, null, sessionId)
+          )
+            this.publishTasks();
+        }
+        if (!writes || (await this.askedToday(asking))) return true;
         await nameTask(this.namingContext(key, botId, request), {
           key,
           sessionId,
           botId,
           text,
         }).catch(() => null);
+        return true;
+      };
+      for (const row of fromList) {
+        if (epoch !== this.epoch || asked.count >= MAX_UNNAMED_PER_CONNECTION) break;
+        if (await one(row)) asked.count += 1;
+      }
+      while (epoch === this.epoch && this.unnamedWaiting.size > 0) {
+        const id = this.unnamedWaiting.values().next().value!;
+        this.unnamedWaiting.delete(id);
+        const row = this.rows.get(id);
+        if (row) await one(row);
       }
     } finally {
       if (this.unnamedRun === epoch) this.unnamedRun = null;

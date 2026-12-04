@@ -1831,6 +1831,93 @@ describe("a listed task with no name", () => {
     return gateway;
   }
 
+  /** The history reads of one task. */
+  const readsOf = (gateway: FakeGateway, key: string) =>
+    gateway
+      .calls("chat.history")
+      .filter((each) => (each as { sessionKey: string }).sessionKey === key);
+  const titleOn = (client: Awaited<ReturnType<typeof openTask>>["client"], key: string) =>
+    client.state.tasksByBot.main?.find((task) => task.key === key)?.title;
+
+  it("shows the floor on a device that listed the task while its first run went, once its message comes", async () => {
+    // Listed mid-run: no preview yet, so the list read passes it by.
+    const working = {
+      ...UNNAMED,
+      lastMessagePreview: undefined,
+      status: "running",
+      hasActiveRun: true,
+    };
+    const gateway = listing([working]);
+    const { client } = await openTask({ gateway, held: ["operator.read"] });
+    try {
+      await until(() => titleOn(client, KEY) === "New task");
+      await sleep(50);
+      expect(readsOf(gateway, KEY)).toEqual([]);
+      const lists = gateway.calls("sessions.list").length;
+      // The run ends; the row's event now carries the person's message.
+      const after = { ...UNNAMED, status: "failed", updatedAt: 2 };
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "patch",
+        ...after,
+        session: after,
+      });
+      await until(() => titleOn(client, KEY) === PLAIN);
+      expect(gateway.calls("sessions.list")).toHaveLength(lists);
+      expect(readsOf(gateway, KEY)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("names a thirteenth task made later on a long connection", async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => ({
+      ...UNNAMED,
+      key: `${KEY}-${i}`,
+      sessionId: `s-${i}`,
+      updatedAt: 10 + i,
+    }));
+    const rows: Record<string, unknown>[] = [...twelve];
+    const gateway = listing(rows);
+    const { client } = await openTask({ gateway, held: ["operator.read"] });
+    try {
+      await until(() => twelve.every((row) => titleOn(client, row.key) === PLAIN));
+      // Another device makes one more; this connection reads the list again for it.
+      const late = { ...UNNAMED, key: `${KEY}-late`, sessionId: "s-late", updatedAt: 99 };
+      rows.push(late);
+      gateway.emit("sessions.changed", { sessionKey: late.key, reason: "create", session: late });
+      await until(() => titleOn(client, late.key) === PLAIN);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("never reads a task's history again for a floor it already holds", async () => {
+    const rows: Record<string, unknown>[] = [UNNAMED];
+    const gateway = listing(rows);
+    const { client } = await openTask({ gateway, held: ["operator.read"] });
+    try {
+      await until(() => titleOn(client, KEY) === PLAIN);
+      expect(readsOf(gateway, KEY)).toHaveLength(1);
+      // Its row changes, and the list is read again for another task.
+      const touched = { ...UNNAMED, updatedAt: 5 };
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "patch",
+        ...touched,
+        session: touched,
+      });
+      const other = { ...UNNAMED, key: `${KEY}-other`, sessionId: "s-other", updatedAt: 6 };
+      rows.push(other);
+      gateway.emit("sessions.changed", { sessionKey: other.key, reason: "create", session: other });
+      await until(() => titleOn(client, other.key) === PLAIN);
+      await sleep(50);
+      expect(readsOf(gateway, KEY)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("is asked of a model from the list read, from its first message, and keeps a model's name", async () => {
     const gateway = listing([UNNAMED]);
     const { client } = await openTask({ gateway });

@@ -141,8 +141,9 @@ describe("the gateway's placeholder name", () => {
       "A model's title",
       "From the message",
       "Main",
-      "Not shown",
       "What I asked",
+      // A key with its own name keeps it: the floor is for a task the gateway titles itself.
+      "garden",
     ]);
   });
 });
