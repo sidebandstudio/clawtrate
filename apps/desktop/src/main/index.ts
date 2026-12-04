@@ -8,6 +8,7 @@ import {
   type ClawtrateState,
   type HostInfo,
   PendingSaves,
+  T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
 import {
   app,
@@ -79,12 +80,14 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import {
+  devT3CodeAddress,
   readDevConnection,
   selectInstance,
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
 import { SetupController } from "../setup/controller.ts";
+import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
 import { installTarget, PINS } from "../setup/install-pins.ts";
@@ -619,6 +622,16 @@ async function main(): Promise<void> {
       devGateway: STARTUP.devGateway,
       recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance: devInstance }),
       autoConnectDev: STARTUP.autoConnectDev,
+      // A development build never uses T3 Code's own port here, whoever typed it.
+      devBuild: !app.isPackaged,
+      // A gateway on another computer: the browser's return to its sign-in is caught here.
+      catchT3Return,
+      // T3 Code's usual address only in the packaged app; a development build, only its instance's stand-in.
+      t3CodeAddress: app.isPackaged
+        ? T3_USUAL_ADDRESS
+        : STARTUP.devGateway
+          ? devT3CodeAddress(REPO_ROOT, devInstance)
+          : undefined,
       resume: STARTUP.resume,
       // A gateway set up through local connect reopens only on sockets proved the same way.
       ...(LOCAL_CONNECT

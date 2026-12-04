@@ -2976,6 +2976,34 @@ textarea {
   color: var(--text-faint);
 }
 
+/* T3 Code's one state: each change comes in with a short, quiet fade. */
+.t3-connect-state {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+
+.t3-connect-form {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.t3-connect-form .input {
+  width: 100%;
+}
+
+.t3-connect-words {
+  display: inline-block;
+  animation: t3-state-in 180ms ease-out;
+}
+
+@keyframes t3-state-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
 /* ---------------------------------------------------------------------------
    The rail's task actions and the user's sections (visual-language.md,
    section 7): New task, rename in place, pins, the Archived group, sections,

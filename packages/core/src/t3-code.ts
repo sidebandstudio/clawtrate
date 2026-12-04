@@ -4,6 +4,14 @@
 // address and keeps no T3 Code credential. Which bots get T3 Code, and switching the server on with
 // them, is a later step's (#50).
 //
+// Signing in (OpenClaw 2026.12.1's `mcp.authLogin {serverName}`): the gateway refuses a sign-in to
+// a switched-off server, so for a sign-in, on the person's press only, the server is switched on
+// for every bot of the gateway (only `enabled` changes) for at most `T3_WINDOW_MS`, and off again
+// at the first of: the sign-in seen done, Cancel, the bound. The gateway runs the sign-in and keeps
+// the token; Clawtrate opens its link in the person's browser and asks for it again until it
+// changes, which says only that the browser's return was used. One call that makes the gateway
+// connect to T3 Code and run nothing (`proveT3SignIn`) then decides whether it says connected.
+//
 // What is written is a short list of fixed things, never a filter of what was read:
 //   mcp.servers.t3code   {enabled: false, url, transport: "streamable-http", auth: "oauth",
 //                         toolFilter: {include: ["t3_thread_send"]}}
@@ -13,7 +21,12 @@
 // Clawtrate's shape included, was added outside Clawtrate: it is shown and left alone. Nothing else
 // is ever touched. Disconnecting removes exactly the entry, then the receipt.
 
-import { MAX_ERROR_JSON_CHARS, MAX_T3_ADDRESS_CHARS, MAX_T3_HASH_CHARS } from "./state-bounds.ts";
+import {
+  MAX_ERROR_JSON_CHARS,
+  MAX_T3_ADDRESS_CHARS,
+  MAX_T3_HASH_CHARS,
+  MAX_T3_LINK_CHARS,
+} from "./state-bounds.ts";
 
 type RawRecord = Record<string, unknown>;
 const rec = (value: unknown): RawRecord =>
@@ -25,8 +38,40 @@ export const T3_SERVER = "t3code";
 export const T3_INCLUDED_TOOL = "t3_thread_send";
 /** Where Clawtrate keeps its receipt, in the person's preferences on the gateway. */
 export const T3_RECEIPT_KEY = "clawtrate.t3code";
+/**
+ * T3 Code's usual address when it runs on the gateway's computer: its server's default port, and
+ * `/mcp` on it. Only the packaged app offers it (`HostInfo.t3CodeAddress`); it is never fetched.
+ */
+export const T3_USUAL_ADDRESS = "http://127.0.0.1:3773/mcp";
 
-export type T3AddressProblem = "empty" | "too-long" | "not-an-address" | "not-secure" | "not-plain";
+/** An address at T3 Code's own port on the machine it names: what a development build refuses. */
+export function atT3sOwnPort(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const port = parsed.port === "" ? (parsed.protocol === "https:" ? "443" : "80") : parsed.port;
+    const local = isLoopback(parsed.hostname) || parsed.hostname === "0.0.0.0";
+    return local && port === new URL(T3_USUAL_ADDRESS).port;
+  } catch {
+    return false;
+  }
+}
+/**
+ * The longest the server stays on for a sign-in. The gateway holds a link ten minutes, and an
+ * expired one also changes at the next ask, so Clawtrate stops asking, and switches the server off,
+ * a minute before: a changed link is then never an expired one.
+ */
+export const T3_WINDOW_MS = 9 * 60_000;
+/** T3 Code's sign-in lasts 30 days and is never refreshed: after it, Connect again. */
+export const T3_SIGN_IN_MS = 30 * 24 * 60 * 60_000;
+
+export type T3AddressProblem =
+  | "empty"
+  | "too-long"
+  | "not-an-address"
+  | "not-secure"
+  | "not-plain"
+  /** A development build never uses T3 Code's own port on its own machine (`T3_USUAL_ADDRESS`). */
+  | "own-port";
 
 /**
  * The address as the gateway will use it, or why it can't be: `https`, or `http` only to a
@@ -76,9 +121,9 @@ export function shownAddress(value: unknown): string | null {
 }
 
 /** The one server entry Clawtrate writes, for an address `t3Address` accepted: switched off. */
-export function t3Entry(url: string) {
+export function t3Entry(url: string, enabled = false) {
   return {
-    enabled: false,
+    enabled,
     url,
     transport: "streamable-http",
     auth: "oauth",
@@ -86,24 +131,41 @@ export function t3Entry(url: string) {
   };
 }
 
-/** Clawtrate's receipt for the entry it wrote: its address, and the settings' hash after it. */
-export type T3Receipt = { address: string; hash: string };
+/**
+ * Clawtrate's receipt for the entry it wrote: its address, and the settings' hash after it; while
+ * a sign-in window is open, when it opened; once a sign-in was proved, when.
+ */
+export type T3Receipt = { address: string; hash: string; windowAt?: number; signedInAt?: number };
+
+const time = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 /** A receipt as the preference holds it, or null when it isn't one. */
 export function readReceipt(value: unknown): T3Receipt | null {
-  const { address, hash } = rec(value);
+  const { address, hash, windowAt, signedInAt } = rec(value);
   if (typeof address !== "string" || !("url" in t3Address(address))) return null;
   if (typeof hash !== "string" || hash === "" || hash.length > MAX_T3_HASH_CHARS) return null;
-  return { address, hash };
+  const opened = time(windowAt);
+  const proved = time(signedInAt);
+  return {
+    address,
+    hash,
+    ...(opened === undefined ? {} : { windowAt: opened }),
+    ...(proved === undefined ? {} : { signedInAt: proved }),
+  };
 }
 
 /** The receipt's preference as read: absent, the raw value, or no preferences for this connection. */
 type ReceiptRead = { kept: true; raw: unknown } | { kept: false };
 
-/** Whether this entry is Clawtrate's: its own shape, at the address its receipt names. */
+/** Whether this entry is Clawtrate's: its own shape, off or on, at the address its receipt names. */
 const isOurs = (entry: unknown, receipt: T3Receipt | null): boolean => {
   if (!receipt || entry === undefined) return false;
-  return JSON.stringify(entry) === JSON.stringify(t3Entry(receipt.address));
+  const shown = JSON.stringify(entry);
+  return (
+    shown === JSON.stringify(t3Entry(receipt.address)) ||
+    shown === JSON.stringify(t3Entry(receipt.address, true))
+  );
 };
 
 export type T3CodeView = {
@@ -115,6 +177,14 @@ export type T3CodeView = {
   applied: boolean;
   /** This connection has preferences on the gateway, where the receipt is kept. */
   receipts: boolean;
+  /** The entry is switched on: every bot of the gateway can reach T3 Code's tool. */
+  on: boolean;
+  /** Clawtrate's entry: when its sign-in window opened, while it is open. */
+  windowAt: number | null;
+  /** Clawtrate's entry: when its sign-in was last proved. */
+  signedInAt: number | null;
+  /** The gateway has the sign-in by link (2026.12.1); unknown to a bare read (`linkSignIn` sets it). */
+  linkSignIn?: boolean;
 };
 
 /** What the gateway's settings (`config.get`'s answer) and the receipt say of T3 Code. */
@@ -122,12 +192,16 @@ export function readT3Code(answer: unknown, receipt: ReceiptRead): T3CodeView {
   const read = rec(answer);
   const entry = rec(rec(rec(read.config).mcp).servers)[T3_SERVER];
   const held = receipt.kept ? readReceipt(receipt.raw) : null;
+  const ours = isOurs(entry, held);
   return {
-    entry: entry === undefined ? "none" : isOurs(entry, held) ? "ours" : "theirs",
+    entry: entry === undefined ? "none" : ours ? "ours" : "theirs",
     url: entry === undefined ? null : shownAddress(rec(entry).url),
     applied:
       read.configRevisionHash === undefined || read.appliedConfigHash === read.configRevisionHash,
     receipts: receipt.kept,
+    on: entry !== undefined && rec(entry).enabled === true,
+    windowAt: ours ? (held?.windowAt ?? null) : null,
+    signedInAt: ours ? (held?.signedInAt ?? null) : null,
   };
 }
 
@@ -181,6 +255,8 @@ export type T3Outcome =
       reason: "address" | "theirs" | "nothing" | "gateway" | "no-hash" | "no-receipts";
       problem?: T3AddressProblem;
       message?: string;
+      /** For a switch, what the gateway holds after the refusal, read back (null: that read failed). */
+      view?: T3CodeView | null;
     };
 
 /** The receipt's preference now. */
@@ -217,7 +293,7 @@ async function write(
   build: (view: T3CodeView) => T3Patch | T3Outcome,
   /** Whether a read after a lost answer shows this write taken: the entry exactly as it writes it. */
   took: (view: T3CodeView, after: RawRecord) => boolean,
-  record: (after: RawRecord) => RawRecord,
+  record: (after: RawRecord, held: T3Receipt | null) => RawRecord,
 ): Promise<T3Outcome> {
   const { request, now = Date.now, sleep = realSleep } = gateway;
   const before = rec(await request("config.get", {}));
@@ -272,13 +348,13 @@ async function settle(
   gateway: T3Gateway,
   after: RawRecord,
   receipt: ReceiptRead,
-  record: (after: RawRecord) => RawRecord,
+  record: (after: RawRecord, held: T3Receipt | null) => RawRecord,
 ): Promise<T3Outcome> {
   const { request } = gateway;
   const view = readT3Code(after, receipt);
   // The receipt, held to the preference as it was read: another device's change is never written
   // over. Its answer decides only what is shown; the entry is on the gateway either way.
-  const entries = record(after);
+  const entries = record(after, receipt.kept ? readReceipt(receipt.raw) : null);
   const kept = await request("users.prefs.set", {
     entries,
     expectedEntries: { [T3_RECEIPT_KEY]: receipt.kept ? (receipt.raw ?? null) : null },
@@ -324,4 +400,167 @@ export function disconnectT3Code(gateway: T3Gateway): Promise<T3Outcome> {
     (view) => view.entry === "none",
     () => ({ [T3_RECEIPT_KEY]: null }),
   );
+}
+
+// Signing in ------------------------------------------------------------------------------------
+// The steps; the engine that runs a sign-in window and owns its link is `t3-sign-in.ts`.
+
+/** What the window keeps in the receipt besides the address: a time set, or taken out (null). */
+type Marks = { windowAt?: number | null; signedInAt?: number | null };
+
+/** The entry an attempt started on: its address, and the window it recorded. */
+export type T3Attempt = { url: string; windowAt: number };
+
+/** Whether the gateway still holds the entry this attempt started on. */
+export const sameAttempt = (view: T3CodeView, attempt: T3Attempt): boolean =>
+  view.entry === "ours" &&
+  view.url === shownAddress(attempt.url) &&
+  view.windowAt === attempt.windowAt;
+
+/**
+ * Switch Clawtrate's entry on or off: one `config.patch` of `enabled` alone, held to the hash of
+ * the read it was built from and read back, then the receipt's marks. With `only`, nothing is
+ * written unless the entry read is still that one. Whatever the answer, what is shown comes from a
+ * read: a refused or lost switch is read back, never guessed.
+ */
+export async function switchT3Code(
+  gateway: T3Gateway,
+  on: boolean,
+  marks: Marks = {},
+  only?: (view: T3CodeView) => boolean,
+): Promise<T3Outcome> {
+  const outcome = await write(
+    gateway,
+    (view) =>
+      only && !only(view)
+        ? { status: "changed", view }
+        : view.entry === "ours"
+          ? { patch: { mcp: { servers: { [T3_SERVER]: { enabled: on } } } }, replacePaths: [] }
+          : { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" },
+    (view) => view.entry === "ours" && view.on === on,
+    (after, held) => {
+      const next: RawRecord = { ...(held ?? {}), hash: hashOf(after) ?? "unread" };
+      for (const [key, value] of Object.entries(marks))
+        if (value === null) delete next[key];
+        else next[key] = value;
+      return { [T3_RECEIPT_KEY]: next };
+    },
+  );
+  if (outcome.status !== "refused") return outcome;
+  const view = await loadT3Code(gateway.request).catch((error: unknown) => {
+    if (gateway.stopped?.(error)) throw error;
+    return null;
+  });
+  return { ...outcome, view };
+}
+
+/**
+ * The window's start, written to the receipt and read back before the server is switched on: a
+ * switched-on entry of Clawtrate's then always has its window recorded, or someone else switched
+ * it on.
+ */
+export async function markT3Window(gateway: T3Gateway, windowAt: number): Promise<T3Outcome> {
+  const { request } = gateway;
+  const receipt = await readReceiptPref(request);
+  const view = readT3Code(await request("config.get", {}), receipt);
+  if (!receipt.kept) return { status: "refused", reason: "no-receipts" };
+  const held = readReceipt(receipt.raw);
+  if (view.entry !== "ours" || !held)
+    return { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" };
+  try {
+    await request("users.prefs.set", {
+      entries: { [T3_RECEIPT_KEY]: { ...held, windowAt } },
+      expectedEntries: { [T3_RECEIPT_KEY]: receipt.raw },
+    });
+  } catch (error) {
+    if (gateway.stopped?.(error)) throw error;
+  }
+  const after = await loadT3Code(request);
+  return after.windowAt === windowAt
+    ? { status: "done", view: after }
+    : { status: "unsure", view: after };
+}
+
+/** A sign-in window Clawtrate recorded, found on by a connect with no attempt of its own running. */
+export function strayWindow(view: T3CodeView): boolean {
+  return view.entry === "ours" && view.on && view.windowAt !== null;
+}
+
+/** Whether a proved sign-in still holds: T3 Code's lasts `T3_SIGN_IN_MS` and is never refreshed. */
+export function signedIn(view: T3CodeView, now: number): boolean {
+  return view.signedInAt !== null && now - view.signedInAt < T3_SIGN_IN_MS;
+}
+
+/** A gateway's answer to `mcp.authLogin {serverName}`: done, or the link to open. */
+export function readLogin(
+  answer: unknown,
+): { authorized: true } | { link: string; returnTo: string | null; state: string | null } | null {
+  const read = rec(answer);
+  if (read.status === "authorized") return { authorized: true };
+  const link = read.authorizationUrl;
+  if (read.status !== "redirect" || typeof link !== "string" || link.length > MAX_T3_LINK_CHARS)
+    return null;
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  return { link, returnTo: loopbackReturn(read), state: linkState(url.search) };
+}
+
+/** The link's one `state`, decoded as a query is; null when it has none, or more than one. */
+function linkState(search: string): string | null {
+  const states = search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter((part) => part.startsWith("state="));
+  if (states.length !== 1) return null;
+  try {
+    return decodeURIComponent(states[0]!.slice("state=".length).replace(/\+/g, " "));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where the browser's return lands when only the gateway's own computer can reach it: the
+ * gateway's loopback callback (`http://127.0.0.1[:<port>]/…`, port 80 when none is written) and
+ * no public origin. Null otherwise.
+ */
+function loopbackReturn(read: RawRecord): string | null {
+  if (read.usesPublicOrigin === true || typeof read.redirectUrl !== "string") return null;
+  try {
+    const url = new URL(read.redirectUrl);
+    return url.protocol === "http:" && url.hostname === "127.0.0.1" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The proof's tool: a `t3code__` name no tool has (the entry lists only `t3_thread_send`), so
+ * asking for it makes the gateway connect to T3 Code with its sign-in and run nothing.
+ */
+export const T3_CHECK_TOOL = `${T3_SERVER}__clawtrate_sign_in_check`;
+
+/**
+ * The gateway's answer to `tools.invoke` of `T3_CHECK_TOOL`: connected only when it reached T3
+ * Code's tools and found no such tool (`not_found`). "Requires OAuth authorization", a refusal or
+ * anything else is no proof.
+ */
+export function readProof(answer: unknown): boolean {
+  const read = rec(answer);
+  return read.ok === false && rec(read.error).code === "not_found";
+}
+
+/** One real signed-in call, while the server is still on: no session, no turn, no tool run. */
+export async function proveT3SignIn(gateway: T3Gateway): Promise<boolean> {
+  try {
+    return readProof(await gateway.request("tools.invoke", { name: T3_CHECK_TOOL }));
+  } catch (error) {
+    if (gateway.stopped?.(error)) throw error;
+    return false;
+  }
 }

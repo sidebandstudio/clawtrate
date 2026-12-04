@@ -6,6 +6,8 @@
 // characters (`bounds.ts`).
 
 import type { OpenClawUpdate } from "./gateway-update.ts";
+import type { T3CodeView } from "./t3-code.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
 import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
@@ -221,6 +223,8 @@ export const MAX_NEW_BOT_JOB_CHARS = 1_024;
 export const MAX_T3_ADDRESS_CHARS = 2_048;
 /** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
 export const MAX_T3_HASH_CHARS = 256;
+/** The sign-in link the gateway gave for T3 Code, as the screen hands it back to be compared. */
+export const MAX_T3_LINK_CHARS = 8_192;
 import type {
   Bot,
   ClawtrateState,
@@ -1858,6 +1862,24 @@ export const HELP: Bound = object<HelpState>()({
   }),
 });
 
+/** T3 Code as the gateway holds it, and this run's sign-in window (`t3-sign-in.ts`). */
+const T3_CODE = object<T3CodeState>()({
+  view: object<T3CodeView>()({
+    entry: ENUM,
+    url: text(MAX_T3_ADDRESS_CHARS),
+    applied: FLAG,
+    receipts: FLAG,
+    on: FLAG,
+    windowAt: NUMBER,
+    signedInAt: NUMBER,
+    linkSignIn: FLAG,
+  }),
+  readFailed: text(MAX_ERROR_JSON_CHARS),
+  waiting: FLAG,
+  ended: ENUM,
+  tried: text(MAX_T3_ADDRESS_CHARS),
+});
+
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -1889,6 +1911,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showGatewayBot: FLAG,
   usage: USAGE,
   gatewaySettings: GATEWAY_SETTINGS,
+  t3Code: T3_CODE,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
   botRequestRuns: list(

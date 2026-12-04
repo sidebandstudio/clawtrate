@@ -25,7 +25,12 @@ import { homedir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { readDevConnection, selectInstance, startHostRuntime } from "../host/runtime.ts";
+import {
+  devT3CodeAddress,
+  readDevConnection,
+  selectInstance,
+  startHostRuntime,
+} from "../host/runtime.ts";
 import { createAccessToken, startWebHost } from "./server.ts";
 import { listenChoice, loadAccessSecret, type PrivateAccess } from "./access.ts";
 import { setupLookChoice } from "./setup-look.ts";
@@ -115,6 +120,10 @@ async function main(): Promise<void> {
     devOnly: tokenDisabled,
     recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance }),
     readOnly: values["read-only"],
+    // Run from the checkout: T3 Code's own port here is never used, whoever typed it.
+    devBuild: true,
+    // Only the development instance's own T3 Code stand-in, never T3 Code's usual address.
+    ...(devGateway ? { t3CodeAddress: devT3CodeAddress(REPO_ROOT, devGateway.instance) } : {}),
     // The setup look never resumes a saved gateway.
     resume: start.resume,
   });

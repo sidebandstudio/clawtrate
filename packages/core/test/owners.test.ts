@@ -54,6 +54,7 @@ const WALKED = new Set([
   "RoutinesEngine",
   "UsageEngine",
   "GatewaySettingsEngine",
+  "T3SignInEngine",
   "BotNames",
   "OpenClawUpdates",
   "DeviceApprovals",
