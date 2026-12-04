@@ -196,7 +196,7 @@ describe("the sheet", () => {
       ],
       [
         { kind: "undo-failed", what: ["role"], message: "busy." },
-        "The gateway paired the device with another role than shown, and Clawtrate couldn't remove it: busy. Remove it in Settings, Computer.",
+        "The gateway paired the device with another role than shown, and Clawtrate couldn't remove it: busy. Remove it in Settings, Computer, Paired devices.",
       ],
       [
         { kind: "refused", message: "missing scope: operator.admin." },
@@ -204,7 +204,7 @@ describe("the sheet", () => {
       ],
       [
         { kind: "unknown" },
-        "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Computer.",
+        "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Computer, Paired devices.",
       ],
       [
         { kind: "interrupted" },
@@ -318,11 +318,11 @@ describe("a decision under way", () => {
       ],
       [
         { kind: "undo-failed", what: ["access"], message: "busy." },
-        "Clawtrate couldn't remove it: busy. Remove it in Settings, Computer.",
+        "Clawtrate couldn't remove it: busy. Remove it in Settings, Computer, Paired devices.",
       ],
       [
         { kind: "undo-unknown", what: ["access"] },
-        "Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Computer.",
+        "Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Computer, Paired devices.",
       ],
       [
         { kind: "unread", message: "timed out." },
@@ -615,11 +615,11 @@ describe("a paired device asking for more (F-621)", () => {
       removal: { state: "failed", error: "The gateway still lists this device." },
     });
     expect(failed).toContain(
-      "Clawtrate couldn't remove it: The gateway still lists this device. Look in Settings, Computer.",
+      "Clawtrate couldn't remove it: The gateway still lists this device. Look in Settings, Computer, Paired devices.",
     );
     expect(buttons(failed)).toEqual(["Remove this device", "Close"]);
     expect(removeFailedWords(null)).toBe(
-      "Clawtrate couldn't remove it. Look in Settings, Computer.",
+      "Clawtrate couldn't remove it. Look in Settings, Computer, Paired devices.",
     );
   });
 

@@ -72,7 +72,7 @@ export const APPROVED_ELSEWHERE_LINE =
   "A device was approved while this code was shown, so the code isn't shown any more.";
 export const MISMATCH_LINE =
   "The gateway's answer didn't agree with its own code, so no code is shown.";
-export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Computer.";
+export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Computer, Paired devices.";
 
 const ADDRESS_WORDS: Record<PhoneCode["address"]["kind"], string> = {
   tailscale: "a Tailscale name",

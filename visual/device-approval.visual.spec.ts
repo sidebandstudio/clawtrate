@@ -340,7 +340,7 @@ for (const [answer, words] of [
   ["undone", "Clawtrate removed that pairing at once. Nothing stays approved."],
   [
     "undo-failed",
-    "Clawtrate couldn't remove it: The gateway is busy. Remove it in Settings, Computer.",
+    "Clawtrate couldn't remove it: The gateway is busy. Remove it in Settings, Computer, Paired devices.",
   ],
 ] as const) {
   test(`F-550: an approval that ends ${answer} says so, and never "Approved"`, async ({ page }) => {
@@ -424,7 +424,7 @@ for (const [answer, pick, words, check] of [
     if (check) {
       // Not known: the list is read again, and the sheet says when it was.
       await expect(sheet.getByTestId("device-check")).toHaveText(
-        "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer show what the gateway holds now.",
+        "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer, Paired devices show what the gateway holds now.",
       );
       expect((await decisions(page)).at(-1)).toEqual({ type: "readDeviceRequests" });
     } else await expect(sheet.getByTestId("device-check")).toHaveCount(0);
