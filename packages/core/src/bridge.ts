@@ -469,6 +469,8 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /** Read the accounts, sign-ins, bindings and catalogue again. */
   | { type: "refreshAccounts" }
+  /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
+  | { type: "findAccounts" }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1022,6 +1024,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeRoutine: RoutineRemove;
   readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
+  findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1972,6 +1975,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.setupToken === true ? { setupToken: true } : {}),
       };
     case "refreshAccounts":
+    case "findAccounts":
     case "recheckSignIn":
     case "dismissBotCreation":
       return { type: command.type };
@@ -3392,6 +3396,8 @@ class ViewerSession implements BridgeSession {
         return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
+      case "findAccounts":
+        return client.findAccounts();
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));
       case "refreshModels":

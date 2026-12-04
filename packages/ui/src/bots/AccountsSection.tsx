@@ -17,6 +17,7 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, CheckIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
 import { Connect, keptLabel } from "./Connect.tsx";
+import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import {
@@ -37,7 +38,7 @@ export type SectionView = { title: string; back: ReactNode; body: ReactNode; foo
 type Page =
   | { page: "list" }
   | { page: "account"; id: string }
-  | { page: "connect"; startWith: string | null };
+  | { page: "connect"; startWith: string | null; found?: FoundPath };
 
 export function useAccountsSection({
   accounts,
@@ -71,6 +72,7 @@ export function useAccountsSection({
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  useFindAccounts(connection);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
   const refreshed = useRef(false);
@@ -125,6 +127,7 @@ export function useAccountsSection({
           onDone={() => go({ page: "list" })}
           onLeave={() => go({ page: "list" })}
           {...(page.startWith ? { startWith: page.startWith } : {})}
+          {...(page.found ? { startFound: page.found } : {})}
         >
           {(view) => (
             <>
@@ -394,6 +397,14 @@ export function useAccountsSection({
   }
 
   const groups = accountGroups(accounts.accounts, true);
+  // Found on the gateway's computer, after the accounts it already holds.
+  const found = admin ? foundChoices(accounts, connection) : [];
+  const foundRows = (
+    <FoundRows
+      choices={found}
+      onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+    />
+  );
   const loading = accounts.status === "loading" || accounts.status === "idle";
   // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
   const partial = failedReadsNote(accounts, bots);
@@ -404,7 +415,7 @@ export function useAccountsSection({
           Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees
           a password or keeps a sign-in.
         </p>
-        {admin && accounts.accounts.length > 0 && (
+        {admin && (accounts.accounts.length > 0 || found.length > 0) && (
           <button
             type="button"
             className="button"
@@ -454,35 +465,43 @@ export function useAccountsSection({
               </div>
             </Note>
           )}
-          {groups.length > 0 ? (
-            groups.map((group) => (
-              <div key={group.title}>
-                <h4 className="b-group">{group.title}</h4>
-                <ul className="b-choices">
-                  {group.accounts.map((each) => (
-                    <AccountRow
-                      key={each.id}
-                      account={each}
-                      accounts={accounts}
-                      bots={bots}
-                      now={now}
-                      onOpen={() => go({ page: "account", id: each.id })}
-                      {...(admin
-                        ? {
-                            // Straight to the label field, which takes the focus.
-                            onLabel: () => {
-                              setPage({ page: "account", id: each.id });
-                              setLabel("");
-                              setLabelError(null);
-                              setEditing(true);
-                            },
-                          }
-                        : {})}
-                    />
-                  ))}
-                </ul>
-              </div>
-            ))
+          {groups.length > 0 || found.length > 0 ? (
+            <>
+              {groups.map((group) => (
+                <div key={group.title}>
+                  <h4 className="b-group">{group.title}</h4>
+                  <ul className="b-choices">
+                    {group.accounts.map((each) => (
+                      <AccountRow
+                        key={each.id}
+                        account={each}
+                        accounts={accounts}
+                        bots={bots}
+                        now={now}
+                        onOpen={() => go({ page: "account", id: each.id })}
+                        {...(admin
+                          ? {
+                              // Straight to the label field, which takes the focus.
+                              onLabel: () => {
+                                setPage({ page: "account", id: each.id });
+                                setLabel("");
+                                setLabelError(null);
+                                setEditing(true);
+                              },
+                            }
+                          : {})}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              ))}
+              {found.length > 0 && (
+                <div>
+                  <h4 className="b-group">Found on your gateway</h4>
+                  {foundRows}
+                </div>
+              )}
+            </>
           ) : (
             <div className="work-empty">
               <span className="empty-mark">

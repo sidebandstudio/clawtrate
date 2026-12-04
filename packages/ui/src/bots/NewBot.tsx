@@ -19,6 +19,7 @@ import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { useFindAccounts } from "./FoundAccounts.tsx";
 import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import {
@@ -271,6 +272,8 @@ export function NewBot({
   useEffect(() => {
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, firstConnectionRead, firstGatewayRead]);
+  // First setup opens on its account step: the gateway's finder is asked as it opens.
+  useFindAccounts(connection, first);
 
   const ready =
     accounts.status === "ready" &&

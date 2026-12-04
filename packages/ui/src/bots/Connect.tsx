@@ -32,6 +32,7 @@ import { ChevronIcon, ExternalIcon, LockIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
+import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
 import {
@@ -98,6 +99,7 @@ export function useConnect({
   onDone,
   onLeave,
   startWith,
+  startFound,
   skipLabel = false,
   waitingForGateway = false,
   onRetryGateway,
@@ -119,6 +121,8 @@ export function useConnect({
   onLeave: () => void;
   /** "Sign in again": start this method at once. */
   startWith?: string;
+  /** A found account pressed in Accounts: open on the way it connects. */
+  startFound?: FoundPath;
   /** First setup goes straight to the bot once the account reads back. */
   skipLabel?: boolean;
   /** First setup keeps the same sign-in open while its gateway reconnects. */
@@ -131,6 +135,7 @@ export function useConnect({
 }): ConnectView {
   const bridge = useBridge();
   const admin = connection.canAdmin;
+  useFindAccounts(connection);
   // Where Connect opened: a key typed here goes only to that gateway.
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
   // Done: the sign-in that finished is let go, so the component opens afresh next time.
@@ -146,6 +151,8 @@ export function useConnect({
     ownSignIn === undefined || (!!each && each.request !== undefined && each.request === ownSignIn);
   const [where, setWhereState] = useState<Where>(() => {
     if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
+    if (startFound && "tile" in startFound && connection.canAdmin)
+      return { view: "provider", tile: startFound.tile.key };
     // First setup opens again on an ending of its own sign-in that leaves the account to the
     // person; one under way is shown whoever started it.
     const unsure =
@@ -173,8 +180,11 @@ export function useConnect({
   };
   const [label, setLabel] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
-  const [keyProvider, setKeyProvider] = useState(accounts.keyProviders[0]?.provider ?? "");
-  const [keyOpen, setKeyOpen] = useState(false);
+  const foundKey = startFound && "key" in startFound && admin ? startFound.key : null;
+  const [keyProvider, setKeyProvider] = useState(
+    foundKey ?? accounts.keyProviders[0]?.provider ?? "",
+  );
+  const [keyOpen, setKeyOpen] = useState(foundKey !== null);
   const [keyAgain, setKeyAgain] = useState(0);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -496,6 +506,8 @@ export function useConnect({
         </li>
       );
     };
+    // What the gateway's finder found, first: each goes on the way its account connects.
+    const found = admin ? foundChoices(accounts, connection) : [];
     const kp = accounts.keyProviders.find((each) => each.provider === keyProvider);
     const saveKey = async () => {
       const key = keyRef.current?.value ?? "";
@@ -551,6 +563,10 @@ export function useConnect({
             )}
           </Note>
         )}
+        <FoundRows
+          choices={found}
+          onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
+        />
         <p className="b-lead">
           Sign in with a subscription you already pay for. Your gateway does the sign-in and keeps
           it; Clawtrate never sees your password and never keeps the sign-in.
@@ -574,7 +590,7 @@ export function useConnect({
             <ChevronIcon />
           </button>
         )}
-        {tiles.length === 0 && (
+        {tiles.length === 0 && found.length === 0 && (
           <p className="b-hint">
             This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's machine.
           </p>
