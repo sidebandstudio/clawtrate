@@ -2405,10 +2405,11 @@ export class ClawtrateClient {
   /** The tasks the current connection (`epoch`) asked a model to name without a press. */
   private unnamedAsked = { epoch: -1, count: 0 };
   /**
-   * The tasks a row event queued for `nameUnnamed` on the current connection (`epoch`), by key
+   * The tasks a row event queued for `nameUnnamed` on the current connection (`unnamedQueuedOn`), by key
    * and session, oldest first, up to `MAX_FIRST_MESSAGE_TITLES`: none is queued twice.
    */
-  private unnamedQueued = { epoch: -1, ids: new Set<string>() };
+  private readonly unnamedQueued = new Set<string>();
+  private unnamedQueuedOn = -1;
   /** The queued tasks `nameUnnamed` hasn't reached yet, by key, oldest first. */
   private readonly unnamedWaiting = new Set<string>();
   /** The gateways step 2 of naming was written on in this run (`repairNaming`). */
@@ -16692,10 +16693,12 @@ export class ClawtrateClient {
   private queueUnnamed(id: string): void {
     const row = this.rows.get(id);
     if (!row || !this.unnamed(row) || this.heldFloor(id, row.sessionId as string) !== null) return;
-    if (this.unnamedQueued.epoch !== this.epoch)
-      this.unnamedQueued = { epoch: this.epoch, ids: new Set() };
+    if (this.unnamedQueuedOn !== this.epoch) {
+      this.unnamedQueued.clear();
+      this.unnamedQueuedOn = this.epoch;
+    }
     const once = `${id}\u0000${row.sessionId as string}`;
-    const queued = this.unnamedQueued.ids;
+    const queued = this.unnamedQueued;
     if (queued.has(once)) return;
     if (queued.size >= MAX_FIRST_MESSAGE_TITLES) {
       const oldest = queued.values().next();

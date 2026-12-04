@@ -452,7 +452,7 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   repairsTried: { max: MAX_REPAIR_GATEWAYS, each: ID, row: "bookkeeping" },
   // The tasks a row event queued for naming on the current connection, by key and session, and
   // those of them not reached yet, by key.
-  "unnamedQueued.ids": { max: MAX_FIRST_MESSAGE_TITLES, each: 2 * ID + 1, row: "bookkeeping" },
+  unnamedQueued: { max: MAX_FIRST_MESSAGE_TITLES, each: 2 * ID + 1, row: "bookkeeping" },
   unnamedWaiting: { max: MAX_FIRST_MESSAGE_TITLES, each: ID, row: "bookkeeping" },
   // The title each task's first message makes, by task key, with the outgoing message it was
   // made from until history holds it, the session it was made in and the connection's count: two
