@@ -13,13 +13,9 @@
 // path drives this computer for real, and the test window (test-window.swift) records what reached
 // it: only on a GitHub-hosted Mac, never on a person's own.
 
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { crc32, deflateSync } from "node:zlib";
 import {
   startComputerNode,
   ThisComputer,
@@ -68,38 +64,32 @@ const note = (check: string, ok: boolean, detail?: unknown) => {
 const rec = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
-/** A blank picture as a real JPEG of the asked size, made by `sips`: nothing on screen is read. */
-function blankJpeg(width: number, height: number, dir: string): string {
-  const row = Buffer.alloc(1 + width * 3, 0x60);
-  row[0] = 0;
-  const chunk = (type: string, data: Buffer) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, crc]);
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  const png = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-  const input = join(dir, `${width}x${height}.png`);
-  const output = join(dir, `${width}x${height}.jpg`);
-  writeFileSync(input, png);
-  execFileSync("/usr/bin/sips", ["-s", "format", "jpeg", input, "--out", output], {
-    stdio: "ignore",
-  });
-  return readFileSync(output).toString("base64");
+/**
+ * A blank grey picture as a real baseline JPEG of the asked size, written here so the double needs
+ * no image tool and runs on any system. One grey channel at the middle level makes every 8×8 block
+ * a zero DC difference and an end of block, each the one one-bit code of its table.
+ */
+function blankJpeg(width: number, height: number): string {
+  const segment = (marker: number, body: number[]) =>
+    Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff, ...body]);
+  const bits = Math.ceil(width / 8) * Math.ceil(height / 8) * 2;
+  const scan = Buffer.alloc(Math.ceil(bits / 8));
+  // Zero bits for every block, and the last byte padded with ones.
+  if (bits % 8) scan[scan.length - 1] = (1 << (8 - (bits % 8))) - 1;
+  const oneCode = [1, ...Array<number>(15).fill(0), 0];
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    segment(0xdb, [0, ...Array<number>(64).fill(1)]),
+    segment(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0]),
+    segment(0xc4, [0x00, ...oneCode]),
+    segment(0xc4, [0x10, ...oneCode]),
+    segment(0xda, [1, 1, 0x00, 0, 63, 0]),
+    scan,
+    Buffer.from([0xff, 0xd9]),
+  ]).toString("base64");
 }
 
-function doubleHands(dir: string): Hands {
+function doubleHands(): Hands {
   const display: Display = {
     id: 1,
     x: 0,
@@ -121,7 +111,7 @@ function doubleHands(dir: string): Hands {
     displays: async () => [display],
     capture: async ({ width, height }) => {
       const key = `${width}x${height}`;
-      if (!pictures.has(key)) pictures.set(key, blankJpeg(width, height, dir));
+      if (!pictures.has(key)) pictures.set(key, blankJpeg(width, height));
       return { base64: pictures.get(key)! };
     },
     cursor: async () => ({ x: 0, y: 0 }),
@@ -140,7 +130,6 @@ function memoryStore(): KeyValueStore {
   };
 }
 
-const scratch = mkdtempSync(join(tmpdir(), "clawtrate-computer-check-"));
 const inst = openInstance(values.instance);
 const connection = readDevConnection(inst.connectionFile);
 if (!connection) throw new Error(`instance ${values.instance} is not running`);
@@ -151,7 +140,7 @@ const admin = await openOperator(
   ["tool-events"],
 );
 
-const double = values.hands === "double" ? doubleHands(scratch) : null;
+const double = values.hands === "double" ? doubleHands() : null;
 const helper = double ? null : helperHands(values.hands);
 const base: Hands = double ?? helper!;
 /** Every post, release and stop, in order, with whether a post went through. */
@@ -348,7 +337,6 @@ try {
   (node as { stop(): void } | null)?.stop();
   helper?.close();
   await admin.close();
-  rmSync(scratch, { recursive: true, force: true });
 }
 const failed = findings.filter((f) => !f.ok);
 console.log(
