@@ -735,7 +735,7 @@ export type SimctlResult = {
 };
 
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
-export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+export type SimctlRunner = (args: string[], limitMs: number, input?: string) => SimctlResult;
 
 /** The most a run may print, the app's log included (`runWithin`). */
 const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
@@ -1510,11 +1510,48 @@ export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
 }
 
-/** Put text on the device's pasteboard. simctl reads it from stdin. */
-export function setPasteboard(text: string) {
-  const args = ["pbcopy", env.device];
-  const limit = simctlLimit(args);
-  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
+/** Put text on the pasteboard and verify it before the named step uses it. */
+export function setPasteboard(
+  step: string,
+  text: string,
+  run: SimctlRunner = xcrunSimctl,
+  pause: (ms: number) => void = sleepSync,
+) {
+  const device = env.device;
+  const attempts = 3;
+  const limit = 15_000;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // A timed-out write may have taken effect. The read-back decides whether to try again.
+    run(["pbcopy", device], limit, text);
+    const read = run(["pbpaste", device], limit);
+    if (exited(read) && read.status === 0 && read.stdout === text) return;
+    if (attempt < attempts) pause(1_000);
+  }
+  // The command output can hold a setup token.
+  throw new Error(
+    `Clipboard step "${step}": simctl pbpaste could not confirm the write after ${attempts} attempts.`,
+  );
+}
+
+/** Clear setup codes even if the write landed but its read-back failed. */
+export async function withSetupCode(
+  step: string,
+  code: string,
+  use: () => Promise<unknown>,
+  write: (step: string, text: string) => void = setPasteboard,
+): Promise<void> {
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    write(step, code);
+    await use();
+  } finally {
+    try {
+      write(`clear ${step}`, "");
+    } catch (error) {
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */

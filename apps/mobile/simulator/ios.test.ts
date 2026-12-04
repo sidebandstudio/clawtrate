@@ -78,6 +78,7 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
+import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
   IMAGE_PROMPT,
@@ -89,6 +90,7 @@ import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
+import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-accounts.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -181,7 +183,9 @@ import {
   waitFor,
   waitGone,
   whereAre,
+  withSetupCode,
   workspaceFor,
+  type Device,
   type FrontRequest,
   type RelayFrame,
   type ReportLine,
@@ -1502,7 +1506,7 @@ describe("the iOS app", () => {
     ];
     try {
       await inject(long.key, message);
-      setPasteboard("Before Copy");
+      setPasteboard("read-long", "Before Copy");
       await steps("read-long", [
         ...openBotTasks(MAIN_BOT),
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
@@ -1522,7 +1526,7 @@ describe("the iOS app", () => {
         tap("Copy"),
       ]);
       await until("Copy has the whole message", async () => pasteboard() === message);
-      setPasteboard("Before Select Text Copy");
+      setPasteboard("select-long", "Before Select Text Copy");
       await steps("select-long", [
         ...openMenu,
         tap("Select Text"),
@@ -1744,8 +1748,7 @@ describe("the iOS app", () => {
     await shoot("transcript-link-address");
     // The pasteboard may already hold the address from an earlier step. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate link check: before Copy");
-    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
+    setPasteboard("hidden-link-copy", "Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
@@ -2056,9 +2059,8 @@ describe("the iOS app", () => {
           expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
-      setPasteboard(raw);
-      try {
-        await steps(`code-${label}`, [
+      await withSetupCode(`code-${label}`, raw, () =>
+        steps(`code-${label}`, [
           waitFor({ id: "paste-setup-code" }),
           tap({ id: "paste-setup-code" }),
           { longPressOn: { id: "setup-code-field" } },
@@ -2073,10 +2075,8 @@ describe("the iOS app", () => {
             90_000,
           ),
           tap({ id: "setup-back" }),
-        ]);
-      } finally {
-        setPasteboard("");
-      }
+        ]),
+      );
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
@@ -2104,9 +2104,8 @@ describe("the iOS app", () => {
       throw new Error("The development gateway returned no setup code");
     const before = new Set((await devices()).pending.map((entry) => entry.requestId));
     launch({ fresh: true, devGateway: front.url });
-    setPasteboard(issued.setupCode);
-    try {
-      await steps("paste-code", [
+    await withSetupCode("paste-code", issued.setupCode, () =>
+      steps("paste-code", [
         waitFor({ id: "paste-setup-code" }),
         tap({ id: "paste-setup-code" }),
         { longPressOn: { id: "setup-code-field" } },
@@ -2119,10 +2118,8 @@ describe("the iOS app", () => {
           text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
         }),
         see({ id: "setup-code-expiry" }),
-      ]);
-    } finally {
-      setPasteboard("");
-    }
+      ]),
+    );
     expect(
       (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
     ).toEqual([]);
@@ -3075,9 +3072,8 @@ describe("the iOS app", () => {
         expiresAtMs: Date.now() + 540_000,
       }),
     ).toString("base64url");
-    setPasteboard(raw);
-    try {
-      await steps("add-gateway-code", [
+    await withSetupCode("add-gateway-code", raw, () =>
+      steps("add-gateway-code", [
         tap({ id: "settings-button" }),
         waitFor({ id: "settings" }, 20_000),
         scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
@@ -3098,10 +3094,8 @@ describe("the iOS app", () => {
         notSee({ id: "saved-gateway-1" }),
         tap({ id: "gateways-back" }),
         waitFor({ id: "home" }),
-      ]);
-    } finally {
-      setPasteboard("");
-    }
+      ]),
+    );
   });
 
   it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
@@ -4677,25 +4671,70 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     const name = "Laurel";
+    const provider = "effortcheck";
+    const modelRef = `${provider}/dev-1`;
+    const { providerPort } = instancePorts(openInstance(env.instance));
     const admin = await operator("Clawtrate effort check", ["operator.admin"]);
     onTestFinished(() => admin.close());
-    // The gateway chooses the shared account's ID on this job's scripted provider.
+    const config = () =>
+      admin.request<{
+        hash: string;
+        config: {
+          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+          models: { providers: Record<string, unknown> };
+        };
+      }>("config.get", {});
+    // Hooks run in reverse order. Verify the seeded provider once Laurel's account is gone.
+    onTestFinished(async () => {
+      const key = `agent:${MAIN_BOT}:ios-effort-provider-${randomBytes(4).toString("hex")}`;
+      try {
+        const { runId } = await admin.send(key, "#text");
+        if (typeof runId !== "string")
+          throw new Error("The shared provider probe returned no run ID.");
+        const end = await admin.terminal(runId, 120_000);
+        const response = await fetch(`http://127.0.0.1:${providerPort}/scripted/requests`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        expect(response.ok).toBe(true);
+        const { requests } = (await response.json()) as { requests: RequestRecord[] };
+        expect(requests.findLast((row) => row.session === key)).toMatchObject({
+          status: 200,
+          credential: "other",
+        });
+        expect(end.state).toBe("final");
+        console.log("The shared scripted provider returned HTTP 200 after cleanup.");
+      } finally {
+        await admin.request("sessions.delete", { key, deleteTranscript: true });
+      }
+    });
+    // Signing out can remove a provider's configured key. Give Laurel a provider of its own.
+    const initial = await config();
+    expect(initial.config.models.providers[provider] === undefined).toBe(true);
+    const patchProvider = (baseHash: string, entry: unknown) =>
+      admin.request("config.patch", {
+        baseHash,
+        raw: JSON.stringify({ models: { providers: { [provider]: entry } } }),
+        ...(entry === null ? { replacePaths: [`models.providers.${provider}.models`] } : {}),
+      });
+    onTestFinished(async () => {
+      const current = await config();
+      if (current.config.models.providers[provider]) await patchProvider(current.hash, null);
+    });
+    await patchProvider(initial.hash, accountProviders(providerPort).globex!);
+    onTestFinished(async () => {
+      await admin.request("models.authLogout", {
+        provider,
+        credentialType: "api_key",
+        agentId: "main",
+      });
+    });
     const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
-      provider: "scripted",
-      apiKey: "scripted-dev-provider",
+      provider,
+      apiKey: credentialFor("api_key", provider, "laurel"),
       agentId: "main",
     });
-    expect(profileId).toMatch(/^scripted:.+/);
-    const boundModel = `scripted/dev-1@${profileId}`;
-    onTestFinished(() =>
-      admin
-        .request("models.authLogout", {
-          provider: "scripted",
-          profileIds: [profileId],
-          agentId: "main",
-        })
-        .then(() => {}),
-    );
+    expect(profileId).toMatch(/^effortcheck:.+/);
+    const boundModel = `${modelRef}@${profileId}`;
     const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
       name,
       workspace: workspaceFor("profile-laurel"),
@@ -4704,12 +4743,6 @@ describe("the iOS app", () => {
     onTestFinished(() =>
       admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
     );
-    const config = () =>
-      admin.request<{
-        config: {
-          agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
-        };
-      }>("config.get", {});
     const before = (await config()).config.agents.entries[agentId]!;
     expect(readModelConfig(before.model).primary).toBe(boundModel);
     const catalog = await admin.request<{
@@ -4719,8 +4752,8 @@ describe("the iOS app", () => {
         available?: boolean;
         thinkingLevels?: (string | { id: string })[];
       }[];
-    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
-    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    }>("models.list", { agentId, provider, includeDetails: true });
+    const model = catalog.models.find((row) => `${row.provider}/${row.id}` === modelRef);
     await annotate(
       `Configured model catalogue availability: ${String(model?.available)}.`,
       "notice",
@@ -4729,10 +4762,13 @@ describe("the iOS app", () => {
       model?.thinkingLevels?.map((level) => (typeof level === "string" ? level : level.id)),
     ).toContain("high");
     const writes: unknown[] = [];
+    let waitingForUpgrade: string | undefined;
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
         if (frame.method === "config.patch")
           writes.push(JSON.parse((frame as { params: { raw: string } }).params.raw));
+        if (frame.method === "device.scopes.waitUpgrade")
+          waitingForUpgrade = (frame.params as { requestId: string } | undefined)?.requestId;
         return null;
       },
     });
@@ -4743,7 +4779,7 @@ describe("the iOS app", () => {
     // carry the model above the fixed header before the change button appears.
     const showModel = {
       scrollUntilVisible: {
-        element: { text: lit("scripted/dev-1") },
+        element: { text: lit(modelRef) },
         direction: "DOWN",
         timeout: 30_000,
         centerElement: true,
@@ -4763,12 +4799,21 @@ describe("the iOS app", () => {
         scrollTo({ id: "bot-job-access-ask" }, "UP"),
         tap({ id: "bot-job-access-ask" }),
       ]);
-      await until("the phone's admin request", async () =>
-        (await devices()).pending.find(
-          (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
-        ),
+      // Use the open admin connection so the phone's live upgrade is not waiting on CLI startup.
+      const requestId = await until(
+        "the phone waiting for approval of its admin request",
+        async () => {
+          if (!waitingForUpgrade) return undefined;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === waitingForUpgrade &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
       );
-      devGateway("approve");
+      await admin.request("device.pair.approve", { requestId });
       await steps("effort-admin", [
         scrollTo({ id: "profile-edit" }, "UP", 120_000),
         showModel,
@@ -6192,8 +6237,7 @@ describe("the iOS app", () => {
         tap("Cancel"),
         waitGone("Select Text", 10_000),
       ]);
-      setPasteboard("Clawtrate held message check: before Copy");
-      expect(pasteboard()).toBe("Clawtrate held message check: before Copy");
+      setPasteboard("held-copy", "Clawtrate held message check: before Copy");
       await holdAnswer("held-copy", "Copy");
       await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
       expect(pasteboard()).toBe(answer);
@@ -7010,8 +7054,7 @@ describe("the iOS app", () => {
 
     // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate action check: before Copy result");
-    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    setPasteboard("action-copied", "Clawtrate action check: before Copy result");
     await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
     await shoot("action-hold");
     await steps("action-copied", [
@@ -7306,8 +7349,7 @@ describe("the iOS app", () => {
       expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
       expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
       // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
-      setPasteboard("Clawtrate messaged check: before Copy message");
-      expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
+      setPasteboard("messaged-hold", "Clawtrate messaged check: before Copy message");
       await steps("messaged-hold", [
         { longPressOn: card },
         waitFor("Copy message", 10_000),

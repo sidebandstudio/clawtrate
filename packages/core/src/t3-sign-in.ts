@@ -1,0 +1,358 @@
+// T3 Code's sign-in window, run by the engine for the gateway connection (`t3-code.ts` has the
+// steps). A press opens it; from then on the waiting, the asking again, the bound and the
+// switch-off run here, whether or not Settings is shown. The link lives only in the attempt, which
+// lives only for the window and the connection it was opened on: no attempt survives a connect,
+// and every connect switches off a window the gateway still records, whatever its age. The state
+// (`ClawtrateState.t3Code`) is what the gateway holds, read again when its settings change.
+
+import {
+  atT3sOwnPort,
+  connectT3Code,
+  disconnectT3Code,
+  loadT3Code,
+  markT3Window,
+  proveT3SignIn,
+  readLogin,
+  sameAttempt,
+  shownAddress,
+  strayWindow,
+  switchT3Code,
+  t3Address,
+  T3_SERVER,
+  T3_WINDOW_MS,
+  type T3Attempt,
+  type T3CodeView,
+  type T3Gateway,
+  type T3Outcome,
+  type T3Request,
+} from "./t3-code.ts";
+import { MAX_ERROR_JSON_CHARS } from "./state-bounds.ts";
+import type { GatewayStamp } from "./types.ts";
+
+/** What Settings shows of T3 Code, kept by the engine. */
+export type T3CodeState = {
+  /** What the gateway holds, as last read on this connection; null before the first read. */
+  view: T3CodeView | null;
+  /** Why the last read failed, until a read succeeds. */
+  readFailed: string | null;
+  /** This run of the app has a sign-in window open on this gateway. */
+  waiting: boolean;
+  /** How this run's last attempt ended, when it ended without a sign-in. */
+  ended: "not-completed" | "unreachable" | null;
+  /** The address an attempt couldn't reach T3 Code at, for the person to correct. */
+  tried: string | null;
+};
+
+export const initialT3Code: T3CodeState = {
+  view: null,
+  readFailed: null,
+  waiting: false,
+  ended: null,
+  tried: null,
+};
+
+export type T3StartAnswer =
+  /** The link to open in the person's browser, once; the engine keeps it only for the window. */
+  | { status: "link"; link: string }
+  /** The attempt ended at once; the state says how. */
+  | { status: "ended" }
+  /** Saving the address or recording the window didn't go through: nothing more was sent. */
+  | { status: "stopped"; outcome: T3Outcome };
+
+/** How often an open window asks whether its link was used. */
+export const T3_CHECK_MS = 3_000;
+
+export type T3Timers = {
+  after: (run: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+};
+
+const realTimers: T3Timers = {
+  after: (run, ms) => setTimeout(run, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+export type T3EngineDeps = {
+  get: () => T3CodeState;
+  set: (next: T3CodeState) => void;
+  /** A read on the connection as it is now. */
+  request: T3Request;
+  /** Guarded access for a step: bound to a screen's stamp, or to the connection as it is (null). */
+  gateway: (what: string, stamp: GatewayStamp | null) => Promise<T3Gateway>;
+  /** This connection may write to the gateway's settings (admin, and a host that writes). */
+  canWrite: () => boolean;
+  /** The gateway has the sign-in by link (OpenClaw 2026.12.1). */
+  linkSignIn: () => boolean;
+  /** A development build: T3 Code's own port on this machine is never used. */
+  devBuild?: () => boolean;
+  now?: () => number;
+  timers?: T3Timers;
+};
+
+type Live = T3Attempt & {
+  link: string;
+  gateway: T3Gateway;
+  poll: unknown;
+  bound: unknown;
+};
+
+const said = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_JSON_CHARS);
+
+export class T3SignInEngine {
+  /** The one open window of this run: its link, its bound and the entry it started on. */
+  private live: Live | null = null;
+  private checking = false;
+  private rereading: Promise<unknown> | null = null;
+  private rereadAgain = false;
+  private readonly deps: T3EngineDeps;
+  private readonly now: () => number;
+  private readonly timers: T3Timers;
+
+  constructor(deps: T3EngineDeps) {
+    this.deps = deps;
+    this.now = deps.now ?? Date.now;
+    this.timers = deps.timers ?? realTimers;
+  }
+
+  private patch(next: Partial<T3CodeState>): void {
+    this.deps.set({ ...this.deps.get(), ...next });
+  }
+
+  private show(view: T3CodeView | null | undefined): void {
+    if (view)
+      this.patch({ view: { ...view, linkSignIn: this.deps.linkSignIn() }, readFailed: null });
+  }
+
+  /** What the gateway holds now; the state shows it, or why it couldn't be read. */
+  async read(): Promise<T3CodeView> {
+    try {
+      const view = { ...(await loadT3Code(this.deps.request)), linkSignIn: this.deps.linkSignIn() };
+      this.patch({ view, readFailed: null });
+      return view;
+    } catch (error) {
+      this.patch({ readFailed: said(error) });
+      throw error;
+    }
+  }
+
+  /** The gateway's settings changed: what is shown is read again, one read at a time. */
+  configChanged(): void {
+    if (this.deps.get().view === null && !this.live) return;
+    if (this.rereading) {
+      this.rereadAgain = true;
+      return;
+    }
+    this.rereading = this.read()
+      .catch(() => {})
+      .finally(() => {
+        this.rereading = null;
+        if (this.rereadAgain) {
+          this.rereadAgain = false;
+          this.configChanged();
+        }
+      });
+  }
+
+  /**
+   * Every connect, before anything is shown: no attempt survives it, and a window the gateway
+   * still records is switched off, whatever its age. A switch-off that doesn't go through is
+   * tried again at the next connect; meanwhile the state says it is on for every bot.
+   */
+  async connected(): Promise<void> {
+    this.drop();
+    this.deps.set(initialT3Code);
+    if (!this.deps.linkSignIn() || !this.deps.canWrite()) return;
+    const view = await this.read().catch(() => null);
+    if (!view || !strayWindow(view)) return;
+    try {
+      const gateway = await this.deps.gateway("Switching T3 Code off", null);
+      await this.close(gateway, { windowAt: null });
+    } catch {
+      await this.read().catch(() => {});
+    }
+  }
+
+  /** The person's press: the address saved, the window recorded, then opened, then the link. */
+  async start(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
+    if (this.live) return { status: "link", link: this.live.link };
+    const checked = t3Address(address);
+    if ("problem" in checked)
+      return {
+        status: "stopped",
+        outcome: { status: "refused", reason: "address", problem: checked.problem },
+      };
+    if (this.deps.devBuild?.() && atT3sOwnPort(checked.url))
+      return {
+        status: "stopped",
+        outcome: { status: "refused", reason: "address", problem: "own-port" },
+      };
+    this.patch({ ended: null, tried: null });
+    const gateway = await this.deps.gateway("Connecting T3 Code", stamp);
+    const stop = (outcome: T3Outcome): T3StartAnswer => {
+      if ("view" in outcome) this.show(outcome.view);
+      return { status: "stopped", outcome };
+    };
+    let view = await loadT3Code(gateway.request);
+    if (view.entry === "theirs") return stop({ status: "refused", reason: "theirs" });
+    // Another address than the one saved: the saved entry is taken out, switched off, first.
+    if (view.entry === "ours" && view.url !== shownAddress(checked.url)) {
+      if (view.on) {
+        const off = await switchT3Code(gateway, false, { windowAt: null });
+        if (off.status !== "done") return stop(off);
+      }
+      const removed = await disconnectT3Code(gateway);
+      if (removed.status !== "done") return stop(removed);
+      view = removed.view;
+    }
+    if (view.entry === "none") {
+      const saved = await connectT3Code(gateway, checked.url);
+      if (saved.status !== "done") return stop(saved);
+    }
+    const attempt: T3Attempt = { url: checked.url, windowAt: this.now() };
+    const marked = await markT3Window(gateway, attempt.windowAt);
+    if (marked.status !== "done") return stop(marked);
+    const opened = await switchT3Code(gateway, true, {}, (seen) => sameAttempt(seen, attempt));
+    if (opened.status !== "done") {
+      // Whatever went on goes off again; the window recorded goes with it.
+      await this.close(gateway, { windowAt: null }, attempt).catch(() => {});
+      return stop(opened);
+    }
+    this.show(opened.view);
+    let login: ReturnType<typeof readLogin>;
+    try {
+      login = readLogin(await gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
+    } catch (error) {
+      if (gateway.stopped?.(error)) throw error;
+      login = null;
+    }
+    if (login === null) {
+      await this.close(gateway, { windowAt: null }, attempt);
+      this.patch({ ended: "unreachable", tried: checked.url });
+      return { status: "ended" };
+    }
+    if ("authorized" in login) {
+      // No new sign-in happened: the receipt keeps its earlier time.
+      await this.close(gateway, { windowAt: null }, attempt);
+      return { status: "ended" };
+    }
+    this.live = {
+      ...attempt,
+      link: login.link,
+      gateway,
+      poll: null,
+      bound: this.timers.after(
+        () => void this.check(),
+        Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
+      ),
+    };
+    this.tick(this.live);
+    this.patch({ waiting: true });
+    return { status: "link", link: login.link };
+  }
+
+  /**
+   * Whether the window's link was used: asked on the engine's own timer and when the app comes
+   * back to the front. The same link is still waiting; another one says the browser's return was
+   * used, and the proof decides. Nothing is asked once the window has reached its bound.
+   */
+  async check(): Promise<void> {
+    const live = this.live;
+    if (!live || this.checking) return;
+    this.checking = true;
+    try {
+      if (this.now() - live.windowAt >= T3_WINDOW_MS) return await this.finish(live, "timed-out");
+      let login: ReturnType<typeof readLogin>;
+      try {
+        login = readLogin(await live.gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
+      } catch (error) {
+        if (live.gateway.stopped?.(error)) throw error;
+        return; // asked again at the next tick; the bound ends it
+      }
+      if (this.live !== live || login === null) return;
+      if ("link" in login && login.link === live.link) return;
+      if ("authorized" in login) return await this.finish(live, "authorized");
+      // The extra link that last ask made is left to expire on the gateway.
+      const proved = await proveT3SignIn(live.gateway);
+      await this.finish(live, proved ? "proved" : "not-completed");
+    } catch {
+      // The connection changed under the step: the next connect switches the window off.
+      this.drop();
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  /** The next ask, `T3_CHECK_MS` after the last one ended, while the window is open. */
+  private tick(live: Live): void {
+    live.poll = this.timers.after(() => {
+      void this.check().then(() => {
+        if (this.live === live) this.tick(live);
+      });
+    }, T3_CHECK_MS);
+  }
+
+  /** Cancel, or Turn off: the server switched off, read back. */
+  async end(stamp: GatewayStamp): Promise<T3Outcome> {
+    this.drop();
+    this.patch({ ended: null, tried: null });
+    const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
+    return this.close(gateway, { windowAt: null });
+  }
+
+  /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. */
+  async disconnect(stamp: GatewayStamp): Promise<T3Outcome> {
+    this.drop();
+    this.patch({ ended: null, tried: null });
+    const outcome = await disconnectT3Code(await this.deps.gateway("Disconnecting T3 Code", stamp));
+    if ("view" in outcome) this.show(outcome.view);
+    else await this.read().catch(() => {});
+    return outcome;
+  }
+
+  private async finish(
+    live: Live,
+    how: "proved" | "not-completed" | "authorized" | "timed-out",
+  ): Promise<void> {
+    this.drop();
+    // Only a used return followed by a passed proof stamps a new time; and only on the entry
+    // this attempt started on.
+    const outcome = await this.close(
+      live.gateway,
+      how === "proved" ? { windowAt: null, signedInAt: this.now() } : { windowAt: null },
+      live,
+    );
+    const connected = how === "proved" && outcome.status === "done";
+    this.patch({
+      ended:
+        outcome.status === "changed" || connected || how === "authorized" ? null : "not-completed",
+    });
+  }
+
+  /** Switch off, on `attempt`'s entry only when given; what is shown is what the gateway holds. */
+  private async close(
+    gateway: T3Gateway,
+    marks: { windowAt: null; signedInAt?: number },
+    attempt?: T3Attempt,
+  ): Promise<T3Outcome> {
+    const outcome = await switchT3Code(
+      gateway,
+      false,
+      marks,
+      attempt ? (seen) => sameAttempt(seen, attempt) : undefined,
+    );
+    if ("view" in outcome && outcome.view) this.show(outcome.view);
+    else await this.read().catch(() => {});
+    return outcome;
+  }
+
+  /** The attempt ends here: its timers stop and its link is dropped. */
+  private drop(): void {
+    const live = this.live;
+    if (!live) return;
+    this.live = null;
+    this.timers.clear(live.poll);
+    this.timers.clear(live.bound);
+    this.patch({ waiting: false });
+  }
+}
