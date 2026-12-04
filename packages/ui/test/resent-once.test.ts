@@ -96,8 +96,13 @@ describe("a message sent again is drawn once", () => {
 
   it("live: the send again stands for the message while on its way, by Try again or by itself", () => {
     for (const said of [MISSING, PASSING])
-      for (const status of ["sending", "sent", "checking", "unconfirmed"] as const)
+      for (const status of ["sending", "sent", "checking"] as const)
         expect(drawn(live(said, [sent(retry, status)]))).toEqual({ messages: [retry], cards: [] });
+    // Accepted with nothing in history since: drawn as its own message, with its Retry and Delete.
+    expect(drawn(live(MISSING, [sent(retry, "unconfirmed")]))).toEqual({
+      messages: ["run-1", retry],
+      cards: ["run-1"],
+    });
   });
 
   it("live: a failed message with no send again keeps its bubble and card", () => {
@@ -185,6 +190,13 @@ describe("a message sent again is drawn once", () => {
     expect(drawn(transcript)).toEqual({ messages: [again], cards: [] });
     expect(userItems(withoutSaidErrors(transcript))).toEqual([again]);
     expect(original).toBeDefined();
+  });
+
+  it("from history: until the send again is in history, the message's row stands for it, and search finds that row", () => {
+    const original = fromHistory([userRow("run-1", 1), failedRow("run-1", 2)]);
+    const going = { ...original, outbox: [sent(retry, "sending")] };
+    expect(drawn(going)).toEqual({ messages: userItems(original), cards: [] });
+    expect(userItems(withoutSaidErrors(going))).toEqual(userItems(original));
   });
 
   it("from history: a failed message with no send again keeps its row and card", () => {

@@ -952,19 +952,23 @@ function resendOf(run: Run, transcript: Transcript, taskKey: string) {
   // A copy that left and has not settled as a failure.
   const sending =
     copy !== undefined && !["failed", "unknown", "not-sent", "cancelled"].includes(copy.status);
+  // Still going: one the gateway accepted with nothing in history since (`unconfirmed`) is drawn
+  // as its own message, with its Retry and Delete.
+  const going = sending && copy.status !== "unconfirmed" && copy.status !== "handled";
   const inHistory = transcript.items.some(
     (item) => item.idempotencyKey === id || item.idempotencyKey === `${id}:user`,
   );
-  return { id, copy, recorded, sending, away: sending || inHistory };
+  return { id, copy, recorded, sending, inHistory, away: going || inHistory };
 }
 
 /**
  * A message sent again for one the gateway couldn't run is drawn once. While the send again is on
- * its way or recorded, it stands for the message: the failed run draws nothing (`runs`), and its
- * message, the copy held here (`messages`) and history's row keyed to it (`items`), is left out.
- * The one kept is the send again's: the gateway ran it, its reply and files are its own, and it
- * sits where and when it went. When it failed to go, the failed message and its card are back,
- * and the send again's copy is left out instead. A message the person sent twice is two.
+ * its way or in history, the failed run draws nothing (`runs`) and the message's copy held here is
+ * left out (`messages`). Once the send again is in history, history's row of the message is left
+ * out too (`items`), and search finds the send again: the one kept is then the send again's, as
+ * the gateway ran it, its reply and files are its own, and it sits where and when it went. Until
+ * then that row stands for it, and the send again's copy here waits unseen. When it failed to go,
+ * the failed message and its card are back. A message the person sent twice is two.
  */
 export function resentCopies(transcript: Transcript, taskKey: string) {
   const runs = new Set<string>();
@@ -974,7 +978,7 @@ export function resentCopies(transcript: Transcript, taskKey: string) {
     const sent = resendOf(run, transcript, taskKey);
     if (!sent) continue;
     if (!sent.away) {
-      if (sent.copy) messages.add(sent.copy.id);
+      if (sent.copy && !sent.sending) messages.add(sent.copy.id);
       continue;
     }
     runs.add(run.id);
@@ -982,7 +986,9 @@ export function resentCopies(transcript: Transcript, taskKey: string) {
     const anchor = run.anchorKeyed
       ? transcript.items.find((item) => item.id === run.anchorItemId)
       : undefined;
-    if (anchor?.role === "user") items.add(anchor.id);
+    if (anchor?.role !== "user") continue;
+    if (sent.inHistory) items.add(anchor.id);
+    else messages.add(sent.id);
   }
   return { runs, messages, items };
 }
