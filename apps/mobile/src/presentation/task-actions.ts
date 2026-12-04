@@ -5,7 +5,13 @@
 // (F-022, F-056, F-277, F-278, F-424).
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
-import type { ArchivedTask, ConnectionState, GatewayStamp, Task } from "@clawtrate/core";
+import {
+  namedInAutoLabel,
+  type ArchivedTask,
+  type ConnectionState,
+  type GatewayStamp,
+  type Task,
+} from "@clawtrate/core";
 import {
   archivedMenuItems,
   archiveNote,
@@ -22,12 +28,13 @@ import {
 export type HeldTaskAction = "rename" | "regenerate" | "mark" | "archive" | "delete";
 
 /**
- * A listed task's choices where the connection writes. Regenerate name follows Rename.
+ * A listed task's choices where the connection writes. For tasks Clawtrate made, Regenerate
+ * name follows Rename.
  * A bot's main task has no Archive or Delete.
  */
 export function heldTaskActions(task: Task, writes: boolean): HeldTaskAction[] {
   return taskMenuItems(task, writes).flatMap<HeldTaskAction>((item) => {
-    if (item === "rename") return ["rename", "regenerate"];
+    if (item === "rename" && namedInAutoLabel(task.key)) return ["rename", "regenerate"];
     return item === "pin" || item === "copy" ? [] : [item];
   });
 }

@@ -45,6 +45,8 @@ const task = (change: Partial<Task> = {}): Task => ({
   unread: false,
   ...change,
 });
+const dashboard = (change: Partial<Task> = {}) =>
+  task({ key: "agent:otto:dashboard:disk", ...change });
 
 describe("a held task's choices, as the desktop's menu decides them", () => {
   it("F-056 F-022 F-277 F-278: the phone adds Regenerate name after Rename and leaves out Pin and Copy conversation ID", () => {
@@ -56,30 +58,30 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "archive",
       "delete",
     ]);
-    expect(heldTaskActions(task(), true)).toEqual([
+    expect(heldTaskActions(dashboard(), true)).toEqual([
       "rename",
       "regenerate",
       "mark",
       "archive",
       "delete",
     ]);
+    expect(heldTaskActions(task(), true)).toEqual(["rename", "mark", "archive", "delete"]);
   });
 
   it("on a connection that only reads, nothing: each would be refused", () => {
-    expect(heldTaskActions(task(), false)).toEqual([]);
+    expect(heldTaskActions(dashboard(), false)).toEqual([]);
     expect(archivedMenuItems(false)).toEqual([]);
   });
 
   it("F-424: a bot's main task is neither archived nor deleted, so neither is offered", () => {
     expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true)).toEqual([
       "rename",
-      "regenerate",
       "mark",
     ]);
   });
 
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
-    const idle = task({ title: "A long title that a row cuts short at the default size" });
+    const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
     expect(taskSheet(idle, heldTaskActions(idle, true), false)).toEqual({
       title: "A long title that a row cuts short at the default size",
       message: "Archive: ends anything running in this task.",
@@ -88,7 +90,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       destructiveButtonIndex: 4,
     });
     // Unread, it is Mark as read; working, Archive asks first and its note goes.
-    const working = task({ status: "running", unread: true });
+    const working = dashboard({ status: "running", unread: true });
     expect(taskSheet(working, heldTaskActions(working, true), true)).toEqual({
       title: "Disk space",
       options: [
@@ -108,8 +110,8 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     const main = task({ key: "agent:otto:main", isMain: true });
     expect(taskSheet(main, heldTaskActions(main, true), false)).toEqual({
       title: "Disk space",
-      options: ["Rename", "Regenerate name", "Mark as unread", "Cancel"],
-      cancelButtonIndex: 3,
+      options: ["Rename", "Mark as unread", "Cancel"],
+      cancelButtonIndex: 2,
     });
   });
 

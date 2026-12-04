@@ -150,6 +150,7 @@ vi.mock("../src/host/index.ts", () => ({
 /** A credential the gateway echoes back: it is never shown. */
 const SECRET = "device-token-7f3a9c2e";
 const DISK = "agent:otto:disk";
+const DASHBOARD = "agent:otto:dashboard:disk";
 const BACKUPS = "agent:otto:backups";
 const MAIN = "agent:otto:main";
 
@@ -273,6 +274,7 @@ function tasksGateway(initial: Row[], id = { value: "gateway-a" }) {
 }
 
 const DISK_ROW: Row = { key: DISK, sessionId: "s-disk", label: "Disk space", updatedAt: 20 };
+const DASHBOARD_ROW: Row = { ...DISK_ROW, key: DASHBOARD };
 const BACKUPS_ROW: Row = { key: BACKUPS, sessionId: "s-backups", label: "Backups", updatedAt: 10 };
 
 /** A phone paired with write (or only read) and Otto's tasks listed, the gateway named. */
@@ -447,10 +449,10 @@ const writes = (gateway: FakeGateway) =>
 const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 
 describe("touching and holding a task on iPhone", () => {
-  it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Regenerate name right after Rename", async () => {
-    const { client } = await phone();
+  it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Regenerate name after Rename for a task Clawtrate made", async () => {
+    const { client } = await phone([DASHBOARD_ROW, BACKUPS_ROW]);
     const drawn = await draw(client, { dark: true });
-    const sheet = await hold(drawn, DISK);
+    const sheet = await hold(drawn, DASHBOARD);
     expect(sheet?.options).toEqual({
       title: "Disk space",
       message: "Archive: ends anything running in this task.",
@@ -459,7 +461,7 @@ describe("touching and holding a task on iPhone", () => {
       destructiveButtonIndex: 4,
       userInterfaceStyle: "dark",
     });
-    expect(row(drawn, DISK).props.accessibilityActions).toEqual([
+    expect(row(drawn, DASHBOARD).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
       { name: "regenerate", label: "Regenerate name" },
       { name: "mark", label: "Mark as unread" },
@@ -467,18 +469,23 @@ describe("touching and holding a task on iPhone", () => {
       { name: "delete", label: "Delete…" },
     ]);
     // A row's target is the 44-point task row, as before.
-    expect(row(drawn, DISK).props.style({ pressed: false }).minHeight).toBe(44);
+    expect(row(drawn, DASHBOARD).props.style({ pressed: false }).minHeight).toBe(44);
     // Cancel does nothing.
     await choose(sheet!, "Cancel");
     expect(drawn.commands).toEqual([]);
+    expect((await hold(drawn, BACKUPS))?.options.options).not.toContain("Regenerate name");
+    expect(row(drawn, BACKUPS).props.accessibilityActions).not.toContainEqual({
+      name: "regenerate",
+      label: "Regenerate name",
+    });
     client.stop();
   });
 
   it("on a connection that only reads, a hold opens nothing, VoiceOver has no actions, and there is no Archived group", async () => {
-    const { client } = await phone([DISK_ROW], { read: true });
+    const { client } = await phone([DASHBOARD_ROW], { read: true });
     const drawn = await draw(client);
-    expect(await hold(drawn, DISK)).toBeUndefined();
-    expect(row(drawn, DISK).props.accessibilityActions).toBeUndefined();
+    expect(await hold(drawn, DASHBOARD)).toBeUndefined();
+    expect(row(drawn, DASHBOARD).props.accessibilityActions).toBeUndefined();
     expect(all(drawn, "archived-group")).toHaveLength(0);
     client.stop();
   });
@@ -634,8 +641,8 @@ describe("Rename (F-056)", () => {
 describe("Regenerate name", () => {
   it.each([false, true])("shows the working row with Reduce Motion set to %s", async (reduce) => {
     native.reduceMotion = reduce;
-    const key = "agent:otto:dashboard:disk";
-    const { client, gateway, rows } = await phone([{ ...DISK_ROW, key }, BACKUPS_ROW]);
+    const key = DASHBOARD;
+    const { client, gateway, rows } = await phone([DASHBOARD_ROW, BACKUPS_ROW]);
     const pending = deferred<TaskNameOutcome>();
     const drawn = await draw(client, { dark: !reduce, regenerate: () => pending.promise });
     const staleAction = row(drawn, key).props.onAccessibilityAction;
@@ -681,47 +688,47 @@ describe("Regenerate name", () => {
       "The task has no messages to name.",
     ],
   ] as const)("shows the outcome %j once and stops working", async (outcome, line) => {
-    const { client } = await phone();
+    const { client } = await phone([DASHBOARD_ROW]);
     const pending = deferred<TaskNameOutcome>();
     const drawn = await draw(client, { regenerate: () => pending.promise });
-    await choose((await hold(drawn, DISK))!, "Regenerate name");
-    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(true);
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(true);
 
     await act(async () => pending.resolve(outcome));
     expect(notice(drawn)).toBe(line);
     expect(native.announced).toEqual([line]);
-    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(false);
-    expect(titleOf(drawn, DISK)).toBe("Disk space");
-    expect((await hold(drawn, DISK))?.options.disabledButtonIndices).toBeUndefined();
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
+    expect((await hold(drawn, DASHBOARD))?.options.disabledButtonIndices).toBeUndefined();
   });
 
   it("shows the rejection once and stops working", async () => {
-    const { client } = await phone();
+    const { client } = await phone([DASHBOARD_ROW]);
     const pending = deferred<TaskNameOutcome>();
     const drawn = await draw(client, { regenerate: () => pending.promise });
-    await choose((await hold(drawn, DISK))!, "Regenerate name");
-    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(true);
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(true);
 
     const reason = `The gateway refused the write for ${SECRET}.`;
     await act(async () => pending.reject(new Error(reason)));
     const safe = reason.replace(SECRET, REDACTED);
     expect(notice(drawn)).toBe(safe);
     expect(native.announced).toEqual([safe]);
-    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(false);
-    expect(titleOf(drawn, DISK)).toBe("Disk space");
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
   });
 
   it("keeps the row working when the task list reopens before the request settles", async () => {
-    const { client } = await phone();
+    const { client } = await phone([DASHBOARD_ROW]);
     const pending = deferred<TaskNameOutcome>();
     const drawn = await draw(client, { regenerate: () => pending.promise });
-    await choose((await hold(drawn, DISK))!, "Regenerate name");
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
     await act(async () => drawn.renderer.unmount());
 
     const reopened = await draw(client);
-    expect(row(reopened, DISK).props.accessibilityState.busy).toBe(true);
+    expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(true);
     await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
-    expect(row(reopened, DISK).props.accessibilityState.busy).toBe(false);
+    expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(false);
   });
 });
 
@@ -1461,7 +1468,7 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     ]);
     const drawn = await draw(client);
     expect(one(drawn, `task-title-${DISK}`).props.numberOfLines).toBeUndefined();
-    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(5);
+    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(4);
     await choose((await hold(drawn, DISK))!, "Rename");
     expect(one(drawn, "rename-header").props.style).toMatchObject({
       flexDirection: "row",

@@ -6844,7 +6844,9 @@ describe("the iOS app", () => {
       });
     });
 
-    const { key, title } = await gatewayTask("marlow", "Weekend garden plan");
+    const key = `agent:marlow:dashboard:${randomBytes(6).toString("hex")}`;
+    const title = "Weekend garden plan";
+    await gatewayCall("sessions.create", { key, agentId: "marlow", label: title });
     onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
     await gatewayCall("chat.send", {
       sessionKey: key,
@@ -6876,16 +6878,21 @@ describe("the iOS app", () => {
     devGateway("approve");
     const row = { id: `task-${lit(key)}` };
     const titleId = `task-title-${lit(key)}`;
-    await steps("regenerate-name-open", [
-      waitFor({ id: "home" }, 120_000),
-      waitFor({ id: "bot-marlow" }, 60_000),
-      ...openBotTasks("marlow"),
-      waitFor({ id: titleId, text: lit(title) }, 60_000),
-    ]);
-    if (isIPhoneSE) {
+    const showTask = (step: string) =>
+      steps(step, [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: "bot-marlow" }, 60_000),
+        ...openBotTasks("marlow"),
+        waitFor({ id: titleId, text: lit(title) }, 60_000),
+      ]);
+    const showLargeText = (step: string) => {
       textSize("accessibility-extra-extra-extra-large");
+      return steps(step, [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
+    };
+    await showTask("regenerate-name-open");
+    if (isIPhoneSE) {
       onTestFinished(() => textSize("large"));
-      await steps("regenerate-name-large-text", [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
+      await showLargeText("regenerate-name-large-text");
     }
     await shoot("regenerate-name-before");
     const openMenu = (step: string) =>
@@ -6893,18 +6900,21 @@ describe("the iOS app", () => {
     await openMenu("regenerate-name-menu");
     if (await shoot("regenerate-name-menu", "light")) {
       // The native action sheet takes the app's appearance when it opens.
-      if (isIPhoneSE) textSize("large");
-      await steps("regenerate-name-close-menu", [
-        waitFor("Cancel", 10_000),
-        tap("Cancel"),
-        waitGone("Regenerate name"),
-      ]);
-      if (isIPhoneSE) textSize("accessibility-extra-extra-extra-large");
+      if (!isIPhoneSE) {
+        await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
+      }
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       onTestFinished(() => {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       });
       await pause(1_500);
+      if (isIPhoneSE) {
+        // At AX5, the native sheet puts Cancel below the visible options.
+        textSize("large");
+        launch({ devGateway: front.url });
+        await showTask("regenerate-name-reopen-task");
+        await showLargeText("regenerate-name-dark-large-text");
+      }
       await openMenu("regenerate-name-dark-menu");
       await shoot("regenerate-name-menu", "dark");
     }
@@ -6912,11 +6922,11 @@ describe("the iOS app", () => {
     const name = await until(
       "the regenerated name on the gateway",
       async () => {
-        const { session } = await gatewayCall<{ session?: { label?: string } }>(
+        const { session } = await gatewayCall<{ session?: { autoLabel?: string; label?: string } }>(
           "sessions.describe",
           { key },
         );
-        return session?.label && session.label !== title ? session.label : null;
+        return session?.autoLabel && !session.label ? session.autoLabel : null;
       },
       60_000,
     );
