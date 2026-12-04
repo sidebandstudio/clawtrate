@@ -57,10 +57,12 @@ async function palette(page: Page, query: string) {
   return found;
 }
 
+/** Settings › General › Other chats, where the gateway's own bot's switch is. */
 async function advanced(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
   return settings;
 }
 
@@ -209,7 +211,7 @@ test.describe("the gateway's own bot", () => {
     await expect(page.locator(".title-pill")).toHaveAccessibleName("main. Show details.");
     await expect(page.getByTestId("transcript")).toContainText(OWN_WORDS);
     const settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("transcript")).toContainText(OWN_WORDS);
     await expect(railBot(page, "main")).toBeVisible();
@@ -322,7 +324,7 @@ test.describe("the gateway's own bot", () => {
   }) => {
     await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
     const settings = await advanced(page);
-    const toggle = settings.getByRole("switch", { name: "Show the gateway's own bot" });
+    const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(/scheduled runs that name no bot land on it/);
     await toggle.click();
@@ -346,7 +348,7 @@ test.describe("the gateway's own bot", () => {
     // The Main Bot, which Clawtrate made, is an ordinary row beside it.
     await expect(railBot(page, "Juniper").getByTestId("primary-star")).toHaveCount(0);
     await advanced(page);
-    await page.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await page.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(railBot(page, "main")).toHaveCount(0);
   });
@@ -383,7 +385,7 @@ test.describe("the gateway's own bot", () => {
     await expect(heading).toHaveText("main");
     // The switch on, then another task of the same bot.
     let settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     const own = railBot(page, "main").first();
     if ((await own.getAttribute("aria-expanded")) !== "true") await own.click();
@@ -391,7 +393,7 @@ test.describe("the gateway's own bot", () => {
     await expect(heading).toHaveText("Hallway motion sensor");
     // The switch off again: nobody opened another bot, so it stays.
     settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(heading).toHaveText("Hallway motion sensor");
     await expect(railBot(page, "main")).toBeVisible();
@@ -492,7 +494,7 @@ test.describe("the gateway's own bot", () => {
     // A second task of its own, which the search below finds.
     await setState(page, SECOND_OWN);
     const settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(railBot(page, "main")).toHaveCount(0);
     // Another bot opens: the first the rail lists, Juniper, on its main conversation, which the
@@ -555,7 +557,7 @@ for (const size of SHOWN) {
       await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
       const settings = await advanced(page);
       await expect(
-        settings.getByRole("switch", { name: "Show the gateway's own bot" }),
+        settings.getByRole("switch", { name: "The gateway's own bot" }),
       ).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`gateway-bot-setting-${size.name}.png`);

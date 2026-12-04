@@ -16,9 +16,11 @@ describe("Settings' sections", () => {
     ]);
   });
 
-  it("open their pages from a row of their own: the default model, check-ins, the gateway's", () => {
+  it("open their pages from a row of their own: the default model, other chats, bot voice, check-ins, the gateway's", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
+      otherchats: ["general", "Other chats"],
+      voice: ["general", "Bot voice"],
       checkins: ["general", "Check-ins"],
       details: ["gateway", "Details"],
       t3: ["gateway", "T3 Code"],

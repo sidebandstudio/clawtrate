@@ -120,7 +120,8 @@ test.beforeAll(async ({ browser }) => {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  const others = settings.getByRole("switch", { name: "Show sessions from other tools" });
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const others = settings.getByRole("switch", { name: "Sessions other tools started" });
   await others.click();
   await expect(others).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");

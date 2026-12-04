@@ -557,7 +557,7 @@ test("F-201: check-ins read while disconnected are read again when the connectio
     .click();
   await page
     .getByRole("dialog", { name: "Settings" })
-    .getByRole("button", { name: "Check-ins", exact: true })
+    .getByRole("button", { name: /^Check-ins/ })
     .click();
   await expect(page.getByText("Reading check-ins…")).toBeVisible();
   const refreshes = async () =>

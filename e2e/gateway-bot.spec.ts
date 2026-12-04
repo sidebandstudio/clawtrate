@@ -137,7 +137,8 @@ async function setShown(page: Page, on: boolean): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "Show the gateway's own bot" });
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
   await page.keyboard.press("Escape");

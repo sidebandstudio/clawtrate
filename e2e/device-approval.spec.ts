@@ -104,7 +104,7 @@ test.beforeAll(async ({ browser }) => {
   await approveHost();
   await expect(settings.getByTestId("device-list")).toBeVisible({ timeout: 30_000 });
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  await settings.getByRole("button", { name: "Check-ins", exact: true }).click();
+  await settings.getByRole("button", { name: /^Check-ins/ }).click();
   const bar = settings.getByTestId("admin-bar");
   await bar.getByRole("button", { name: "Request admin access" }).click();
   await approveHost();

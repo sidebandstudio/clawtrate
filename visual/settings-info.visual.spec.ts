@@ -222,11 +222,10 @@ test.describe("F-613: the explanation behind an i", () => {
       await page.keyboard.press("Escape");
     }
     settings = await section(page, "General");
-    for (const about of [
-      "Show commands",
-      "Show external channel chats",
-      "Show the gateway's own bot",
-    ]) {
+    for (const about of ["Show commands", "Chats from channels", "The gateway's own bot"]) {
+      if (about === "Chats from channels") {
+        await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+      }
       await info(settings, about).click();
       const open = settings.locator(".info-tip-card:not([hidden])");
       expect(await covered(settings, open), about).toEqual([]);
@@ -266,7 +265,8 @@ test.describe("F-613: the explanation behind an i", () => {
       await page.keyboard.press("Escape");
     }
     settings = await section(page, "General");
-    await info(settings, "Show external channel chats").click();
+    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+    await info(settings, "Chats from channels").click();
     expect(
       await overlap(card(settings, "channel-chats-note"), settings.getByTestId("channel-chats")),
     ).toBe(false);
@@ -341,12 +341,13 @@ test.describe("F-613: at phone width", () => {
 for (const size of [WIDE, PHONE]) {
   test.describe(`settings info ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
-    for (const [name, sectionName, about] of [
-      ["conversation", "General", "Turn time limit"],
-      ["advanced", "General", "Show external channel chats"],
+    for (const [name, sectionName, about, below] of [
+      ["conversation", "General", "Turn time limit", null],
+      ["advanced", "General", "Chats from channels", "Other chats"],
     ] as const) {
       test(`F-613: ${sectionName} with ${about}'s "i" open`, async ({ page }) => {
         const settings = await section(page, sectionName);
+        if (below) await settings.getByRole("button", { name: below, exact: true }).click();
         await info(settings, about).click();
         await settle(page);
         await expect(page).toHaveScreenshot(`settings-info-${name}-dark-${size.name}.png`);

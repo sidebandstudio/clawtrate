@@ -66,11 +66,12 @@ test.describe("the turn time limit", () => {
     ).toHaveValue("20");
   });
 
-  test("F-519: Settings → General has Show external channel chats, off by default, and a change reaches the host", async ({
+  test("F-519: Settings › General › Other chats has Chats from channels, off by default, and a change reaches the host", async ({
     page,
   }) => {
     const settings = await openPane(page, "light");
-    const toggle = settings.getByRole("switch", { name: "Show external channel chats" });
+    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+    const toggle = settings.getByRole("switch", { name: "Chats from channels" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(/main conversation always shows/);
     await toggle.click();
