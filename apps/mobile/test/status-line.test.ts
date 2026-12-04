@@ -397,13 +397,13 @@ describe("#55: the status line while a bot works", () => {
     expect(line().props.accessibilityState).toEqual({ expanded: false });
     expect(all(renderer, "action-line")).toHaveLength(0);
     native.scrolledTo = [];
-    await act(async () => line().props.onPress());
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
     expect(line().props.accessibilityState).toEqual({ expanded: true });
     expect(all(renderer, "action-line")).toHaveLength(1);
     expect(all(renderer, "action-body")).toHaveLength(0);
     expect(native.scrolledTo).toEqual([]);
     expect(native.focused).toEqual([]);
-    await act(async () => line().props.onPress());
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
     expect(line().props.accessibilityState).toEqual({ expanded: false });
     expect(all(renderer, "action-line")).toHaveLength(0);
     client.stop();

@@ -105,7 +105,7 @@ export function RunActivity({
       accessibilityLabel={label}
       accessibilityState={{ expanded: open }}
       accessibilityValue={open ? undefined : { text: "collapsed" }}
-      onPress={toggle}
+      onPress={() => toggle()}
       style={({ pressed }) => ({
         minHeight: TOUCH.taskRow,
         flexDirection: "row",
