@@ -7611,7 +7611,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-670: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
+  it("F-660: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
     annotate,
   }) => {
     await firstRun("otto", annotate);

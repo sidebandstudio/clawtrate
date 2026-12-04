@@ -376,7 +376,7 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
-  it("F-087 F-670: the status button opens the actions in place and keeps VoiceOver focus", async () => {
+  it("F-087 F-660: the status button opens the actions in place and keeps VoiceOver focus", async () => {
     const { client, renderer, emit } = await opened();
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
