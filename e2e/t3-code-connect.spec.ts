@@ -188,10 +188,16 @@ test.afterAll(async () => {
   expect(problems).toEqual([]);
 });
 
-test("F-482: one press connects T3 Code; the server is switched off again and the sign-in kept", async () => {
-  test.skip(!linkSignIn, "the sign-in by link needs OpenClaw 2026.12.1");
+test("F-482: one press connects T3 Code, switched off again with the sign-in kept; an earlier gateway needs OpenClaw updated", async () => {
   test.setTimeout(180_000);
   const part = await t3Part();
+  if (!linkSignIn) {
+    // A gateway without the sign-in by link (before OpenClaw 2026.12.1): nothing to press, nothing written.
+    await expect(part.getByTestId("t3-state")).toHaveText("OpenClaw needs an update for this");
+    await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
+    expect(await t3Entry()).toBeUndefined();
+    return;
+  }
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   await part.getByRole("button", { name: "Connect T3 Code" }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve", {
@@ -227,12 +233,4 @@ test("F-482: one press connects T3 Code; the server is switched off again and th
   // The proof ran no turn: no session of it anywhere.
   const { sessions } = await gatewayCall<{ sessions: Json[] }>("sessions.list", { limit: 500 });
   expect(sessions.filter((row) => String(row.key).includes("subagent:"))).toEqual([]);
-});
-
-test("F-482: on an earlier gateway, T3 Code needs OpenClaw updated", async () => {
-  test.skip(linkSignIn, "a gateway with the sign-in by link");
-  const part = await t3Part();
-  await expect(part.getByTestId("t3-state")).toHaveText("OpenClaw needs an update for this");
-  await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
-  expect(await t3Entry()).toBeUndefined();
 });
