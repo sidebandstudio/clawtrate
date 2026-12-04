@@ -22,7 +22,10 @@ class Stream implements WebSocketLike {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event: { code: number; reason: string }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
-  constructor(readonly url: string) {}
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
   send(data: string): void {
     this.sent.push(...(data as unknown as Uint8Array));
   }
@@ -44,7 +47,7 @@ class Stream implements WebSocketLike {
 }
 
 const flush = async (times = 8) => {
-  for (let i = 0; i < times; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < times; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
 
 const views: ComputerViews[] = [];

@@ -96,6 +96,25 @@ export function browserUse(transcript: Pick<Transcript, "runs"> | undefined): {
 }
 
 /**
+ * Whether a `computer` call is running on the gateway's own computer now, in any task read here:
+ * a call that names a node runs on that node's computer instead.
+ */
+export function computerWorking(
+  transcripts: Readonly<Record<string, Pick<Transcript, "runs">>>,
+): boolean {
+  return Object.values(transcripts).some((transcript) =>
+    transcript.runs.some((run) =>
+      run.steps.some(
+        (step) =>
+          step.toolName === "computer" &&
+          (step.status === "running" || step.status === "waiting") &&
+          typeof step.details?.nodeId !== "string",
+      ),
+    ),
+  );
+}
+
+/**
  * A run's trigger, only where something ties it to that run: a routine by the task's own key
  * (every run of a routine's task is the routine's), and another bot by the message the run
  * belongs under (`Run.anchorItemId`, which the gateway's key for the message names). With no

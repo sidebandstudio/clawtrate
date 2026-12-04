@@ -7,6 +7,7 @@
 import {
   browserUse,
   browserFailure,
+  noDesktop,
   computerWords as words,
   pictureAge,
   stopProgress,
@@ -22,7 +23,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useBridge } from "../bridge.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { gatewayTitle } from "../format.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
+import { DesktopRow } from "./DesktopRow.tsx";
 import { pictureWords, useFrames, useNow, type FrameCanvases, type Picture } from "./frames.ts";
 import { ScreenView } from "./ScreenView.tsx";
 import "./computer.css";
@@ -57,6 +60,8 @@ export type ComputerTabProps = {
   transcript: Transcript | undefined;
   computer: ComputerState | undefined;
   connection: ConnectionState;
+  /** A `computer` call is running on the gateway's own computer (`computerWorking`). */
+  working: boolean;
   /** This connection may send (and the host is not pinned read-only). */
   interactive: boolean;
   visible: boolean;
@@ -291,15 +296,26 @@ export function ComputerTab(props: ComputerTabProps) {
   // sentence that this device lacks the rights. Otherwise the tab shows what the gateway reports,
   // as before: a failed browser call, or nothing to show.
   const noPlugin = withoutPlugin(computer) && !nativeScreen(computer, pane, use.used);
+  // The gateway's own computer, when its hello offers it: the tab's row. With it, a task that
+  // never used the browser shows nothing of the browser.
+  const desktop = computer?.desktop === true;
 
   return (
     <div className="computer" data-testid="computer">
+      {desktop && (
+        <DesktopRow
+          bridge={bridge}
+          name={gatewayTitle(connection)}
+          desktop={pane?.desktop ?? noDesktop}
+          working={props.working}
+        />
+      )}
       {held}
       {banner}
       {stuck}
       {noPlugin ? (
         <NoPluginScreen name={name} transcript={transcript} />
-      ) : (
+      ) : desktop && !use.used ? null : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
           <ScreenSection
@@ -568,8 +584,8 @@ function Failure({
 }
 
 /**
- * Where watching can't be offered, the screen isn't offered: one line, that the browser couldn't
- * be used when the task's newest browser call failed, or that there is no computer to show.
+ * Where watching the browser can't be offered, it isn't: one line, that the browser couldn't be
+ * used when the task's newest browser call failed, and nothing otherwise.
  */
 function NoPluginScreen({
   name,
@@ -588,11 +604,7 @@ function NoPluginScreen({
         detail={words.reasonDetail(failure.reason)}
       />
     );
-  return (
-    <p className="computer-none" data-testid="computer-nothing">
-      {noComputerLine(name)}
-    </p>
-  );
+  return null;
 }
 
 /**
@@ -615,9 +627,6 @@ export function nativeScreen(
     pane.tabs.length > 0
   );
 }
-
-/** A bot with no computer to show: the tab's one line. */
-export const noComputerLine = (name: string) => `${name} has no computer to show.`;
 
 // The screen section ---------------------------------------------------------------------------
 

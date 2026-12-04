@@ -1,0 +1,296 @@
+// The gateway's own computer in the Computer tab (`desktop.ts` in core): one row with its name,
+// one state word and, while it is watched, a small live picture. One press fills the window with
+// that same picture, with one pill, Watching | Take control, and a way back. The picture is drawn
+// by noVNC (MPL-2.0) on a channel to the host's observer (`DesktopChannel`).
+
+import type { ClawtrateBridge, DesktopPane } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { CollapseIcon } from "../icons.tsx";
+import { DesktopChannel } from "./desktop-channel.ts";
+import "./desktop.css";
+
+/** The row's one state word; null while nothing is known yet. */
+export function desktopWord(desktop: DesktopPane, working: boolean): string | null {
+  switch (desktop.status) {
+    case "unknown":
+      return null;
+    case "checking":
+      return "Checking";
+    case "off":
+      return "Not set up";
+    case "setting-up":
+      return "Setting up";
+    case "sign-in":
+      return "Sign in";
+    case "connecting":
+      return "Connecting";
+    case "live":
+    case "same-computer":
+      return working ? "Working" : "Awake";
+    case "unreachable":
+      return "Can't reach it";
+    case "needs-admin":
+      return "Needs full control";
+    case "read-only":
+      return "Read-only";
+  }
+}
+
+type RFBClient = InstanceType<typeof import("@novnc/novnc").default>;
+
+/** One RFB client on the open observer, drawn into `target`; a new observer gets a new client. */
+function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLElement | null) {
+  const open = desktop.status === "connecting" || desktop.status === "live";
+  const { n, control } = desktop;
+  const client = useRef<RFBClient | null>(null);
+  useEffect(() => {
+    if (!open || !target || n === 0) return;
+    let gone = false;
+    let rfb: RFBClient | null = null;
+    const channel = new DesktopChannel(bridge, n);
+    void import("@novnc/novnc").then(
+      ({ default: RFB }) => {
+        if (gone) return;
+        rfb = new RFB(target, channel, { shared: true });
+        rfb.viewOnly = !control;
+        rfb.scaleViewport = true;
+        rfb.resizeSession = false;
+        rfb.focusOnClick = control;
+        rfb.background = "transparent";
+        // A computer that asks the viewer itself for a password isn't one this view signs in to.
+        rfb.addEventListener("credentialsrequired", () => rfb?.disconnect());
+        client.current = rfb;
+      },
+      () => channel.close(),
+    );
+    return () => {
+      gone = true;
+      if (client.current === rfb) client.current = null;
+      rfb?.disconnect();
+      channel.close();
+    };
+  }, [bridge, open, target, n, control]);
+  return client;
+}
+
+const reduced = () =>
+  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** The picture grows from where it was, or shrinks back to it: transform only. */
+function useGrow(element: HTMLElement | null, full: boolean) {
+  const from = useRef<DOMRect | null>(null);
+  const was = useRef(full);
+  if (element && was.current !== full && from.current === null)
+    from.current = element.getBoundingClientRect();
+  useLayoutEffect(() => {
+    const before = from.current;
+    from.current = null;
+    if (was.current === full) return;
+    was.current = full;
+    if (!element || !before || reduced()) return;
+    const after = element.getBoundingClientRect();
+    if (after.width === 0 || after.height === 0) return;
+    const dx = before.left - after.left;
+    const dy = before.top - after.top;
+    const sx = before.width / after.width;
+    const sy = before.height / after.height;
+    element.animate(
+      [
+        { transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+        { transformOrigin: "0 0", transform: "none" },
+      ],
+      { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+    );
+  }, [element, full]);
+}
+
+export type DesktopRowProps = {
+  bridge: ClawtrateBridge;
+  /** The computer's name: the gateway as this device names it. */
+  name: string;
+  desktop: DesktopPane;
+  /** A `computer` call is running on it now. */
+  working: boolean;
+};
+
+export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) {
+  const { status, control } = desktop;
+  const open = status === "connecting" || status === "live";
+  const [full, setFull] = useState(false);
+  // The view ended or went elsewhere: back to the row.
+  if (full && !open) setFull(false);
+  const [picture, setPicture] = useState<HTMLDivElement | null>(null);
+  const [screen, setScreen] = useState<HTMLDivElement | null>(null);
+  const rfb = useRfb(bridge, desktop, open ? screen : null);
+  useGrow(picture, full);
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  const word = desktopWord(desktop, working);
+  const send = (command: Parameters<ClawtrateBridge["send"]>[0]) =>
+    void bridge.send(command).catch(() => {});
+
+  const close = () => {
+    setFull(false);
+    requestAnimationFrame(() => rowRef.current?.focus());
+  };
+  useEffect(() => {
+    if (!full) return;
+    backRef.current?.focus();
+  }, [full]);
+  useEffect(() => {
+    if (full && control) rfb.current?.focus();
+  }, [full, control, rfb]);
+  useEffect(() => {
+    // Escape returns only while watching: in control, it is the computer's key.
+    if (!full || control) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const pressable = status === "off" || status === "live";
+  const press = () => {
+    if (status === "off") send({ type: "desktopSetUp" });
+    else if (status === "live") setFull(true);
+  };
+  // The small picture is there while the computer is watched; never of this same screen.
+  const thumb = open;
+
+  return (
+    <div className="desktop-row" data-status={status} data-testid="desktop-row">
+      {thumb && (
+        <div className="desktop-thumb" aria-hidden={!full}>
+          <div
+            ref={setPicture}
+            className="desktop-picture"
+            data-full={full}
+            data-live={status === "live"}
+            {...(full ? { role: "dialog", "aria-modal": true, "aria-label": name } : {})}
+          >
+            <div
+              ref={setScreen}
+              className="desktop-screen"
+              role="img"
+              aria-label={`${name}'s screen`}
+            />
+            {full && (
+              <>
+                <button
+                  ref={backRef}
+                  type="button"
+                  className="icon-button desktop-back"
+                  aria-label="Back"
+                  title="Back"
+                  onClick={close}
+                >
+                  <CollapseIcon />
+                </button>
+                <div className="desktop-pill" role="group" aria-label={`${name}'s screen`}>
+                  <span className="desktop-pill-mark" data-control={control} aria-hidden="true" />
+                  <button
+                    type="button"
+                    aria-pressed={!control}
+                    onClick={() => send({ type: "desktopControl", control: false })}
+                  >
+                    Watching
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={control}
+                    onClick={() => send({ type: "desktopControl", control: true })}
+                  >
+                    Take control
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      <button
+        ref={rowRef}
+        type="button"
+        className="desktop-row-press"
+        disabled={!pressable}
+        onClick={press}
+        aria-label={word ? `${name}, ${word.toLowerCase()}` : name}
+      >
+        <span className="desktop-name">{name}</span>
+        {word && (
+          <span className="desktop-word" key={word} data-testid="desktop-word">
+            {word}
+          </span>
+        )}
+      </button>
+      {status === "unreachable" && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => send({ type: "desktopRetry" })}
+        >
+          Retry
+        </button>
+      )}
+      {status === "sign-in" && (
+        <SignIn name={name} refused={desktop.refused} onSignIn={(signIn) => send(signIn)} />
+      )}
+    </div>
+  );
+}
+
+/** The computer's account name and password, once: they go to the host and nowhere else. */
+function SignIn({
+  name,
+  refused,
+  onSignIn,
+}: {
+  name: string;
+  refused: boolean;
+  onSignIn: (command: { type: "desktopSignIn"; username: string; password: string }) => void;
+}) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!username.trim() || !password) return;
+    onSignIn({ type: "desktopSignIn", username, password });
+    setPassword("");
+  };
+  return (
+    <form className="desktop-sign-in" onSubmit={submit} aria-label={`Sign in to ${name}`}>
+      <label className="field">
+        <span className="visually-hidden">Account name</span>
+        <input
+          className="input"
+          name="desktop-account"
+          value={username}
+          onChange={(event) => setUsername(event.target.value)}
+          placeholder="Account name"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <label className="field">
+        <span className="visually-hidden">Password</span>
+        <input
+          className="input"
+          name="desktop-password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          placeholder="Password"
+          autoComplete="off"
+          aria-invalid={refused || undefined}
+        />
+      </label>
+      <button type="submit" className="button" data-size="sm" data-variant="primary">
+        Sign in
+      </button>
+    </form>
+  );
+}
