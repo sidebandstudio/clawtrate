@@ -26,15 +26,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { chromium, type Browser, type Page } from "@playwright/test";
+import { ACCOUNT_CLIENTS } from "./account-checks.ts";
+import { instancePorts, openInstance, openOperator } from "./cli.ts";
+import type { OperatorSession } from "./operator.ts";
+// Through the package's entry: loaded first on its own, t3-code.ts meets a cycle in core.
 import {
   connectPatch,
   T3_INCLUDED_TOOL,
   T3_SERVER,
   t3Entry,
-} from "../../../packages/core/src/t3-code.ts";
-import { ACCOUNT_CLIENTS } from "./account-checks.ts";
-import { instancePorts, openInstance, openOperator } from "./cli.ts";
-import type { OperatorSession } from "./operator.ts";
+} from "../../../packages/core/src/index.ts";
 
 type Json = Record<string, unknown>;
 const rec = (value: unknown): Json =>
