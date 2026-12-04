@@ -17,6 +17,4 @@
     - group "Update status":
       - term: Updates
       - definition: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.

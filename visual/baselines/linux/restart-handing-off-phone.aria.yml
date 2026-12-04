@@ -17,6 +17,4 @@
     - group "Update status":
       - term: Updates
       - definition: Handing Clawtrate 0.2.0 to the system updater…
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Handing Clawtrate 0.2.0 to the system updater…

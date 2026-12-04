@@ -14,6 +14,4 @@
       - definition: Not checked yet.
       - button "Check for Updates"
       - paragraph: Checks beta.updates.example for a newer build.
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Not checked yet. This build can't install updates itself.

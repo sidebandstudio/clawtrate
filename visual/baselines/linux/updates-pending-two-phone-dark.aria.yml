@@ -19,6 +19,4 @@
     - group "Update status":
       - term: Updates
       - definition: Not checked yet.
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Saving Beta as the update track… This build can't install updates itself.

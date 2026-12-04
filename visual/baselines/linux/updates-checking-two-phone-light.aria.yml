@@ -18,6 +18,4 @@
     - group "Update status":
       - term: Updates
       - definition: Checking stable.updates.example…
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Checking stable.updates.example… This build can't install updates itself.

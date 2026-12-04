@@ -27,6 +27,4 @@
     - group "Update status":
       - term: Updates
       - definition: Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.
-    - text: Download updates in the background
-    - switch "Download updates in the background"
     - status: Clawtrate couldn't confirm that the macOS updater accepted the update. macOS may still install it when Clawtrate quits. After reopening, Clawtrate reports the version that is running.
