@@ -1,9 +1,9 @@
 - status
 - dialog "Settings":
-  - region "Conversation":
+  - region "General":
     - button "Close settings"
     - button "Back to settings"
-    - heading "Conversation" [level=3]
+    - heading "General" [level=3]
     - text: Turn time limit
     - button "About Turn time limit"
     - spinbutton "Turn time limit minutes": "50"
@@ -28,6 +28,22 @@
         - text: must not be false. It does.
     - paragraph: Then restart the gateway. Clawtrate doesn't change the gateway's config.
     - group: What the guide asks the bots to do
+    - text: Show commands
+    - button "About Show commands"
+    - switch "Show commands"
+    - text: Show thinking
+    - button "About Show thinking"
+    - switch "Show thinking"
+    - text: Show external channel chats
+    - button "About Show external channel chats"
+    - switch "Show external channel chats"
+    - text: Show sessions from other tools
+    - button "About Show sessions from other tools"
+    - switch "Show sessions from other tools"
+    - text: Show the gateway's own bot
+    - button "About Show the gateway's own bot"
+    - switch "Show the gateway's own bot"
+    - button "Check-ins"
   - status
 - region "Conversation":
   - button "Back to bots"

@@ -13,7 +13,7 @@
       - button "What this means" [expanded]
     - list:
       - listitem: The terminal runs as the gateway's user and inherits that process's environment. It is on by default, within the gateway's and the sandbox's limits.
-      - listitem: Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Gateway, Devices, from another admin device) ends that pairing.
+      - listitem: Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Computer, Paired devices, from another admin device) ends that pairing.
       - listitem: If this device is lost, remove it from another admin connection.
       - listitem: If the shared token leaked, rotate it on the gateway and review the other paired devices.
       - listitem: Protecting this app's data limits copies made from backups and app files. It doesn't protect a computer that is already compromised.

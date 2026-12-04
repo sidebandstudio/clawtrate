@@ -1,7 +1,7 @@
 // The conversation with "Show commands" and "Show thinking" off, the default
 // (docs/design/conversation.md, 7.11): what the bot says, one status line while it
 // works, and one run line after it that opens to its actions in plain words. The
-// switches in Settings → Advanced bring back the cards and the commands, and the
+// switches in Settings → General bring back the cards and the commands, and the
 // bot's thinking.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -187,17 +187,14 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-531: Settings → Advanced's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
+  test("F-531: Settings → General's Show commands switch, off by default, brings the cards and commands back at once and is kept", async ({
     page,
   }) => {
     await open(page, "actions-short");
     await expect(looseCards(page)).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings
-      .getByRole("button", { name: /Advanced/ })
-      .first()
-      .click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const toggle = settings.getByRole("switch", { name: "Show commands" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
@@ -210,10 +207,7 @@ test.describe("the default conversation (7.11)", () => {
     await page.reload();
     await expect(looseCards(page)).toHaveCount(2);
     await page.keyboard.press("ControlOrMeta+,");
-    await settings
-      .getByRole("button", { name: /Advanced/ })
-      .first()
-      .click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     await settings.getByRole("switch", { name: "Show commands" }).click();
     await page.keyboard.press("Escape");
     await expect(looseCards(page)).toHaveCount(0);
@@ -284,7 +278,7 @@ test.describe("the default conversation (7.11)", () => {
     }
   });
 
-  test("F-551 F-531 F-519 F-563: Settings → Advanced holds Show commands, Show thinking, Show external channel chats and Show sessions from other tools, all off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
+  test("F-551 F-531 F-519 F-563: Settings → General holds Show commands, Show thinking, Show external channel chats and Show sessions from other tools, all off; Show thinking brings the thinking back at once, is kept, and leaves the commands hidden", async ({
     page,
   }) => {
     // The fixture keeps the gateway's own bot shown; here every switch is at its default.
@@ -298,13 +292,14 @@ test.describe("the default conversation (7.11)", () => {
     await expect(commands).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAccessibleDescription(/Thought lines/);
-    // The switches, in this order: the two that hide other apps' sessions as a pair, then the
-    // gateway's own bot's (F-562).
+    // The switches, in this order: Bot voice, the two that show more of a run, the two that hide
+    // other apps' sessions as a pair, then the gateway's own bot's (F-562).
     expect(
       await settings
         .getByRole("switch")
         .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
     ).toEqual([
+      "bot-voice-label",
       "show-commands-label",
       "show-thinking-label",
       "channel-chats-label",
@@ -394,7 +389,7 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`quiet-default-${size.name}.png`);
     });
 
-    test(`F-551 F-519 F-563: Settings → Advanced, at ${size.name}`, async ({ page }) => {
+    test(`F-551 F-519 F-563: Settings → General, at ${size.name}`, async ({ page }) => {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });

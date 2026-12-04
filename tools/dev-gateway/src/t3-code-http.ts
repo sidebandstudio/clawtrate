@@ -73,7 +73,7 @@ const redirectAllowed = (value: string) => {
 };
 
 const html = (body: string) =>
-  `<!doctype html><html lang="en"><meta charset="utf-8"><title>T3 Code</title><body>${body}</body></html>`;
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><body>${body}</body></html>`;
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 async function bodyOf(request: IncomingMessage): Promise<string> {

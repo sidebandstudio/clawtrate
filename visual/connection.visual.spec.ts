@@ -336,6 +336,7 @@ test("F-387: Reconnect from Offline is offered, and the pane shows the error whi
   await openFixture(page, `scene=offline-unreachable&${OTTO_DISK}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.getByTestId("gateway-state")).toHaveText("Offline");
   await expect(dialog.getByTestId("gateway-problem")).toContainText("Nothing answered");
   await dialog.getByRole("button", { name: "Reconnect" }).click();
@@ -348,6 +349,7 @@ test("F-387: Reconnect to a gateway that still does not answer goes to Connectin
   await openFixture(page, `scene=offline-down&${OTTO_DISK}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   const state = dialog.getByTestId("gateway-state");
   await expect(state).toHaveText("Offline");
   // The gateway's answer is held while the check looks: Connecting lasts only until it comes.

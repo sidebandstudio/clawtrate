@@ -1,9 +1,9 @@
 - status
 - dialog "Settings":
-  - region "Machines":
+  - region "Computer":
     - button "Close settings"
     - button "Back to settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
     - heading "Machines" [level=4]
     - term: The gateway's machine
     - definition: Connected · No matching stored host setting

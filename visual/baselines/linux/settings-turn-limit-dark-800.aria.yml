@@ -3,18 +3,16 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Conversation":
+    - paragraph: Clawtrate 0.1.0
+  - region "General":
     - button "Close settings"
-    - heading "Conversation" [level=3]
+    - heading "General" [level=3]
     - text: Turn time limit
     - button "About Turn time limit"
     - spinbutton "Turn time limit minutes": "50"
@@ -27,6 +25,22 @@
     - link "Where the guide doesn't reach":
       - /url: https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach
     - group: What the guide asks the bots to do
+    - text: Show commands
+    - button "About Show commands"
+    - switch "Show commands"
+    - text: Show thinking
+    - button "About Show thinking"
+    - switch "Show thinking"
+    - text: Show external channel chats
+    - button "About Show external channel chats"
+    - switch "Show external channel chats"
+    - text: Show sessions from other tools
+    - button "About Show sessions from other tools"
+    - switch "Show sessions from other tools"
+    - text: Show the gateway's own bot
+    - button "About Show the gateway's own bot"
+    - switch "Show the gateway's own bot"
+    - button "Check-ins"
   - status
 - navigation "Bots":
   - button "Routines"
