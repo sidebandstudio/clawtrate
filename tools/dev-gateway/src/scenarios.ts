@@ -1910,6 +1910,51 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    name: "computer-hold",
+    phrase: "hold the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, presses the left button at the first point (thousandths of the screenshot), moves to the second with it held, waits 20 seconds, then lets go: a drag held across turns, for a Stop to end.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (_arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer-hold <x> <y> <to x> <to y>, in thousandths.")];
+      const at = (mx: number, my: number, action: string): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot
+            ? tool("computer", {
+                action,
+                coordinate: [
+                  Math.round((shot.width * mx) / 1000),
+                  Math.round((shot.height * my) / 1000),
+                ],
+                frameId: shot.frameId,
+              })
+            : say("The screenshot had no size.");
+        },
+      });
+      return [
+        tool("computer", { action: "screenshot" }),
+        at(x!, y!, "left_mouse_down"),
+        at(toX!, toY!, "mouse_move"),
+        tool("computer", { action: "wait", duration: 20 }),
+        at(toX!, toY!, "left_mouse_up"),
+        (ctx) => {
+          const refused = ctx.results.find(
+            (r) => r.name === "computer" && /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text),
+          );
+          return [
+            say(
+              refused ? `The computer refused: ${refused.text.slice(0, 200)}` : "Held and let go.",
+            ),
+          ];
+        },
+      ];
+    },
+  },
+  {
     name: "browse-outside",
     phrase: "open an outside address",
     summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,

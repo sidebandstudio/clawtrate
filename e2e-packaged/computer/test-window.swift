@@ -1,9 +1,11 @@
-// The window the computer check's bot uses on a GitHub-hosted Mac (check.ts): it covers the part
-// of the main screen from 250 to 550 thousandths across and 350 to 500 down, takes the keyboard,
-// and writes one JSON line for what reaches it, to the file named first: a click, each key's
-// characters, a scroll, each step of a drag and the button's release. "ready" once it is in front.
+// The window the computer check's bot uses on a GitHub-hosted Mac (check.ts, and the packaged
+// walk's this Mac phase): by default it covers the part of the main screen from 250 to 550
+// thousandths across and 350 to 500 down, above other windows; with a place, that part instead,
+// at the ordinary level. It takes the keyboard and writes one JSON line for what reaches it, to the
+// file named first: a click, each key's characters and its release, a scroll, each step of a drag
+// and the button's release. "ready" once it is in front.
 //
-//   test-window <log file>
+//   test-window <log file> [<left> <top> <right> <bottom>, in thousandths]
 
 import AppKit
 
@@ -33,6 +35,9 @@ final class Pad: NSView {
     override func keyDown(with event: NSEvent) {
         record(["kind": "text", "text": event.characters ?? ""])
     }
+    override func keyUp(with event: NSEvent) {
+        record(["kind": "key-up"])
+    }
     override func scrollWheel(with event: NSEvent) {
         record(["kind": "scroll", "dy": event.scrollingDeltaY])
     }
@@ -50,13 +55,19 @@ let app = NSApplication.shared
 app.setActivationPolicy(.regular)
 let screen = NSScreen.screens[0].frame
 // AppKit counts up from the bottom; the check counts down from the top.
+let place = CommandLine.arguments.dropFirst(2).compactMap { Double($0) }.map { $0 / 1000 }
+let (left, top, right, bottom) = place.count == 4
+    ? (place[0], place[1], place[2], place[3])
+    : (0.25, 0.35, 0.55, 0.5)
 let rect = NSRect(
-    x: screen.minX + screen.width * 0.25,
-    y: screen.minY + screen.height * (1 - 0.5),
-    width: screen.width * 0.30,
-    height: screen.height * 0.15)
+    x: screen.minX + screen.width * left,
+    y: screen.minY + screen.height * (1 - bottom),
+    width: screen.width * (right - left),
+    height: screen.height * (bottom - top))
 let window = KeyWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
-window.level = .floating
+// Above other windows by default; at the ordinary level when placed, so the helper reads it as the
+// window under the point and not as an overlay it looks through.
+window.level = place.count == 4 ? .normal : .floating
 let pad = Pad(frame: NSRect(origin: .zero, size: rect.size))
 window.contentView = pad
 window.makeKeyAndOrderFront(nil)

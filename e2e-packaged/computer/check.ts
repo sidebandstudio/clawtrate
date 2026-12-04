@@ -276,10 +276,10 @@ try {
     { commands: listed?.commands, caps: listed?.caps, platform: listed?.platform },
   );
 
-  const run = async (label: string) => {
+  const run = async (label: string, directive = "#computer") => {
     const key = `agent:marlow:computer-check-${label}-${Date.now()}`;
     running = { key, bot: "Marlow" };
-    const sent = rec(await admin.send(key, `#computer ${values.points}`));
+    const sent = rec(await admin.send(key, `${directive} ${values.points}`));
     const end = await admin.terminal(String(sent.runId), 180_000).finally(() => (running = null));
     const text = JSON.stringify(end.message ?? end).slice(0, 400);
     return { state: end.state, text };
@@ -364,6 +364,24 @@ try {
       { dragged, of: fullDrag },
     );
   }
+
+  // A drag held across turns (`#computer-hold`): the pill's Stop during its wait lets go of it.
+  const holdFrom = trace.length;
+  stopAtDrag = 1;
+  drags = 0;
+  const held = await run("hold", "#computer-hold");
+  const heldStop = await stopping;
+  const afterHold = trace.slice(holdFrom);
+  const stoppedAt = afterHold.findIndex((t) => t.kind === "stop");
+  note(
+    "Stop during a drag held across turns ends the use and the task, and lets go of the button",
+    held.state === "aborted" &&
+      String(heldStop).includes("computer-check-hold") &&
+      afterHold
+        .slice(stoppedAt + 1)
+        .some((t) => t.kind === "release" && t.events!.some((e) => e.type === "up")),
+    { state: held.state, stoppedTask: heldStop },
+  );
 
   if (!double && values["own-pid"]) {
     // The helper's own check, for real: the test window counted as Clawtrate's.

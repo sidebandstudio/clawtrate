@@ -361,6 +361,8 @@ function nonStreamingBody(model: string, id: string, steps: ReplyStep[]) {
 
 /** Where the scenario check reads the tools the gateway offered in a session. */
 export const OFFERED_TOOLS_PATH = "/scripted/offered-tools";
+/** The latest picture a request carried (a `computer` screenshot), as its data URL: GET only. */
+export const LAST_IMAGE_PATH = "/scripted/last-image";
 /** The turns the gateway started itself in a session and the scripted model answered quietly, by the prompt each was. */
 export const QUIET_TURNS_PATH = "/scripted/quiet-turns";
 /** Where a check reads the system prompt the latest model request in a session carried. */
@@ -408,6 +410,8 @@ export function startFakeProvider(options: FakeProviderOptions) {
   // The tool names of the latest model request in each session, as evidence
   // of which tools the gateway really offers a bot.
   const offered = new Map<string, string[]>();
+  /** The latest picture a request carried, for a check to read what the model saw. */
+  let lastImage: string | null = null;
   // The system text of the latest model request in each session, as evidence
   // of what the gateway really tells a bot (a plugin's prompt additions).
   const systems = new Map<string, string>();
@@ -437,6 +441,10 @@ export function startFakeProvider(options: FakeProviderOptions) {
           object: "list",
           data: [{ id: FAKE_MODEL_ID, object: "model", owned_by: "clawtrate-dev" }],
         });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === LAST_IMAGE_PATH) {
+        sendJson(res, 200, { image: lastImage });
         return;
       }
       if (req.method === "GET" && url.pathname === OFFERED_TOOLS_PATH) {
@@ -524,6 +532,11 @@ export function startFakeProvider(options: FakeProviderOptions) {
         }
         if (options.dumpPath) writeFileSync(options.dumpPath, JSON.stringify(body, null, 1));
         const messages = body.messages ?? [];
+        for (const message of messages)
+          if (Array.isArray(message.content))
+            for (const part of message.content as { type?: string; image_url?: { url?: string } }[])
+              if (part.type === "image_url" && typeof part.image_url?.url === "string")
+                lastImage = part.image_url.url;
         const toolNames = (body.tools ?? [])
           .map((tool) => tool.function?.name)
           .filter((name): name is string => typeof name === "string");
