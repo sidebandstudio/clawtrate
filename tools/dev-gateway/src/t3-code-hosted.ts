@@ -13,10 +13,10 @@
 // The steps, in order: T3 Code starts with a home of its own and no provider account; its two
 // public sign-in documents name it; a project and a thread made by its own host commands; a
 // development gateway (scripted provider) with exactly the entry Clawtrate's Connect writes,
-// switched off, then on; the gateway's sign-in, approved on T3 Code's own page by Chromium as a
-// person would; a bot's call to the listed tool, read back from T3 Code; and the sign-in still
-// used after the entry is switched off and on again. On a gateway without the sign-in link
-// (before 2026.12.1) the check proves what that gateway offers instead and stops there.
+// switched off, then on; the gateway's sign-in link, refused and then approved on T3 Code's own
+// page by Chromium as a person with no T3 Code session would; a bot's call to the listed tool,
+// read back from T3 Code; the sign-in still used after the entry is switched off and on again; a
+// callback refused while the entry is off; a failed exchange; and a signed-in browser's approval.
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -202,6 +202,11 @@ async function approveAt(page: Page, level: string, redirectUrl: string): Promis
     page.waitForURL((url) => url.href.startsWith(redirectUrl), { timeout: 60_000 }),
     approve.click(),
   ]);
+  return heading(page);
+}
+
+/** The first heading of the page the browser landed on: the gateway's own page after a callback. */
+async function heading(page: Page): Promise<string> {
   await page.waitForLoadState("domcontentloaded");
   return (
     await page
@@ -380,7 +385,18 @@ async function main(): Promise<number> {
     });
 
     browser = await chromium.launch();
-    // 6. What a browser with no T3 Code session meets, then the fewest steps from there.
+    const login = async () => {
+      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
+      return {
+        status: String(answer.status),
+        authorizationUrl: String(answer.authorizationUrl ?? ""),
+        redirectUrl: String(answer.redirectUrl ?? ""),
+      };
+    };
+    const switchTo = (enabled: boolean) =>
+      patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled } } } });
+
+    // 6. What a browser with no T3 Code session meets, a refusal there, then the fewest steps.
     const signedOut = await browser.newContext({ colorScheme: "dark" });
     const outPage = await signedOut.newPage();
     await step("a signed-out browser meets T3 Code's page", async () => {
@@ -389,6 +405,18 @@ async function main(): Promise<number> {
         ...(await readApprovalPage(outPage)),
         path: new URL(outPage.url()).pathname,
       };
+    });
+    await step("a refusal leaves the link unused", async () => {
+      await Promise.all([
+        outPage.waitForURL((url) => url.href.startsWith(link.redirectUrl), { timeout: 60_000 }),
+        outPage.getByRole("button", { name: "Deny" }).click(),
+      ]);
+      answers.refusedLanded = await heading(outPage);
+      const next = await login();
+      expect(next.status === "redirect", `after a refusal the gateway answers ${next.status}`);
+      expect(next.authorizationUrl === link.authorizationUrl, "a refusal used the link");
+      await outPage.goto(link.authorizationUrl);
+      await readApprovalPage(outPage);
     });
     const level = "Supervised";
     await step("a signed-out browser approves with a sign-in code", async () => {
@@ -402,10 +430,6 @@ async function main(): Promise<number> {
       expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
     });
     await signedOut.close();
-    await step("the gateway holds the sign-in", async () => {
-      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
-      expect(answer.status === "authorized", `the gateway answers ${String(answer.status)}`);
-    });
 
     // 7. One send, read back from T3 Code itself.
     const send = async (name: string) => {
@@ -426,37 +450,74 @@ async function main(): Promise<number> {
     };
     await send(`a bot's ${T3_INCLUDED_TOOL} reaches the thread`);
 
-    // 8. Switched off and on again: the same sign-in, with no new approval.
-    await step("the entry is switched off and on again", async () => {
-      await patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled: false } } } });
-      await patch(op!, { mcp: { servers: { [T3_SERVER]: { enabled: true } } } });
-      const answer = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
-      answers.afterOffOn = answer.status;
-      expect(answer.status === "authorized", `the gateway answers ${String(answer.status)}`);
+    // 8. T3 Code gives no refresh token, so the gateway's sign-in call always answers a link.
+    await step("a signed-in gateway still answers a link", async () => {
+      const next = await login();
+      answers.signedInLogin = next.status;
+      expect(next.status === "redirect", `the gateway answers ${next.status}`);
     });
-    await send("the kept sign-in sends again");
 
-    // 9. A browser that is signed in to T3 Code: sign out on the gateway, then approve again.
-    await step("a signed-in browser approves", async () => {
-      await op!.request("mcp.authLogout", { serverName: T3_SERVER });
-      const again = rec(await op!.request("mcp.authLogin", { serverName: T3_SERVER }));
-      expect(
-        again.status === "redirect",
-        `after sign-out the gateway answers ${String(again.status)}`,
-      );
-      const owner = await browser!.newContext({ colorScheme: "dark" });
-      const page = await owner.newPage();
+    // 9. Switched off and on again: the same sign-in, with no new approval.
+    await step("the entry is switched off and on again", async () => {
+      await switchTo(false);
+      await switchTo(true);
+    });
+    await send("the kept sign-in sends after off and on");
+
+    // 10. A browser signed in to T3 Code, approving while the entry is off: the callback is refused.
+    const owner = await browser.newContext({ colorScheme: "dark" });
+    const page = await owner.newPage();
+    await step("a signed-in browser meets T3 Code's page", async () => {
       await page.goto(pairingUrl);
       await until("T3 Code's session cookie", 30_000, async () =>
         (await owner.cookies()).length > 0 ? true : null,
       );
-      await page.goto(String(again.authorizationUrl));
+      const pending = await login();
+      await page.goto(pending.authorizationUrl);
       answers.signedInPage = await readApprovalPage(page);
-      const landed = await approveAt(page, level, String(again.redirectUrl));
+    });
+    await step("the callback is refused while the entry is off", async () => {
+      const { redirectUrl } = await login();
+      await switchTo(false);
+      const landed = await approveAt(page, level, redirectUrl);
+      answers.offLanded = landed;
+      await switchTo(true);
+      expect(!/connected/i.test(landed), `the gateway's page says "${landed}"`);
+    });
+    await send("the kept sign-in sends after a refused callback");
+
+    // 11. A failed token exchange uses the link: the next call answers a new one.
+    await step("a failed exchange uses the link", async () => {
+      const used = await login();
+      await page.route(
+        (url) => url.href.startsWith(used.redirectUrl),
+        (route) => {
+          const url = new URL(route.request().url());
+          url.searchParams.set("code", "not-a-code");
+          return route.continue({ url: url.href });
+        },
+      );
+      await page.goto(used.authorizationUrl);
+      await readApprovalPage(page);
+      const landed = await approveAt(page, level, used.redirectUrl);
+      await page.unrouteAll();
+      answers.failedExchangeLanded = landed;
+      expect(/wasn.t completed/i.test(landed), `the gateway's page says "${landed}"`);
+      const next = await login();
+      expect(next.status === "redirect", `the gateway answers ${next.status}`);
+      expect(next.authorizationUrl !== used.authorizationUrl, "the same link again");
+    });
+
+    // 12. The fewest steps for a person signed in to T3 Code: open the link, Approve.
+    await step("a signed-in browser approves", async () => {
+      const next = await login();
+      await page.goto(next.authorizationUrl);
+      await readApprovalPage(page);
+      const landed = await approveAt(page, level, next.redirectUrl);
       answers.signedInApproval = { level, landed };
       expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
-      await owner.close();
     });
+    await owner.close();
     await send("the new sign-in sends");
     return 0;
   } catch {
