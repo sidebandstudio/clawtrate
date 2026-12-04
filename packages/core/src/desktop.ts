@@ -422,8 +422,15 @@ export class DesktopView {
   private live = false;
   /** This host's VNC password sign-in, until it is done; the viewer's bytes wait for it. */
   private signing: ((chunk: Uint8Array) => VncStep) | null = null;
-  /** The viewer's version and choice of no sign-in, answered here, not passed on. */
+  /**
+   * While this host signs in: the viewer's own handshake, answered here a step at a time, as the
+   * gateway answers it (an RFB client reads each step only after it answered the one before):
+   * the version, then the one security type, then success once both sides are done. Its version
+   * and choice stop here; `swallow` counts what of them is still to come.
+   */
+  private greeting: "version" | "choice" | "done" | null = null;
   private swallow = 0;
+  private early: Uint8Array = new Uint8Array(0);
   private ended = false;
   private waiter: {
     resolve: (read: DesktopRead) => void;
@@ -593,6 +600,17 @@ export class DesktopView {
     this.open(url, control, turn, password);
   }
 
+  /** Both sides of this host's sign-in are done: the viewer hears it, and what it sent goes on. */
+  private signedIn(socket: WebSocketLike): void {
+    this.greeting = null;
+    this.toViewer(new Uint8Array(4));
+    if (this.early.length > 0) this.toViewer(this.early);
+    this.early = new Uint8Array(0);
+    for (const held of this.pending) sendBytes(socket, held);
+    this.pending = [];
+    this.pendingBytes = 0;
+  }
+
   /** Bytes for the viewer; the first update after the computer's name makes the stream live. */
   private toViewer(bytes: Uint8Array): void {
     this.buffered += bytes.length;
@@ -621,7 +639,9 @@ export class DesktopView {
     this.nameLength = 0;
     this.live = false;
     this.signing = password === null ? null : vncSignIn(password);
+    this.greeting = null;
     this.swallow = 0;
+    this.early = new Uint8Array(0);
     this.ended = false;
     const mine = () => this.socket === socket && turn === this.turn;
     socket.onopen = () => {
@@ -630,8 +650,9 @@ export class DesktopView {
       // Signing in here: the viewer gets the handshake of a stream that needs no sign-in, as the
       // gateway gives one, and its own version and choice stop here.
       if (this.signing) {
-        this.swallow = RFB_VERSION_BYTES.length + 1;
-        this.toViewer(concat([RFB_VERSION_BYTES, Uint8Array.of(1, 1)]));
+        this.greeting = "version";
+        this.swallow = RFB_VERSION_BYTES.length;
+        this.toViewer(RFB_VERSION_BYTES);
         return;
       }
       for (const bytes of this.pending) sendBytes(socket, bytes);
@@ -643,7 +664,7 @@ export class DesktopView {
       const data = bytesOf(event.data);
       if (!data) return;
       // Copied: a socket may reuse what it handed over.
-      let bytes: Uint8Array = data.slice();
+      const bytes: Uint8Array = data.slice();
       if (this.signing) {
         const step = this.signing(bytes);
         for (const each of step.send) sendBytes(socket, each);
@@ -658,12 +679,14 @@ export class DesktopView {
         }
         if (step.outcome === null) return;
         this.signing = null;
-        this.toViewer(new Uint8Array(4));
-        for (const held of this.pending) sendBytes(socket, held);
-        this.pending = [];
-        this.pendingBytes = 0;
-        bytes = step.rest;
-        if (bytes.length === 0) return;
+        // Anything the computer sent past its success waits for the viewer's handshake too.
+        this.early = step.rest;
+        if (this.greeting === "done") this.signedIn(socket);
+        return;
+      }
+      if (this.greeting !== null) {
+        this.early = concat([this.early, bytes]);
+        return;
       }
       if (this.buffered + bytes.length > MAX_DESKTOP_BUFFER) {
         this.close();
@@ -706,14 +729,23 @@ export class DesktopView {
       }
       if (bytes.length === 0) return;
     }
-    if (this.swallow > 0) {
+    while (this.swallow > 0 && bytes.length > 0) {
       const dropped = Math.min(this.swallow, bytes.length);
       this.swallow -= dropped;
       bytes = bytes.subarray(dropped);
-      if (bytes.length === 0) return;
+      if (this.swallow === 0 && this.greeting === "version") {
+        this.greeting = "choice";
+        this.swallow = 1;
+        this.toViewer(Uint8Array.of(1, 1));
+      } else if (this.swallow === 0 && this.greeting === "choice") {
+        this.greeting = "done";
+        if (!this.signing && this.socket) this.signedIn(this.socket);
+      }
     }
+    if (bytes.length === 0) return;
     const socket = this.socket;
-    if (socket && socket.readyState === 1 && !this.signing) sendBytes(socket, bytes);
+    if (socket && socket.readyState === 1 && !this.signing && this.greeting === null)
+      sendBytes(socket, bytes);
     else if (socket && this.pendingBytes + bytes.length <= MAX_DESKTOP_PENDING) {
       this.pending.push(bytes);
       this.pendingBytes += bytes.length;

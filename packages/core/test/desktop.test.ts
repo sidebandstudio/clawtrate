@@ -487,14 +487,16 @@ describe("the gateway's own computer", () => {
     expect(h.calls("desktop.observe").at(-1)!.params.credentials).toBeUndefined();
     const stream = h.streams[0]!;
     stream.open();
-    // The viewer is given a stream that needs no sign-in, and its own answers stop here.
+    // The viewer is given a stream that needs no sign-in, a step at a time as the gateway gives
+    // one (an RFB client reads each step only after answering the one before), and its own
+    // answers stop here.
     const read = async () => {
       const got = await h.engine.desktopRead(h.viewer, h.desktop().n);
       return got && "data" in got ? [...fromBase64(got.data)!] : [];
     };
-    expect(await read()).toEqual([...VERSION, 1, 1]);
-    h.write([...VERSION, 1]);
-    expect(stream.sent).toEqual([]);
+    expect(await read()).toEqual(VERSION);
+    h.write(VERSION);
+    expect(await read()).toEqual([1, 1]);
     // The computer's handshake, answered here.
     stream.server(VERSION);
     expect(stream.sent).toEqual(VERSION);
@@ -504,12 +506,17 @@ describe("the gateway's own computer", () => {
     stream.server(challenge);
     const answer = vncResponse(utf8Bytes(typed.password), Uint8Array.from(challenge));
     expect(stream.sent).toEqual([...VERSION, 2, ...answer]);
-    stream.server([0, 0, 0, 0, ...SERVER_INIT, ...UPDATE]);
-    expect(await read()).toEqual([0, 0, 0, 0, ...SERVER_INIT, ...UPDATE]);
-    expect(h.desktop().status).toBe("live");
+    stream.server([0, 0, 0, 0]);
+    // Success waits for the viewer's choice.
+    h.write([1]);
+    expect(stream.sent).toEqual([...VERSION, 2, ...answer]);
+    expect(await read()).toEqual([0, 0, 0, 0]);
     // The viewer's first message goes on, shared, as watching always is.
     h.write([0]);
     expect(stream.sent.slice(-1)).toEqual([1]);
+    stream.server([...SERVER_INIT, ...UPDATE]);
+    expect(await read()).toEqual([...SERVER_INIT, ...UPDATE]);
+    expect(h.desktop().status).toBe("live");
     for (const text of [JSON.stringify(h.state()), ...h.logs, stream.url])
       expect(text).not.toContain(typed.password);
   });
@@ -526,5 +533,23 @@ describe("the gateway's own computer", () => {
     expect(stream.closed).toBe(1000);
     expect(h.store.clears).toBe(1);
     expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
+  });
+
+  it("watches again when the tab is shown again, for the same task or another", async () => {
+    const h = harness();
+    h.keep(SIGN_IN);
+    h.show();
+    await flush();
+    h.streams[0]!.open();
+    h.streams[0]!.server(SIGNED_IN);
+    expect(h.desktop().status).toBe("live");
+    h.engine.leave(h.viewer);
+    h.show();
+    await flush();
+    expect(h.desktop().status).toBe("connecting");
+    h.engine.leave(h.viewer);
+    h.engine.show(h.viewer, "agent:otto:other");
+    await flush();
+    expect(h.desktop().status).toBe("connecting");
   });
 });
