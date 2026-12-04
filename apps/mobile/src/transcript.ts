@@ -35,6 +35,7 @@ import {
   replyAwaited,
   replyRow,
   segmentFromStep,
+  textBlockCut,
   type Thought,
   type ActionCall,
   type FeedEntry,
@@ -93,6 +94,7 @@ export type ChatRow =
       messageId?: string;
       replyToId?: string;
       streaming?: true;
+      cut?: "local" | "gateway";
     }
   | { kind: "thought"; id: string; thought: Thought; revision: number }
   /** The files a bot handed over, under the message that carried them (F-115). */
@@ -172,7 +174,12 @@ const seen = (call: ActionCall, link: Link): ActionCall => ({
 });
 
 /** A bubble's text, and the gateway's id of the row it came from: its files go under it. */
-type Ref = { text: string; messageId?: string | undefined; replyToId?: string | undefined };
+type Ref = {
+  text: string;
+  messageId?: string | undefined;
+  replyToId?: string | undefined;
+  cut?: "local" | "gateway";
+};
 
 /** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
 function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
@@ -205,7 +212,16 @@ function entriesOf(
         entries.push({
           type: "bubble",
           id: messageBubbleKey(item.id, i),
-          ref: { text: block.text, messageId: block.messageId, replyToId: block.replyToId },
+          ref: {
+            text: block.text,
+            messageId: block.messageId,
+            replyToId: block.replyToId,
+            ...(block.clipped
+              ? { cut: "gateway" as const }
+              : textBlockCut(item, i)
+                ? { cut: "local" as const }
+                : {}),
+          },
         });
     } else if (block.kind === "reasoning") {
       const step = matched ? reasoning?.[ordinal++] : undefined;
@@ -371,10 +387,8 @@ export function shortenedWords(item: TranscriptItem): string | null {
     : null;
 }
 
-/** The item's note; a cut only of the block the live reply draws (`reply`) is the live row's to say. */
-function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
-  const cut = (item.cut ?? []).filter((path) => !path.startsWith(`blocks[${reply}]`));
-  const text = shortenedWords({ ...item, cut });
+function noteRow(item: TranscriptItem): ChatRow[] {
+  const text = shortenedWords(item);
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
@@ -494,6 +508,7 @@ function rowsOf(
         text: group.ref.text,
         ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
         ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
       });
     } else if (group.type === "thought") {
       thought(group.thought);
@@ -519,7 +534,6 @@ function rowsOf(
     }
   }
   rows.push(...placeFiles(item, turn, rowOf));
-  rows.push(...noteRow(item, given));
   return rows;
 }
 
@@ -686,13 +700,8 @@ export function chatRows(
       id: `live:${run.id}`,
       text: run.text,
       ...(streaming ? { streaming: true as const } : {}),
+      ...(run.cut?.includes("text") ? { cut: "local" as const } : {}),
     });
-    if (run.cut?.includes("text"))
-      rows.push({
-        kind: "note",
-        id: `shortened:live:${run.id}`,
-        text: CONVERSATION_WORDS.shortened,
-      });
     // A reply a stop or a failure cut off keeps its text, and says so (F-433).
     if (replyCutOff(run))
       rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });

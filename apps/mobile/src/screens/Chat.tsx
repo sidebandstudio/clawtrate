@@ -31,7 +31,9 @@
 // nothing read until it shows again.
 
 import {
+  actionWords,
   botMainConversationKey,
+  GATEWAY_CUT_NOTE,
   gatewayStamp,
   tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
@@ -40,6 +42,7 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
+import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -196,6 +199,11 @@ function redactRow(
     };
   // An action's calls, scrubbed before anything reads them, and its words read from them.
   if (row.kind === "action") return scrubAction(row, ctx, redact);
+  if (row.kind === "bot" && row.cut) {
+    const marker =
+      row.cut === "gateway" && row.text.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
+    return { ...row, text: excerpt(row.text.slice(0, row.text.length - marker.length)) + marker };
+  }
   // Only ids: its words are scrubbed as its view is made (presentation/messaged.ts).
   if (row.kind === "messaged" || row.kind === "received") return row;
   if (row.kind === "user")
@@ -532,7 +540,12 @@ function RowView({
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
-    case "bot":
+    case "bot": {
+      const { messageId, text } = row;
+      const shown =
+        row.cut === "gateway" && text.endsWith(GATEWAY_CUT_NOTE)
+          ? text.slice(0, -GATEWAY_CUT_NOTE.length)
+          : text;
       return (
         <HeldMessage
           env={actions}
@@ -550,10 +563,21 @@ function RowView({
             paddingHorizontal: 14,
           }}
         >
-          <Markdown text={row.text} streaming={row.streaming === true} onScreen={onScreen} />
+          <Markdown text={shown} streaming={row.streaming === true} onScreen={onScreen} />
+          {row.cut && <Txt testID="reply-ellipsis">…</Txt>}
+          {row.cut && messageId && actions?.canReadWhole && (
+            <Button
+              label={CUT_WORDS.showAll}
+              variant="quiet"
+              testID="reply-show-all"
+              style={{ paddingHorizontal: 0 }}
+              onPress={() => actions.select(messageId, text, row.id)}
+            />
+          )}
           {ringed}
         </HeldMessage>
       );
+    }
     case "files":
       return files ? (
         <BotFiles
@@ -1027,20 +1051,16 @@ export function Chat({
     : [];
   const [, refreshActivity] = useState(0);
   const expanded = (id: string) => readView(task.key, viewKeys.run(id)) === true;
-  const activity = transcript
+  const rows = transcript
     ? withRunActivity(
         shownRows,
         transcript,
         thinkingHere,
         (call) => redactCall({ ...call, lastSeen: !online, readOnly: true }, redact),
         redactExcerpt,
+        expanded,
       )
     : shownRows;
-  const rows = activity.flatMap((row): ConversationRow[] =>
-    row.kind === "activity" && expanded(row.id)
-      ? [row, ...row.details, ...(row.finished ? [row.finished] : [])]
-      : [row],
-  );
   // The question opening brings into view: only when the task waited for an answer as it opened.
   const bringCard = useRef(
     (task.status === "waiting" && task.waitingFor === "question") ||
@@ -1464,6 +1484,14 @@ export function Chat({
                 />
               ) : row.kind === "asked" ? (
                 <AskedLine row={row} connection={state.connection} />
+              ) : row.kind === "approval" ? (
+                <Txt
+                  testID="pending-approval"
+                  size={S["text-sm"]}
+                  style={{ paddingHorizontal: 14 }}
+                >
+                  {actionWords.STATE_WORDS.waitingForApproval}
+                </Txt>
               ) : row.kind === "activity" ? (
                 draw(
                   rowKey(row),

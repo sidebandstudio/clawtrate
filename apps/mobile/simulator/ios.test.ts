@@ -1576,7 +1576,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-243: on iPhone, Copy and Select Text read the whole of a shortened message", async () => {
+  it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";
     const tail = "Here is the rest of the message.";
     const start = LONG_MESSAGE.slice(0, MAX_TEXT_BLOCK_CHARS - 90).trimEnd();
@@ -1595,24 +1595,19 @@ describe("the iOS app", () => {
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
         waitFor({ id: `task-${lit(long.key)}` }, 60_000),
         tap({ id: `task-${lit(long.key)}` }),
-        // A bubble this tall is mostly off screen. Jump to its note and the last visible lines.
+        // A bubble this tall is mostly off screen. Jump to the last visible lines.
         waitFor({ id: "jump-to-latest" }, 60_000),
         tap({ id: "jump-to-latest" }),
-        waitFor(
-          {
-            id: "shortened-note",
-            text: `(${lit(CONVERSATION_WORDS.shortened)}|${lit(CONVERSATION_WORDS.truncated)})`,
-          },
-          20_000,
-        ),
+        waitFor({ id: "reply-ellipsis" }, 20_000),
+        see({ id: "reply-show-all", text: "Show all" }),
+        notSee({ id: "shortened-note" }),
         ...openMenu,
         tap("Copy"),
       ]);
       await until("Copy has the whole message", async () => pasteboard() === message);
-      setPasteboard("select-long", "Before Select Text Copy");
+      setPasteboard("select-long", "Before Show all");
       await steps("select-long", [
-        ...openMenu,
-        tap("Select Text"),
+        tap({ id: "reply-show-all" }),
         waitFor({ id: "select-text-field" }, 20_000),
         tap({ id: "select-copy" }),
         tap({ id: "select-text-done" }),
@@ -1621,7 +1616,7 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }, 20_000),
       ]);
-      await until("Select Text Copy has the whole message", async () => pasteboard() === message);
+      await until("Show all has the whole message", async () => pasteboard() === message);
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
     }
@@ -7686,6 +7681,31 @@ describe("the iOS app", () => {
       notSee({ id: "action-line" }),
     ]);
     await shoot("activity-question");
+  });
+
+  it("F-661: iPhone chat shows a waiting approval with activity closed", async ({ annotate }) => {
+    await firstRun("otto", annotate);
+    const { key } = await gatewayTask("otto", "Pending approval check");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(async () => {
+      await front.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    });
+    await pairWritingPhone(front.url);
+    await steps("approval-chat", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("otto"),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }, 120_000),
+    ]);
+    await answered("approval-pending", key, [
+      typeInto("composer-field", "#approve-once"),
+      tap({ id: "send" }),
+      waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
+      waitFor({ id: "action-line" }, 60_000),
+    ]);
+    await shoot("approval-pending");
   });
 
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {

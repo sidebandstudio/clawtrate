@@ -669,7 +669,7 @@ describe("the iPhone chat's rows", () => {
     ]);
   });
 
-  it("keeps cut live text and its shortening note when history is unavailable offline", () => {
+  it("keeps cut live text and its cut mark when history is unavailable offline", () => {
     const run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, 1),
       text: "Part of a reply",
@@ -682,14 +682,13 @@ describe("the iPhone chat's rows", () => {
       NOW,
       { connected: false, closed: false },
     );
-    expect(rows.slice(0, 2)).toEqual([
-      { kind: "bot", id: "live:run-1", text: "Part of a reply" },
-      {
-        kind: "note",
-        id: "shortened:live:run-1",
-        text: "Shortened here. Some of this message is missing from this view.",
-      },
-    ]);
+    expect(rows[0]).toEqual({
+      kind: "bot",
+      id: "live:run-1",
+      text: "Part of a reply",
+      cut: "local",
+    });
+    expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 
   it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages are not loaded", () => {
@@ -715,10 +714,8 @@ describe("the iPhone chat's rows", () => {
       id: "earlier",
       text: "Only part of this task's history is loaded here, so earlier messages may be missing.",
     });
-    const shortened = rows.find((row) => row.kind === "note" && row.id === "shortened:a2");
-    expect(shortened?.kind === "note" ? shortened.text : undefined).toBe(
-      "Shortened here. Some of this message is missing from this view.",
-    );
+    expect(rows.find((row) => row.kind === "bot")).toMatchObject({ cut: "local" });
+    expect(rows.filter((row) => row.kind === "note")).toHaveLength(1);
     const truncated = chatRows(
       task(KEY, at),
       transcript([{ ...items[0]!, truncated: true }]),
@@ -756,11 +753,10 @@ describe("the iPhone chat's rows", () => {
       transcripts: { [KEY]: transcript([mixed]) },
     }).transcripts[KEY]!;
     const rows = chatRows(task(KEY, at, { status: "done" }), bounded, "Otto", NOW, LIVE);
-    expect(rows.some((row) => row.kind === "bot" && row.text === "Final block is whole.")).toBe(
-      true,
-    );
-    expect(rows.find((row) => row.kind === "note")?.text).toBe(
-      "Shortened here. Some of this message is missing from this view.",
-    );
+    expect(rows.filter((row) => row.kind === "bot").map((row) => row.cut)).toEqual([
+      "local",
+      undefined,
+    ]);
+    expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 });
