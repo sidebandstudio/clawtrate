@@ -289,6 +289,12 @@ export function railCommands(
             throw new Error(`Another task of this bot is already called "${label}".`);
           set(changeTask(get(), found.botId, command.key, (task) => ({ ...task, title: label })));
         });
+      case "regenerateTaskName":
+        return later(() => {
+          const found = find(command.key);
+          if (!found) throw new Error(`The gateway has no task ${command.key}.`);
+          return { status: "unchanged" as const, name: found.task.title };
+        });
       case "pinTask":
         return later(() => {
           const found = find(command.key);

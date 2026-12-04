@@ -87,3 +87,10 @@
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+.updates-section .background-download {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 12px;
+}

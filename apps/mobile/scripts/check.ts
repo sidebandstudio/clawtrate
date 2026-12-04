@@ -295,22 +295,24 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
-    // Only the profile needs the bots plugin. Only F-535 needs images and the message tool.
+    // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
     const fixtures = [
       {
         name: "ordinary",
-        filter: "!bot-profile && !bot-pictures",
+        filter: "!bot-profile && !bot-pictures && !host-desktop",
         flags: titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"))
           ? ["--with-t3-code-sign-in"]
           : [],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
+      { name: "desktop", filter: "host-desktop", flags: ["--desktop", "none"] },
     ];
     const selected = new Set<string>(
       titles.map((title) => {
         if (title.startsWith("F-037 F-038:")) return "profile";
         if (title.startsWith("F-535:")) return "pictures";
+        if (title.startsWith("F-660 F-661:")) return "desktop";
         return "ordinary";
       }),
     );

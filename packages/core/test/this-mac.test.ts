@@ -3,7 +3,14 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { projectDetails } from "../src/actions.ts";
-import type { ComputerNodeOptions, HandEvent, Hands } from "../src/computer-node.ts";
+import {
+  ComputerRefusal,
+  refusalOf,
+  REFUSALS,
+  type ComputerNodeOptions,
+  type HandEvent,
+  type Hands,
+} from "../src/computer-node.ts";
 import type { KeyValueStore } from "../src/host.ts";
 import {
   noThisMac,
@@ -496,26 +503,57 @@ describe("the set-up's notes", () => {
     await new ThisMac(w.ctx).refresh();
     w.connect();
     const node = w.nodes[0]!;
-    node.onInvoke?.("screen.snapshot", null);
+    const snapshot = { command: "screen.snapshot", action: null } as const;
+    const click = { command: "computer.act", action: "left_click" } as const;
+    node.onInvoke?.(snapshot, null);
     w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
     await node.computer.snapshot(JSON.stringify({ executionId: USE }), null);
-    node.onInvoke?.("screen.snapshot", "answered");
-    node.onInvoke?.("computer.act", null);
-    node.onInvoke?.("computer.act", "COMPUTER_REFUSED");
+    node.onInvoke?.(snapshot, "answered");
+    node.onInvoke?.(click, null);
+    node.onInvoke?.(click, refusalOf(REFUSALS.ownWindow()));
+    node.onInvoke?.({ command: "computer.act", action: "type" }, null);
+    node.onInvoke?.({ command: "computer.act", action: "type" }, refusalOf(REFUSALS.ownFocus()));
     await node.computer.close();
-    expect(w.notes.slice(-6)).toEqual([
+    expect(w.notes.slice(-8)).toEqual([
       "the gateway invoked screen.snapshot",
       "a bot took the computer",
       "the node answered screen.snapshot",
-      "the gateway invoked computer.act",
-      "the node refused computer.act: COMPUTER_REFUSED",
+      "the gateway invoked computer.act left_click",
+      "the node refused computer.act left_click: COMPUTER_REFUSED, the point is on Clawtrate's own window",
+      "the gateway invoked computer.act type",
+      "the node refused computer.act type: COMPUTER_REFUSED, Clawtrate is in front for typing",
       "the bot's use of the computer ended",
     ]);
     expect(w.notes.every(isThisMacNote)).toBe(true);
     // A refusal's own words never pass for a note.
-    expect(isThisMacNote("the node refused computer.act: COMPUTER_REFUSED: that point")).toBe(
-      false,
-    );
+    expect(
+      isThisMacNote("the node refused computer.act left_click: COMPUTER_REFUSED: that point"),
+    ).toBe(false);
+  });
+
+  it("name each refusal by its fixed kind: the helper's, a bad request, an action that failed", () => {
+    expect(refusalOf(REFUSALS.unchecked())).toEqual({
+      code: "COMPUTER_REFUSED",
+      kind: "the point could not be checked against Clawtrate's windows",
+    });
+    expect(refusalOf(REFUSALS.locked()).kind).toBe("the desktop is locked");
+    expect(
+      refusalOf(
+        new ComputerRefusal(
+          "INVALID_REQUEST",
+          "INVALID_REQUEST: coordinate is outside the captured screen",
+        ),
+      ),
+    ).toEqual({ code: "INVALID_REQUEST", kind: "a point off the captured screen" });
+    expect(
+      refusalOf(new ComputerRefusal("INVALID_REQUEST", "COMPUTER_INVALID_REQUEST: invalid x")),
+    ).toEqual({
+      code: "COMPUTER_INVALID_REQUEST",
+      kind: "an invalid request",
+    });
+    expect(
+      refusalOf(new ComputerRefusal("UNAVAILABLE", "UNAVAILABLE: computer action failed")).kind,
+    ).toBe("the action failed");
   });
 
   it("tell a pairing that waits for an approval from a refused one", async () => {

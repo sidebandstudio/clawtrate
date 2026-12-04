@@ -59,6 +59,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
     "static, the providers that name a task and their small models",
+  "packages/core/src/task-names.ts:conversationSource>sections":
+    "one call's messages of one history page the gateway answered, returned as one string",
+  "packages/core/src/task-names.ts:conversationSource>chosen":
+    "one call's choice among those messages, within 1000 characters, returned as one string",
   "packages/core/src/computer-node.ts:COMPUTER_CAPS": "static, the node's two capabilities",
   "packages/core/src/computer-node.ts:COMPUTER_COMMANDS": "static, the node's two commands",
   "packages/core/src/computer-node.ts:COMPUTER_ACTIONS": "static, the fifteen actions it declares",
@@ -445,6 +449,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/computer-node.ts:REFUSAL_KINDS":
+    "static, the fixed words of each kind of refusal the computer node gives",
+  "packages/core/src/computer-node.ts:KIND_BY_MESSAGE":
+    "static, each of the node's own refusals by its message, to its fixed kind",
   "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
     "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":

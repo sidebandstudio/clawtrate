@@ -23,5 +23,6 @@ export const noDesktopUpdates: DesktopUpdates = {
   chooseTrack: refuse,
   download: refuse,
   restart: refuse,
+  setBackgroundDownload: refuse,
   subscribe: () => () => {},
 };

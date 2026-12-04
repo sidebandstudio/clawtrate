@@ -31,6 +31,7 @@ export function Access({
   testID,
   style,
   cleartextShown = false,
+  compact = false,
   adminFor,
 }: {
   connection: ConnectionState;
@@ -40,6 +41,8 @@ export function Access({
   style?: StyleProp<ViewStyle>;
   /** The screen shows the cleartext notice already (Settings' connection card). */
   cleartextShown?: boolean;
+  /** A nearby state word already says why access is needed. */
+  compact?: boolean;
   /** The action this screen asks for admin to perform. */
   adminFor?: string;
 }) {
@@ -48,34 +51,38 @@ export function Access({
   const words = accessWords(connection, botName, need, adminFor);
   if (!words) return null;
   const upgrade = connection.upgrade;
+  const showStatus = !compact || phoneAccess(connection, need) !== "reads";
+  const status = `${words.lead}${compact ? "" : words.rest}`;
   // Offline, the request may be asked again when it connects: nothing promises how it ends.
   const waiting = phoneAccess(connection, need) === "waiting" && connection.status === "connected";
   const command = shownCommand(connection, redact, need);
   return (
     <View style={[{ gap: S["space-2"] }, style]}>
-      <View
-        testID={testID}
-        accessible
-        accessibilityLiveRegion="polite"
-        accessibilityLabel={redact(`${words.lead}${words.rest}`)}
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-2"],
-          paddingHorizontal: S["space-4"],
-          paddingVertical: S["space-3"],
-          borderRadius: 24,
-          backgroundColor: c["bg-bubble"],
-        }}
-      >
-        <EyeIcon color={c["text-muted"]} />
-        <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-          <Txt size={S["text-sm"]} weight="medium">
-            {redact(words.lead)}
+      {showStatus && (
+        <View
+          testID={testID}
+          accessible
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={redact(status)}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: S["space-2"],
+            paddingHorizontal: S["space-4"],
+            paddingVertical: S["space-3"],
+            borderRadius: 24,
+            backgroundColor: c["bg-bubble"],
+          }}
+        >
+          <EyeIcon color={c["text-muted"]} />
+          <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
+            <Txt size={S["text-sm"]} weight="medium">
+              {redact(words.lead)}
+            </Txt>
+            {!compact && redact(words.rest)}
           </Txt>
-          {redact(words.rest)}
-        </Txt>
-      </View>
+        </View>
+      )}
       {command && (
         <Txt
           testID={`${testID}-command`}
