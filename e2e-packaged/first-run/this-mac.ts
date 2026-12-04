@@ -85,8 +85,32 @@ export type ThisMacStep = {
   modelSaw: ComputerTurn | null;
   /** The test window's events during the step, by kind. */
   testWindowSaw: Record<string, number> | null;
-  /** Whether the window showed the composer, a sheet or dialog, and the Work pane. */
-  screenShowed: { composer: boolean; sheet: boolean; workPane: boolean } | null;
+  /**
+   * What the window showed at the failure, from the same read as `rowSays`: the composer, a sheet
+   * or dialog, the Work pane's toggle ("Hide work panel"), the pane as a drawer over the
+   * conversation ("Close work panel"), and its elements' roles by count (roles only).
+   */
+  screenShowed: {
+    composer: boolean;
+    sheet: boolean;
+    workPane: boolean;
+    workDrawer: boolean;
+    roles: Record<string, number>;
+  } | null;
+  /** The app's windows as the window server has them (`windowFacts`), for a picture withheld. */
+  windowsShowed: WindowFacts | null;
+};
+
+export type WindowFacts = {
+  appAlive: boolean;
+  /** The app in front: Clawtrate, the test window, System Settings or another app. */
+  frontmost: "Clawtrate" | "the test window" | "System Settings" | "another app" | null;
+  /** The app's own windows on screen (its main window, and the pill while a bot uses this Mac). */
+  appWindows: number;
+  /** Its main window (the largest), in points, wholly on the screen or not. */
+  mainWindow: { width: number; height: number; onScreen: boolean } | null;
+  /** The windows in front of it that overlap it, by whose. */
+  coveredBy: ("the test window" | "another app")[];
 };
 export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
 
@@ -127,6 +151,73 @@ export function appNotes(output: string, from = 0): string[] {
 /** The scenario's last words (tools/dev-gateway/src/scenarios.ts, `computer`): its run ended. */
 const RUN_ENDED =
   /Used the computer: \d+ calls|Held and let go|The computer refused|The screenshot had no size|Name the points/;
+
+/** Whether the elements show the conversation's composer ("Message …"). */
+const composerIn = (elements: { role: string; text: string }[]) =>
+  elements.some(({ role, text }) => /^AXText(?:Area|Field)$/.test(role) && /^Message /.test(text));
+
+/** The window server's account of the app's windows, in fixed terms only. */
+export function windowFacts(
+  list: { pid: number; layer: number; bounds: Box }[],
+  ids: { app: number; testWindow: number; frontmost: number | null; settings: boolean },
+  screen: Screen,
+  appAlive: boolean,
+): WindowFacts {
+  const normal = list.filter(({ layer }) => layer === 0);
+  const own = normal.filter(({ pid }) => pid === ids.app);
+  const main = own.reduce<(typeof own)[number] | null>(
+    (big, w) =>
+      !big || w.bounds.Width * w.bounds.Height > big.bounds.Width * big.bounds.Height ? w : big,
+    null,
+  );
+  const overlaps = (a: Box, b: Box) =>
+    a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+  // The window server lists windows front to back.
+  const before = main ? normal.slice(0, normal.indexOf(main)) : [];
+  const whose = (pid: number) => (pid === ids.testWindow ? "the test window" : "another app");
+  return {
+    appAlive,
+    frontmost:
+      ids.frontmost === null
+        ? null
+        : ids.frontmost === ids.app
+          ? "Clawtrate"
+          : ids.frontmost === ids.testWindow
+            ? "the test window"
+            : ids.settings
+              ? "System Settings"
+              : "another app",
+    appWindows: own.length,
+    mainWindow: main
+      ? {
+          width: Math.round(main.bounds.Width),
+          height: Math.round(main.bounds.Height),
+          onScreen:
+            main.bounds.X >= 0 &&
+            main.bounds.Y >= 0 &&
+            main.bounds.X + main.bounds.Width <= screen.width &&
+            main.bounds.Y + main.bounds.Height <= screen.height,
+        }
+      : null,
+    coveredBy: [
+      ...new Set(
+        before
+          .filter((w) => w.pid !== ids.app && overlaps(w.bounds, main!.bounds))
+          .map((w) => whose(w.pid)),
+      ),
+    ],
+  };
+}
+
+/** The frontmost process's pid, and whether it is System Settings. */
+async function frontmost(): Promise<{ pid: number | null; settings: boolean }> {
+  const { stdout } = await run("/usr/bin/osascript", [
+    "-e",
+    'tell application "System Events" to tell (first process whose frontmost is true) to return (unix id as text) & " " & bundle identifier',
+  ]);
+  const [pid, bundle] = stdout.trim().split(" ");
+  return { pid: Number(pid) || null, settings: bundle === "com.apple.systempreferences" };
+}
 
 export type ConversationFacts = {
   /** The step's own message is in the conversation. */
@@ -347,13 +438,31 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         ),
         screenShowed: d.alive()
           ? {
-              composer: seen.some(
-                ({ role, text }) => /^AXText(?:Area|Field)$/.test(role) && /^Message /.test(text),
-              ),
+              composer: composerIn(seen),
               sheet: seen.some(({ role }) => role === "AXSheet" || role === "AXDialog"),
               workPane: seen.some(({ text }) => text === "Hide work panel"),
+              workDrawer: seen.some(({ text }) => text === "Close work panel"),
+              roles: seen.reduce<Record<string, number>>((count, { role }) => {
+                if (/^AX[A-Za-z]{1,40}$/.test(role)) count[role] = (count[role] ?? 0) + 1;
+                return count;
+              }, {}),
             }
           : null,
+        windowsShowed: await Promise.all([windows(), frontmost().catch(() => null)])
+          .then(([list, front]) =>
+            windowFacts(
+              list,
+              {
+                app: d.appPid,
+                testWindow: d.testWindowPid,
+                frontmost: front?.pid ?? null,
+                settings: front?.settings ?? false,
+              },
+              screen,
+              d.alive(),
+            ),
+          )
+          .catch(() => null),
       };
       steps.push(failed);
       const { step: _, status: __, ...detail } = failed;
@@ -375,12 +484,15 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       modelSaw: null,
       testWindowSaw: null,
       screenShowed: null,
+      windowsShowed: null,
     });
     console.log(`this-mac: passed ${name} (${seconds()} s)`);
   };
   const send = async (message: string) => {
     sentNow = message;
     await d.focus();
+    // The driver's compose finds nothing silently: typing would go wherever focus is.
+    need("the conversation's composer is there", composerIn(await d.read()), "the composer");
     await d.compose();
     await d.type(message);
     await d.enter();
@@ -450,6 +562,18 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         // The row's button is named "<name>, awake" (ThisMacRow.tsx): its word is read from there.
         await until(async () => rowWordOf(await d.read()) === "awake", 90),
         "the row saying Awake",
+      );
+    });
+
+    // Back to the conversation. Below the Work pane's docking width (layout.ts, DOCK_FROM) the pane
+    // is a drawer over it, and what is behind is inert, the composer included: closed, as a person
+    // would, with its own Close.
+    await step("back to the conversation", async () => {
+      if (!composerIn(await d.read())) await press("Close work panel");
+      need(
+        "the conversation's composer is back",
+        await until(async () => composerIn(await d.read()), 10),
+        "the composer",
       );
     });
 

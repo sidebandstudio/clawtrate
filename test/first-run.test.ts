@@ -50,6 +50,7 @@ import {
   conversationFacts,
   modelSawOf,
   rowWordOf,
+  windowFacts,
 } from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
@@ -1251,5 +1252,40 @@ describe("The this-Mac phase's account of a bot's use of the computer", () => {
     expect(modelSawOf({ ...turn, results: ["COMPUTER_REFUSED: that point"] })).toBeNull();
     expect(modelSawOf({ ...turn, lastAnswer: "Used the computer" })).toBeNull();
     expect(modelSawOf(null)).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of the app's windows", () => {
+  const screen = { width: 1920, height: 1080 };
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  const ids = { app: 10, testWindow: 20, frontmost: 10, settings: false };
+
+  it("names the main window, the app's windows, what is in front and what covers it", () => {
+    // The window server lists windows front to back; the menu bar is a layer of its own.
+    const list = [
+      { pid: 1, layer: 25, bounds: box(0, 0, 1920, 25) },
+      { pid: 10, layer: 0, bounds: box(800, 900, 300, 40) },
+      { pid: 20, layer: 0, bounds: box(1190, 324, 615, 280) },
+      { pid: 10, layer: 0, bounds: box(0, 25, 1114, 1020) },
+      { pid: 30, layer: 0, bounds: box(100, 100, 400, 300) },
+    ];
+    expect(windowFacts(list, ids, screen, true)).toEqual({
+      appAlive: true,
+      frontmost: "Clawtrate",
+      appWindows: 2,
+      mainWindow: { width: 1114, height: 1020, onScreen: true },
+      coveredBy: [],
+    });
+    const covered = [list[4]!, ...list.slice(0, 4)];
+    expect(
+      windowFacts(covered, { ...ids, frontmost: 30, settings: true }, screen, true),
+    ).toMatchObject({ frontmost: "System Settings", coveredBy: ["another app"] });
+    expect(windowFacts([], { ...ids, frontmost: null }, screen, false)).toEqual({
+      appAlive: false,
+      frontmost: null,
+      appWindows: 0,
+      mainWindow: null,
+      coveredBy: [],
+    });
   });
 });
