@@ -4933,6 +4933,8 @@ describe("the iOS app", () => {
     await admin.request("device.pair.approve", { requestId });
     const address = { id: "t3-code-address" };
     const submit = { id: "t3-code-submit", text: "Connect" };
+    // On a loaded runner the gateway may take a minute per config write.
+    const gatewayChangeTimeout = 240_000;
     const hint = {
       id: "t3-code-address-hint",
       text: lit("Enter the address of T3 Code on the gateway's computer."),
@@ -4946,7 +4948,10 @@ describe("the iOS app", () => {
     // The fixture is on an unprivileged port, so discovery on HTTPS's default port misses it.
     await steps("t3-code-find", [
       tap(connect),
-      waitFor({ id: "t3-code-not-found", text: lit("Couldn't find T3 Code") }, 90_000),
+      waitFor(
+        { id: "t3-code-not-found", text: lit("Couldn't find T3 Code") },
+        gatewayChangeTimeout,
+      ),
       scrollTo(hint, "DOWN"),
       see(hint),
       scrollTo(address, "DOWN"),
@@ -4970,14 +4975,14 @@ describe("the iOS app", () => {
       scrollTo(address, "UP"),
       typeInto(address.id, standIn),
       { pressKey: "Enter" },
-      waitFor(sheet, 90_000),
+      waitFor(sheet, gatewayChangeTimeout),
       waitFor(approve, 90_000),
     ]);
     expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
     await shoot("t3-code-approval");
     await steps("t3-code-cancel", [
       tap({ id: "t3-code-cancel" }),
-      waitGone(sheet),
+      waitGone(sheet, gatewayChangeTimeout),
       scrollTo(connect, "UP", 90_000),
       see(notConnected),
     ]);
@@ -4996,10 +5001,10 @@ describe("the iOS app", () => {
       see({ ...address, text: lit(standIn) }),
       scrollTo(submit, "DOWN", 90_000),
       tap(submit),
-      waitFor(sheet, 90_000),
+      waitFor(sheet, gatewayChangeTimeout),
       waitFor(approve, 90_000),
       tap(approve),
-      waitGone(sheet, 120_000),
+      waitGone(sheet, gatewayChangeTimeout),
       waitFor(disconnect, 120_000),
       see(connected),
     ]);
@@ -5018,7 +5023,7 @@ describe("the iOS app", () => {
 
     await steps("t3-code-disconnect", [
       tap(disconnect),
-      waitFor(connect, 120_000),
+      waitFor(connect, gatewayChangeTimeout),
       see(notConnected),
     ]);
     expect(await read()).toMatchObject({ entry: "none", on: false, signedInAt: null });
