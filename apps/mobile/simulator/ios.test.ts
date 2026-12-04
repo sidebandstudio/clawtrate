@@ -43,6 +43,7 @@ import {
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
+  connectT3Code,
   loadT3Code,
   openClawAtLeast,
   T3_SERVER,
@@ -4816,7 +4817,7 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code requires a reachable address, returns through the sheet, cancels and disconnects", async ({
+  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code tries the gateway's host first, then asks for an address, returns through the sheet, cancels and disconnects", async ({
     skip,
   }) => {
     const admin = await operator("Clawtrate T3 Code check", [
@@ -4841,19 +4842,28 @@ describe("the iOS app", () => {
     await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
     expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
     writeFileSync(observed, "");
-    const read = () => loadT3Code((method, params) => admin.request(method, params));
+    const request = (method: string, params: Record<string, unknown>) =>
+      admin.request(method, params);
+    const read = () => loadT3Code(request);
+    expect(await connectT3Code({ request, answered: () => false }, loopback)).toMatchObject({
+      status: "done",
+      view: { entry: "ours", url: loopback, on: false },
+    });
     const standInLog = async (): Promise<T3HttpLog> =>
       (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
     const before = await standInLog();
 
     let waitingForUpgrade: unknown;
     let configWrites = 0;
+    let loginAsked = 0;
     const returns = new Map<string, boolean>();
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
         if (frame.method === "device.scopes.waitUpgrade")
           waitingForUpgrade = frame.params?.requestId;
         if (frame.method === "config.patch") configWrites += 1;
+        if (frame.method === "mcp.authLogin" && frame.params?.serverName === T3_SERVER)
+          loginAsked += 1;
         // Keep only the RPC id. The callback URL and its code never enter a test record.
         if (
           frame.id &&
@@ -4871,6 +4881,7 @@ describe("the iOS app", () => {
     });
     onTestFinished(() => front.close());
     const phone = await pairWritingPhone(front.url);
+    const inferred = `https://${new URL(front.url).hostname}/mcp`;
     const row = { id: "t3-code-row" };
     const connect = { id: "t3-code-connect" };
     const disconnect = { id: "t3-code-disconnect" };
@@ -4920,22 +4931,45 @@ describe("the iOS app", () => {
       )?.requestId;
     });
     await admin.request("device.pair.approve", { requestId });
-    const writesBefore = configWrites;
-    await steps("t3-code-loopback", [
+    const address = { id: "t3-code-address" };
+    const submit = { id: "t3-code-submit", text: "Connect" };
+    const hint = {
+      id: "t3-code-address-hint",
+      text: lit("Enter the address of T3 Code on the gateway's computer."),
+    };
+    await steps("t3-code-ready", [
       scrollTo(connect, "UP", 120_000),
       waitFor(notConnected),
+      notSee(address),
+    ]);
+    await shoot("t3-code-one-press");
+    // The fixture is on an unprivileged port, so discovery on HTTPS's default port misses it.
+    await steps("t3-code-find", [
       tap(connect),
-      waitFor({ id: "t3-code-address" }),
-      typeInto("t3-code-address", loopback),
+      waitFor({ id: "t3-code-not-found", text: lit("Couldn't find T3 Code") }, 90_000),
+      scrollTo(hint, "DOWN"),
+      see(hint),
+      scrollTo(address, "DOWN"),
+      see({ ...address, text: lit(inferred) }),
+      notSee(sheet),
+    ]);
+    expect(loginAsked).toBe(1);
+    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
+    await shoot("t3-code-address-fallback");
+    const writesBefore = configWrites;
+    await steps("t3-code-loopback", [
+      typeInto(address.id, loopback),
       { pressKey: "Enter" },
+      scrollTo({ id: "t3-code-problem" }, "DOWN"),
       waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
       notSee(sheet),
     ]);
     expect(configWrites).toBe(writesBefore);
-    expect(await read()).toMatchObject({ entry: "none", on: false });
+    expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
     await steps("t3-code-address", [
-      typeInto("t3-code-address", standIn),
-      tap({ id: "t3-code-submit", text: "Connect" }),
+      scrollTo(address, "UP"),
+      typeInto(address.id, standIn),
+      { pressKey: "Enter" },
       waitFor(sheet, 90_000),
       waitFor(approve, 90_000),
     ]);
@@ -4958,6 +4992,10 @@ describe("the iOS app", () => {
 
     await steps("t3-code-approve", [
       tap(connect),
+      scrollTo(address, "DOWN", 90_000),
+      see({ ...address, text: lit(standIn) }),
+      scrollTo(submit, "DOWN", 90_000),
+      tap(submit),
       waitFor(sheet, 90_000),
       waitFor(approve, 90_000),
       tap(approve),

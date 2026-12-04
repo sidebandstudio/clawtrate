@@ -18,13 +18,14 @@ describe("the iPhone T3 Code approval origins", () => {
   });
 
   it("uses exact HTTPS origins for the configured server and T3 Connect", () => {
-    const configured = t3ApprovalOrigin("https://T3.example.com:8443/mcp")!;
-    const origins = t3ApprovalOrigins(configured);
+    const configured = "https://T3.example.com:8443/mcp";
+    const origins = t3ApprovalOrigins("https://t3.example.com:8443/approve", configured);
     expect(origins).toEqual(["https://t3.example.com:8443", "https://app.t3.codes"]);
     expect(origins).toContain(t3ApprovalOrigin("https://app.t3.codes:443/approve-agent"));
     expect(origins).not.toContain(
       t3ApprovalOrigin("https://app.t3.codes.example.com/approve-agent"),
     );
     expect(origins).not.toContain(t3ApprovalOrigin("https://t3.example.com/mcp"));
+    expect(t3ApprovalOrigins("https://app.t3.codes/approve-agent", configured)).toBeNull();
   });
 });

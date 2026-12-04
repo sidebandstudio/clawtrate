@@ -3,6 +3,7 @@ import {
   gatewayStamp,
   initialT3Code,
   t3Address,
+  t3AddressAway,
   type ConnectionState,
   type GatewayStamp,
   type T3CodeState,
@@ -40,6 +41,18 @@ import { Button, RoundButton, Txt } from "./ui.tsx";
 const TITLE = "T3 Code";
 const ADDRESS = "T3 Code's HTTPS address";
 const HTTPS_ADDRESS = "Enter a reachable HTTPS address.";
+const NOT_FOUND = "Couldn't find T3 Code";
+const ADDRESS_HINT = "Enter the address of T3 Code on the gateway's computer.";
+
+function offeredAddress(gatewayUrl: string | null, saved: string | null): string | null {
+  let host = "";
+  try {
+    if (gatewayUrl) host = new URL(gatewayUrl).hostname;
+  } catch {
+    // An address that can't be read supplies no host.
+  }
+  return t3AddressAway(null, saved, host)?.url ?? null;
+}
 
 type Sheet = {
   link: string;
@@ -63,9 +76,12 @@ export function T3CodeConnect({
   const { c, scheme } = useTheme();
   const reduceMotion = useReduceMotion(true);
   const { gatewayId, target, connectedAt, canAdmin } = connection;
-  const { view, waiting, ended, tried, readFailed } = state;
+  const { view, waiting, ended, tried, away, readFailed } = state;
   const [readOn, setReadOn] = useState<ShownStamp | null>(null);
+  const [editAddress, setEditAddress] = useState(false);
   const [typed, setTyped] = useState<string | null>(null);
+  const retry = ended === "unreachable" || away ? tried : null;
+  const address = typed ?? retry;
   const [problem, setProblem] = useState<string | null>(null);
   const [adminFor, setAdminFor] = useState<string | null>(null);
   const [busy, setBusy] = useState<"connect" | "change" | null>(null);
@@ -158,52 +174,55 @@ export function T3CodeConnect({
       setAdminFor("Connecting T3 Code");
       return;
     }
-    const chosen = typed ?? (view?.entry === "ours" ? view.url : null);
+    const given = editAddress ? address : null;
+    const chosen =
+      given ?? offeredAddress(connection.gatewayUrl, view?.entry === "ours" ? view.url : null);
     if (chosen === null) {
       setTyped("");
+      setEditAddress(true);
       return;
     }
     const checked = t3Address(chosen);
     if ("problem" in checked) {
-      setTyped(chosen);
       setProblem(
         checked.problem === "not-secure" ? HTTPS_ADDRESS : T3_ADDRESS_WORDS[checked.problem],
       );
       return;
     }
-    const origin = t3ApprovalOrigin(checked.url);
-    if (!origin) {
+    if (!t3ApprovalOrigin(checked.url)) {
       setTyped("");
+      setEditAddress(true);
       setProblem(HTTPS_ADDRESS);
       return;
     }
-    const origins = t3ApprovalOrigins(origin);
     Keyboard.dismiss();
     void press("connect", async (stamp) => {
-      const out = await send({ type: "connectT3Code", address: checked.url, stamp });
-      if (out.status === "stopped") {
-        if (out.outcome.status === "refused" && out.outcome.reason === "address") setTyped(chosen);
-        return out.outcome;
+      if (given !== null) setTyped(given);
+      const out = await send({
+        type: "connectT3Code",
+        address: checked.url,
+        stamp,
+        ...(given === null ? { remembered: true as const } : {}),
+      });
+      if (out.status !== "link") {
+        if (mounted.current && current(stamp)) {
+          setTyped(null);
+          setEditAddress(true);
+        }
+        return out.status === "stopped" ? out.outcome : null;
       }
-      if (out.status === "ended" && mounted.current && current(stamp)) {
-        const attempt = client.store.get().t3Code;
-        if (attempt?.ended === "unreachable") setTyped(attempt.tried ?? checked.url);
-      }
-      if (out.status === "link" && current(stamp)) {
+      if (current(stamp)) {
         if (!mounted.current) return send({ type: "endT3SignIn", stamp });
-        const approvalOrigin = t3ApprovalOrigin(out.link);
-        if (!approvalOrigin || !origins.includes(approvalOrigin)) {
-          if (mounted.current) {
-            setTyped("");
-            setProblem(HTTPS_ADDRESS);
-          }
+        if (!client.store.get().t3Code?.waiting) return null;
+        setTyped(null);
+        setEditAddress(false);
+        const origins = t3ApprovalOrigins(out.link, out.url);
+        if (!origins) {
+          setProblem("Couldn't open the approval page.");
           return send({ type: "endT3SignIn", stamp });
         }
-        if (client.store.get().t3Code?.waiting) {
-          setTyped(null);
-          setBrowserFailed(false);
-          setSheet({ link: out.link, origins, navigation: t3Return(), stamp });
-        }
+        setBrowserFailed(false);
+        setSheet({ link: out.link, origins, navigation: t3Return(), stamp });
       }
       return null;
     });
@@ -257,7 +276,7 @@ export function T3CodeConnect({
         void read();
         break;
       case "connect":
-        if (canAdmin && shown === "unreachable" && tried) setTyped(tried);
+        if (canAdmin && retry !== null) setEditAddress(true);
         else connect();
         break;
       case "disconnect":
@@ -288,12 +307,15 @@ export function T3CodeConnect({
             : status;
   const closeSetup = () => {
     if (busy !== null) return;
+    setEditAddress(false);
     setTyped(null);
     setAdminFor(null);
     setShowStatus(false);
     setProblem(null);
   };
-  const editing = canAdmin && typed !== null;
+  const editing =
+    canAdmin && editAddress && ((action === "connect" && address !== null) || busy === "connect");
+  const notFound = ended === "unreachable" || retry === "";
   const setup = editing || asking || showStatus || problem !== null;
   return (
     <View testID="t3-code-row">
@@ -398,18 +420,25 @@ export function T3CodeConnect({
               >
                 {editing && (
                   <>
-                    <Txt size={S["text-sm"]} color="text-muted">
-                      {ADDRESS}
+                    {notFound && (
+                      <Txt testID="t3-code-not-found" weight="medium">
+                        {NOT_FOUND}
+                      </Txt>
+                    )}
+                    <Txt testID="t3-code-address-hint" size={S["text-sm"]} color="text-muted">
+                      {ADDRESS_HINT}
                     </Txt>
                     <TextInput
                       testID="t3-code-address"
                       accessibilityLabel={ADDRESS}
-                      value={typed}
+                      accessibilityHint={ADDRESS_HINT}
+                      value={address ?? ""}
                       onChangeText={setTyped}
                       onSubmitEditing={connect}
                       autoCapitalize="none"
                       autoCorrect={false}
-                      autoFocus={typed === ""}
+                      selectTextOnFocus
+                      editable={!disabled && busy === null}
                       keyboardType="url"
                       returnKeyType="go"
                       style={{
@@ -420,16 +449,11 @@ export function T3CodeConnect({
                         padding: S["space-3"],
                       }}
                     />
-                    {shown === "unreachable" && (
-                      <Txt size={S["text-sm"]} color="text-muted">
-                        {T3_STATE_WORDS.unreachable}
-                      </Txt>
-                    )}
                     <Button
                       testID="t3-code-submit"
                       label={busy === "connect" ? "Connecting…" : "Connect"}
                       variant="primary"
-                      disabled={disabled || busy !== null || typed.trim() === ""}
+                      disabled={disabled || busy !== null || !address?.trim()}
                       onPress={connect}
                     />
                   </>
