@@ -11,6 +11,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { desktopSignInKey, desktopSignIns } from "../../../packages/core/src/desktop.ts";
 import {
   helloOk,
   deferred,
@@ -621,6 +622,64 @@ describe("iPhone gateways", () => {
     expect(store.identitiesToErase(URL_A)).toEqual([]);
     await store.confirm(saved(URL_B, "different"));
     expect(store.identitiesToErase(URL_A)).toEqual(["shared"]);
+  });
+
+  it("F-390 F-655: erases a saved computer sign-in after removing its last inactive address", async () => {
+    const alias = "wss://studio-alias.example.test";
+    const keychain = phoneStorage();
+    const store = createGatewayStore(keychain);
+    const client = new ClawtrateClient(
+      { ...testHost(new QuietGateway("gw-a").fake, keychain), storage: store.storage },
+      PHONE_CLIENT,
+    );
+    onTestFinished(() => client.stop());
+    const gateways = manageGateways(
+      store,
+      client,
+      true,
+      () => {},
+      async () => {},
+    );
+    client.store.subscribe(gateways.observe);
+    await gateways.start();
+    await until(() => client.state.connection.gatewayId === "gw-a");
+    await paired(store, URL_B, "gw-b");
+    await paired(store, alias, "gw-b");
+
+    const deviceId = client.state.connection.deviceId!;
+    const saveSignIn = (gatewayId: string, url: string) =>
+      desktopSignIns({
+        storage: keychain,
+        secure: async () => true,
+        gatewayId: () => gatewayId,
+        deviceId: () => deviceId,
+        gatewayUrl: () => url,
+        session: new Map(),
+      }).save({ username: "fixture", password: ["fixture", "password"].join("-") });
+    await saveSignIn("gw-a", URL_A);
+    await saveSignIn("gw-b", URL_B);
+    await saveSignIn("gw-b", alias);
+    const bSignIn = desktopSignInKey("gw-b", deviceId);
+    const index = (url: string) =>
+      `deviceToken:${encodeURIComponent(url)}:${deviceId}:desktop-sign-in-gateway`;
+
+    expect(await gateways.remove(URL_B)).toBe(true);
+    expect(await keychain.get(index(URL_B))).toBeNull();
+    expect(await keychain.get(bSignIn)).not.toBeNull();
+    expect(await keychain.get(index(alias))).toBe("gw-b");
+
+    expect(await gateways.remove(alias)).toBe(true);
+    expect(await keychain.get(index(alias))).toBeNull();
+    expect(await keychain.get(bSignIn)).toBeNull();
+    expect(await keychain.get(desktopSignInKey("gw-a", deviceId))).not.toBeNull();
+    expect(client.state.connection.gatewayUrl).toBe(URL_A);
+
+    await paired(store, alias, "gw-a");
+    await saveSignIn("gw-a", alias);
+    expect(await gateways.remove(URL_A)).toBe(true);
+    expect(await keychain.get(index(URL_A))).toBeNull();
+    expect(await keychain.get(desktopSignInKey("gw-a", deviceId))).not.toBeNull();
+    expect(client.state.connection.gatewayUrl).toBe(alias);
   });
 
   it("F-390: a failed erase keeps the entry for Try again, which removes it", async () => {

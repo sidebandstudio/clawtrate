@@ -20,6 +20,7 @@ import {
 } from "react";
 import {
   Animated,
+  AppState,
   Easing,
   Keyboard,
   Pressable,
@@ -41,6 +42,7 @@ import { Button, Txt } from "./ui.tsx";
 
 const DesktopPicture = lazy(() => import("./DesktopPicture.tsx"));
 const ease = () => Easing.out(Easing.cubic);
+const FIRST_FRAME_MS = 15_000;
 
 const words: Record<DesktopPane["status"], string> = {
   unknown: "",
@@ -291,6 +293,13 @@ export function TaskComputer({
   const [painted, setPainted] = useState(0);
   const desktop = pane?.key === taskKey ? pane.desktop : noDesktop;
   const { n, control } = desktop;
+  const stoppedInput = useRef(0);
+  const [released, setReleased] = useState(0);
+  const controlling = control && released !== n;
+  const allowWrite = useCallback(
+    (observer: number) => AppState.currentState === "active" && stoppedInput.current !== observer,
+    [],
+  );
   const status = failed ? "unreachable" : desktop.status;
   const open = inFront && online && (status === "connecting" || status === "live") && n !== 0;
   const live = open && status === "live" && painted === n;
@@ -314,19 +323,32 @@ export function TaskComputer({
   };
 
   useLayoutEffect(() => {
-    if (!inFront || !online || !advertised || fileConnection(client.store.get(), opened) === null)
-      return;
+    if (!online || !advertised) return;
     let active = true;
-    // The chat's hold can arrive after its details, in the same render.
-    void Promise.resolve().then(() => {
-      if (active && fileConnection(client.store.get(), opened) !== null)
-        void send({ type: "computerShow", key: taskKey }).catch(() => {});
-    });
-    return () => {
-      active = false;
+    let shown = false;
+    const leave = () => {
+      if (!shown) return;
+      shown = false;
       void send({ type: "computerLeave" }).catch(() => {});
     };
-  }, [advertised, client, inFront, online, opened, send, session, taskKey]);
+    const show = (appState: string | null) => {
+      if (!active) return;
+      if (appState !== "active") {
+        leave();
+      } else if (!shown && fileConnection(client.store.get(), opened) !== null) {
+        shown = true;
+        void send({ type: "computerShow", key: taskKey }).catch(() => {});
+      }
+    };
+    const subscription = AppState.addEventListener("change", show);
+    // The chat's hold can arrive after its details, in the same render.
+    void Promise.resolve().then(() => show(AppState.currentState ?? null));
+    return () => {
+      active = false;
+      subscription.remove();
+      leave();
+    };
+  }, [advertised, client, online, opened, send, session, taskKey]);
 
   const measureThumb = useCallback(() => {
     if (stage.current)
@@ -364,8 +386,12 @@ export function TaskComputer({
   }, [full, onExpanded]);
 
   const watch = () => {
+    if (!controlling) return;
+    // A WebView message can arrive before React redraws or the host closes this observer.
+    stoppedInput.current = n;
+    setReleased(n);
     keyboard.current?.blur();
-    if (control) command({ type: "desktopControl", control: false });
+    command({ type: "desktopControl", control: false });
   };
   const back = () => {
     watch();
@@ -379,6 +405,12 @@ export function TaskComputer({
     setFailed(true);
     void send({ type: "computerLeave" }).catch(() => {});
   }, [client, n, send, viewer]);
+  const waitingForFrame = open && painted !== n;
+  useEffect(() => {
+    if (!waitingForFrame) return;
+    const timeout = setTimeout(failedPicture, FIRST_FRAME_MS);
+    return () => clearTimeout(timeout);
+  }, [failedPicture, waitingForFrame]);
 
   const word =
     computerWorking(state.transcripts) && (live || status === "same-computer")
@@ -509,8 +541,9 @@ export function TaskComputer({
           <Suspense fallback={null}>
             <DesktopPicture
               n={n}
-              watching={full && !control}
-              control={full && control && live}
+              watching={full && !controlling}
+              control={full && controlling && live}
+              allowWrite={allowWrite}
               keys={keys}
               onFrame={setPainted}
               onEnd={failedPicture}
@@ -534,17 +567,17 @@ export function TaskComputer({
           />
           <View pointerEvents="box-none" style={[styles.controls, { bottom: safe.bottom + 12 }]}>
             <ModePill
-              control={control}
-              live={live}
+              control={controlling}
+              live={live && released !== n}
               reduce={reduce}
               watch={watch}
               take={() => {
-                if (control) keyboard.current?.focus();
+                if (controlling) keyboard.current?.focus();
                 else command({ type: "desktopControl", control: true });
               }}
             />
           </View>
-          {control && live && (
+          {controlling && live && (
             <TextInput
               ref={keyboard}
               testID="phone-computer-typing"

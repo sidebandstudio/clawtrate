@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -20,6 +19,7 @@ export default function DesktopPicture({
   n,
   watching,
   control,
+  allowWrite,
   onFrame,
   onEnd,
   keys,
@@ -27,6 +27,7 @@ export default function DesktopPicture({
   n: number;
   watching: boolean;
   control: boolean;
+  allowWrite: (n: number) => boolean;
   onFrame: (n: number) => void;
   onEnd: () => void;
   keys: Ref<DesktopKeys>;
@@ -53,13 +54,15 @@ export default function DesktopPicture({
     if (ready) inject(`mode(${watching},${control})`);
   }, [control, inject, n, ready, watching]);
 
-  useEffect(() => {
-    if (ready) return;
-    const timeout = setTimeout(onEnd, 15_000);
-    return () => clearTimeout(timeout);
-  }, [onEnd, ready]);
-
-  useImperativeHandle(keys, () => ({ key: (keysym) => inject(`key(${keysym})`) }), [inject]);
+  useImperativeHandle(
+    keys,
+    () => ({
+      key: (keysym) => {
+        if (allowWrite(n)) inject(`key(${keysym})`);
+      },
+    }),
+    [allowWrite, inject, n],
+  );
 
   const message = async ({ nativeEvent }: WebViewMessageEvent) => {
     let received: { type?: string; n?: number; data?: string };
@@ -74,7 +77,8 @@ export default function DesktopPicture({
     }
     if (received?.n !== n || current.current !== n) return;
     if (received.type === "write" && typeof received.data === "string") {
-      await send({ type: "desktopWrite", n, data: received.data }).catch(() => {});
+      if (allowWrite(n))
+        await send({ type: "desktopWrite", n, data: received.data }).catch(() => {});
     } else if (received.type === "read" && reading.current !== n) {
       // One chunk at a time. The page asks for another only after consuming this one.
       reading.current = n;

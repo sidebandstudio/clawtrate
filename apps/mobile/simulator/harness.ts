@@ -116,50 +116,60 @@ export async function steps(
     appId?: string;
     /** The whole run's bound, past which the driver is stopped and the steps fail. */
     timeoutMs?: number;
+    /** A screen with a filled sign-in form stays out of uploaded artifacts and failure output. */
+    discardArtifacts?: boolean;
   } = {},
 ): Promise<string> {
-  const dir = join(OUTPUT, name);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "flow.yaml");
-  writeFileSync(
-    file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
-      .map((c) => `- ${JSON.stringify(c)}`)
-      .join("\n")}\n`,
-    { mode: 0o600 },
-  );
-  // The driver's runner is installed once and kept between flows. When it
-  // does not start (a loaded machine), that is no result of the app's: the
-  // flow is run once more, with the runner installed afresh.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const { stdout } = await run(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "test",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-          "--debug-output",
-          dir,
-          file,
-        ],
-        {
-          maxBuffer: 16 * 1024 * 1024,
-          // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
-          timeout: options.timeoutMs ?? 25 * 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
-      return stdout;
-    } catch (error) {
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      const output = `${stdout}${stderr}`;
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
-      throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
-        cause: error,
-      });
+  const dir = options.discardArtifacts
+    ? mkdtempSync(join(tmpdir(), "maestro-private-"))
+    : join(OUTPUT, name);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "flow.yaml");
+    writeFileSync(
+      file,
+      `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+        .map((c) => `- ${JSON.stringify(c)}`)
+        .join("\n")}\n`,
+      { mode: 0o600 },
+    );
+    // The driver's runner is installed once and kept between flows. When it
+    // does not start (a loaded machine), that is no result of the app's: the
+    // flow is run once more, with the runner installed afresh.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const { stdout } = await run(
+          need("CLAWTRATE_IOS_MAESTRO"),
+          [
+            "--device",
+            env.device,
+            "test",
+            attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+            "--debug-output",
+            dir,
+            file,
+          ],
+          {
+            maxBuffer: 16 * 1024 * 1024,
+            // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
+            timeout: options.timeoutMs ?? 25 * 60_000,
+            killSignal: "SIGKILL",
+          },
+        );
+        return stdout;
+      } catch (error) {
+        const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+        const output = `${stdout}${stderr}`;
+        if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
+        if (options.discardArtifacts) break;
+        throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
+          cause: error,
+        });
+      }
     }
+    throw new Error(`Steps "${name}" failed during sign-in.`);
+  } finally {
+    if (options.discardArtifacts) rmSync(dir, { recursive: true, force: true });
   }
 }
 

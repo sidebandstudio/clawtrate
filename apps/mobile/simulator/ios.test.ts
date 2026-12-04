@@ -6947,6 +6947,7 @@ describe("the iOS app", () => {
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
       const signIn = { pressKey: "Enter" };
+      const privateSteps = { discardArtifacts: true };
       const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
       const closeInfo = async (label: string) => {
         await steps(label, [
@@ -6963,13 +6964,11 @@ describe("the iOS app", () => {
       const fill = async (field: { id: string }, value: string) => {
         setPasteboard("computer sign-in", value);
         try {
-          await steps(`${field.id}-entry`, [
-            tap(field),
-            still,
-            { longPressOn: field },
-            waitFor("Paste", 15_000),
-            tap("Paste"),
-          ]);
+          await steps(
+            `${field.id}-entry`,
+            [tap(field), still, { longPressOn: field }, waitFor("Paste", 15_000), tap("Paste")],
+            privateSteps,
+          );
         } finally {
           setPasteboard("clear sign-in pasteboard", "");
         }
@@ -7038,13 +7037,13 @@ describe("the iOS app", () => {
         notSee(name),
       ]);
       await fill(password, "refused");
-      await steps("computer-refuses-password", [
-        signIn,
-        waitFor({ id: "phone-computer-refused" }),
-        notSee(name),
-      ]);
+      await steps(
+        "computer-refuses-password",
+        [signIn, waitFor({ id: "phone-computer-refused" }), notSee(name)],
+        privateSteps,
+      );
       await fill(password, DESKTOP_ACCOUNT.password);
-      await steps("computer-live-row", [signIn, waitFor(row("Awake"), 120_000)]);
+      await steps("computer-live-row", [signIn, waitFor(row("Awake"), 120_000)], privateSteps);
       expect(front.desktopObservers()).toBe(1);
       await shoot("computer-row");
 
@@ -7095,13 +7094,11 @@ describe("the iOS app", () => {
       await steps("computer-account", [...info, waitFor(name), waitFor(password)]);
       await fill(name, account.username);
       await fill(password, account.password);
-      await steps("computer-account-live", [
-        signIn,
-        waitFor(row("Awake"), 120_000),
-        tap(row("Awake")),
-        waitFor(watching),
-        tap(back),
-      ]);
+      await steps(
+        "computer-account-live",
+        [signIn, waitFor(row("Awake"), 120_000), tap(row("Awake")), waitFor(watching), tap(back)],
+        privateSteps,
+      );
       await closeInfo("computer-close-account-observer");
     },
   );
