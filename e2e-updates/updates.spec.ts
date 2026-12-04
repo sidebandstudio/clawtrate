@@ -792,7 +792,13 @@ async function pressAt(pid: number, page: Page, x: number, y: number) {
   ]);
 }
 
-if (process.platform === "darwin")
+// These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
+// never on a person's own machine or a self-hosted runner.
+const hostedMac =
+  process.platform === "darwin" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+if (hostedMac)
   test.describe("F-231: the title bar, pressed with the mouse", () => {
     test.use({ installer: "mac" });
     test("F-524: the restart confirmation opened from the title bar takes a click", async ({
