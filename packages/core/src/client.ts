@@ -593,6 +593,7 @@ import {
   type ComputerInput,
   type StopAnswer,
 } from "./computer.ts";
+import { desktopSignIns, type DesktopRead, type DesktopSignIn } from "./desktop.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
@@ -2836,7 +2837,31 @@ export class ClawtrateClient {
     answer: (key, id, answers, owner) => this.answerQuestion(key, id, answers, { owner }),
     withdraw: (owner) => this.withdraw(owner),
     stopTask: (key, owner) => this.stopTask(key, owner),
+    sameComputer: () => {
+      const url = this.state.connection.gatewayUrl;
+      return url !== null && this.socketsProved(url);
+    },
+    signIns: {
+      load: () => this.signIns.load(),
+      save: (signIn) => this.signIns.save(signIn),
+      clear: () => this.signIns.clear(),
+    },
     log: (level, message) => this.log(level, message),
+  });
+  /** The gateway computer's sign-in on a host without secure storage: this process only. */
+  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
+  /** The gateway computer's sign-in, bound to the gateway's own identity (`desktopSignIns`). */
+  private readonly signIns = desktopSignIns({
+    session: this.sessionSignIns,
+    storage: {
+      get: (key) => this.host.storage.get(key),
+      set: (key, value) => this.host.storage.set(key, value),
+      delete: (key) => this.host.storage.delete(key),
+    },
+    secure: () => this.secureCredentials(),
+    gatewayId: () => this.state.connection.gatewayId,
+    deviceId: () => this.state.connection.deviceId,
+    gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
@@ -3394,6 +3419,10 @@ export class ClawtrateClient {
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
+      const forgotten = {
+        gatewayId: this.state.connection.gatewayId,
+        gatewayUrl: this.settings.url,
+      };
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
@@ -3419,6 +3448,8 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
+        // The gateway computer's sign-in goes with the gateway.
+        await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }
@@ -16142,6 +16173,24 @@ export class ClawtrateClient {
   }
   computerStopTask(viewer: string, options: { owner?: object } = {}): Promise<void> {
     return this.computer.stopTask(viewer, options.owner ?? null);
+  }
+  desktopRetry(viewer: string): Promise<void> {
+    return this.computer.desktopRetry(viewer);
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.computer.desktopSetUp(viewer);
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.computer.desktopSignIn(viewer, signIn);
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.computer.desktopControl(viewer, control);
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.computer.desktopRead(viewer, n);
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.computer.desktopWrite(viewer, n, data);
   }
 
   /** Where the task's bot runs its commands, and the named nodes' records, read now. */

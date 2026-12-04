@@ -5,6 +5,8 @@
 
 import { startFakeProvider } from "./fake-provider.ts";
 import { startScriptedPages } from "./scripted-pages.ts";
+import { startScriptedDesktop } from "./scripted-desktop-server.ts";
+import { DESKTOP_ACCOUNT } from "./scripted-desktop.ts";
 import { standInPort, startT3CodeHttp } from "./t3-code-http.ts";
 import { PROVIDER_PORT } from "./env.ts";
 
@@ -24,6 +26,23 @@ const server = startFakeProvider({
 server.on("listening", () => console.log(`scripted provider listening on 127.0.0.1:${port}`));
 const pages = pagesPort ? startScriptedPages({ port: pagesPort, log }) : null;
 pages?.on("listening", () => console.log(`scripted pages listening on 127.0.0.1:${pagesPort}`));
+// The computer the gateway's Host Desktop attaches to (`desktop.host.port`).
+const desktopPort = process.env.SCRIPTED_DESKTOP_PORT
+  ? Number(process.env.SCRIPTED_DESKTOP_PORT)
+  : null;
+const desktop =
+  desktopPort && process.env.SCRIPTED_DESKTOP_RECORD
+    ? startScriptedDesktop({
+        port: desktopPort,
+        account: DESKTOP_ACCOUNT,
+        kind: process.env.SCRIPTED_DESKTOP_KIND === "password" ? "password" : "account",
+        record: process.env.SCRIPTED_DESKTOP_RECORD,
+      })
+    : null;
+void desktop?.then(
+  () => console.log(`scripted desktop listening on 127.0.0.1:${desktopPort}`),
+  (error: unknown) => console.log(`scripted desktop failed: ${String(error)}`),
+);
 const t3Port = process.env.SCRIPTED_T3_CODE_PORT
   ? standInPort(process.env.SCRIPTED_T3_CODE_PORT, port)
   : null;
@@ -31,6 +50,7 @@ const t3 = t3Port ? await startT3CodeHttp(t3Port, log) : null;
 if (t3) console.log(`T3 Code's stand-in listening on ${t3.url}`);
 const shutdown = () => {
   pages?.close();
+  void desktop?.then((each) => each.close()).catch(() => {});
   void t3?.close();
   server.close(() => process.exit(0));
 };

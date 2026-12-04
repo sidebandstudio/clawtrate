@@ -172,7 +172,10 @@ test("#28 F-141: without admin, the tile says so in one sentence, and nothing is
   await expect(panel(page).getByTestId("computer-needs-admin")).toHaveText(
     "Watching Pip's browser needs full control on this gateway, which this device doesn't have.",
   );
-  await expect(panel(page).getByRole("button")).toHaveCount(0);
+  // Nothing to press: the gateway's own computer's row says the same, and presses nothing.
+  const row = panel(page).getByTestId("desktop-row");
+  await expect(row.getByTestId("desktop-word")).toHaveText("Needs full control");
+  await expect(panel(page).getByRole("button").and(page.locator(":enabled"))).toHaveCount(0);
   await page.waitForTimeout(2000);
   expect(browserRequests()).toBe(before);
 });

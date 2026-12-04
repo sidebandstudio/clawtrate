@@ -69,6 +69,12 @@
     - tab "Computer" [selected]
     - tab "Settings"
   - tabpanel "Computer":
-    - paragraph: Juniper has no computer to show.
+    - dialog "127.0.0.1:18789":
+      - img "127.0.0.1:18789's screen"
+      - button "Back"
+      - group "127.0.0.1:18789's screen":
+        - button "Watching" [pressed]
+        - button "Take control"
+    - button "127.0.0.1:18789, awake": 127.0.0.1:18789 Awake
   - status
 - status

@@ -759,12 +759,9 @@ test("F-141: without the computer plugin watching isn't offered or explained, an
     await pair(page, await hostOn(MAIN), MAIN);
     await openTask(page, "Otto", "Disk almost full on the media box");
     await showComputer(page);
-    // One line: that the browser couldn't be used, or that there is no computer to show.
-    await expect(
-      panel(page)
-        .getByTestId("computer-nothing")
-        .or(panel(page).getByTestId("computer-browser-failed")),
-    ).toHaveCount(1);
+    // The gateway's own computer as one row; never a sentence that there is no computer.
+    await expect(panel(page).getByTestId("desktop-row")).toBeVisible();
+    await expect(panel(page)).not.toContainText("no computer to show");
     for (const words of ["Watching", "development gateway", "Not reported"])
       await expect(panel(page)).not.toContainText(words);
     await expect(panel(page).getByRole("heading", { name: "Screen" })).toHaveCount(0);

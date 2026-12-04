@@ -52,13 +52,15 @@
       - text: ", then choose"
       - code: Add a library
       - text: if it asks twice.
+    - 'group "Juniper, working: Using the computer."': Using the computer
     - status
   - button "Attach files"
   - textbox "Message Juniper"
-  - button "Send" [disabled]
+  - button "Stop Juniper"
+  - button "Request a steer" [disabled]
   - status
-- button "Close work panel"
-- dialog "Work":
+- complementary "Work":
+  - separator "Work pane width"
   - button "Close work panel"
   - heading "Juniper" [level=2]
   - button "About changing Juniper's name"
@@ -69,6 +71,6 @@
     - tab "Computer" [selected]
     - tab "Settings"
   - tabpanel "Computer":
-    - paragraph: Juniper has no computer to show.
+    - button "127.0.0.1:18789, working": 127.0.0.1:18789 Working
   - status
 - status
