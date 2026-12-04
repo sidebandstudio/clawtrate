@@ -167,7 +167,8 @@ on run argv
         set labelText to my labelOf(uiItem, roleName)
         if mode is "read" then
           set output to output & roleName & tab & my flat(labelText) & linefeed
-        else if mode is "press" and roleName is in {"AXButton", "AXLink", "AXMenuItem"} then
+        -- A toggle button (aria-pressed, the Work pane's own) is a check box to Accessibility.
+        else if mode is "press" and roleName is in {"AXButton", "AXLink", "AXMenuItem", "AXCheckBox"} then
           if labelText is target or (target is "This computer" and labelText starts with "This computer") then
             perform action "AXPress" of uiItem
             return "ok"

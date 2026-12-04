@@ -184,6 +184,13 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       if (await ready()) return true;
     return false;
   };
+  /** What the phase is pressing, in its own words, for a press that fails. */
+  let pressing: string | null = null;
+  const press = async (name: string, said = `"${name}"`) => {
+    pressing = said;
+    await d.press(name);
+    pressing = null;
+  };
   /** One step, logged as it starts and ends; the phase stops at the first that fails. */
   const step = async (name: string, body: () => Promise<void>) => {
     const at = Date.now();
@@ -201,7 +208,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         status: "failed",
         seconds: seconds(),
         outcome: error instanceof Missed ? "missed" : (d.outcomeOf(error) ?? "error"),
-        waitingFor: error instanceof Missed ? error.waitingFor : null,
+        waitingFor:
+          error instanceof Missed ? error.waitingFor : pressing ? `the press of ${pressing}` : null,
         lastHeading:
           seen.findLast(({ role, text }) => role === "AXHeading" && text && !/^\d+$/.test(text))
             ?.text ?? null,
@@ -278,13 +286,9 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     const row = async () =>
       (await d.read()).find(({ role, text }) => role === "AXButton" && /, not set up$/.test(text));
     await step("open the Computer tab", async () => {
-      if (
-        !(await d.read()).some(
-          ({ role, text }) => role === "AXButton" && text === "Hide work panel",
-        )
-      )
-        await d.press("Show work panel");
-      await d.press("Computer");
+      if (!(await d.read()).some(({ text }) => text === "Hide work panel"))
+        await press("Show work panel");
+      await press("Computer");
       need(
         "the Computer row says Not set up",
         await until(async () => !!(await row()), 30),
@@ -294,8 +298,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
 
     // Its press and Continue pair the node with the gateway the app set up: Awake.
     await step("set this Mac up", async () => {
-      await d.press((await row())!.text);
-      await d.press("Continue");
+      await press((await row())!.text, "the row");
+      await press("Continue");
       need(
         "the row's press pairs the node and the row says Awake",
         await until(async () => (await words()).includes("Awake"), 90),
