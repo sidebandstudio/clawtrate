@@ -1,6 +1,6 @@
 name: iOS
 
-# A run holds six macOS runners for about an hour and a half, so pull requests run it only
+# A full run uses ten macOS runners for the numbered jobs, so pull requests run it only
 # when they change the iPhone app, this workflow, or what the Simulator checks use outside
 # them: the development gateway, which seeds the bots the checks look for, the two files the
 # checks import from elsewhere, and the app's plugin packer, which the gateway tool starts by
@@ -109,12 +109,11 @@ jobs:
           fi
           echo "check=$CHECK" >> "$GITHUB_OUTPUT"
 
-  # The checks are split across six jobs by apps/mobile/simulator/jobs.ts, which lists each
-  # job's checks; the last job also runs every check no list names. Each job builds, boots and
-  # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
-  # failure doesn't stop the others, so a run reports every job's result. A run started by hand
-  # that names a check runs one job, "check", instead. A pull request's run has the six numbered
-  # jobs; every other run (scheduled, or started by hand with no check) adds a seventh, "duo",
+  # apps/mobile/simulator/jobs.ts splits the checks across ten jobs. The last job also runs
+  # every check no list names. Each job builds, boots and seeds on its own. The run reports
+  # every job's result even if a job fails. A run started by hand
+  # that names a check runs one job, "check", instead. A pull request's run has all ten numbered
+  # jobs; every other run (scheduled, or started by hand with no check) adds "duo",
   # which runs the iPhone Duo checks on that device. A pull request that changes the Duo's layout
   # gets a run by hand naming its check before it merges.
   simulator:
@@ -123,9 +122,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
-    # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
-    timeout-minutes: 180
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "duo"]')) }}
+    # Three jobs reached the 180-minute limit on run 47299852434 while still passing checks.
+    timeout-minutes: 240
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0

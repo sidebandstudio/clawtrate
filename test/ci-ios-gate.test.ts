@@ -34,7 +34,7 @@ const workflow = yaml.load(TEXT) as {
   };
   jobs: {
     resolve: Job & { outputs: Record<string, string> };
-    simulator: Job & { strategy: { matrix: { job: string } } };
+    simulator: Job & { "timeout-minutes": number; strategy: { matrix: { job: string } } };
   } & Record<string, Job>;
 };
 const PATHS = workflow.on.pull_request.paths;
@@ -181,7 +181,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]' || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "duo"]')) }}`,
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -191,7 +191,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("runs one named check, six jobs for a pull request, and adds Duo otherwise", () => {
+  it("selects one job for a named check, ten for a pull request, and includes Duo on full runs", () => {
     const matrix =
       /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,
@@ -199,9 +199,15 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     expect(matrix, "the matrix checks for a pull request before adding Duo").not.toBeNull();
     const [, named, pullRequest, otherwise] = matrix!;
     const numbered = JOBS.map((_, i) => i + 1);
-    expect(JSON.parse(named!)).toEqual(["check"]);
-    expect(JSON.parse(pullRequest!)).toEqual(numbered);
-    expect(JSON.parse(otherwise!)).toEqual([...numbered, "duo"]);
+    const select = (event: string, check = "") =>
+      JSON.parse((check && named) || (event === "pull_request" && pullRequest) || otherwise!);
+    expect(numbered).toHaveLength(10);
+    expect(select("workflow_dispatch", "F-519:")).toEqual(["check"]);
+    expect(select("workflow_dispatch", "F-622:")).toEqual(["check"]);
+    expect(select("pull_request")).toEqual(numbered);
+    expect(select("schedule")).toEqual([...numbered, "duo"]);
+    expect(select("workflow_dispatch")).toEqual([...numbered, "duo"]);
+    expect(simulator["timeout-minutes"]).toBe(240);
   });
 
   it("pass the check to a shell only as a quoted variable, after resolve checks its form", () => {

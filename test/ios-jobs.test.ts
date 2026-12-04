@@ -61,8 +61,30 @@ describe("the iOS job lists", () => {
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
-      const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
-      expect([...runs].sort()).toEqual([...titles].sort());
+      const newCheck = "a new Simulator check";
+      const allTitles = [...titles, newCheck];
+      const runs = JOBS.map((_, i) => selected(jobPattern(i + 1), allTitles));
+      expect(runs.flat().sort()).toEqual(allTitles.sort());
+      expect(runs.at(-1)).toContain(newCheck);
+      expect(unlisted([newCheck])).toEqual([newCheck]);
+
+      const groups = [
+        ...Object.entries(FOLLOWS).map(([later, earlier]) => [earlier, later]),
+        ["F-015 F-017 F-019 F-562:", "F-562:", "on iPhone, Search opens"],
+        [
+          "on iPhone, Use another gateway lets go",
+          "F-131 F-232 F-233 F-235 F-237:",
+          "on iPhone, Settings shows",
+          "on iPhone, a bot whose tasks the gateway failed",
+        ],
+      ];
+      for (const group of groups) {
+        const expected = group.map((prefix) => titles.find((title) => title.startsWith(prefix)));
+        const selectedGroups = runs
+          .map((run) => run.filter((title) => expected.includes(title)))
+          .filter((run) => run.length > 0);
+        expect(selectedGroups).toEqual([expected]);
+      }
       expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves, and the first after them doesn't.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
