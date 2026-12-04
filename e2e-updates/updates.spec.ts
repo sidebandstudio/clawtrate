@@ -840,7 +840,7 @@ test.describe("the app's own checks", () => {
 });
 
 if (process.platform === "darwin")
-  test.describe("the title bar, pressed with the mouse", () => {
+  test.describe("F-231: the title bar, pressed with the mouse", () => {
     test.use({ installer: "mac" });
     test("F-524: the update's panel opened from the title bar takes a click", async ({
       desktopApp,

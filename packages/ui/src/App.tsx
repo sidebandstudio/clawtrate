@@ -14,6 +14,7 @@ import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { useOpenOverWindow } from "./open-over-window.ts";
 
 /**
  * Touch sizes when the primary pointer is coarse, and reduced motion when the
@@ -65,6 +66,7 @@ export function App({
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   useInputAndMotion();
+  useOpenOverWindow();
   // The theme applies on every screen; the gateway menu in the shell changes it.
   const [theme, setTheme] = useTheme();
   const [bubbles, setBubbles] = useBubbles();
