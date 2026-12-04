@@ -9,7 +9,7 @@
 // permissions are granted, and "Working" while a bot is using the computer. A host that has no
 // helper (a development build, or not a Mac) leaves the row as it was: `unavailable`.
 
-import type { ComputerUse, Hands, NodeClose } from "./computer-node.ts";
+import type { ComputerUse, Hands, InvokedCommand, NodeClose } from "./computer-node.ts";
 import { startComputerNode, ThisComputer } from "./computer-node.ts";
 import type { DeviceSigner, KeyValueStore, WebSocketFactory } from "./host.ts";
 import type { ClawtrateState } from "./types.ts";
@@ -122,10 +122,23 @@ export const THIS_MAC_NOTES = [
   "the gateway refused the node's pairing",
   "the node's connection closed",
   "the gateway did not confirm the node's pairing in 30 seconds",
+  "a bot took the computer",
+  "the bot's use of the computer ended",
 ] as const;
 type CloseNote =
   `the node's socket closed before the gateway answered: by ${NodeClose["by"]}, code ${number}, its connect ${"sent" | "not sent"}`;
-export type ThisMacNote = (typeof THIS_MAC_NOTES)[number] | CloseNote;
+type InvokeNote =
+  | `the gateway invoked ${InvokedCommand}`
+  | `the node answered ${InvokedCommand}`
+  | `the node refused ${InvokedCommand}: ${string}`;
+export type ThisMacNote = (typeof THIS_MAC_NOTES)[number] | CloseNote | InvokeNote;
+
+const invokeNote = (command: InvokedCommand, answer: null | string): InvokeNote =>
+  answer === null
+    ? `the gateway invoked ${command}`
+    : answer === "answered"
+      ? `the node answered ${command}`
+      : `the node refused ${command}: ${answer}`;
 
 const closeNote = ({ by, code, connectSent }: NodeClose): CloseNote =>
   `the node's socket closed before the gateway answered: by ${by}, code ${Math.trunc(code)}, its connect ${connectSent ? "sent" : "not sent"}`;
@@ -135,6 +148,12 @@ export function isThisMacNote(words: string): boolean {
   return (
     (THIS_MAC_NOTES as readonly string[]).includes(words) ||
     /^the node's socket closed before the gateway answered: by the (node|gateway), code \d{1,4}, its connect (sent|not sent)$/.test(
+      words,
+    ) ||
+    /^(the gateway invoked|the node answered) (screen\.snapshot|computer\.act|another command)$/.test(
+      words,
+    ) ||
+    /^the node refused (screen\.snapshot|computer\.act|another command): [A-Z][A-Z_]{2,40}$/.test(
       words,
     )
   );
@@ -340,6 +359,7 @@ export class ThisMac {
       computer: this.computer,
       generation: `${Date.now()}`,
       ...(setupCode ? { setupCode } : {}),
+      onInvoke: (command, answer) => this.note(invokeNote(command, answer)),
       onState: (state, closed) => {
         if (state === "socket-open") {
           answered = false;
@@ -382,6 +402,7 @@ export class ThisMac {
 
   private used(use: ComputerUse | null): void {
     if (!use) {
+      if (this.ctx.get().status === "working") this.note("the bot's use of the computer ended");
       this.ctx.host.onUse(null);
       if (this.node) this.patch({ status: this.readyWord(), bot: null });
       return;
@@ -389,6 +410,7 @@ export class ThisMac {
     // The pill names a bot only once the use is tied to its task; until then, "a bot".
     const bot = this.tied(use)?.bot ?? null;
     if (this.ctx.get().status === "working" && this.ctx.get().bot === bot) return;
+    if (this.ctx.get().status !== "working") this.note("a bot took the computer");
     this.ctx.host.onUse({ bot });
     this.patch({ status: "working", bot });
   }

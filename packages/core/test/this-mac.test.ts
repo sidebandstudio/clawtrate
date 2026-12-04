@@ -491,6 +491,33 @@ describe("the set-up's notes", () => {
     );
   });
 
+  it("say each call the gateway sent the node, how it was answered, and a bot's use", async () => {
+    const w = world({ setUp: true });
+    await new ThisMac(w.ctx).refresh();
+    w.connect();
+    const node = w.nodes[0]!;
+    node.onInvoke?.("screen.snapshot", null);
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+    await node.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    node.onInvoke?.("screen.snapshot", "answered");
+    node.onInvoke?.("computer.act", null);
+    node.onInvoke?.("computer.act", "COMPUTER_REFUSED");
+    await node.computer.close();
+    expect(w.notes.slice(-6)).toEqual([
+      "the gateway invoked screen.snapshot",
+      "a bot took the computer",
+      "the node answered screen.snapshot",
+      "the gateway invoked computer.act",
+      "the node refused computer.act: COMPUTER_REFUSED",
+      "the bot's use of the computer ended",
+    ]);
+    expect(w.notes.every(isThisMacNote)).toBe(true);
+    // A refusal's own words never pass for a note.
+    expect(isThisMacNote("the node refused computer.act: COMPUTER_REFUSED: that point")).toBe(
+      false,
+    );
+  });
+
   it("tell a pairing that waits for an approval from a refused one", async () => {
     for (const [state, said] of [
       ["pairing-waits", "the gateway waits for an approval of the node's pairing"],
