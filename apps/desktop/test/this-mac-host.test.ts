@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 import { frameId, ThisComputer, type HandEvent, type Hands } from "@clawtrate/core/computer-node";
 import {
   computerHost,
+  PILL_FADE,
   PILL_STOP,
+  PILL_WINDOW,
   pillHtml,
   SETTINGS_PANES,
   type ComputerElectron,
@@ -68,9 +70,15 @@ describe("this Mac's host", () => {
     expect(e.pills[0]!.closed).toBe(true);
   });
 
-  it("gives the pill a page with no script", () => {
+  it("gives the pill a page with no script, which it never asks to run any to leave", () => {
     expect(pillHtml("Pip")).toContain("default-src 'none'");
     expect(pillHtml("Pip")).not.toContain("<script");
+    expect(pillHtml("Pip")).not.toContain("data-leaving");
+    expect(PILL_FADE.at(-1)).toBe(0);
+  });
+
+  it("makes the pill a panel that can never take focus", () => {
+    expect(PILL_WINDOW).toMatchObject({ type: "panel", focusable: false, show: false });
   });
 });
 

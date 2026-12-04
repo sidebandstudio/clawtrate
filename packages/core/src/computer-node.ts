@@ -527,6 +527,8 @@ export type Hands = {
   release(events: HandEvent[]): Promise<void>;
   /** Answered at once: the use's posts are refused from then on, whatever is queued. */
   stop(use: string): Promise<void>;
+  /** Calls `gone` when the native part ends by itself (not closed on purpose); returns the unsubscribe. */
+  onGone?(gone: () => void): () => void;
 };
 
 /** The release that undoes a press, or null for an event that presses nothing. */

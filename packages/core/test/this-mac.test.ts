@@ -40,6 +40,7 @@ function world(
   const stops: string[] = [];
   const posts: HandEvent[] = [];
   const releases: HandEvent[][] = [];
+  const goneListeners = new Set<() => void>();
   let nodeStops = 0;
   const hands = {
     status: vi.fn(async () => ({ ...status })),
@@ -61,6 +62,10 @@ function world(
       return { screen: true };
     }),
     close: vi.fn(),
+    onGone: (gone: () => void) => {
+      goneListeners.add(gone);
+      return () => goneListeners.delete(gone);
+    },
   } satisfies Hands & { ask(): Promise<{ screen: boolean }>; close(): void };
   const storage = memory();
   if (options.setUp) storage.data.set(THIS_MAC_SET_UP_KEY, "1");
@@ -135,6 +140,7 @@ function world(
     posts,
     releases,
     nodeStops: () => nodeStops,
+    helperDies: () => goneListeners.forEach((gone) => gone()),
     status,
     pane: () => pane,
     connect: () => nodes.at(-1)!.onState?.("connected"),
@@ -390,5 +396,31 @@ describe("leaving a gateway, and quitting", () => {
     letGo();
     await closing;
     expect(quit).toBe(true);
+  });
+});
+
+describe("a helper that dies", () => {
+  it("ends the use at once: the pill comes down and what was held is let go", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    await w.nodes[0]!.computer.act(
+      JSON.stringify({
+        action: "left_mouse_down",
+        executionId: USE,
+        x: 100,
+        y: 100,
+        refWidth: 1440,
+        displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+      }),
+      null,
+    );
+    expect(w.pills.at(-1)).toEqual({ bot: null });
+    w.helperDies();
+    await vi.waitFor(() => expect(w.pills.at(-1)).toBeNull());
+    expect(mac.inUse).toBe(false);
+    expect(w.releases).toHaveLength(1);
+    expect(w.pane().status).toBe("awake");
   });
 });

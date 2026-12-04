@@ -33,6 +33,29 @@ export const SETTINGS_PANES = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
 } as const;
 
+/**
+ * The pill's window: small, on top, and never key. A panel that can't take focus, so a press on
+ * it never moves focus from what the person is doing; frameless and see-through around its page.
+ */
+export const PILL_WINDOW = {
+  width: 300,
+  height: 40,
+  type: "panel",
+  focusable: false,
+  frame: false,
+  transparent: true,
+  resizable: false,
+  minimizable: false,
+  maximizable: false,
+  fullscreenable: false,
+  skipTaskbar: true,
+  show: false,
+  webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+} as const;
+
+/** How the pill leaves: its window fades from the host, in these steps of 35 ms; its page runs nothing. */
+export const PILL_FADE = [0.75, 0.5, 0.25, 0];
+
 /** The link the pill's Stop is: never a page, only caught. */
 export const PILL_STOP = "clawtrate-pill:stop";
 
@@ -54,15 +77,13 @@ export function pillHtml(bot: string | null): string {
 html,body{margin:0;height:100%;background:transparent;font:500 13px/1 -apple-system,BlinkMacSystemFont,sans-serif;-webkit-user-select:none;overflow:hidden}
 main{box-sizing:border-box;height:100%;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;background:var(--ground);border:1px solid var(--line);border-radius:999px;color:var(--text);
 animation:in 180ms cubic-bezier(.2,.8,.2,1) both;-webkit-app-region:drag}
-body[data-leaving] main{animation:out 140ms ease-in both}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--stop)}
 p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
 span{color:var(--quiet);font-weight:400}
 a{-webkit-app-region:no-drag;text-decoration:none;color:#fff;background:var(--stop);border-radius:999px;padding:7px 12px}
 a:focus-visible{outline:2px solid var(--text);outline-offset:2px}
 @keyframes in{from{opacity:0;transform:translateY(-6px)}}
-@keyframes out{to{opacity:0;transform:translateY(-6px)}}
-@media (prefers-reduced-motion:reduce){main,body[data-leaving] main{animation-duration:1ms}}
+@media (prefers-reduced-motion:reduce){main{animation-duration:1ms}}
 </style></head><body><main role="status"><i class="dot" aria-hidden="true"></i>
 <p>${who} <span>is using this computer</span></p><a href="${PILL_STOP}">Stop</a></main></body></html>`;
 }

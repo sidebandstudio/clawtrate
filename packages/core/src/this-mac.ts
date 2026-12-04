@@ -232,6 +232,9 @@ export class ThisMac {
     });
     this.nodeUrl = url;
     this.ran = true;
+    // A helper that dies ends the use at once: the pill comes down, and what was held is let go on
+    // a fresh helper.
+    this.unwatch = hands.onGone?.(() => void this.computer?.close()) ?? null;
     void this.ctx.host.signer.loadIdentity().then(({ deviceId }) => (this.nodeId = deviceId));
     const turn = this.turn;
     const timer = setTimeout(() => {
@@ -303,7 +306,12 @@ export class ThisMac {
     return this.stopping;
   }
 
+  /** Stops listening for the helper's end: set while a node runs. */
+  private unwatch: (() => void) | null = null;
+
   private stopNode(): void {
+    this.unwatch?.();
+    this.unwatch = null;
     // What a use held is let go before the node goes (ThisComputer.close); quitting waits for it.
     if (this.computer) this.releasing = Promise.all([this.releasing, this.computer.close()]);
     this.node?.stop();
