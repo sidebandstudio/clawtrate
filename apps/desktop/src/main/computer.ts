@@ -73,14 +73,15 @@ export function computerHost(
   stop: () => void,
 ): Omit<ThisMacHost, "signer" | "version"> | null {
   if (electron.platform !== "darwin") return null;
-  const helper = join(electron.resourcesPath, "..", "Helpers", COMPUTER_HELPER_NAME);
   let hands: HelperHands | null = null;
   let pill: { close(): void } | null = null;
   let shownFor: string | null | undefined;
   return {
     // A development build has no helper in its bundle, and the helper serves only the signed app.
     hands: () => {
-      if (!electron.packaged || !existsSync(helper)) return null;
+      if (!electron.packaged || !electron.resourcesPath) return null;
+      const helper = join(electron.resourcesPath, "..", "Helpers", COMPUTER_HELPER_NAME);
+      if (!existsSync(helper)) return null;
       hands ??= helperHands(helper);
       return hands;
     },
