@@ -111,7 +111,7 @@ function UpdatePanel({
 /**
  * The update button, while the update has something to say. "Update available" and "Restart
  * to Update" open the update's panel under it; Restarting can't be pressed; every other state
- * opens Updates. Restart asks first only while a message hasn't been sent yet.
+ * opens Updates. Restart asks first only while something unsent would be lost: a message, a file or a passage.
  */
 export function UpdateButton({
   reading,

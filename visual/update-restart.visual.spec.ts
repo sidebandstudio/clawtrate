@@ -123,6 +123,34 @@ for (const [scene, warning] of [
   });
 }
 
+test("F-231: Restart asks first while a file waits in the composer, and not once it is gone", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&updates=ready`, "dark");
+  await page
+    .locator('.composer input[type="file"]')
+    .setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+  await expect(page.locator(".attachments .chip")).toHaveCount(1);
+  const restart = async () => {
+    await page.getByRole("button", { name: /^Restart to Update/ }).click();
+    await page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
+  };
+  await restart();
+  const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
+  await expect(ask).toContainText(
+    "1 file added to a message hasn't been sent yet. Restarting discards it.",
+  );
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await page.locator(".attachments .chip").getByRole("button").last().click();
+  await expect(page.locator(".attachments .chip")).toHaveCount(0);
+  await restart();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Restarting…/ })).toBeVisible();
+});
+
 test("F-231: downloading an offered update enables restart for that version", async ({ page }) => {
   await openFixture(page, "scene=main&updates=offered", "light");
   await page.keyboard.press("ControlOrMeta+,");

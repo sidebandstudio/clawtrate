@@ -5,6 +5,7 @@ import { ConnectScreen } from "./ConnectScreen.tsx";
 import { readPreference, useBubbles, useTheme } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
+import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
@@ -138,7 +139,8 @@ export function App({
   // seen. A load still being tried, or one that failed, is not a lost
   // connection (#592).
   const lost = status !== "connected";
-  const waitingMessages = restartWaitingMessages(state);
+  const unsentHere = useUnsentHere();
+  const waitingMessages = restartWaitingMessages(state, unsentHere);
   const openUpdates = () => openSettings("updates");
   // Settings' Check-ins lead to a bot's routines, which the shell shows (#604).
   const routinesLink = useRef<((botId: string) => void) | null>(null);
