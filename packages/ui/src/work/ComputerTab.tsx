@@ -94,17 +94,25 @@ export function ComputerTab(props: ComputerTabProps) {
   useEffect(() => {
     if (!shown || !online) return;
     let gone = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const number = ++showings.current;
-    bridge
-      .invoke({ type: "computerShow", key: taskKey })
-      .then((answer) => {
-        if (gone) return;
-        setViewer(answer.viewer);
-        setShowing(number);
-      })
-      .catch(() => {});
+    // Refused while the task is still opening in this view (after switching bots, say): asked
+    // again shortly, while the tab is still in front of the person.
+    const show = (tries: number) =>
+      bridge
+        .invoke({ type: "computerShow", key: taskKey })
+        .then((answer) => {
+          if (gone) return;
+          setViewer(answer.viewer);
+          setShowing(number);
+        })
+        .catch(() => {
+          if (!gone && tries > 0) retry = setTimeout(() => void show(tries - 1), 250);
+        });
+    void show(20);
     return () => {
       gone = true;
+      clearTimeout(retry);
       void bridge.send({ type: "computerLeave" }).catch(() => {});
     };
   }, [bridge, shown, online, taskKey]);
