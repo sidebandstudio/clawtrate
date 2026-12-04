@@ -17,9 +17,10 @@
 //
 // A post is one event, and it is checked just before it is posted, every time: that its use was
 // not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
-// window under a pointer event's point, the scroll's at the cursor; the app in front for a key or
-// a character going down). A lookup that fails refuses ("unchecked"): it never counts as finding
-// nothing. A capture is refused while the screen is locked. It serves only the app that started
+// window under a pointer event's point, the scroll's at the cursor; the app keys go to, by
+// Accessibility's focused application, for a key or a character going down). A lookup that
+// fails refuses ("unchecked"): it never counts as finding nothing. A capture is refused while
+// the screen is locked. It serves only the app that started
 // it: its parent process, checked once at start by code signature (`callerAllowed`), never by a
 // name or a path; any other caller gets "caller-refused" for every request. A failure answers
 // {"id","error":"<words>"}. Nothing is written anywhere; the only state kept is the stopped uses.
@@ -347,6 +348,22 @@ func windowRefusal(_ point: CGPoint, exclude: Set<Int>) -> String? {
     return nil
 }
 
+/// The process keys and characters go to now: Accessibility's focused application, asked of the
+/// system for each event, or nil if it can't be read. Never `NSWorkspace.frontmostApplication`:
+/// this process runs no main run loop, so that property keeps the app that was in front when it
+/// was first read, and a bot typed into Clawtrate's own window while it named another app.
+func keyTarget() -> Int? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 1)
+    var focused: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &focused) == .success,
+          let app = focused, CFGetTypeID(app) == AXUIElementGetTypeID()
+    else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(app as! AXUIElement, &pid) == .success, pid > 0 else { return nil }
+    return Int(pid)
+}
+
 /// What refuses this event now, or nil: checked just before it is posted.
 func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? {
     if stoppedUses.contains(use) { return "stopped" }
@@ -355,8 +372,8 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
     let type = event["type"] as? String
     let goingDown = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
     if goingDown {
-        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "unchecked" }
-        if exclude.contains(Int(front)) { return "own-focus" }
+        guard let target = keyTarget() else { return "unchecked" }
+        if exclude.contains(target) { return "own-focus" }
     }
     switch type {
     case "move", "drag", "down", "up":
