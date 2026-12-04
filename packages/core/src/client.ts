@@ -2805,7 +2805,7 @@ export class ClawtrateClient {
         if (!key) return null;
         if (!(await this.secureCredentials())) return this.sessionSignIns.get(key) ?? null;
         const raw = await this.host.storage.get(key);
-        let record: RawRecord | null = null;
+        let record: RawRecord | null;
         try {
           record = raw ? asRecord(JSON.parse(raw)) : null;
         } catch {

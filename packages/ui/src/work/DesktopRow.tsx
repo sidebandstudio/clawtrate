@@ -4,14 +4,7 @@
 // by noVNC (MPL-2.0) on a channel to the host's observer (`DesktopChannel`).
 
 import type { ClawtrateBridge, DesktopPane } from "@clawtrate/core";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { CollapseIcon } from "../icons.tsx";
 import { DesktopChannel } from "./desktop-channel.ts";
 import "./desktop.css";

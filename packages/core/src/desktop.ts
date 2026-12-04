@@ -120,7 +120,11 @@ export function readHostDesktop(
     return null;
   const enabled = asRecord(asRecord(config.desktop)?.host)?.enabled === true;
   const saved = answer.configRevisionHash;
-  return { hash, enabled, applied: typeof saved === "string" && answer.appliedConfigHash === saved };
+  return {
+    hash,
+    enabled,
+    applied: typeof saved === "string" && answer.appliedConfigHash === saved,
+  };
 }
 
 /** The only change setup writes: Host Desktop on, and nothing else of the gateway's config. */
@@ -273,8 +277,10 @@ export class DesktopView {
   private pendingBytes = 0;
   private received = 0;
   private ended = false;
-  private waiter: { resolve: (read: DesktopRead) => void; timer: ReturnType<typeof setTimeout> } | null =
-    null;
+  private waiter: {
+    resolve: (read: DesktopRead) => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
 
   constructor(ctx: DesktopContext) {
     this.ctx = ctx;
@@ -393,7 +399,9 @@ export class DesktopView {
       answer = await this.ctx.request(DESKTOP_OBSERVE_METHOD, {
         source: { kind: "host" },
         control,
-        ...(signIn ? { credentials: { username: signIn.username, password: signIn.password } } : {}),
+        ...(signIn
+          ? { credentials: { username: signIn.username, password: signIn.password } }
+          : {}),
       });
     } catch (error) {
       if (turn !== this.turn) return;
@@ -402,7 +410,8 @@ export class DesktopView {
       const message = typeof record?.message === "string" ? record.message : "";
       if (details?.code === "DESKTOP_CREDENTIALS_REQUIRED")
         return this.patch({ status: "sign-in", control: false });
-      if (/desktop is disabled/i.test(message)) return this.patch({ status: "off", control: false });
+      if (/desktop is disabled/i.test(message))
+        return this.patch({ status: "off", control: false });
       const code = record?.gatewayCode ?? record?.code;
       if (code === "FORBIDDEN" || /missing scope/i.test(message))
         return this.patch({ status: "needs-admin", control: false });

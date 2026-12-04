@@ -7,7 +7,10 @@ import { DesktopChannel } from "../src/work/desktop-channel.ts";
 
 describe("the gateway computer's channel", () => {
   it("keeps what arrives before the client listens, and gives it in order", async () => {
-    const reads = [[1, 2, 3], [4, 5]].map((bytes) => ({ data: toBase64(new Uint8Array(bytes)) }));
+    const reads = [
+      [1, 2, 3],
+      [4, 5],
+    ].map((bytes) => ({ data: toBase64(new Uint8Array(bytes)) }));
     const bridge = {
       invoke: async () => reads.shift() ?? new Promise(() => {}),
       send: async () => undefined,

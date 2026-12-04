@@ -6,7 +6,10 @@
 
 export const SCREEN_WIDTH = 640;
 /** The development computer's own account: what its sign-in form takes. Invented, never a person's. */
-export const DESKTOP_ACCOUNT = { username: "scripted", password: ["scripted", "desktop"].join("-") };
+export const DESKTOP_ACCOUNT = {
+  username: "scripted",
+  password: ["scripted", "desktop"].join("-"),
+};
 /** The file in an instance's run folder the scripted desktop appends received input to. */
 export const DESKTOP_RECORD_FILE = "desktop-input.jsonl";
 export const SCREEN_HEIGHT = 400;
@@ -43,16 +46,26 @@ export function drawScreen(tick: number): Uint8Array {
     fill(x, y, x + ww, y + hh, [44, 47, 54]);
     fill(x, y, x + ww, y + 18, [58, 62, 70]);
     for (let line = 0; line < 8; line++)
-      fill(x + 16, y + 34 + line * 18, x + 16 + ((line * 53) % 180) + 60, y + 42 + line * 18, [
-        92, 98, 108,
-      ]);
+      fill(
+        x + 16,
+        y + 34 + line * 18,
+        x + 16 + ((line * 53) % 180) + 60,
+        y + 42 + line * 18,
+        [92, 98, 108],
+      );
   }
   // The bar moves with each tick, so a changing picture is seen as one.
   const at = (tick * 37) % (w - 120);
   fill(at, h - 40, at + 120, h - 28, [62, 230, 193]);
   // The tick in eight blocks.
   for (let bit = 0; bit < 8; bit++)
-    fill(w - 20 - bit * 14, 3, w - 10 - bit * 14, 11, (tick >> bit) & 1 ? [62, 230, 193] : [70, 74, 82]);
+    fill(
+      w - 20 - bit * 14,
+      3,
+      w - 10 - bit * 14,
+      11,
+      (tick >> bit) & 1 ? [62, 230, 193] : [70, 74, 82],
+    );
   return rgb;
 }
 

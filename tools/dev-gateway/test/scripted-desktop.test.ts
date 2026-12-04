@@ -77,7 +77,12 @@ describe("the scripted desktop", () => {
     await take(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
     socket.write(Buffer.from([4, 1, 0, 0, 0, 0, 0, 0x61, 5, 1, 0, 10, 0, 20]));
     await expect
-      .poll(() => readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line)))
+      .poll(() =>
+        readFileSync(record, "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line)),
+      )
       .toEqual([
         { kind: "key", down: true, keysym: 0x61 },
         { kind: "pointer", buttons: 1, x: 10, y: 20 },
