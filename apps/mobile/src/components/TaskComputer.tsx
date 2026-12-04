@@ -130,6 +130,7 @@ function SignIn({
           returnKeyType="next"
           onChangeText={(text) => {
             username.current = text;
+            setTooLong(false);
           }}
           onSubmitEditing={() => pass.current?.focus()}
           style={field}
@@ -149,6 +150,7 @@ function SignIn({
         returnKeyType="go"
         onChangeText={(text) => {
           password.current = text;
+          setTooLong(false);
         }}
         onSubmitEditing={signIn}
         style={field}
@@ -559,14 +561,18 @@ export function TaskComputer({
               }}
               onSubmitEditing={() => keys.current?.key(0xff0d)}
               onKeyPress={({ nativeEvent }) => {
-                if (nativeEvent.key === "Backspace") keys.current?.key(0xff08);
+                if (nativeEvent.key === "Backspace" && typed.current === "")
+                  keys.current?.key(0xff08);
               }}
               onChangeText={(text) => {
-                const added = text.startsWith(typed.current)
-                  ? text.slice(typed.current.length)
-                  : "";
+                // The iPhone keyboard can replace marked text when a person chooses a candidate.
+                const previous = Array.from(typed.current);
+                const next = Array.from(text);
+                let shared = 0;
+                while (shared < previous.length && previous[shared] === next[shared]) shared += 1;
+                for (let at = shared; at < previous.length; at += 1) keys.current?.key(0xff08);
                 typed.current = text;
-                for (const char of added) {
+                for (const char of next.slice(shared)) {
                   const code = char.codePointAt(0)!;
                   keys.current?.key(code <= 0xff ? code : 0x01000000 + code);
                 }

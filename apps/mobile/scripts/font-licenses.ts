@@ -24,12 +24,14 @@ export function desktopNotices(): { name: string; text: string }[] {
   const notices = readFileSync(
     join(APP_DIR, "../desktop/src/renderer/public/third-party-notices.txt"),
     "utf8",
-  ).split(/^={20,}$/m);
+  ).split(/^={80}$/m);
   const text = notices
     .find((part) => part.trimStart().startsWith(`${name}\n`))
     ?.trim()
     .slice(name.length)
-    .trim();
+    .trim()
+    // Keep the attributions and copyright lines without adding contact addresses.
+    .replace(/ <[^<>\s]+@[^<>\s]+>/g, "");
   if (!text) throw new Error(`Update the noVNC notices for ${version}.`);
   return [
     { name, text },

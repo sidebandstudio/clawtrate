@@ -7011,11 +7011,15 @@ describe("the iOS app", () => {
         return down >= 0 && pointer.slice(down + 1).some((event) => event.buttons === 0);
       });
       await steps("computer-typing", [tap(controlling), { inputText: "a" }]);
-      await until("the desktop receiving the key", async () =>
-        inputs()
+      await until("the desktop receiving the key and its release", async () => {
+        const events = inputs()
           .slice(before)
-          .some((event) => event.kind === "key" && event.down && event.keysym === 97),
-      );
+          .filter((event) => event.kind === "key");
+        return (
+          events.some((event) => event.keysym === 97 && event.down) &&
+          events.some((event) => event.keysym === 97 && !event.down)
+        );
+      });
       const after = inputs().length;
       await steps("computer-back-to-watching", [
         tap(back),
