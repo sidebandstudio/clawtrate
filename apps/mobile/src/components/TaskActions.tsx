@@ -1,6 +1,6 @@
 // Touching and holding a task in a bot's task list (F-022, F-056, F-277, F-278, F-424): the
-// system's own sheet, headed by the task's whole title, with Rename, Mark as unread or read,
-// Archive and Delete as the desktop's menu decides them (packages/ui/src/task-menu.ts), and
+// system's own sheet, headed by the task's whole title, with Rename, Regenerate name, Mark as
+// unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
 // VoiceOver's custom actions for the same. Rename opens a sheet with the title in a field; the new
 // name shows at once, and goes back with the gateway's words if it is refused. Archiving a task
 // whose run is going asks first, as Delete always does, in the desktop's words; the bot's
@@ -15,16 +15,19 @@
 
 import {
   ACTIVE_RUN_MESSAGE,
+  createStore,
   gatewayStamp,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
   type Bot,
+  type ClawtrateClient,
   type ClawtrateState,
   type GatewayStamp,
+  type Store,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -100,6 +103,28 @@ type Notice = {
   retry?: () => void;
 };
 
+type NameRequest = { sessionId: Task["sessionId"]; at: GatewayStamp };
+type NameRequests = ReadonlyMap<string, NameRequest>;
+
+// A task list can close and reopen while the request is still out.
+const namingByClient = new WeakMap<ClawtrateClient, Store<NameRequests>>();
+
+function taskNameRequests(client: ClawtrateClient): Store<NameRequests> {
+  const existing = namingByClient.get(client);
+  if (existing) return existing;
+  const created = createStore<NameRequests>(new Map());
+  namingByClient.set(client, created);
+  return created;
+}
+
+function matchesNameRequest(
+  request: NameRequest | undefined,
+  sessionId: Task["sessionId"],
+  at: GatewayStamp,
+): boolean {
+  return !!request && request.sessionId === sessionId && sameStamp(request.at, at);
+}
+
 /** What a row is given to be held: the long press and VoiceOver's actions, or nothing. */
 export type HeldRow = {
   delayLongPress?: number;
@@ -169,6 +194,8 @@ export function useTaskActions({
     held: HeldTask;
     at: GatewayStamp;
   } | null>(null);
+  const pendingNames = useMemo(() => taskNameRequests(client), [client]);
+  const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
@@ -322,6 +349,41 @@ export function useTaskActions({
       await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
     });
 
+  const regenerate = async (held: HeldTask, at: GatewayStamp) => {
+    const { key, sessionId } = held;
+    if (matchesNameRequest(pendingNames.get().get(key), sessionId, at)) return;
+    const request = { sessionId, at };
+    pendingNames.update((all) => new Map(all).set(key, request));
+    setNotice(null);
+
+    let feedback: Notice | undefined;
+    try {
+      const outcome = await send({ type: "regenerateTaskName", key, stamp: at });
+      if (outcome.status === "unchanged") feedback = { text: W.nameUnchanged, tone: "info" };
+      if (outcome.status === "failed") feedback = { text: outcome.reason, tone: "danger" };
+    } catch (failure) {
+      feedback = { text: refusalWords(failure, redact), tone: "danger" };
+    } finally {
+      pendingNames.update((all) => {
+        if (all.get(key) !== request) return all;
+        const next = new Map(all);
+        next.delete(key);
+        return next;
+      });
+    }
+    const now = client.store.get();
+    if (
+      feedback &&
+      stillOn(at, now.connection) &&
+      sameTask(held, now.tasksByBot[bot.id] ?? [], null)
+    )
+      tell(feedback);
+  };
+
+  const regenerating = (task: Task) =>
+    stillOn(opened, state.connection) &&
+    matchesNameRequest(nameRequests.get(task.key), task.sessionId, opened);
+
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
@@ -463,6 +525,8 @@ export function useTaskActions({
     switch (action) {
       case "rename":
         return setRenaming({ task, held, at });
+      case "regenerate":
+        return void regenerate(held, at);
       case "mark":
         return mark(task, !unread, at);
       case "archive":
@@ -479,6 +543,8 @@ export function useTaskActions({
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
     const held = heldListed(task);
+    const working = regenerating(task);
+    const spokenActions = working ? actions.filter((action) => action !== "regenerate") : actions;
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {
@@ -489,17 +555,17 @@ export function useTaskActions({
         if (heldAt.current !== scrolls.current) return;
         const why = notHere(at);
         if (why) return tell({ text: why, tone: "danger" });
-        showSheet(taskSheet(task, actions, unread), (index) => {
+        showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
           if (action) choose(action, held, unread, at);
         });
       },
-      accessibilityActions: actions.map((action) => ({
+      accessibilityActions: spokenActions.map((action) => ({
         name: action,
         label: redact(spokenTaskWords(action, task, unread)),
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
-        const action = actions.find((each) => each === nativeEvent.actionName);
+        const action = spokenActions.find((each) => each === nativeEvent.actionName);
         if (action) choose(action, held, unread, at);
       },
     };
@@ -523,6 +589,7 @@ export function useTaskActions({
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),
+    regenerating,
     notice: notice && (
       <TaskNotice
         notice={notice}

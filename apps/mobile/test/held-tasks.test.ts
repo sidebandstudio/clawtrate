@@ -12,9 +12,11 @@ import {
   DELETE_NOT_CONFIRMED,
   AttachmentStore,
   createBridgeSession,
+  gatewayStamp,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type TaskNameOutcome,
 } from "@clawtrate/core";
 import { createElement, Fragment, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -49,6 +51,7 @@ type Sheet = {
     options: string[];
     cancelButtonIndex?: number;
     destructiveButtonIndex?: number;
+    disabledButtonIndices?: number[];
     userInterfaceStyle?: string;
   };
   choose: (index: number) => void;
@@ -67,6 +70,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   alerts: [] as Asked[],
   reduceMotion: false,
+  animationStarts: 0,
+  animationStops: 0,
   /** The app in front, or not, as iOS reports it. */
   appState: "active",
 }));
@@ -79,6 +84,18 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    Animated: {
+      View: "Animated.View",
+      Value: class {
+        setValue() {}
+      },
+      timing: () => ({}),
+      sequence: () => ({}),
+      loop: () => ({
+        start: () => void (native.animationStarts += 1),
+        stop: () => void (native.animationStops += 1),
+      }),
+    },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
@@ -143,6 +160,9 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.alerts = [];
+  native.reduceMotion = false;
+  native.animationStarts = 0;
+  native.animationStops = 0;
 });
 /** Screens drawn in a test, taken down after it so no read of theirs lands later. */
 const shown: ReactTestRenderer[] = [];
@@ -295,6 +315,7 @@ async function draw(
     refuse?: (c: BridgeCommand) => Error | null;
     /** What the app's runtime answers in place of core's, given core's answer. */
     answer?: (command: BridgeCommand, result: unknown) => unknown;
+    regenerate?: () => Promise<TaskNameOutcome>;
   } = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
@@ -304,6 +325,7 @@ async function draw(
     commands.push(command);
     const refused = screen.refuse?.(command);
     if (refused) return Promise.reject(refused);
+    if (command.type === "regenerateTaskName" && screen.regenerate) return screen.regenerate();
     const applied = session.apply(command);
     return screen.answer ? applied.then((result) => screen.answer!(command, result)) : applied;
   };
@@ -425,20 +447,21 @@ const writes = (gateway: FakeGateway) =>
 const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 
 describe("touching and holding a task on iPhone", () => {
-  it("F-056 F-022 F-277 F-278: the system's sheet has the task's whole title, Rename, Mark as unread, Archive and Delete, and VoiceOver has the same as actions", async () => {
+  it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Regenerate name right after Rename", async () => {
     const { client } = await phone();
     const drawn = await draw(client, { dark: true });
     const sheet = await hold(drawn, DISK);
     expect(sheet?.options).toEqual({
       title: "Disk space",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Mark as unread", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: ["Rename", "Regenerate name", "Mark as unread", "Archive", "Delete…", "Cancel"],
+      cancelButtonIndex: 5,
+      destructiveButtonIndex: 4,
       userInterfaceStyle: "dark",
     });
     expect(row(drawn, DISK).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
+      { name: "regenerate", label: "Regenerate name" },
       { name: "mark", label: "Mark as unread" },
       { name: "archive", label: "Archive: ends anything running in this task." },
       { name: "delete", label: "Delete…" },
@@ -608,6 +631,100 @@ describe("Rename (F-056)", () => {
   });
 });
 
+describe("Regenerate name", () => {
+  it.each([false, true])("shows the working row with Reduce Motion set to %s", async (reduce) => {
+    native.reduceMotion = reduce;
+    const key = "agent:otto:dashboard:disk";
+    const { client, gateway, rows } = await phone([{ ...DISK_ROW, key }, BACKUPS_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { dark: !reduce, regenerate: () => pending.promise });
+    const staleAction = row(drawn, key).props.onAccessibilityAction;
+
+    expect(titleOf(drawn, key)).toBe("Disk space");
+    expect(drawn.commands).toEqual([]);
+    const menu = (await hold(drawn, key))!;
+    expect(menu.options.userInterfaceStyle).toBe(reduce ? "light" : "dark");
+    await choose(menu, "Regenerate name");
+    expect(drawn.commands).toEqual([
+      { type: "regenerateTaskName", key, stamp: gatewayStamp(client.state.connection) },
+    ]);
+    expect(titleOf(drawn, key)).toBe("Disk space");
+    expect(row(drawn, key).props.accessibilityState.busy).toBe(true);
+    expect(row(drawn, key).props.accessibilityLabel).toBe("Disk space, working");
+    expect(row(drawn, BACKUPS).props.accessibilityState.busy).toBe(false);
+    expect(all(drawn, "state-working")).toHaveLength(1);
+    expect(native.animationStarts).toBe(reduce ? 0 : 1);
+    const sheet = (await hold(drawn, key))!;
+    expect(sheet.options.disabledButtonIndices).toEqual([1]);
+    await choose(sheet, "Cancel");
+    await act(async () => staleAction({ nativeEvent: { actionName: "regenerate" } }));
+    expect(drawn.commands).toHaveLength(1);
+
+    await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
+    expect(row(drawn, key).props.accessibilityState.busy).toBe(false);
+    expect(all(drawn, "state-working")).toHaveLength(0);
+    expect(native.animationStops).toBe(reduce ? 0 : 1);
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    expect(titleOf(drawn, key)).toBe("Disk space");
+
+    const renamed = { ...rows.get(key)!, label: null, autoLabel: "Disk capacity report" };
+    rows.set(key, renamed);
+    gateway.emit("sessions.changed", { ...renamed, sessionKey: key });
+    await settle(() => titleOf(drawn, key) === "Disk capacity report");
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+  });
+
+  it.each([
+    [{ status: "unchanged", name: "Disk space" }, "The name already fits this task."],
+    [
+      { status: "failed", reason: "The task has no messages to name." },
+      "The task has no messages to name.",
+    ],
+  ] as const)("shows the outcome %j once and stops working", async (outcome, line) => {
+    const { client } = await phone();
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DISK))!, "Regenerate name");
+    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(true);
+
+    await act(async () => pending.resolve(outcome));
+    expect(notice(drawn)).toBe(line);
+    expect(native.announced).toEqual([line]);
+    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DISK)).toBe("Disk space");
+    expect((await hold(drawn, DISK))?.options.disabledButtonIndices).toBeUndefined();
+  });
+
+  it("shows the rejection once and stops working", async () => {
+    const { client } = await phone();
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DISK))!, "Regenerate name");
+    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(true);
+
+    const reason = `The gateway refused the write for ${SECRET}.`;
+    await act(async () => pending.reject(new Error(reason)));
+    const safe = reason.replace(SECRET, REDACTED);
+    expect(notice(drawn)).toBe(safe);
+    expect(native.announced).toEqual([safe]);
+    expect(row(drawn, DISK).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DISK)).toBe("Disk space");
+  });
+
+  it("keeps the row working when the task list reopens before the request settles", async () => {
+    const { client } = await phone();
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DISK))!, "Regenerate name");
+    await act(async () => drawn.renderer.unmount());
+
+    const reopened = await draw(client);
+    expect(row(reopened, DISK).props.accessibilityState.busy).toBe(true);
+    await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
+    expect(row(reopened, DISK).props.accessibilityState.busy).toBe(false);
+  });
+});
+
 describe("Mark as unread and as read (F-022)", () => {
   it("F-022: marking the open chat's task unread from the list is not undone by the chat's own read", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, unread: true, markedUnreadAt: null }]);
@@ -629,7 +746,7 @@ describe("Mark as unread and as read (F-022)", () => {
     // The row says so, and its sheet now offers Mark as read.
     expect(row(drawn, DISK).props.accessibilityLabel).toBe("Disk space, unread");
     const sheet = await hold(drawn, DISK);
-    expect(sheet?.options.options[1]).toBe("Mark as read");
+    expect(sheet?.options.options).toContain("Mark as read");
     await choose(sheet!, "Mark as read");
     await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({ key: DISK, unread: false });
@@ -691,7 +808,7 @@ describe("Archive and Restore (F-277)", () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
     const sheet = (await hold(drawn, DISK))!;
-    expect(sheet.options.options[2]).toBe("Stop and archive…");
+    expect(sheet.options.options).toContain("Stop and archive…");
     expect(sheet.options.message).toBeUndefined();
     const read = gateway.calls("sessions.describe").length;
     await choose(sheet, "Stop and archive…");
@@ -1344,7 +1461,7 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     ]);
     const drawn = await draw(client);
     expect(one(drawn, `task-title-${DISK}`).props.numberOfLines).toBeUndefined();
-    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(4);
+    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(5);
     await choose((await hold(drawn, DISK))!, "Rename");
     expect(one(drawn, "rename-header").props.style).toMatchObject({
       flexDirection: "row",
