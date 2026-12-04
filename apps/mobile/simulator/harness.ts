@@ -203,16 +203,24 @@ export const see = (selector: Selector | string): Step => ({ assertVisible: sele
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Open a secondary action from the chat's menu. */
+export const chatAction = (action: Selector | string): Step[] => [
+  tap({ id: "chat-more" }),
+  tap(action),
+];
+
+export const chatTasks = (): Step[] => chatAction("Tasks \\(\\d+\\)");
+
 /** Open the bot's task list through its conversation. */
 export const openBotTasks = (botId: string): Step[] => [
   tap({ id: `bot-${botId}` }),
-  tap({ id: "conversation-tasks" }),
+  ...chatTasks(),
 ];
 
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
   tap({ id: "back" }),
-  waitFor({ id: "conversation-tasks" }),
+  waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];
 

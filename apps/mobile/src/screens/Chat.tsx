@@ -1,7 +1,7 @@
 // A task's chat (visual-language.md, sections 8 and 12; conversation.md,
-// section 18), for reading. The floating controls sit in a band over the
-// transcript and the status strip overlays it under them, so nothing moves when
-// the strip comes or goes. A task opens at its start, its title first; the
+// section 18). The bot's face and floating controls stay above the transcript.
+// The status strip overlays the transcript, so the rows stay put when it
+// comes or goes. A named task opens at its start, its title first. The
 // stamps, your messages and the bot's as bubbles, the files you sent under your
 // message (a picture is read once it is on screen), the bot's markdown, the files
 // it handed over under the message that carried them (Save, F-115), each of
@@ -42,7 +42,6 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
-import { contextWords } from "../../../../packages/ui/src/format.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -92,6 +91,7 @@ import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { useReduceMotion } from "../components/motion.ts";
+import { ChatHeader } from "../components/ChatHeader.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
@@ -115,10 +115,11 @@ import {
   type Column,
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
-import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
-import { barBack, barTaskInfo, barTasks } from "../presentation/vertical-bar.ts";
+import { StatusStrip, useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
+import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { BackButton, HEADER_FONT_SCALE_LIMIT, PROTECTED_BAND, Top } from "../components/Top.tsx";
+import { HEADER_FONT_SCALE_LIMIT, STRIP_BAND } from "../components/Top.tsx";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
@@ -154,7 +155,14 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
-import { chatRows, runningActionRow, runningWords } from "../transcript.ts";
+import {
+  chatFaceEnding,
+  chatFaceState,
+  chatReplyIdentity,
+  chatRows,
+  runningActionRow,
+  runningWords,
+} from "../transcript.ts";
 import {
   OUTBOX_WORDS,
   withOutgoing,
@@ -674,32 +682,19 @@ export function NoChat() {
   );
 }
 
-/** The transcript starts with its task's name and the context use the gateway reported. */
-function TaskHeading({ title, context }: { title: string; context: Task["context"] }) {
+/** The transcript starts with its task's name. */
+function TaskHeading({ title }: { title: string }) {
   const { redact } = useRuntime();
-  const words = contextWords(context);
   return (
-    <>
-      <Txt
-        testID="task-line"
-        accessibilityRole="header"
-        size={S["text-base"]}
-        weight="medium"
-        style={{ textAlign: "center" }}
-      >
-        {redact(title)}
-      </Txt>
-      {words && (
-        <Txt
-          testID="task-context"
-          size={S["text-xs"]}
-          color="text-faint"
-          style={{ textAlign: "center", fontVariant: ["tabular-nums"] }}
-        >
-          {words}
-        </Txt>
-      )}
-    </>
+    <Txt
+      testID="task-line"
+      accessibilityRole="header"
+      size={S["text-base"]}
+      weight="medium"
+      style={{ textAlign: "center" }}
+    >
+      {redact(title)}
+    </Txt>
   );
 }
 
@@ -796,6 +791,7 @@ export function Chat({
   backLabel,
   onOpenTask,
   onTasks,
+  onProfile,
   arrive = null,
   covered = false,
   setupAsk = null,
@@ -818,6 +814,7 @@ export function Chat({
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
+  onProfile?: (() => void) | undefined;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
@@ -827,7 +824,7 @@ export function Chat({
 }) {
   const runtime = useRuntime();
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const transcript = state.transcripts[task.key];
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
@@ -912,7 +909,12 @@ export function Chat({
   const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
   const showingInfo = info && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
-  const closeInfo = () => setInfo(false);
+  const [focusMore, setFocusMore] = useState(false);
+  const moreButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const closeInfo = () => {
+    setInfo(false);
+    setFocusMore(true);
+  };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
   const visible = useRef(!obscured);
@@ -1182,7 +1184,7 @@ export function Chat({
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
-        { scrollY: scrollY.current, view, content, band: PROTECTED_BAND, gap: S["space-2"] },
+        { scrollY: scrollY.current, view, content, band: STRIP_BAND, gap: S["space-2"] },
       );
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
@@ -1214,7 +1216,7 @@ export function Chat({
       if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
       const top = bodyTop.current + box.y;
-      const y = Math.max(0, Math.min(content - view, top - PROTECTED_BAND - S["space-2"]));
+      const y = Math.max(0, Math.min(content - view, top - STRIP_BAND - S["space-2"]));
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
@@ -1250,8 +1252,8 @@ export function Chat({
         running !== undefined &&
         rowsOnScreen(
           [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
-          scrollY.current + PROTECTED_BAND,
-          view - PROTECTED_BAND,
+          scrollY.current + STRIP_BAND,
+          view - STRIP_BAND,
         ).length > 0,
     );
     const withFiles = new Set(
@@ -1293,13 +1295,13 @@ export function Chat({
     opened.positioned = true;
     const box = boxes.current.get(opened.key);
     const { view, content } = extent.current;
-    if (!box || opened.toggleY === null || view <= PROTECTED_BAND) return;
+    if (!box || opened.toggleY === null || view <= STRIP_BAND) return;
     const top = bodyTop.current + box.y + opened.toggleY;
     const bottom = bodyTop.current + box.y + box.height;
     // At the end, the button and attribution stay below the floating header.
-    const fits = content - view <= top - PROTECTED_BAND;
+    const fits = content - view <= top - STRIP_BAND;
     // Otherwise show as much as fits without moving the button behind the header.
-    const maxY = Math.min(content - view, top - PROTECTED_BAND);
+    const maxY = Math.min(content - view, top - STRIP_BAND);
     const y =
       opened.following && fits
         ? Math.max(0, content - view)
@@ -1359,7 +1361,7 @@ export function Chat({
       scrollY.current,
       view,
       content,
-      PROTECTED_BAND + S["space-2"],
+      STRIP_BAND + S["space-2"],
     );
     const focus = shownLine.current;
     if (y === null) return focusLine(focus);
@@ -1611,6 +1613,15 @@ export function Chat({
 
   const taskCount = onTasks ? tasksUnderBot(state.tasksByBot[bot.id] ?? []).length : 0;
   const vertical = useVerticalBar(!covered);
+  useEffect(() => {
+    if (!focusMore) return;
+    const frame = requestAnimationFrame(() => {
+      if (!vertical && moreButton.current && !obscured)
+        AccessibilityInfo.sendAccessibilityEvent(moreButton.current, "focus");
+      setFocusMore(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusMore, obscured, vertical]);
   const back = redact(backLabel ?? `Back to ${bot.name}'s tasks`);
   const openTasks =
     onTasks &&
@@ -1624,6 +1635,31 @@ export function Chat({
         setInfo(true);
       }
     : undefined;
+  const [menu] = useState(() => ({}));
+  useEffect(() => () => dismissSheet(menu), [menu, obscured, opened]);
+  const openMore = () => {
+    Keyboard.dismiss();
+    const choices = [
+      ...(openTasks ? [{ title: `Tasks (${taskCount})`, press: openTasks }] : []),
+      ...(openInfo ? [{ title: "Task details", press: openInfo }] : []),
+    ];
+    showSheet(
+      menu,
+      {
+        options: [...choices.map(({ title }) => title), "Cancel"],
+        cancelButtonIndex: choices.length,
+        userInterfaceStyle: scheme,
+      },
+      (index) => choices[index]?.press(),
+    );
+  };
+  const faceState = chatFaceState(
+    task,
+    transcript,
+    running?.kind === "running" ? running : runningWords(task, transcript, bot.name, fresh),
+  );
+  const reply = chatReplyIdentity(rows, transcript);
+  const faceEnding = chatFaceEnding(transcript?.runs);
   const conversation = (
     <SafeAreaView
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -1632,6 +1668,20 @@ export function Chat({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
+      <ChatHeader
+        bot={bot}
+        pose={faceState}
+        reply={reply}
+        ending={faceEnding}
+        current={fresh.current && ready}
+        visible={!obscured}
+        vertical={vertical}
+        back={back}
+        onBack={onBack}
+        onProfile={canShowInfo ? onProfile : undefined}
+        onMore={openMore}
+        moreRef={moreButton}
+      />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         <ScrollView
           ref={scroller}
@@ -1641,7 +1691,7 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: PROTECTED_BAND,
+            paddingTop: STRIP_BAND,
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
@@ -1780,7 +1830,7 @@ export function Chat({
             onLayout={(event) => measure(TASK_LINE, event)}
             style={{ paddingBottom: S["space-2"] }}
           >
-            <TaskHeading title={task.isMain ? bot.name : task.title} context={task.context} />
+            {!task.isMain && <TaskHeading title={task.title} />}
           </View>
           {body}
           {setupAsk?.state === "unasked" && (
@@ -1800,36 +1850,12 @@ export function Chat({
             onPress={toEnd}
           />
         )}
-        <Top
-          overlay
-          vertical={vertical}
-          state={state}
-          taskKey={task.key}
-          retry={retry}
-          bot={bot}
-          taskInfoOpen={showingInfo}
-          right={
-            !vertical &&
-            openTasks && (
-              <Button
-                label={`Tasks ${taskCount}`}
-                spoken={redact(`${bot.name}'s tasks, ${taskCount}`)}
-                testID="conversation-tasks"
-                labelProps={{ numberOfLines: 1, maxFontSizeMultiplier: HEADER_FONT_SCALE_LIMIT }}
-                style={{
-                  alignSelf: "center",
-                  flexShrink: 0,
-                  maxWidth: "55%",
-                  paddingHorizontal: S["space-3"],
-                  minHeight: TOUCH.taskRow,
-                }}
-                onPress={openTasks}
-              />
-            )
-          }
-          onTaskInfo={vertical ? undefined : openInfo}
-          left={!vertical && <BackButton label={back} onPress={onBack} />}
-        />
+        <View
+          pointerEvents="box-none"
+          style={{ position: "absolute", top: 2, left: S["space-3"], right: S["space-3"] }}
+        >
+          <StatusStrip state={state} taskKey={task.key} retry={retry} />
+        </View>
       </View>
       <KeyboardAvoidingView behavior="padding">
         {actions.copying && (
@@ -1896,12 +1922,10 @@ export function Chat({
     <View style={{ flex: 1 }}>
       {vertical && !showingInfo && (
         <VerticalBar
+          focusItem={focusMore ? "chat-more" : undefined}
           actions={[
             barBack(back, onBack),
-            ...(openTasks
-              ? [barTasks(taskCount, redact(`${bot.name}'s tasks, ${taskCount}`), openTasks)]
-              : []),
-            ...(openInfo ? [barTaskInfo(bot.name, redact, openInfo)] : []),
+            barAction("chat-more", "ellipsis", "More chat actions", "trailing", openMore),
           ]}
         />
       )}

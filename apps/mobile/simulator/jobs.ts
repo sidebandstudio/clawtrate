@@ -29,6 +29,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
+    "F-646:",
     "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
@@ -64,7 +65,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
-    "on iPhone, a long bot name", // 16 (11 to 24)
+    "on iPhone, long names:", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
     "F-535:",
     "F-557:", // 12 (8 to 15)
@@ -118,7 +119,7 @@ export const OWN_START: readonly string[] = [
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
-  "on iPhone, a long bot name",
+  "on iPhone, long names:",
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback

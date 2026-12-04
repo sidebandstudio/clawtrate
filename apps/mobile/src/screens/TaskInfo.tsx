@@ -28,7 +28,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { stampTime } from "../../../../packages/ui/src/format.ts";
+import { contextWords, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
@@ -664,6 +664,7 @@ export function TaskInfo({
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   const summary = task ? taskModelSummary(task, redactExcerpt) : "";
+  const context = contextWords(task?.context);
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -794,6 +795,15 @@ export function TaskInfo({
               </Pressable>
             ) : (
               <Txt color="text-muted">Model · {summary}</Txt>
+            )}
+            {context && (
+              <Txt
+                testID="task-context"
+                color="text-muted"
+                style={{ fontVariant: ["tabular-nums"] }}
+              >
+                {context}
+              </Txt>
             )}
             <Txt color="text-muted">
               Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
