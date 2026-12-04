@@ -266,6 +266,51 @@ test.describe("1440 dark", () => {
       await expect(page.locator(".updates-section")).toContainText(said);
     });
 
+  // A press on window-drag area moves the window and never reaches the page. Only the real app
+  // shows that, but the browser's computed style says what is drag area.
+  test("F-524: nothing that opens over the window drags it, the title bar's confirmation included", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&updates=ready", "dark");
+    await updateButton(page).click();
+    await expect(page.getByRole("alertdialog", { name: "Restart to update?" })).toBeVisible();
+    const { regions, dragging } = await page.evaluate(() => {
+      const drags = (el: Element, pseudo?: string) =>
+        getComputedStyle(el, pseudo).getPropertyValue("-webkit-app-region") === "drag";
+      const dragging: string[] = [];
+      const open = document.querySelector("dialog[open]")!;
+      for (const el of [open, ...open.querySelectorAll("*")])
+        if (drags(el)) dragging.push(`the confirmation's ${el.tagName.toLowerCase()}`);
+      if (drags(open, "::backdrop")) dragging.push("the confirmation's backdrop");
+      // Every overlay, as if it were ever mounted in each drag region on the screen.
+      const regions = [...document.querySelectorAll("body *")].filter(
+        (el) => drags(el) && !drags(el.parentElement!),
+      );
+      const overlays: [string, string, string][] = [
+        ["dialog", "", ""],
+        ["div", "popover", ""],
+        ["div", "role", "dialog"],
+        ["div", "role", "alertdialog"],
+        ["div", "role", "menu"],
+        ["ul", "role", "listbox"],
+        ["div", "role", "tooltip"],
+      ];
+      for (const region of regions)
+        for (const [tag, name, value] of overlays) {
+          const overlay = document.createElement(tag);
+          if (name) overlay.setAttribute(name, value);
+          const inside = overlay.appendChild(document.createElement("button"));
+          region.append(overlay);
+          if (drags(overlay) || drags(inside))
+            dragging.push(`${tag}${name ? `[${name}="${value}"]` : ""} in .${region.className}`);
+          overlay.remove();
+        }
+      return { regions: regions.map((el) => el.className), dragging };
+    });
+    expect(regions).toContain("titlebar");
+    expect(dragging).toEqual([]);
+  });
+
   test("F-524: while a download runs, the update button still opens Updates", async ({ page }) => {
     await openFixture(page, "scene=main&updates=offered&download=hold", "dark");
     await updateButton(page).click();

@@ -40,6 +40,18 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* Window dragging is inherited, so whatever opens over the window takes the pointer, wherever it
+   is mounted. A modal dialog's backdrop inherits from the dialog. */
+dialog,
+[popover],
+[role="dialog"],
+[role="alertdialog"],
+[role="menu"],
+[role="listbox"],
+[role="tooltip"] {
+  -webkit-app-region: no-drag;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
