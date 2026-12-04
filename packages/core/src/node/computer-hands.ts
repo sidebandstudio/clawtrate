@@ -45,6 +45,8 @@ export function helperHands(path: string, args: string[] = []): HelperHands {
       if (child === made) child = null;
       failAll("the computer helper could not start");
     });
+    // A helper that stopped reading (it is ending) fails what waits on it, never the app.
+    made.stdin!.on("error", () => failAll("the computer helper ended"));
     createInterface({ input: made.stdout! }).on("line", (line) => {
       let answer: { id?: unknown; result?: unknown; error?: unknown };
       try {
