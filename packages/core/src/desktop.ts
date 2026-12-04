@@ -17,7 +17,7 @@
 // one picture.
 
 import { fromBase64, toBase64, utf8Bytes } from "./bytes.ts";
-import type { WebSocketLike } from "./host.ts";
+import type { KeyValueStore, WebSocketLike } from "./host.ts";
 import { asRecord } from "./mapping.ts";
 
 export const DESKTOP_OBSERVE_METHOD = "desktop.observe";
@@ -90,6 +90,76 @@ export type DesktopSignIns = {
   save(signIn: DesktopSignIn): Promise<void>;
   clear(): Promise<void>;
 };
+
+/**
+ * Where the computer's sign-in is kept: under the gateway's own identity (`gateway.identity.get`)
+ * and this device, in a record of a device token's form, so the host's secure store seals it.
+ */
+export const desktopSignInKey = (gatewayId: string, deviceId: string) =>
+  `deviceToken:${encodeURIComponent(`gateway:${gatewayId}`)}:${deviceId}:desktop-sign-in`;
+
+/**
+ * The computer's sign-in for the gateway connected now: sealed in the host's secure store, or on
+ * a host without one, in this process only. It is bound to the identity of the gateway it was
+ * typed for, never to an address, so another gateway at the same address never gets it; while
+ * the identity isn't known, a sign-in is used once and kept nowhere.
+ */
+export function desktopSignIns(deps: {
+  storage: KeyValueStore;
+  secure(): Promise<boolean>;
+  gatewayId(): string | null;
+  deviceId(): string | null;
+}): DesktopSignIns & { forget(gatewayId: string | null): Promise<void> } {
+  const session = new Map<string, DesktopSignIn>();
+  const at = (gatewayId = deps.gatewayId()) => {
+    const deviceId = deps.deviceId();
+    return gatewayId && deviceId ? { key: desktopSignInKey(gatewayId, deviceId), gatewayId } : null;
+  };
+  const forget = async (gatewayId: string | null) => {
+    const place = gatewayId ? at(gatewayId) : null;
+    if (!place) return;
+    session.delete(place.key);
+    await deps.storage.delete(place.key);
+  };
+  return {
+    load: async () => {
+      const place = at();
+      if (!place) return null;
+      if (!(await deps.secure())) return session.get(place.key) ?? null;
+      const raw = await deps.storage.get(place.key);
+      let record: Record<string, unknown> | null = null;
+      try {
+        record = raw ? asRecord(JSON.parse(raw)) : null;
+      } catch {
+        record = null;
+      }
+      return record?.gatewayId === place.gatewayId &&
+        typeof record.username === "string" &&
+        typeof record.token === "string"
+        ? { username: record.username, password: record.token }
+        : null;
+    },
+    save: async (signIn) => {
+      const place = at();
+      if (!place) return;
+      if (await deps.secure())
+        await deps.storage.set(
+          place.key,
+          JSON.stringify({
+            token: signIn.password,
+            username: signIn.username,
+            gatewayId: place.gatewayId,
+          }),
+        );
+      else {
+        session.clear();
+        session.set(place.key, signIn);
+      }
+    },
+    clear: () => forget(deps.gatewayId()),
+    forget,
+  };
+}
 
 /** What a viewer's read gets: the stream's bytes, the view's end, or nothing within the wait. */
 export type DesktopRead = { data: string } | { end: true } | null;

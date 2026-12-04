@@ -591,7 +591,7 @@ import {
   type ComputerInput,
   type StopAnswer,
 } from "./computer.ts";
-import type { DesktopRead, DesktopSignIn } from "./desktop.ts";
+import { desktopSignIns, type DesktopRead, type DesktopSignIn } from "./desktop.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
@@ -2800,53 +2800,23 @@ export class ClawtrateClient {
       return url !== null && this.socketsProved(url);
     },
     signIns: {
-      load: async () => {
-        const key = this.signInKey();
-        if (!key) return null;
-        if (!(await this.secureCredentials())) return this.sessionSignIns.get(key) ?? null;
-        const raw = await this.host.storage.get(key);
-        let record: RawRecord | null;
-        try {
-          record = raw ? asRecord(JSON.parse(raw)) : null;
-        } catch {
-          record = null;
-        }
-        return typeof record?.username === "string" && typeof record.token === "string"
-          ? { username: record.username, password: record.token }
-          : null;
-      },
-      save: async (signIn) => {
-        const key = this.signInKey();
-        if (!key) return;
-        // Sealed with this device's credentials (a record of the same form as a device
-        // token's), or, on a host without secure storage, kept in this process only.
-        if (await this.secureCredentials())
-          await this.host.storage.set(
-            key,
-            JSON.stringify({ token: signIn.password, username: signIn.username }),
-          );
-        else {
-          // The current gateway's alone.
-          this.sessionSignIns.clear();
-          this.sessionSignIns.set(key, signIn);
-        }
-      },
-      clear: async () => {
-        const key = this.signInKey();
-        if (!key) return;
-        this.sessionSignIns.delete(key);
-        if (await this.secureCredentials()) await this.host.storage.delete(key);
-      },
+      load: () => this.signIns.load(),
+      save: (signIn) => this.signIns.save(signIn),
+      clear: () => this.signIns.clear(),
     },
     log: (level, message) => this.log(level, message),
   });
-  /** The gateway computer's sign-in on a host without secure storage: this process only. */
-  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
-  /** Where the gateway computer's sign-in is kept: beside this device's token for the gateway. */
-  private signInKey(): string | null {
-    const { gatewayUrl, deviceId } = this.state.connection;
-    return gatewayUrl && deviceId ? deviceTokenKey(gatewayUrl, deviceId, "desktop-sign-in") : null;
-  }
+  /** The gateway computer's sign-in, bound to the gateway's own identity (`desktopSignIns`). */
+  private readonly signIns = desktopSignIns({
+    storage: {
+      get: (key) => this.host.storage.get(key),
+      set: (key, value) => this.host.storage.set(key, value),
+      delete: (key) => this.host.storage.delete(key),
+    },
+    secure: () => this.secureCredentials(),
+    gatewayId: () => this.state.connection.gatewayId,
+    deviceId: () => this.state.connection.deviceId,
+  });
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
     this.host = host;
@@ -3403,6 +3373,7 @@ export class ClawtrateClient {
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
+      const forgotten = this.state.connection.gatewayId;
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
@@ -3428,6 +3399,8 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
+        // The gateway computer's sign-in goes with the gateway.
+        await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }

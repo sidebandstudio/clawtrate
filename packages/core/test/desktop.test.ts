@@ -5,8 +5,16 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { fromBase64, toBase64 } from "../src/bytes.ts";
 import { ComputerViews, initialComputerState, type ComputerState } from "../src/computer.ts";
-import { DESKTOP_READ_BYTES, HOST_DESKTOP_PATCH, type DesktopSignIn } from "../src/desktop.ts";
+import {
+  DESKTOP_READ_BYTES,
+  desktopSignInKey,
+  desktopSignIns,
+  HOST_DESKTOP_PATCH,
+  type DesktopSignIn,
+} from "../src/desktop.ts";
 import type { WebSocketLike } from "../src/host.ts";
+import { openTask } from "./client-harness.ts";
+import { memoryStorage } from "./fake-gateway.ts";
 
 const KEY = "agent:pip:trip";
 // Invented, built here so no literal looks like a secret.
@@ -338,5 +346,52 @@ describe("the gateway's own computer", () => {
     expect(h.calls("desktop.observe")).toEqual([]);
     expect(h.calls("config.patch")).toEqual([]);
     expect(h.streams).toEqual([]);
+  });
+
+  it("keeps the computer's sign-in for the gateway it was typed for, never another at its address", async () => {
+    const storage = memoryStorage();
+    let gatewayId: string | null = "gateway-a";
+    const store = desktopSignIns({
+      storage,
+      secure: async () => true,
+      gatewayId: () => gatewayId,
+      deviceId: () => "device-1",
+    });
+    await store.save(SIGN_IN);
+    expect(await store.load()).toEqual(SIGN_IN);
+    // Another gateway at the same address, after A was forgotten or not: nothing is offered to it.
+    gatewayId = "gateway-b";
+    expect(await store.load()).toBeNull();
+    // A record moved under B's key is still A's, and goes to no one else.
+    storage.data.set(
+      desktopSignInKey("gateway-b", "device-1"),
+      storage.data.get(desktopSignInKey("gateway-a", "device-1"))!,
+    );
+    expect(await store.load()).toBeNull();
+    // An unknown identity keeps nothing and sends nothing.
+    gatewayId = null;
+    await store.save(SIGN_IN);
+    expect(await store.load()).toBeNull();
+    gatewayId = "gateway-a";
+    await store.forget("gateway-a");
+    expect(storage.data.has(desktopSignInKey("gateway-a", "device-1"))).toBe(false);
+    expect(await store.load()).toBeNull();
+  });
+
+  it("forgets the computer's sign-in with the gateway", async () => {
+    const { client, storage } = await openTask();
+    await expect.poll(() => client.state.connection.gatewayId).toBe("gateway-test");
+    const key = desktopSignInKey("gateway-test", "device-1");
+    storage.data.set(
+      key,
+      JSON.stringify({
+        token: SIGN_IN.password,
+        username: SIGN_IN.username,
+        gatewayId: "gateway-test",
+      }),
+    );
+    await client.disconnect();
+    expect(storage.data.has(key)).toBe(false);
+    client.stop();
   });
 });
