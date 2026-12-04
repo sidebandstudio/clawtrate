@@ -10,10 +10,12 @@ import {
   appLog,
   quit,
   runWithin,
+  setPasteboard,
   simctlOnce,
   simctlRead,
   timedAppLog,
   type SimctlResult,
+  type SimctlRunner,
 } from "../simulator/harness.ts";
 
 // A program that never answers. It ignores SIGTERM, as a hung one may, and ends by itself only
@@ -119,6 +121,54 @@ describe("a read our limit stopped", () => {
       new Error("simctl pbpaste booted: stopped after 60 s with no answer\n"),
     );
     expect(simctl.runs).toHaveLength(3);
+  });
+});
+
+describe("setPasteboard", () => {
+  beforeEach(() => vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("retries a CoreSimulator timeout when the clipboard still holds the previous text", () => {
+    const text = "new clipboard text\n";
+    const simctl = standIn(failure(TIMED_OUT), answer("old text"), answer(""), answer(text));
+    const run = vi.fn<SimctlRunner>(simctl.run);
+    setPasteboard("paste-code", text, run, simctl.pause);
+    expect(run.mock.calls).toEqual([
+      [["pbcopy", "booted"], 15_000, text],
+      [["pbpaste", "booted"], 15_000],
+      [["pbcopy", "booted"], 15_000, text],
+      [["pbpaste", "booted"], 15_000],
+    ]);
+    expect(simctl.pauses).toEqual([1_000]);
+  });
+
+  it("accepts a verified clear even if the write timed out", () => {
+    const simctl = standIn(stopped(), answer(""));
+    setPasteboard("clear paste-code", "", simctl.run, simctl.pause);
+    expect(simctl.runs).toEqual([
+      ["pbcopy", "booted"],
+      ["pbpaste", "booted"],
+    ]);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it("fails after three unconfirmed writes without including clipboard data or command output", () => {
+    const text = "setup code to keep private";
+    const simctl = standIn(
+      answer(text),
+      answer("stale clipboard data"),
+      failure(text),
+      stopped(0, text),
+      answer(""),
+      failure("read diagnostic with clipboard data"),
+    );
+    expect(() => setPasteboard("add-gateway-code", text, simctl.run, simctl.pause)).toThrow(
+      new Error(
+        'Clipboard step "add-gateway-code": simctl pbpaste could not confirm the write after 3 attempts.',
+      ),
+    );
+    expect(simctl.runs).toHaveLength(6);
+    expect(simctl.pauses).toEqual([1_000, 1_000]);
   });
 });
 

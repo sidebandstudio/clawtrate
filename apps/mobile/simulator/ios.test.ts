@@ -1502,7 +1502,7 @@ describe("the iOS app", () => {
     ];
     try {
       await inject(long.key, message);
-      setPasteboard("Before Copy");
+      setPasteboard("read-long", "Before Copy");
       await steps("read-long", [
         ...openBotTasks(MAIN_BOT),
         waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
@@ -1522,7 +1522,7 @@ describe("the iOS app", () => {
         tap("Copy"),
       ]);
       await until("Copy has the whole message", async () => pasteboard() === message);
-      setPasteboard("Before Select Text Copy");
+      setPasteboard("select-long", "Before Select Text Copy");
       await steps("select-long", [
         ...openMenu,
         tap("Select Text"),
@@ -1744,8 +1744,7 @@ describe("the iOS app", () => {
     await shoot("transcript-link-address");
     // The pasteboard may already hold the address from an earlier step. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate link check: before Copy");
-    expect(pasteboard()).toBe("Clawtrate link check: before Copy");
+    setPasteboard("hidden-link-copy", "Clawtrate link check: before Copy");
     await steps("hidden-link-copy", [
       tap(lit(LINK_WORDS.copy)),
       waitGone(lit(LINK_WORDS.outside), 10_000),
@@ -2056,7 +2055,7 @@ describe("the iOS app", () => {
           expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
-      setPasteboard(raw);
+      setPasteboard(`code-${label}`, raw);
       try {
         await steps(`code-${label}`, [
           waitFor({ id: "paste-setup-code" }),
@@ -2075,7 +2074,7 @@ describe("the iOS app", () => {
           tap({ id: "setup-back" }),
         ]);
       } finally {
-        setPasteboard("");
+        setPasteboard(`clear code-${label}`, "");
       }
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
@@ -2104,7 +2103,7 @@ describe("the iOS app", () => {
       throw new Error("The development gateway returned no setup code");
     const before = new Set((await devices()).pending.map((entry) => entry.requestId));
     launch({ fresh: true, devGateway: front.url });
-    setPasteboard(issued.setupCode);
+    setPasteboard("paste-code", issued.setupCode);
     try {
       await steps("paste-code", [
         waitFor({ id: "paste-setup-code" }),
@@ -2121,7 +2120,7 @@ describe("the iOS app", () => {
         see({ id: "setup-code-expiry" }),
       ]);
     } finally {
-      setPasteboard("");
+      setPasteboard("clear paste-code", "");
     }
     expect(
       (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
@@ -3075,7 +3074,7 @@ describe("the iOS app", () => {
         expiresAtMs: Date.now() + 540_000,
       }),
     ).toString("base64url");
-    setPasteboard(raw);
+    setPasteboard("add-gateway-code", raw);
     try {
       await steps("add-gateway-code", [
         tap({ id: "settings-button" }),
@@ -3100,7 +3099,7 @@ describe("the iOS app", () => {
         waitFor({ id: "home" }),
       ]);
     } finally {
-      setPasteboard("");
+      setPasteboard("clear add-gateway-code", "");
     }
   });
 
@@ -4677,41 +4676,33 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     const name = "Laurel";
+    const modelRef = "scripted/dev-1";
     const admin = await operator("Clawtrate effort check", ["operator.admin"]);
     onTestFinished(() => admin.close());
-    // The gateway chooses the shared account's ID on this job's scripted provider.
-    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
-      provider: "scripted",
-      apiKey: "scripted-dev-provider",
-      agentId: "main",
-    });
-    expect(profileId).toMatch(/^scripted:.+/);
-    const boundModel = `scripted/dev-1@${profileId}`;
-    onTestFinished(() =>
-      admin
-        .request("models.authLogout", {
-          provider: "scripted",
-          profileIds: [profileId],
-          agentId: "main",
-        })
-        .then(() => {}),
-    );
-    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
-      name,
-      workspace: workspaceFor("profile-laurel"),
-      model: boundModel,
-    });
-    onTestFinished(() =>
-      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
-    );
     const config = () =>
       admin.request<{
         config: {
           agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
+          models: { providers: { scripted: { apiKey?: string } } };
         };
       }>("config.get", {});
+    // Other checks use the seeded provider. Verify its key after cleanup without printing it.
+    const providerKey = (await config()).config.models.providers.scripted.apiKey;
+    expect(typeof providerKey).toBe("string");
+    onTestFinished(async () => {
+      const after = (await config()).config.models.providers.scripted.apiKey;
+      expect(after === providerKey, "F-043 changed the shared scripted provider's key").toBe(true);
+    });
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: modelRef,
+    });
+    onTestFinished(() =>
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
     const before = (await config()).config.agents.entries[agentId]!;
-    expect(readModelConfig(before.model).primary).toBe(boundModel);
+    expect(readModelConfig(before.model).primary).toBe(modelRef);
     const catalog = await admin.request<{
       models: {
         provider: string;
@@ -4743,7 +4734,7 @@ describe("the iOS app", () => {
     // carry the model above the fixed header before the change button appears.
     const showModel = {
       scrollUntilVisible: {
-        element: { text: lit("scripted/dev-1") },
+        element: { text: lit(modelRef) },
         direction: "DOWN",
         timeout: 30_000,
         centerElement: true,
@@ -4795,9 +4786,9 @@ describe("the iOS app", () => {
         await annotate("The first effort read failed. One tap on Try again read High.", "notice");
       const after = (await config()).config.agents.entries[agentId];
       expect(after).toEqual({ ...before, thinkingDefault: "high" });
-      expect(readModelConfig(after?.model).primary).toBe(boundModel);
+      expect(readModelConfig(after?.model).primary).toBe(modelRef);
       await annotate(
-        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
+        `Gateway model before and after: ${modelRef}. Confirmed effort: high.`,
         "notice",
       );
       await steps("effort-reopened", [
@@ -6192,8 +6183,7 @@ describe("the iOS app", () => {
         tap("Cancel"),
         waitGone("Select Text", 10_000),
       ]);
-      setPasteboard("Clawtrate held message check: before Copy");
-      expect(pasteboard()).toBe("Clawtrate held message check: before Copy");
+      setPasteboard("held-copy", "Clawtrate held message check: before Copy");
       await holdAnswer("held-copy", "Copy");
       await steps("held-copied", [waitGone("Select Text", 10_000), see({ id: "transcript" })]);
       expect(pasteboard()).toBe(answer);
@@ -7010,8 +7000,7 @@ describe("the iOS app", () => {
 
     // F-431: touch and hold offers Copy result, which copies exactly the result. A placeholder,
     // read back first, makes a Copy that did nothing fail the check.
-    setPasteboard("Clawtrate action check: before Copy result");
-    expect(pasteboard()).toBe("Clawtrate action check: before Copy result");
+    setPasteboard("action-copied", "Clawtrate action check: before Copy result");
     await steps("action-hold", [{ longPressOn: { text: read } }, waitFor("Copy result", 10_000)]);
     await shoot("action-hold");
     await steps("action-copied", [
@@ -7306,8 +7295,7 @@ describe("the iOS app", () => {
       expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
       expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
       // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
-      setPasteboard("Clawtrate messaged check: before Copy message");
-      expect(pasteboard()).toBe("Clawtrate messaged check: before Copy message");
+      setPasteboard("messaged-hold", "Clawtrate messaged check: before Copy message");
       await steps("messaged-hold", [
         { longPressOn: card },
         waitFor("Copy message", 10_000),
