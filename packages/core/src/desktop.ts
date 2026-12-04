@@ -164,7 +164,7 @@ export function desktopSignIns(deps: {
         session.delete(place.key);
         await deps.storage.delete(place.key);
       }
-      if (index) await deps.storage.delete(index);
+      if (index && kept !== null) await deps.storage.delete(index);
     });
   };
   return {
