@@ -372,7 +372,10 @@ describe("one press connects a found key for the bot being made", () => {
   });
 
   it.each([
-    ["the gateway refuses it", () => ({ ok: false, status: "auth", error: "401 invalid x-api-key" })],
+    [
+      "the gateway refuses it",
+      () => ({ ok: false, status: "auth", error: "401 invalid x-api-key" }),
+    ],
     ["it answers for another model", () => ({ ok: true, modelRef: "anthropic/claude-haiku-5-5" })],
   ])(
     "a failed activation (%s) leaves the bot needing another account, nothing connected",
