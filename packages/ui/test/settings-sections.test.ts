@@ -59,6 +59,6 @@ describe("Settings' sections", () => {
     expect(row("ws://127.0.0.1:18789")).toBe("This computer");
     expect(row("ws://localhost:18789")).toBe("This computer");
     expect(row("ws://[::1]:18789")).toBe("This computer");
-    expect(row("wss://studio.example.ts.net:18789")).toBe("studio.example.ts.net");
+    expect(row("wss://gateway.example.com:18789")).toBe("gateway.example.com");
   });
 });
