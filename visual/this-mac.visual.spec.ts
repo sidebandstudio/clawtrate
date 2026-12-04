@@ -50,3 +50,32 @@ test.describe("the pill", () => {
     await expect(page).toHaveScreenshot("this-mac-pill-dark.png");
   });
 });
+
+// First-run setup's last step, once the first bot exists: where it works, this Mac preselected.
+const FIRST_BOT =
+  "scene=first-bot&access=admin&accounts=none&gatewayName=New%20gateway&signin=connected&thismac=off";
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`first-run setup ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+    test("after the first bot, offers this Mac with one press and a way to skip", async ({
+      page,
+    }) => {
+      await openFixture(page, FIRST_BOT, "dark");
+      // The first bot, as first-bot.visual.spec.ts makes it: a device-code sign-in, then Create.
+      const made = page.getByTestId("new-bot");
+      await made.getByRole("button", { name: /^OpenAI$/ }).click();
+      await made.getByRole("button", { name: "Use a device code", exact: false }).click();
+      await made.getByRole("button", { name: "Create bot" }).click();
+      const step = page.getByTestId("bot-computer");
+      await expect(step.getByRole("radio", { name: /This Mac/ })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await expect(step.getByRole("button", { name: "Set up" })).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`this-mac-setup-step-dark-${size.name}.png`);
+      await step.getByRole("button", { name: "Skip" }).click();
+      await expect(step).toHaveCount(0);
+    });
+  });
+}
