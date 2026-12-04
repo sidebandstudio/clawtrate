@@ -24,6 +24,7 @@ export const PICTURE_SCREENS = [
   "where-openclaw-runs",
   "conversation",
   "set-up-your-first-bot",
+  "work-drawer",
 ] as const;
 export type PictureScreen = (typeof PICTURE_SCREENS)[number];
 
@@ -49,6 +50,8 @@ export function screenOf(elements: readonly Element[]): PictureScreen | null {
   if (has(elements, /^Setting up OpenClaw/i)) return "setting-up-openclaw";
   if (has(elements, /^Clawtrate didn't find OpenClaw here$/)) return "openclaw-not-found";
   if (has(elements, /^Where does OpenClaw run\?$/)) return "where-openclaw-runs";
+  // The Work pane as a drawer over the conversation, which is inert behind it.
+  if (has(elements, /^Close work panel$/, BUTTONS)) return "work-drawer";
   if (composerLabel(elements) !== null) return "conversation";
   if (has(elements, /^Set up your first bot$/) && has(elements, /^Get started$/, BUTTONS))
     return "set-up-your-first-bot";

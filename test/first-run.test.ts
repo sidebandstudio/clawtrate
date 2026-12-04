@@ -509,6 +509,15 @@ describe("Packaged first run pictures", () => {
     expect(pictureDecision(picker, picker, false).withheld).toBe("not-a-window-crop");
     // Only when the app is in front, its window whole and uncovered (review B4).
     expect(pictureDecision(picker, picker, true, false).withheld).toBe("not-in-front");
+    // The Work pane as a drawer over the conversation is a screen the walk knows.
+    const drawer = [
+      { role: "AXButton", text: "Close work panel" },
+      { role: "AXRadioButton", text: "Computer" },
+    ];
+    expect(pictureDecision(drawer, drawer, true)).toEqual({
+      screen: "work-drawer",
+      withheld: null,
+    });
   });
 
   it("keeps a capture on the runner when a read around it failed", () => {

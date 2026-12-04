@@ -172,7 +172,7 @@ on run argv
       if mode is "read" and roleName is "AXWebArea" then
         set output to output & roleName & tab & linefeed
       end if
-      if roleName is in {"AXWindow", "AXSheet", "AXDialog", "AXHeading", "AXStaticText", "AXButton", "AXTextField", "AXTextArea", "AXSecureTextField", "AXComboBox", "AXLink", "AXMenuItem", "AXCheckBox", "AXList", "AXLandmarkNavigation"} then
+      if roleName is in {"AXWindow", "AXSheet", "AXDialog", "AXHeading", "AXStaticText", "AXButton", "AXTextField", "AXTextArea", "AXSecureTextField", "AXComboBox", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXList", "AXLandmarkNavigation"} then
         set labelText to my labelOf(uiItem, roleName)
         if mode is "read" then
           set output to output & roleName & tab & my flat(labelText) & linefeed

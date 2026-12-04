@@ -647,6 +647,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       d.privately(`this-mac ${name}`, error);
       const seen = d.alive() ? await d.read().catch(() => []) : [];
       const file = `this-mac-${String(steps.length + 1).padStart(2, "0")}.png`;
+      // Clawtrate brought forward first, so the picture shows it whole if the rules allow one.
+      if (d.alive()) await d.focus().catch(() => {});
       const withheld = d.alive()
         ? await d.capture(file).catch(() => "capture-failed")
         : "app-stopped";
@@ -736,7 +738,23 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     });
     console.log(`this-mac: passed ${name} (${seconds()} s)`);
   };
-  const send = async (message: string) => {
+  /**
+   * Whether the message shows in the window as typed: from the window's own read, which takes a
+   * moment where the conversation's dump, child by child, takes many seconds on a long one.
+   */
+  const typedAsSent = async (message: string) =>
+    need(
+      "the message was sent as typed",
+      (await until(
+        async () =>
+          (await d.read()).some(({ role, text }) => role === "AXStaticText" && text === message),
+        10,
+      )) ||
+        // Once, the conversation's own dump, should the window read it in pieces.
+        conversationFacts(await d.conversation().catch(() => ""), message).messageShown,
+      "the message as typed",
+    );
+  const send = async (message: string, checkNow = true) => {
     sentNow = message;
     await toFront();
     // The driver's compose finds nothing silently: typing would go wherever focus is.
@@ -747,14 +765,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     await act("typing the message", () => d.type(message.slice(0, space)));
     await act("typing the message", () => d.type(message.slice(space)));
     await act("sending the message", () => d.enter());
-    need(
-      "the message was sent as typed",
-      await until(
-        async () => conversationFacts(await d.conversation().catch(() => ""), message).messageShown,
-        15,
-      ),
-      "the message as typed",
-    );
+    if (checkNow) await typedAsSent(message);
   };
   /** The conversation after the step's own message: an earlier run's words never count. */
   const afterSent = async () => {
@@ -771,13 +782,20 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   /** A drag held across turns: the pill is up during it, `act` runs, and the button is let go. */
   const held = async (label: string, act: (pill: Box) => Promise<void>) => {
     const from = windowLog(d.testWindowLog).length;
-    await send(computerMessage("#computer-hold", geometry!.points));
+    const message = computerMessage("#computer-hold", geometry!.points);
+    // The hold lasts 20 seconds: the pill is looked for at once, and the message checked after.
+    await send(message, false);
     need(
       `${label}: the bot's drag reached the test window`,
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"), 90),
       "the drag in the test window",
     );
     const pill = await pillOf();
+    need(
+      `${label}: the drag is still held when the pill is looked for`,
+      !windowLog(d.testWindowLog, from).some((e) => e.kind === "up"),
+      "the drag still held",
+    );
     need(`${label}: the pill is up during the held drag`, pill !== null, "the pill window");
     await act(pill!);
     need(
@@ -785,6 +803,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "up"), 30),
       "the button's release in the test window",
     );
+    await typedAsSent(message);
     return pill!;
   };
 
@@ -880,6 +899,18 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       need("first run offered this Mac after the first bot", d.offered, "first run's offer");
       if (!(await d.read()).some(({ text }) => text === "Hide work panel"))
         await press("Show work panel");
+      // The pane's tabs are tabs to Accessibility (AXRadioButton): pressed once one is there.
+      need(
+        "the Work pane's Computer tab is there",
+        await until(
+          async () =>
+            (await d.read()).some(
+              ({ role, text }) => role === "AXRadioButton" && /^Computer(?:,|$)/.test(text),
+            ),
+          10,
+        ),
+        "the Computer tab",
+      );
       await press("Computer");
       if (d.way === "row")
         need(
