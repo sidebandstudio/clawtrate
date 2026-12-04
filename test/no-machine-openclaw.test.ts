@@ -89,6 +89,12 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
   },
   {
+    file: ".github/workflows/computer.yml",
+    pattern: "the global npm folder",
+    reason:
+      "the job runs only on a GitHub-hosted runner, thrown away after the job, so its global copy is the pinned one",
+  },
+  {
     file: ".github/workflows/ios.yml",
     pattern: "the global npm folder",
     reason:
