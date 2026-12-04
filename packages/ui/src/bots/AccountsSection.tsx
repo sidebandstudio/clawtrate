@@ -399,12 +399,6 @@ export function useAccountsSection({
   const groups = accountGroups(accounts.accounts, true);
   // Found on the gateway's computer, after the accounts it already holds.
   const found = admin ? foundChoices(accounts, connection) : [];
-  const foundRows = (
-    <FoundRows
-      choices={found}
-      onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
-    />
-  );
   const loading = accounts.status === "loading" || accounts.status === "idle";
   // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
   const partial = failedReadsNote(accounts, bots);
@@ -465,44 +459,36 @@ export function useAccountsSection({
               </div>
             </Note>
           )}
-          {groups.length > 0 || found.length > 0 ? (
-            <>
-              {groups.map((group) => (
-                <div key={group.title}>
-                  <h4 className="b-group">{group.title}</h4>
-                  <ul className="b-choices">
-                    {group.accounts.map((each) => (
-                      <AccountRow
-                        key={each.id}
-                        account={each}
-                        accounts={accounts}
-                        bots={bots}
-                        now={now}
-                        onOpen={() => go({ page: "account", id: each.id })}
-                        {...(admin
-                          ? {
-                              // Straight to the label field, which takes the focus.
-                              onLabel: () => {
-                                setPage({ page: "account", id: each.id });
-                                setLabel("");
-                                setLabelError(null);
-                                setEditing(true);
-                              },
-                            }
-                          : {})}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
-              {found.length > 0 && (
-                <div>
-                  <h4 className="b-group">Found on your gateway</h4>
-                  {foundRows}
-                </div>
-              )}
-            </>
-          ) : (
+          {groups.length > 0 ? (
+            groups.map((group) => (
+              <div key={group.title}>
+                <h4 className="b-group">{group.title}</h4>
+                <ul className="b-choices">
+                  {group.accounts.map((each) => (
+                    <AccountRow
+                      key={each.id}
+                      account={each}
+                      accounts={accounts}
+                      bots={bots}
+                      now={now}
+                      onOpen={() => go({ page: "account", id: each.id })}
+                      {...(admin
+                        ? {
+                            // Straight to the label field, which takes the focus.
+                            onLabel: () => {
+                              setPage({ page: "account", id: each.id });
+                              setLabel("");
+                              setLabelError(null);
+                              setEditing(true);
+                            },
+                          }
+                        : {})}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))
+          ) : found.length > 0 ? null : (
             <div className="work-empty">
               <span className="empty-mark">
                 <LockIcon />
@@ -521,6 +507,15 @@ export function useAccountsSection({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+          {found.length > 0 && (
+            <div>
+              <h4 className="b-group">Found on your gateway</h4>
+              <FoundRows
+                choices={found}
+                onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+              />
             </div>
           )}
         </>
