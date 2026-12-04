@@ -170,7 +170,10 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
     await release(page);
     await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
-    expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
+    // One press, sent once the read is in, with the offered address marked as remembered.
+    expect(await sent(page, ["connectT3Code"])).toEqual([
+      expect.objectContaining({ address: ADDRESS, remembered: true }),
+    ]);
     await expect(part.getByRole("alert")).toHaveCount(0);
   });
 

@@ -3110,6 +3110,11 @@ textarea {
   width: 100%;
 }
 
+/* The field's one line sits with it, under the state, as the field does on its own. */
+.t3-connect-form > .settings-note {
+  margin: 0;
+}
+
 .t3-connect-words {
   display: inline-block;
   animation: t3-state-in 180ms ease-out;
