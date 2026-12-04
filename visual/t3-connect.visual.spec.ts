@@ -67,6 +67,7 @@ const PICTURES = [
     name: "elsewhere",
     query: `${ADMIN}&t3=elsewhere`,
     state: "Couldn't reach T3 Code at this address",
+    title: "on another computer, the field with its line",
     press: true,
   },
   {
@@ -81,7 +82,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
     for (const picture of PICTURES)
-      test(`F-482: T3 Code ${picture.state.toLowerCase()}`, async ({ page }) => {
+      test(`F-482: T3 Code ${picture.title ?? picture.state.toLowerCase()}`, async ({ page }) => {
         await keepOpened(page);
         await openFixture(page, picture.query, "dark");
         const part = await t3Part(page);
