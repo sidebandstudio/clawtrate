@@ -94,12 +94,21 @@ export function T3CodeConnect({
   // A sign-in's 30 days are counted on a running clock.
   const now = useNow(view?.signedInAt != null);
 
+  // The page's own read while it is out: a press made before it lands waits for it.
+  const reading = useRef<Promise<ShownStamp | null> | null>(null);
   const read = useCallback(() => {
     const stamp = shownStamp(bridge.getState().connection);
-    bridge.invoke({ type: "readT3Code" }).then(
-      () => mounted.current && setReadOn(stamp),
-      () => {},
+    const out: Promise<ShownStamp | null> = bridge.invoke({ type: "readT3Code" }).then(
+      () => {
+        if (mounted.current) setReadOn(stamp);
+        return stamp;
+      },
+      () => null,
     );
+    reading.current = out;
+    void out.then(() => {
+      if (reading.current === out) reading.current = null;
+    });
   }, [bridge]);
   useEffect(() => {
     if (connected) read();
@@ -135,13 +144,16 @@ export function T3CodeConnect({
   /** A press: only on the connection the part was read on, and only to that gateway. */
   const pressStamp = async () => {
     setProblem(null);
+    // Pressed before the page's own read landed (opened from the Gateway's row): the button
+    // shows it working until the read is in, then the press goes on.
+    const on = readOn ?? (reading.current ? await reading.current : null);
     const current = shownStamp(bridge.getState().connection);
-    if (!readOn || !sameShown(readOn, current)) {
+    if (!on || !sameShown(on, current)) {
       setProblem(CONNECTION_CHANGED);
       read();
       return null;
     }
-    return screenStamp(bridge, readOn);
+    return screenStamp(bridge, on);
   };
 
   /** One press, its refusal said in a person's words; what is shown comes from the engine. */

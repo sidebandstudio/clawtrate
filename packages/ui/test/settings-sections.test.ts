@@ -1,9 +1,10 @@
 // Settings' frame (bots.md section 7): six sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
+import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
 import { gatewayRowName } from "../src/format.ts";
-import { SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
+import { gatewayRow, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
   it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
@@ -60,5 +61,54 @@ describe("Settings' sections", () => {
     expect(row("ws://localhost:18789")).toBe("This computer");
     expect(row("ws://[::1]:18789")).toBe("This computer");
     expect(row("wss://gateway.example.com:18789")).toBe("gateway.example.com");
+  });
+});
+
+describe("the Gateway's first row", () => {
+  const at = (change: Partial<ConnectionState>): ConnectionState => ({
+    ...initialState.connection,
+    gatewayUrl: "wss://gateway.example:18789",
+    ...change,
+  });
+
+  it("offers Disconnect while connected or trying again by itself, and says it is trying", () => {
+    expect(gatewayRow(at({ status: "connected" }))).toEqual({
+      words: "Connected",
+      action: "suspend",
+    });
+    // Offline between two attempts: Disconnect stops the retries.
+    expect(gatewayRow(at({ status: "reconnecting", retryAt: 1 }))).toEqual({
+      words: "Offline, trying again",
+      action: "suspend",
+    });
+    expect(gatewayRow(at({ status: "connecting", retryAt: null }))).toEqual({
+      words: "Connecting",
+      action: "suspend",
+    });
+  });
+
+  it("offers Reconnect once it is stopped or failed and not retrying, and nothing before a gateway", () => {
+    expect(gatewayRow(at({ status: "error" }))).toEqual({ words: "Offline", action: "retry" });
+    expect(gatewayRow(at({ status: "disconnected" }))).toEqual({
+      words: "Disconnected",
+      action: "retry",
+    });
+    expect(gatewayRow(at({ status: "idle" })).action).toBeNull();
+  });
+
+  it("is named by the gateway's name or where it runs, never by its address", () => {
+    expect(gatewayRowName({ gatewayName: "Home", gatewayUrl: "wss://gateway.example:18789" })).toBe(
+      "Home",
+    );
+    // A host that is a name is the name it was given; an IP address (below) is not one.
+    expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://gateway.example:18789" })).toBe(
+      "gateway.example",
+    );
+    expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://[2001:db8::1]:18789" })).toBe(
+      "Another computer",
+    );
+    expect(gatewayRowName({ gatewayName: null, gatewayUrl: "ws://127.0.0.1:18789" })).toBe(
+      "This computer",
+    );
   });
 });

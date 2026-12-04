@@ -4,7 +4,16 @@
 // that nothing goes to T3 Code's address from the app. Dark at 1440 px and phone width, and light
 // once. Every value is made up.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  hold,
+  openFixture,
+  OTTO_DISK,
+  release,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const ADDRESS = "https://code.example.net/mcp";
@@ -134,6 +143,28 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["checkT3SignIn"])).toEqual([]);
     await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
+  });
+
+  test("F-482: a press while the page's own read is still out connects once that read lands", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    // The Gateway's row has read T3 Code's state; the page's own read is held.
+    const row = settings.getByRole("button", { name: /^T3 Code/ });
+    await expect(row).toContainText("Not connected");
+    await hold(page);
+    await row.click();
+    const part = settings.getByTestId("t3-connect");
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByRole("button", { name: "Connecting…" })).toBeVisible();
+    expect(await sent(page, ["connectT3Code"])).toEqual([]);
+    await release(page);
+    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
+    await expect(part.getByRole("alert")).toHaveCount(0);
   });
 
   test("F-482: Cancel switches the server off again", async ({ page }) => {
