@@ -7510,16 +7510,14 @@ describe("the iOS app", () => {
       const phone = await pairWritingPhone(front.url);
       await steps("computer-access", [
         waitFor({ id: "home" }, 120_000),
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }),
-        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "gateways-open" }),
+        ...openSavedGateways,
         waitFor({ id: "saved-gateway-0" }),
         tap({ id: "saved-gateway-0" }),
         tap(lit("Rename gateway…")),
         typeInto("gateway-name-field", "Studio gateway"),
         tap({ id: "gateway-name-save" }),
         tap({ id: "gateways-back" }),
+        tap({ id: "gateway-details-back" }),
         tap({ id: "settings-close" }),
         waitFor({ id: "bot-otto" }, 120_000),
         ...openBotTasks("otto"),
