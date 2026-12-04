@@ -34,11 +34,15 @@ export function watchOpenOverWindow(doc: Document): () => void {
     attributes: true,
     attributeFilter: ["open", "role", "popover", "data-covers-window"],
   });
-  // A popover opens and closes without changing the page's elements.
+  // A popover opens and closes without changing the page's elements. Its toggle event comes a
+  // task later; beforetoggle comes just before the change, so look again right after it.
+  const soon = () => queueMicrotask(update);
+  doc.addEventListener("beforetoggle", soon, true);
   doc.addEventListener("toggle", update, true);
   update();
   return () => {
     observer.disconnect();
+    doc.removeEventListener("beforetoggle", soon, true);
     doc.removeEventListener("toggle", update, true);
     root.removeAttribute("data-covered");
   };
