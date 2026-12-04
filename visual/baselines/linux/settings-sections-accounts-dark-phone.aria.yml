@@ -10,21 +10,21 @@
       - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI · Work, Connected. Open.": OpenAI · Work Connected
+        - button "OpenAI · Work, Subscription, Marlow, Otto. Open.": OpenAI · Work Connected
       - listitem:
-        - button "OpenAI · Home, Connected. Open.": OpenAI · Home Connected
+        - button "OpenAI · Home, Subscription, Pip. Open.": OpenAI · Home Connected
       - listitem:
-        - button "xAI · Personal, Connected. Open.": xAI · Personal Connected
+        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Expires in 3 days. Open.": GitHub Copilot Expires in 3 days
+        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Lab key, Connected. Open.": Anthropic · Lab key Connected
+        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic · Lab key Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Pip's key, Connected. Open.": Anthropic · Pip's key Connected
+        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key Connected
     - button "Connect an account"
   - status
 - region "Conversation":

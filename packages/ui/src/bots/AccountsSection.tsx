@@ -483,6 +483,7 @@ export function useAccountsSection({
                       key={each.id}
                       account={each}
                       accounts={accounts}
+                      bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
                     />

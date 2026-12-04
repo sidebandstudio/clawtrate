@@ -190,16 +190,21 @@ export function AccountChoices({
 export function AccountRow({
   account,
   accounts,
+  bots,
   now,
   onOpen,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
+  bots: readonly Bot[];
   now: number;
   onOpen: () => void;
 }) {
   const state = stateWord(account, now);
   const name = accountName(account, accounts);
+  // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
+  const line = accountLine(account, accounts, bots, now);
+  const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
   const { label } = accountParts(account, accounts);
   // Two rows that would read alike are told apart by the plain end of the id ("home" of
   // "openai:home"), as one grey line; the whole id stays on the account's page.
@@ -216,7 +221,7 @@ export function AccountRow({
         type="button"
         className="b-choice"
         data-account={account.id}
-        aria-label={`${name}, ${state.word}. Open.`}
+        aria-label={`${spoken}. Open.`}
         onClick={onOpen}
       >
         {/* Its provider and label: the id is on its page, not on the list (no machine words). */}
