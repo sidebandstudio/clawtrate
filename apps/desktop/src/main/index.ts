@@ -1013,8 +1013,7 @@ app.on("before-quit", (event) => {
     return;
   }
   // The node stops with the app; a key or button a bot held is let go before the app ends.
-  const node = runtime?.client.state.computer?.thisMac.status;
-  if (!thisMacClosed && runtime && (node === "awake" || node === "working")) {
+  if (!thisMacClosed && runtime?.client.thisMacRan) {
     event.preventDefault();
     const bound = new Promise<void>((done) => setTimeout(done, 2_000));
     void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {

@@ -93,9 +93,18 @@ export class ThisMac {
   private wanted = false;
   private turn = 0;
   private stopping: Promise<string | null> | null = null;
+  /** Every node of this run letting go of what it held: quitting waits for all of them. */
+  private releasing: Promise<unknown> = Promise.resolve();
+  /** A node ran in this run: quitting asks it to let go, whatever the row says now. */
+  private ran = false;
 
   constructor(ctx: ThisMacContext) {
     this.ctx = ctx;
+  }
+
+  /** A node ran in this run, so the app's quit lets go of whatever it may still hold. */
+  get hasRun(): boolean {
+    return this.ran;
   }
 
   /** A bot is using this computer through Clawtrate right now: the node stops with the app. */
@@ -197,6 +206,7 @@ export class ThisMac {
       },
     });
     this.nodeUrl = url;
+    this.ran = true;
     const turn = this.turn;
     const timer = setTimeout(() => {
       if (turn === this.turn && this.ctx.get().status === "setting-up")
@@ -259,8 +269,8 @@ export class ThisMac {
   }
 
   private stopNode(): void {
-    // What a use held is let go before the node goes (ThisComputer.close).
-    void this.computer?.close();
+    // What a use held is let go before the node goes (ThisComputer.close); quitting waits for it.
+    if (this.computer) this.releasing = Promise.all([this.releasing, this.computer.close()]);
     this.node?.stop();
     this.node = null;
     this.nodeUrl = null;
@@ -268,11 +278,21 @@ export class ThisMac {
     this.ctx.host.onUse(null);
   }
 
-  /** The app quits: the node stops with it and what it held is let go. */
+  /**
+   * The app leaves this gateway (another one chosen, a disconnect, a stop): its node ends first,
+   * the use stopped and what it held let go. The next hello reads the row again.
+   */
+  leave(): void {
+    this.turn++;
+    this.stopNode();
+    if (this.ctx.get().status !== "unavailable") this.patch({ status: "unavailable", bot: null });
+  }
+
+  /** The app quits: every node of this run stops and lets go of what it held. */
   async close(): Promise<void> {
     this.turn++;
-    await this.computer?.close();
     this.stopNode();
+    await this.releasing.catch(() => {});
     this.ctx.host.hands()?.close();
   }
 }

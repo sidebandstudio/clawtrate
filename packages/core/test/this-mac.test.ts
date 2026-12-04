@@ -37,6 +37,8 @@ function world(
   let accessibility = options.accessibility ?? true;
   const stops: string[] = [];
   const posts: HandEvent[] = [];
+  const releases: HandEvent[][] = [];
+  let nodeStops = 0;
   const hands = {
     status: vi.fn(async () => ({ ...status })),
     displays: async () => [
@@ -48,7 +50,7 @@ function world(
       posts.push(event);
       return { refused: null };
     },
-    release: async () => {},
+    release: vi.fn(async (events: HandEvent[]) => void releases.push(events)),
     stop: vi.fn(async (use: string) => void stops.push(use)),
     ask: vi.fn(async () => {
       status.screen = true;
@@ -94,7 +96,7 @@ function world(
     set: (next) => (pane = next),
     startNode: (node) => {
       nodes.push(node);
-      return { stop: () => {} };
+      return { stop: () => void nodeStops++ };
     },
   };
   return {
@@ -107,6 +109,8 @@ function world(
     stoppedTasks,
     stops,
     posts,
+    releases,
+    nodeStops: () => nodeStops,
     status,
     pane: () => pane,
     connect: () => nodes.at(-1)!.onState?.("connected"),
@@ -221,5 +225,51 @@ describe("Stop", () => {
     expect(await mac.stop()).toBeNull();
     expect(w.stops).toEqual([USE]);
     expect(w.stoppedTasks).toEqual([]);
+  });
+});
+
+describe("leaving a gateway, and quitting", () => {
+  const down = JSON.stringify({
+    action: "left_mouse_down",
+    executionId: USE,
+    x: 100,
+    y: 100,
+    refWidth: 1440,
+    displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+  });
+
+  it("ends that gateway's node first: the use stopped, a held button let go, the pill down", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    await w.nodes[0]!.computer.act(down, null);
+    mac.leave();
+    await vi.waitFor(() => expect(w.releases).toHaveLength(1));
+    expect(w.releases[0]).toEqual([{ type: "up", x: 100, y: 100, button: "left", flags: 0 }]);
+    expect(w.stops).toEqual([USE]);
+    expect(w.nodeStops()).toBe(1);
+    expect(w.pills.at(-1)).toBeNull();
+    expect(w.pane().status).toBe("unavailable");
+  });
+
+  it("quits only once every node of the run has let go, whatever the row says", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    await w.nodes[0]!.computer.act(down, null);
+    let letGo!: () => void;
+    w.hands.release.mockImplementationOnce(() => new Promise<void>((resolve) => (letGo = resolve)));
+    // The row reset by a gateway switch that stalls: the old node still held a button.
+    mac.leave();
+    expect(mac.hasRun).toBe(true);
+    let quit = false;
+    const closing = mac.close().then(() => (quit = true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(quit).toBe(false);
+    letGo();
+    await closing;
+    expect(quit).toBe(true);
   });
 });

@@ -13902,6 +13902,8 @@ export class ClawtrateClient {
     this.deviceApprovals.onClose();
     this.protocol?.stop();
     this.protocol = null;
+    // Leaving this gateway ends its node on this Mac first: nothing a bot held stays held.
+    this.thisMacMade?.leave();
     this.computer.connectionLost(options?.keepPendingAnswer);
     this.streams.clear();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
@@ -16227,6 +16229,11 @@ export class ClawtrateClient {
   /** The pill's Stop: the use, and its task when the app can tell which. */
   thisMacStop(): Promise<string | null> {
     return this.thisMac?.stop() ?? Promise.resolve(null);
+  }
+
+  /** A node ran on this Mac in this run: the app's quit lets go of what it may still hold. */
+  get thisMacRan(): boolean {
+    return this.thisMacMade?.hasRun ?? false;
   }
 
   /** The app quits: this Mac's node stops with it, and what a bot held is let go. */
