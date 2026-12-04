@@ -499,6 +499,12 @@ export type StartOptions = {
    */
   messageTool?: boolean;
   /**
+   * The `computer` tool offered to every bot, and image input for the scripted model, which the
+   * gateway requires before it offers that tool; named instances only. A bot drives a paired node
+   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   */
+  computer?: boolean;
+  /**
    * The gateway's OpenAI-compatible HTTP API (`POST /v1/chat/completions`), on the gateway's own
    * loopback port with its token; named instances only. Another tool's sessions come from it.
    */
@@ -610,7 +616,7 @@ export function devConfig(
               id: MODEL_ID,
               name: "Scripted dev model",
               reasoning: true,
-              input: ["text"],
+              input: options.computer ? ["text", "image"] : ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128000,
               maxTokens: 8192,
@@ -681,6 +687,7 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        ...(options.computer ? ["computer"] : []),
         // A tool only the running version has that a scenario uses (versions.ts).
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
@@ -698,6 +705,7 @@ export function devConfig(
           !(browsers && tool === "browser") &&
           !(options.images && tool === "image_generate") &&
           !(options.messageTool && tool === "message") &&
+          !(options.computer && tool === "computer") &&
           !(options.skillReview && form.skillReviewTools.includes(tool)),
       ),
     },
@@ -1031,6 +1039,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "renewTimeoutMs" &&
         key !== "images" &&
         key !== "messageTool" &&
+        key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "t3Code" &&
@@ -1046,6 +1055,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
@@ -1584,6 +1594,8 @@ export async function start(
     images?: boolean;
     /** The message tool for every bot (`StartOptions.messageTool`). */
     messageTool?: boolean;
+    /** The computer tool for every bot (`StartOptions.computer`). */
+    computer?: boolean;
     /** The gateway's HTTP API (`StartOptions.httpApi`). */
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
@@ -1617,6 +1629,8 @@ export async function start(
   if (options.messageTool && inst.name === null) {
     throw new Error("the default instance never offers the message tool; use --instance <name>");
   }
+  if (options.computer && inst.name === null)
+    throw new Error("the default instance never offers the computer tool; use --instance <name>");
   if (options.httpApi && inst.name === null) {
     throw new Error("the default instance never serves the HTTP API; use --instance <name>");
   }
@@ -1653,6 +1667,7 @@ export async function start(
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
     ...(options.messageTool ? { messageTool: true } : {}),
+    ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.t3Code ? { t3Code: true } : {}),
@@ -3995,7 +4010,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
@@ -4024,6 +4039,7 @@ export async function main(
       "renew-timeout-ms": { type: "string" },
       "with-images": { type: "boolean", default: false },
       "with-message-tool": { type: "boolean", default: false },
+      "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "with-t3-code": { type: "boolean", default: false },
@@ -4045,6 +4061,7 @@ export async function main(
       "first-bot",
       "with-images",
       "with-message-tool",
+      "with-computer",
       "with-http-api",
       "with-skill-review",
       "with-t3-code",
@@ -4134,6 +4151,7 @@ export async function main(
         node: values["with-node"],
         images: values["with-images"],
         messageTool: values["with-message-tool"],
+        computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         t3Code: values["with-t3-code"],
