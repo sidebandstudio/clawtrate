@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { CatalogModel } from "../src/accounts.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_NAMED_TASKS, MAX_TEXTLESS_SENDS } from "../src/client.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { groupTasks, mapSessionRow } from "../src/mapping.ts";
@@ -609,6 +610,41 @@ describe("Regenerate name", () => {
     const g = regenerating([{ title: "lisbon " }]);
     expect(await press(g)).toEqual({ status: "unchanged", name: "Lisbon" });
     expect(g.patches()).toEqual([]);
+  });
+
+  it("keeps a name typed while the model worked, and writes nothing", async () => {
+    // On any device, during the title call: the person's name wins over the press.
+    for (const before of [undefined, "Our May trip"]) {
+      const g = regenerating([{ title: "Lisbon and Sintra" }], { label: before });
+      const request = g.ctx.request;
+      g.ctx.request = async (method: string, params: unknown) => {
+        const answer = await request(method, params);
+        if (method === "sessions.title.prepare") g.state.row = { ...g.state.row, label: "Typed" };
+        return answer;
+      };
+      expect(await press(g)).toEqual({ status: "failed", reason: REGENERATE_FAILED.renamed });
+      expect(g.patches()).toEqual([]);
+      expect(g.state.row.label).toBe("Typed");
+    }
+  });
+
+  it("is refused, nothing read, when the task held now is on another session", async () => {
+    const g = regenerating([{ title: "Lisbon and Sintra" }], { sessionId: "s-after-reset" });
+    expect(await press(g)).toEqual({ status: "failed", reason: REGENERATE_FAILED.reset });
+    expect(g.asked).toEqual([]);
+  });
+
+  it("says one fixed line when the write is refused, never the gateway's words", async () => {
+    const token = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789";
+    const g = regenerating([{ title: "Lisbon and Sintra" }]);
+    const request = g.ctx.request;
+    g.ctx.request = async (method: string, params: unknown) => {
+      if (method === "sessions.patch")
+        throw new GatewayError({ code: "INVALID_REQUEST", message: `rejected: ${token} invalid` });
+      return request(method, params);
+    };
+    expect(await press(g)).toEqual({ status: "failed", reason: REGENERATE_FAILED.notSaved });
+    expect(REGENERATE_FAILED.notSaved).toBe("The name couldn't be saved.");
   });
 
   it("reports a failure once, as one short sentence, after one try per route, writing nothing", async () => {
@@ -1949,7 +1985,7 @@ describe("the press", () => {
     const { client } = await openTask({ gateway });
     try {
       await until(() => title(client) === "Our May trip");
-      expect(await client.regenerateTaskName(KEY)).toEqual({
+      expect(await client.regenerateTaskName(KEY, SESSION)).toEqual({
         status: "renamed",
         name: "Lisbon and Sintra",
       });
@@ -1957,6 +1993,26 @@ describe("the press", () => {
       expect(patches(gateway)).toEqual([
         { key: KEY, autoLabel: "Lisbon and Sintra", label: null, expectedSessionId: SESSION },
       ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("refuses a press made on an older session, with nothing read or written", async () => {
+    const { gateway } = renamed();
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => title(client) === "Our May trip");
+      const reads = gateway.calls("chat.history").length;
+      // The menu was opened on the task before it was reset; the row held now is the new session.
+      expect(await client.regenerateTaskName(KEY, "s-before-reset")).toEqual({
+        status: "failed",
+        reason: REGENERATE_FAILED.reset,
+      });
+      expect(gateway.calls("chat.history")).toHaveLength(reads);
+      expect(titleCalls(gateway)).toEqual([]);
+      expect(patches(gateway)).toEqual([]);
+      expect(title(client)).toBe("Our May trip");
     } finally {
       client.stop();
     }
@@ -1994,8 +2050,10 @@ describe("the press", () => {
     try {
       await until(() => client.state.discovery.tasksRead !== null);
       await sleep(50);
-      await expect(client.regenerateTaskName(KEY)).rejects.toThrow("This task isn't listed.");
-      await expect(client.regenerateTaskName(other)).rejects.toThrow(
+      await expect(client.regenerateTaskName(KEY, SESSION)).rejects.toThrow(
+        "This task isn't listed.",
+      );
+      await expect(client.regenerateTaskName(other, "s-other")).rejects.toThrow(
         "Only a task Clawtrate made can be named again.",
       );
       const pressed = [KEY, other];
@@ -2023,5 +2081,18 @@ describe("the task list", () => {
       "Main",
       "Our May trip",
     ]);
+  });
+});
+
+describe("the press's command", () => {
+  it("carries the session it was pressed on, and is refused without one", () => {
+    const stamp = { gatewayId: "gateway-test", target: 1 };
+    expect(
+      parseBridgeCommand({ type: "regenerateTaskName", key: KEY, sessionId: SESSION, stamp }),
+    ).toEqual({ type: "regenerateTaskName", key: KEY, sessionId: SESSION, stamp });
+    for (const sessionId of [undefined, "", 42, null])
+      expect(() =>
+        parseBridgeCommand({ type: "regenerateTaskName", key: KEY, sessionId, stamp }),
+      ).toThrow("invalid session");
   });
 });

@@ -1176,6 +1176,8 @@ test("Regenerate name (#1673): offered only on a task Clawtrate made; the row wo
     expect.objectContaining({
       type: "regenerateTaskName",
       key: expect.stringMatching(/^agent:otto:dashboard:/) as unknown as string,
+      // The session the row was pressed on goes with the press.
+      sessionId: expect.stringMatching(/^new-/) as unknown as string,
     }),
   ]);
   await fixture("refuse");

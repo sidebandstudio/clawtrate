@@ -16710,10 +16710,12 @@ export class ClawtrateClient {
    * "Regenerate name" (`regenerateTaskName`) on a listed task Clawtrate made: a model's name from
    * its conversation so far, with `stamp` as for `archiveTask`. Answers what it did; a task this
    * client doesn't hold from the list with its session, or one Clawtrate didn't make, is refused,
-   * and so is a refusal of access.
+   * and so is a refusal of access. `sessionId` is the session the person pressed it on: a task
+   * held on another one now was reset since, and nothing is read or written.
    */
   async regenerateTaskName(
     key: string,
+    sessionId: string,
     options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<TaskNameOutcome> {
     const ctx = await this.settleTaskWrite(options.owner ?? null, options.stamp);
@@ -16727,7 +16729,6 @@ export class ClawtrateClient {
       Object.values(this.state.tasksByBot)
         .flat()
         .find((task) => task.key === key)?.title ?? null;
-    const sessionId = row.sessionId;
     const outcome = await regenerateTaskName(this.namingContext(key, botId, ctx.request), {
       key,
       botId,

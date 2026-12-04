@@ -488,7 +488,13 @@ export const REGENERATE_FAILED = {
   noModel: "The bot's model didn't write a name.",
   history: "The task's conversation couldn't be read.",
   reset: "The task was reset while its name was made.",
+  renamed: "The task was renamed while its name was made.",
+  notSaved: "The name couldn't be saved.",
 } as const;
+
+/** A row's typed name, or null for none. */
+const labelOf = (row: RawRecord | null) =>
+  typeof row?.label === "string" && row.label.trim() !== "" ? row.label : null;
 
 /** The same name, but for case and the space around it. */
 const sameName = (a: string, b: string | null) =>
@@ -499,11 +505,20 @@ const sameName = (a: string, b: string | null) =>
  * session): a model's name from its conversation so far (steps 1 and 2, one try each), kept in
  * its `autoLabel`. The press replaces any name, a typed one too, as the person's own choice.
  * `current` is the task's title as shown, for "already fits". Every write carries the session.
+ * `sessionId` is the session the press was made on: a row held on another one is a task reset
+ * since, and nothing is read or written. A name typed while the model works wins: nothing is
+ * written then. A refused write says one fixed line, never the gateway's own words.
  */
 export async function regenerateTaskName(
   ctx: NamingContext,
   task: { key: string; botId: string; sessionId: string; current: string | null },
 ): Promise<TaskNameOutcome> {
+  const moved = () => {
+    const now = ctx.row()?.sessionId;
+    return typeof now === "string" && now !== task.sessionId;
+  };
+  if (moved()) return { status: "failed", reason: REGENERATE_FAILED.reset };
+  const typedAtPress = labelOf(ctx.row());
   let history: unknown;
   try {
     history = await bounded(
@@ -515,26 +530,21 @@ export async function regenerateTaskName(
   }
   const source = conversationSource(history);
   if (!source) return { status: "failed", reason: REGENERATE_FAILED.empty };
-  const moved = () => {
-    const now = ctx.row()?.sessionId;
-    return typeof now === "string" && now !== task.sessionId;
-  };
   const title = await modelTitle(ctx, task.botId, source, 1, moved);
   if (moved()) return { status: "failed", reason: REGENERATE_FAILED.reset };
   if (!title) return { status: "failed", reason: REGENERATE_FAILED.noModel };
   if (sameName(title, task.current)) return { status: "unchanged", name: task.current! };
-  const row = ctx.row();
-  const typed = typeof row?.label === "string" && row.label.trim() !== "";
+  const typed = labelOf(ctx.row());
+  if (typed !== typedAtPress) return { status: "failed", reason: REGENERATE_FAILED.renamed };
   try {
     await ctx.request("sessions.patch", {
       key: task.key,
       autoLabel: title,
-      ...(typed ? { label: null } : {}),
+      ...(typed !== null ? { label: null } : {}),
       expectedSessionId: task.sessionId,
     });
-  } catch (error) {
-    const said = error instanceof Error ? error.message.split("\n").at(-1)!.trim() : "";
-    return { status: "failed", reason: said ? cutChars(said, 200) : REGENERATE_FAILED.noModel };
+  } catch {
+    return { status: "failed", reason: REGENERATE_FAILED.notSaved };
   }
   return { status: "renamed", name: title };
 }

@@ -718,7 +718,7 @@ export type BridgeCommand =
     }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
   /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
-  | { type: "regenerateTaskName"; key: string; stamp: GatewayStamp }
+  | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -2815,6 +2815,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return {
         type: "regenerateTaskName",
         key: sessionKey(command.key),
+        sessionId: id(command.sessionId, "session"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "pinTask":
@@ -3900,7 +3901,10 @@ class ViewerSession implements BridgeSession {
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
       case "regenerateTaskName":
-        return client.regenerateTaskName(command.key, { owner, stamp: command.stamp });
+        return client.regenerateTaskName(command.key, command.sessionId, {
+          owner,
+          stamp: command.stamp,
+        });
       case "pinTask":
         return client.pinTask(command.key, command.pinned, { owner, stamp: command.stamp });
       case "markTask":

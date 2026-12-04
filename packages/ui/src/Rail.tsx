@@ -1066,7 +1066,7 @@ export function Rail({
    * "Regenerate name": the row shows it working until the answer comes, then one line says when
    * the name already fits, or why it failed. A new name shows as the row's title.
    */
-  const regenerate = (task: Task) => {
+  const regenerate = (task: Task, sessionId: string) => {
     if (naming.has(task.key)) return;
     const shown = listedOn();
     setNaming((now) => new Set(now).add(task.key));
@@ -1075,6 +1075,7 @@ export function Rail({
         const outcome = await bridge.invoke({
           type: "regenerateTaskName",
           key: task.key,
+          sessionId,
           stamp: await screenStamp(bridge, shown),
         });
         if (outcome.status === "renamed") setAnnouncement(TASK_SAID.renamed(outcome.name));
@@ -2013,7 +2014,8 @@ export function Rail({
           ]
         : []),
       // Only on a task Clawtrate made: nothing of ours writes to another tool's.
-      ...(items.includes("rename") && namedInAutoLabel(task.key)
+      // Its session goes with the press, so a task reset meanwhile is never the one renamed.
+      ...(items.includes("rename") && namedInAutoLabel(task.key) && task.sessionId
         ? [
             {
               kind: "item" as const,
@@ -2021,7 +2023,7 @@ export function Rail({
               icon: <RefreshIcon />,
               onSelect: () => {
                 closeMenu(true);
-                regenerate(task);
+                regenerate(task, task.sessionId!);
               },
             },
           ]
