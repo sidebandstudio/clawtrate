@@ -2,7 +2,7 @@
 // (src/main/t3-return.ts): the one request that is the attempt's return (its path and its state)
 // on the loopback port the gateway names, one line back to the browser, and nothing kept listening
 // after it, Cancel or a port in use. Every port here is one the system picked.
-import { createServer, type Server } from "node:net";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { catchT3Return } from "../src/main/t3-return.ts";
 
@@ -18,6 +18,30 @@ async function freePort(): Promise<number> {
   const { port } = server.address() as { port: number };
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
+}
+
+/** A raw connection to the listener, for what a browser's fetch can't do. */
+function opened(port: number): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1", () => resolve(socket));
+    socket.once("error", reject);
+  });
+}
+
+/** Everything the listener sends on a connection, once it closes (or a second passes). */
+function answer(socket: Socket): Promise<string> {
+  return new Promise((resolve) => {
+    let got = "";
+    const done = () => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(got);
+    };
+    const timer = setTimeout(done, 1000);
+    socket.on("data", (chunk: Buffer) => (got += chunk.toString("utf8")));
+    socket.once("close", done);
+    socket.once("error", done);
+  });
 }
 
 const returnTo = (port: number) => `http://127.0.0.1:${port}/oauth/mcp/callback`;
@@ -63,6 +87,52 @@ describe("the browser's return for a gateway on another computer", () => {
     stop.abort();
     expect(await caught.returned).toBeNull();
     await expect(fetch(returnTo(port))).rejects.toThrow();
+  });
+
+  it("a connection begun before Cancel is ended with it, and never answered", async () => {
+    const port = await freePort();
+    const stop = new AbortController();
+    const caught = await catchT3Return(returnTo(port), STATE, stop.signal);
+    if (!("listening" in caught)) throw new Error("not listening");
+    const socket = await opened(port);
+    socket.write(`GET /oauth/mcp/callback?code=late&state=${STATE} HTTP/1.1\r\nHost: x\r\n`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    stop.abort();
+    socket.write("\r\n");
+    expect(await answer(socket)).toBe("");
+    expect(await caught.returned).toBeNull();
+  });
+
+  it("after the return, the same connection is closed: a second request on it is never answered", async () => {
+    const port = await freePort();
+    const caught = await catchT3Return(returnTo(port), STATE, new AbortController().signal);
+    if (!("listening" in caught)) throw new Error("not listening");
+    const socket = await opened(port);
+    const request = (code: string) =>
+      `GET /oauth/mcp/callback?code=${code}&state=${STATE} HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n`;
+    socket.write(request("first"));
+    socket.on("data", () => {
+      if (!socket.destroyed && socket.writable) socket.write(request("second"));
+    });
+    const got = await answer(socket);
+    expect(got.match(/^HTTP\/1\.1 /gm)).toEqual(["HTTP/1.1 "]);
+    expect(got).toMatch(/^HTTP\/1\.1 200/);
+    expect(got.toLowerCase()).toContain("connection: close");
+    expect(await caught.returned).toBe(`${returnTo(port)}?code=first&state=${STATE}`);
+  });
+
+  it("two returns at the same moment: one is answered, and nothing after it", async () => {
+    const port = await freePort();
+    const caught = await catchT3Return(returnTo(port), STATE, new AbortController().signal);
+    if (!("listening" in caught)) throw new Error("not listening");
+    const [one, two] = await Promise.all([opened(port), opened(port)]);
+    const request = (code: string) =>
+      `GET /oauth/mcp/callback?code=${code}&state=${STATE} HTTP/1.1\r\nHost: x\r\n\r\n`;
+    one.write(request("one"));
+    two.write(request("two"));
+    const answers = await Promise.all([answer(one), answer(two)]);
+    expect(answers.filter((got) => got.startsWith("HTTP/1.1 200"))).toHaveLength(1);
+    expect(answers.filter((got) => got === "")).toHaveLength(1);
   });
 
   it("says the port is taken when something here already listens on it", async () => {

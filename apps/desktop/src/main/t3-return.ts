@@ -40,26 +40,35 @@ export function catchT3Return(
   const returned = new Promise<string | null>((resolve) => {
     settle = resolve;
   });
+  // Once the return came, or the attempt ended, nothing more is answered.
+  let over = false;
   const server = createServer((request, response) => {
-    const address = readT3Return(target, state, request.method, request.url);
-    if (address === null) {
-      response.writeHead(404).end();
+    if (over) {
+      request.socket.destroy();
       return;
     }
+    const address = readT3Return(target, state, request.method, request.url);
+    if (address === null) {
+      response.writeHead(404, { connection: "close" }).end();
+      return;
+    }
+    over = true;
+    settle(address);
     response.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
+      connection: "close",
     });
-    response.end(PAGE);
-    settle(address);
-    stop();
+    response.end(PAGE, stop);
   });
-  const stop = () => {
+  // Every connection ends with the attempt, one begun before it ended included.
+  function stop() {
+    over = true;
     signal.removeEventListener("abort", stop);
     server.close();
-    server.closeIdleConnections();
+    server.closeAllConnections();
     settle(null);
-  };
+  }
   return new Promise((resolve) => {
     server.once("error", () => {
       settle(null);
