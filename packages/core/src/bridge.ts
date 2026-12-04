@@ -830,7 +830,8 @@ export type BridgeCommand =
   // Connect starts a sign-in on the person's press; the engine runs its window from there
   // (`t3-sign-in.ts`). The screen asks it to look at once when the app comes back to the front
   // (`checkT3SignIn`), and Cancel or Turn off ends it (`endT3SignIn`).
-  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  /** `remembered`: the address is the one saved or offered, not one the person gave for this press. */
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp; remembered?: true }
   | { type: "checkT3SignIn"; stamp: GatewayStamp }
   | { type: "endT3SignIn"; stamp: GatewayStamp }
   | { type: "disconnectT3Code"; stamp: GatewayStamp }
@@ -3078,7 +3079,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
       // Refused here too, before anything is dispatched: one that could carry a secret included.
       if ("problem" in t3Address(address)) throw new Error("invalid address");
-      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+      return {
+        type: "connectT3Code",
+        address,
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.remembered === true ? { remembered: true as const } : {}),
+      };
     }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
@@ -4025,7 +4031,7 @@ class ViewerSession implements BridgeSession {
       case "readT3Code":
         return client.readT3Code();
       case "connectT3Code":
-        return client.startT3SignIn(command.address, command.stamp);
+        return client.startT3SignIn(command.address, command.stamp, command.remembered === true);
       case "checkT3SignIn":
         return client.checkT3SignIn(command.stamp);
       case "endT3SignIn":

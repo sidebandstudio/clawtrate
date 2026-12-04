@@ -66,7 +66,7 @@ const PICTURES = [
   {
     name: "elsewhere",
     query: `${ADMIN}&t3=elsewhere`,
-    state: "Couldn't find T3 Code",
+    state: "Couldn't reach T3 Code at this address",
     press: true,
   },
   {
@@ -181,18 +181,18 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
   });
 
-  test("F-482: a gateway on another computer where no address worked: the field, one line, and a typed address connects", async ({
+  test("F-482: a gateway on another computer where the address tried didn't connect: the field holds it, one line, and a typed address connects", async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't find T3 Code");
+    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't reach T3 Code at this address");
     await expect(
       part.getByText("Enter the address of T3 Code on the gateway's computer."),
     ).toBeVisible();
     const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
-    await expect(field).toHaveValue("");
+    await expect(field).toHaveValue("https://gateway.example.net/mcp");
     expect(await opened(page)).toEqual([]);
     await field.fill(ADDRESS);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
