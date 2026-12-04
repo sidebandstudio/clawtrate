@@ -2964,6 +2964,40 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+/* A section's rows: cards with room between them. */
+.settings-rows > * + * {
+  margin-top: var(--space-4);
+}
+
+.settings-lead-rows {
+  margin-bottom: var(--space-4);
+}
+
+.settings-more-rows {
+  margin-top: var(--space-6);
+}
+
+/* The Gateway's first row: its name, its state, and its one action. */
+.settings-gateway-row > dt {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.settings-gateway-row > dd.settings-state {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.settings-gateway-row > dd.settings-actions {
+  flex: none;
+  margin: 0 -4px 0 0;
+  overflow: visible;
+}
+
 .settings-actions > .form-error {
   order: 1;
   flex-basis: 100%;

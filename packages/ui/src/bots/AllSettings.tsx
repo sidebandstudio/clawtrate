@@ -28,9 +28,6 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { AdminBar, Select } from "./parts.tsx";
 import { settingValueWords } from "./SettingsFoot.tsx";
 
-/** The part's name, as its tab says it. */
-export const ALL_SETTINGS_NAME = "All OpenClaw settings";
-
 /** How long typing rests before the search is asked. */
 const SEARCH_REST_MS = 200;
 

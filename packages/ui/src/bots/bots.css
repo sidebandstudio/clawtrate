@@ -1297,6 +1297,55 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* The list's foot: the app's version, quiet, at the end of the list. */
+.b-nav-foot {
+  margin: auto 12px 0;
+  padding-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* What the pane shows: a section's first level, or a page one level down. A page slides in a few
+   points and fades, and back; a section cross-fades. Nothing else in Settings moves. */
+.b-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.b-view[data-move="in"] {
+  animation: b-view-in var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="back"] {
+  animation: b-view-back var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="cross"] {
+  animation: b-view-cross var(--dur-quick) var(--ease-out);
+}
+
+@keyframes b-view-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@keyframes b-view-back {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+
+@keyframes b-view-cross {
+  from {
+    opacity: 0;
+  }
+}
+
 .b-section {
   position: relative;
   display: flex;
@@ -2058,7 +2107,8 @@ button.b-open > .icon {
     transition: none;
   }
 
-  .b-found {
+  .b-found,
+  .b-view {
     animation: none;
   }
 }
@@ -2068,7 +2118,8 @@ button.b-open > .icon {
   transition: none;
 }
 
-[data-motion="reduce"] .b-found {
+[data-motion="reduce"] .b-found,
+[data-motion="reduce"] .b-view {
   animation: none;
 }
 
@@ -2521,36 +2572,6 @@ button.b-open > .icon {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
-}
-
-/* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
-.b-parts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 12px;
-}
-
-.b-part {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.b-part[aria-selected="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-
-.b-part:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
 }
 
 /* A bot's Notifications switch (docs/design/notifications.md, section 5): its name, a mark while

@@ -1,9 +1,9 @@
 // Settings, opened with Cmd/Ctrl+, from any screen (bots.md section 7). Two
-// panes: the list of sections, and the chosen one. Its Gateway pane shows the
-// connection as it is (address, state, this device, the scopes the gateway
-// granted) and offers Reconnect and Disconnect; Accounts lists the gateway's
-// accounts; Check-ins shows each bot's check-ins. A modal dialog: focus stays
-// inside it, Escape closes it, and focus returns to where it was.
+// panes: the list of six sections, and the chosen one. A section is rows; a row
+// that holds more opens a page one level down, with a way back. Accounts comes
+// first; the Gateway opens on the connection and its one action, with the
+// connection's facts on its Details page. A modal dialog: focus stays inside it,
+// Escape closes it, and focus returns to where it was.
 
 import {
   INTERACTIVE_SCOPES,
@@ -31,8 +31,8 @@ import { Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
-import { useAccountsSection } from "./bots/AccountsSection.tsx";
-import { useOpenClawSection } from "./bots/OpenClawSection.tsx";
+import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
+import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
@@ -57,7 +57,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
-import { T3CodeConnect } from "./bots/T3CodeConnect.tsx";
+import { T3CodeConnect, useT3CodeWord } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
 
@@ -138,37 +138,75 @@ export function gatewayProblem(
   };
 }
 
-export type SettingsSection =
-  | "gateway"
-  | "accounts"
-  | "openclaw"
-  | "conversation"
-  | "usage"
-  | "machines"
-  | "checkins"
-  | "updates"
-  | "advanced";
+export type SettingsSection = "accounts" | "general" | "computer" | "usage" | "gateway" | "updates";
 type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
-  ["gateway", "Gateway", "The gateway, its address and this device"],
-  ["accounts", "Accounts", "Provider accounts the bots run on"],
-  ["openclaw", "OpenClaw", "The default model, and OpenClaw's own settings"],
+  ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   [
-    "conversation",
-    "Conversation",
-    "How long a bot's turn may run, quiet hours, and how the bots talk",
+    "general",
+    "General",
+    "Thinking, commands, the turn time limit, other chats, bot voice, check-ins and quiet hours",
   ],
+  ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
-  ["machines", "Machines", "Where the bots run"],
-  ["checkins", "Check-ins", "When each bot checks in on its own"],
+  ["gateway", "Gateway", "The connection, a phone, T3 Code and OpenClaw's own settings"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
-  [
-    "advanced",
-    "Advanced",
-    "Showing commands, thinking, external channel chats, other tools' sessions and the gateway's own bot",
-  ],
 ];
+
+/** A page one level down: the section whose row opens it, and its heading. */
+export type SettingsPage = "models" | "checkins" | "details" | "t3" | "openclaw";
+export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
+  models: ["accounts", "Default model"],
+  checkins: ["general", "Check-ins"],
+  details: ["gateway", "Details"],
+  t3: ["gateway", "T3 Code"],
+  openclaw: ["gateway", OPENCLAW_SETTINGS_NAME],
+};
+
+/** How the pane moves to what it shows next: a page slides in or back, a section cross-fades. */
+export function viewMove(
+  from: { section: Section; depth: number },
+  to: { section: Section; depth: number },
+): "in" | "back" | "cross" {
+  if (from.section !== to.section) return "cross";
+  return to.depth > from.depth ? "in" : to.depth < from.depth ? "back" : "cross";
+}
+
+/** A row that opens a page or a sheet: its name, at most one short value, and a chevron. */
+function OpenRow({
+  name,
+  value,
+  page,
+  onOpen,
+  testId,
+}: {
+  name: string;
+  value?: ReactNode;
+  page?: SettingsPage;
+  onOpen: () => void;
+  testId?: string;
+}) {
+  return (
+    <div>
+      <button
+        type="button"
+        className="b-open"
+        data-page={page}
+        data-testid={testId}
+        onClick={onOpen}
+      >
+        <span>{name}</span>
+        {value && (
+          <span className="b-open-value">
+            <span>{value}</span>
+          </span>
+        )}
+        <ChevronIcon />
+      </button>
+    </div>
+  );
+}
 
 /**
  * A switch kept on this device, off by default, that changes what the
@@ -808,38 +846,41 @@ function BotVoicePane({
   );
 }
 
-/** ⌘, opens on the section last shown, Gateway the first time. */
+/** ⌘, opens on the section last shown, Accounts the first time. */
 const SHOWN_LAST = "settings-section";
 
-function GatewayConnectionButton({ action }: { action: "retry" | "suspend" }) {
+/** The gateway row's one action; what failed is said under the row. */
+function GatewayConnectionButton({
+  action,
+  onFailed,
+}: {
+  action: "retry" | "suspend";
+  onFailed: (failure: string | null) => void;
+}) {
   const send = useCommand();
-  const [failed, setFailed] = useState(false);
   const reconnect = action === "retry";
   const apply = () => {
-    setFailed(false);
+    onFailed(null);
     void send({ type: action }).then(
-      () => setFailed(false),
-      () => setFailed(true),
+      () => onFailed(null),
+      () =>
+        onFailed(
+          reconnect
+            ? "Could not reconnect to this gateway."
+            : "Could not disconnect from this gateway.",
+        ),
     );
   };
   return (
-    <>
-      <button
-        type="button"
-        className="button"
-        data-variant={reconnect ? "primary" : undefined}
-        onClick={apply}
-      >
-        {reconnect ? "Reconnect" : "Disconnect"}
-      </button>
-      {failed && (
-        <div className="form-error" role="alert">
-          {reconnect
-            ? "Could not reconnect to this gateway."
-            : "Could not disconnect from this gateway."}
-        </div>
-      )}
-    </>
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-variant={reconnect ? "primary" : undefined}
+      onClick={apply}
+    >
+      {reconnect ? "Reconnect" : "Disconnect"}
+    </button>
   );
 }
 
@@ -874,8 +915,9 @@ export function Settings({
   const send = useCommand();
   const dialogRef = useRef<HTMLDivElement>(null);
   const [section, setSectionState] = useState<Section>(
-    () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "gateway",
+    () => initialSection ?? recall<Section>(SHOWN_LAST) ?? "accounts",
   );
+  const [page, setPageState] = useState<SettingsPage | null>(null);
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
@@ -886,11 +928,29 @@ export function Settings({
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
+      setPageState(null);
       setPane("section");
     });
     dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
   };
+  /** A page one level down, with focus on its heading; back, with focus on the row that opened it. */
+  const openPage = (next: SettingsPage) => {
+    flushSync(() => setPageState(next));
+    dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  };
+  const closePage = () => {
+    const was = page;
+    flushSync(() => setPageState(null));
+    (
+      dialogRef.current?.querySelector<HTMLElement>(`[data-page="${was}"]`) ??
+      dialogRef.current?.querySelector<HTMLElement>("#b-section-title")
+    )?.focus();
+  };
   const { forget, failure: forgetProblem } = useForget();
+  const [connectionFailure, setConnectionFailure] = useState<{
+    url: string | null;
+    text: string;
+  } | null>(null);
   const stageThisComputer = useContext(ThisComputerStage);
   const updateLine = useUpdateLinkLine();
   const gatewayUrl = connection.gatewayUrl;
@@ -962,7 +1022,7 @@ export function Settings({
     heading.scrollIntoView?.({ block: "start" });
     return true;
   };
-  // The Gateway pane's link to it: the section changes, and focus lands on the OpenClaw heading.
+  // The Gateway's link to it: the section changes, and focus lands on the OpenClaw heading.
   const openOpenClaw = () => {
     setSection("updates");
     toOpenClaw();
@@ -1042,15 +1102,16 @@ export function Settings({
     toNav,
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
-  const openClawSection = useOpenClawSection({
+  const openClawPages = useOpenClawPages({
     accounts,
     bots,
     connection,
     info,
     announce,
-    toNav,
+    allShown: section === "gateway" && page === "openclaw",
     showGatewayBot,
   });
+  const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
     connection,
@@ -1060,7 +1121,7 @@ export function Settings({
     shown: sectionShown,
   });
   const machinesSection = useMachinesSection({
-    active: section === "machines",
+    active: section === "computer",
     connection,
     info,
     bots,
@@ -1068,7 +1129,7 @@ export function Settings({
     toNav,
   });
   const checkInsSection = useCheckInsSection({
-    active: section === "checkins",
+    active: section === "general" && page === "checkins",
     checkIns,
     bots,
     connection,
@@ -1078,19 +1139,104 @@ export function Settings({
     openRoutines: onOpenRoutines,
   });
 
+  const pageBack = (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label={`Back to ${SETTINGS_SECTIONS.find(([id]) => id === section)![1]}`}
+      onClick={closePage}
+    >
+      <BackIcon />
+    </button>
+  );
+  const pageRow = (id: SettingsPage, value?: ReactNode) => (
+    <OpenRow name={SETTINGS_PAGES[id][1]} value={value} page={id} onOpen={() => openPage(id)} />
+  );
+
+  // The Gateway's first level: the gateway, its state and its one action; a device asking and a
+  // failed connection, which are tasks; then the rows that open what the gateway holds.
   const gatewayPane = (
+    <div className="settings-rows">
+      <dl className="facts">
+        <div className="b-row settings-gateway-row">
+          <dt title={gatewayTitle(connection)}>
+            {gatewayTitle(connection)}
+          </dt>
+          <dd className="settings-state" data-testid="gateway-state">
+            <span className="status-dot" data-status={dot} aria-hidden="true" />
+            {state}
+          </dd>
+          {(canReconnect || canDisconnect) && (
+            <dd className="settings-actions">
+              <GatewayConnectionButton
+                action={canReconnect ? "retry" : "suspend"}
+                onFailed={(text) => setConnectionFailure(text === null ? null : { url: gatewayUrl, text })}
+              />
+            </dd>
+          )}
+        </div>
+      </dl>
+      {connectionFailure?.url === gatewayUrl && (
+        <div className="form-error" role="alert">
+          {connectionFailure.text}
+        </div>
+      )}
+      {problem && (
+        <div className="form-error" role="alert" data-testid="gateway-problem">
+          <strong>{problem.title}</strong>
+          {problem.message}
+        </div>
+      )}
+      {/* Devices waiting for approval (setup-effortless.md §5). */}
+      <DeviceRequestsList />
+      <dl className="facts">
+        {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
+        <ConnectPhoneButton />
+        {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
+        {t3Word !== null && pageRow("t3", t3Word)}
+        {pageRow("openclaw")}
+        {pageRow("details")}
+      </dl>
+      {gatewayUrl && (
+        <dl className="facts">
+          <OpenRow
+            name="Use another gateway"
+            onOpen={() => {
+              // Settings stays open until the gateway is forgotten, to say if it was not.
+              void forget(gatewayUrl).then((forgotten) => {
+                if (forgotten) onClose();
+              });
+            }}
+          />
+          {thisComputerWayOn(connection, info) && (
+            <OpenRow
+              name="Use This computer"
+              onOpen={() => {
+                // A staged look on this computer, on the connection screen: this gateway stays
+                // saved and selected until a Connect there replaces it, and Back returns here.
+                onClose();
+                void thisComputer(send, stageThisComputer ?? (() => {}));
+              }}
+            />
+          )}
+        </dl>
+      )}
+      {forgetProblem && (
+        <div className="form-error" role="alert" data-testid="forget-problem">
+          {forgetProblem}
+        </div>
+      )}
+    </div>
+  );
+
+  // Details: everything else about the connection, for when it is asked for.
+  const detailsPane = (
     <>
       <dl className="facts" data-testid="gateway-facts">
         <div>
           <dt>Address</dt>
           <dd title={connection.gatewayUrl ?? undefined}>{connection.gatewayUrl ?? "None yet"}</dd>
-        </div>
-        <div>
-          <dt>State</dt>
-          <dd className="settings-state" data-testid="gateway-state">
-            <span className="status-dot" data-status={dot} aria-hidden="true" />
-            {state}
-          </dd>
         </div>
         <div>
           <dt>This device</dt>
@@ -1124,8 +1270,6 @@ export function Settings({
           </div>
         )}
       </dl>
-      {/* Devices waiting for approval (setup-effortless.md §5). */}
-      <DeviceRequestsList />
       {/* A newer OpenClaw, or its update under way: the line, and where it is made (#590). */}
       {updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
       {missing.length > 0 && (
@@ -1138,12 +1282,6 @@ export function Settings({
         connection.status === "connected" &&
         connection.fullOffer !== null &&
         connection.gatewayId !== null && <FullControlAsk connection={connection} />}
-      {problem && (
-        <div className="form-error" role="alert" data-testid="gateway-problem">
-          <strong>{problem.title}</strong>
-          {problem.message}
-        </div>
-      )}
       {/* The owner's decision on the full-control request shows whatever this device holds. */}
       {!info.readOnly && rePairProblem && (!holdsAll || isFullRequest(connection)) && (
         <div className="form-error" role="alert" data-testid="repair-problem">
@@ -1165,48 +1303,6 @@ export function Settings({
               <CopyValue value={upgrade.requestId} label="Copy request id" />
             </div>
           )}
-        </div>
-      )}
-      <div className="settings-actions">
-        {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
-        <ConnectPhoneButton />
-        {canReconnect && <GatewayConnectionButton key={`retry:${gatewayUrl}`} action="retry" />}
-        {canDisconnect && (
-          <GatewayConnectionButton key={`suspend:${gatewayUrl}`} action="suspend" />
-        )}
-        {gatewayUrl && (
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            onClick={() => {
-              // Settings stays open until the gateway is forgotten, to say if it was not.
-              void forget(gatewayUrl).then((forgotten) => {
-                if (forgotten) onClose();
-              });
-            }}
-          >
-            Use another gateway
-          </button>
-        )}
-        {gatewayUrl && thisComputerWayOn(connection, info) && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              // A staged look on this computer, on the connection screen: this gateway stays
-              // saved and selected until a Connect there replaces it, and Back returns here.
-              onClose();
-              void thisComputer(send, stageThisComputer ?? (() => {}));
-            }}
-          >
-            Use This computer
-          </button>
-        )}
-      </div>
-      {forgetProblem && (
-        <div className="form-error" role="alert" data-testid="forget-problem">
-          {forgetProblem}
         </div>
       )}
       {canRePair && (
@@ -1235,72 +1331,105 @@ export function Settings({
                   : "This device reads. Re-pair to ask for sending, stopping and answering."}
         </p>
       )}
-      {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
-      <T3CodeConnect connection={connection} info={info} announce={announce} />
     </>
   );
 
-  let content: ReactNode;
-  if (section === "accounts" && accountsSection.connect)
-    content = <PanelBoundary key="accounts-connect">{accountsSection.connect}</PanelBoundary>;
-  else {
-    const shown =
-      section === "accounts" && accountsSection.view
-        ? accountsSection.view
-        : section === "checkins"
-          ? checkInsSection
-          : section === "conversation"
-            ? {
-                title: "Conversation",
-                back: toNav,
-                body: (
-                  <ConversationPane
-                    announce={announce}
-                    canWrite={connection.canWrite && !info.readOnly}
-                    canAdmin={connection.canAdmin && !info.readOnly}
-                  />
-                ),
-                foot: null,
-              }
-            : section === "usage"
-              ? usageSection
-              : section === "machines"
-                ? machinesSection
-                : section === "updates"
-                  ? {
-                      title: "Updates",
-                      back: toNav,
-                      foot: null,
-                      body: (
-                        <UpdatesWithOpenClaw
-                          app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-                        />
-                      ),
-                    }
-                  : section === "advanced"
-                    ? {
-                        title: "Advanced",
-                        back: toNav,
-                        foot: null,
-                        body: <AdvancedPane announce={announce} />,
-                      }
-                    : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
-    const view = section === "openclaw" ? openClawSection : shown;
-    content = (
-      <>
-        <header className="b-section-head">
-          {view.back}
-          <h3 id="b-section-title" tabIndex={-1}>
-            {view.title}
-          </h3>
-        </header>
-        <div className="b-section-body">
-          <PanelBoundary key={section}>{view.body}</PanelBoundary>
-        </div>
-        {view.foot && <footer className="b-section-foot">{view.foot}</footer>}
-      </>
-    );
-  }
+  const sectionView = (): SectionView => {
+    if (page !== null) {
+      const title = SETTINGS_PAGES[page][1];
+      const shown =
+        page === "models"
+          ? openClawPages.models
+          : page === "openclaw"
+            ? openClawPages.all
+            : page === "checkins"
+              ? checkInsSection
+              : page === "t3"
+                ? {
+                    body: <T3CodeConnect connection={connection} info={info} announce={announce} />,
+                    foot: null,
+                  }
+                : { body: detailsPane, foot: null };
+      return { title, back: pageBack, body: shown.body, foot: shown.foot };
+    }
+    switch (section) {
+      case "accounts": {
+        const view = accountsSection.view!;
+        // The list opens with the default model; an account's own page has only that account.
+        if (view.back !== toNav) return view;
+        return {
+          ...view,
+          body: (
+            <>
+              <dl className="facts settings-lead-rows">{pageRow("models")}</dl>
+              {view.body}
+            </>
+          ),
+        };
+      }
+      case "general":
+        return {
+          title: "General",
+          back: toNav,
+          body: (
+            <>
+              <ConversationPane
+                announce={announce}
+                canWrite={connection.canWrite && !info.readOnly}
+                canAdmin={connection.canAdmin && !info.readOnly}
+              />
+              <AdvancedPane announce={announce} />
+              <dl className="facts settings-more-rows">{pageRow("checkins")}</dl>
+            </>
+          ),
+          foot: null,
+        };
+      case "computer":
+        return { ...machinesSection, title: "Computer" };
+      case "usage":
+        return usageSection;
+      case "updates":
+        return {
+          title: "Updates",
+          back: toNav,
+          foot: null,
+          body: (
+            <UpdatesWithOpenClaw
+              app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
+            />
+          ),
+        };
+      case "gateway":
+        return { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
+    }
+  };
+  const connecting = section === "accounts" && page === null && accountsSection.connect !== null;
+  const view = connecting ? null : sectionView();
+  // One level down is a page; the list of a section, the level the section list opens.
+  const depth = connecting || view?.back !== toNav ? 1 : 0;
+  const viewKey = `${section}:${page ?? ""}:${depth}`;
+  const [move, setMove] = useState({ key: viewKey, section, depth, dir: "none" });
+  if (move.key !== viewKey) setMove({ key: viewKey, section, depth, dir: viewMove(move, { section, depth }) });
+  const content = (
+    <div className="b-view" key={viewKey} data-move={move.key === viewKey ? move.dir : "none"}>
+      {view === null ? (
+        <PanelBoundary key="accounts-connect">{accountsSection.connect}</PanelBoundary>
+      ) : (
+        <>
+          <header className="b-section-head">
+            {view.back}
+            <h3 id="b-section-title" tabIndex={-1}>
+              {view.title}
+            </h3>
+          </header>
+          <div className="b-section-body">
+            <PanelBoundary key={section}>{view.body}</PanelBoundary>
+          </div>
+          {view.foot && <footer className="b-section-foot">{view.foot}</footer>}
+        </>
+      )}
+    </div>
+  );
 
   return (
     <Dialog kind="settings" labelledBy="settings-title" onClose={onClose} testId="settings">
@@ -1323,6 +1452,9 @@ export function Settings({
                 <ChevronIcon />
               </button>
             ))}
+            <p className="b-nav-foot" data-testid="settings-version">
+              Clawtrate {info.version}
+            </p>
           </nav>
           <section className="b-section" aria-labelledby="b-section-title">
             {closeButton}

@@ -141,9 +141,11 @@ const buttons = (html: string) =>
     ([, attributes, text]) => /aria-label="([^"]*)"/.exec(attributes!)?.[1] ?? text!,
   );
 
-describe("F-506: the button", () => {
+describe("F-506: the row", () => {
   it("shows on a host that makes codes, for a connected device with admin", () => {
-    expect(buttons(render(createElement(ConnectPhoneButton)))).toEqual(["Connect a phone"]);
+    expect(buttons(render(createElement(ConnectPhoneButton)))).toEqual([
+      expect.stringMatching(/^<span>Connect a phone<\/span><svg/),
+    ]);
   });
 
   it("isn't offered without admin, unconnected, on a read-only host or a host without codes", () => {

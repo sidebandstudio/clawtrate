@@ -14,9 +14,10 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { ALL_SETTINGS_NAME, rowValueWords, SettingRowView } from "../src/bots/AllSettings.tsx";
+import { rowValueWords, SettingRowView } from "../src/bots/AllSettings.tsx";
 import { readValueWords } from "../src/bots/SettingsFoot.tsx";
-import { useOpenClawSection } from "../src/bots/OpenClawSection.tsx";
+import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "../src/bots/OpenClawSection.tsx";
+import { SETTINGS_PAGES } from "../src/Settings.tsx";
 
 // A choice's button measures the window as it draws, which a static render has none of.
 vi.stubGlobal("innerHeight", 900);
@@ -203,23 +204,23 @@ describe("F-623: All OpenClaw settings: a row", () => {
   });
 });
 
-describe("#794: Settings › OpenClaw with All OpenClaw settings", () => {
-  it("brings the parts' tabs into view: Models, then All OpenClaw settings", () => {
-    function Section(): ReactNode {
-      const view = useOpenClawSection({
+describe("#794: All OpenClaw settings, a page of the Gateway", () => {
+  it("opens from the Gateway's row OpenClaw settings, with no tabs", () => {
+    expect(SETTINGS_PAGES.openclaw).toEqual(["gateway", "OpenClaw settings"]);
+    function Page(): ReactNode {
+      const pages = useOpenClawPages({
         accounts: { ...initialAccountsState, status: "ready" },
         bots: [],
         connection,
         info,
         announce: () => {},
-        toNav: null,
+        allShown: true,
       });
-      return createElement("div", null, view.body);
+      return createElement("div", null, pages.all.body);
     }
-    const html = render(createElement(Section));
-    expect(ALL_SETTINGS_NAME).toBe("All OpenClaw settings");
-    expect(html).toContain('role="tablist"');
-    expect(html).toMatch(/role="tab"[^>]*>Models<\/button>/);
-    expect(html).toMatch(/role="tab"[^>]*>All OpenClaw settings<\/button>/);
+    const html = render(createElement(Page));
+    expect(OPENCLAW_SETTINGS_NAME).toBe("OpenClaw settings");
+    expect(html).toContain('data-testid="all-settings"');
+    expect(html).not.toContain('role="tablist"');
   });
 });

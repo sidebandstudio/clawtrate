@@ -1,4 +1,4 @@
-// T3 Code in Settings › Gateway (docs/design/bots.md section 16): one press connects it. Connect
+// T3 Code, a page of Settings › Gateway (docs/design/bots.md section 16): one press connects it. Connect
 // saves T3 Code's address on the gateway, switches its server on for every bot of the gateway while
 // the person approves in their browser, and switches it off again at the first of: the sign-in
 // proved, Cancel, the bound (`T3_WINDOW_MS`). The engine runs that window (`t3-sign-in.ts`); this
@@ -99,6 +99,37 @@ export const T3_STATE_WORDS: Record<T3Shown, string> = {
   unapplied: "Saved, not applied yet",
   theirs: "Added outside Clawtrate",
 };
+
+/** The Gateway row's value: the state in a word or two; the page says it whole. */
+const T3_ROW_WORDS: Record<T3Shown, string> = {
+  "not-connected": "Not connected",
+  approving: "Waiting for you",
+  on: "On",
+  connected: "Connected",
+  expired: "Sign-in expired",
+  "not-completed": "Not finished",
+  unreachable: "Can't reach it",
+  "needs-update": "Needs an update",
+  unapplied: "Not applied yet",
+  theirs: "Added elsewhere",
+};
+
+/**
+ * T3 Code's state for the Gateway's row, read from the gateway while the Gateway is shown; null
+ * while not connected, where the row isn't offered.
+ */
+export function useT3CodeWord(connection: ConnectionState, shown: boolean): string | null {
+  const bridge = useBridge();
+  const { view, readFailed, waiting, ended } = useClawtrateState().t3Code ?? initialT3Code;
+  const now = useNow(view?.signedInAt != null);
+  const connected = connection.status === "connected";
+  useEffect(() => {
+    if (shown && connected) bridge.invoke({ type: "readT3Code" }).catch(() => {});
+  }, [shown, connected, bridge, connection.gatewayUrl, connection.connectedAt, connection.target]);
+  if (!connected) return null;
+  if (readFailed) return "Couldn't read";
+  return view ? T3_ROW_WORDS[t3Shown(view, now, waiting, ended)] : "Reading…";
+}
 
 export function T3CodeConnect({
   connection,
@@ -246,10 +277,7 @@ export function T3CodeConnect({
   const actions = !readFailed;
 
   return (
-    <section className="t3-connect" aria-labelledby="t3-connect-title" data-testid="t3-connect">
-      <h4 className="b-group" id="t3-connect-title">
-        T3 Code
-      </h4>
+    <section className="t3-connect" aria-labelledby="b-section-title" data-testid="t3-connect">
       <p className="t3-connect-state" data-testid="t3-state" data-state={shown ?? undefined}>
         <span key={readFailed ? "failed" : (shown ?? "reading")} className="t3-connect-words">
           {readFailed ? "Couldn't read" : shown ? T3_STATE_WORDS[shown] : "Reading…"}
