@@ -325,16 +325,18 @@ async function main(): Promise<number> {
         const started = t3(home, [
           "thread",
           "start",
-          "--project",
-          repo,
           ...model,
           "--json",
+          repo,
           "Hosted check thread.",
         ]);
         attempts.push({
           model: model.join(" "),
           status: started.status,
-          output: clean(started.out),
+          // Its usage text, when it prints it, holds no secret: kept whole to name its flags.
+          output: started.out.includes("USAGE")
+            ? started.out.replace(/\s+/g, " ").slice(0, 2_000)
+            : clean(started.out),
         });
         if (started.status === 0) {
           id = String(json(started.out).threadId ?? "");
