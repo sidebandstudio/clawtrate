@@ -16,7 +16,8 @@
 // switched off, then on; the gateway's sign-in link, refused and then approved on T3 Code's own
 // page by Chromium as a person with no T3 Code session would; a bot's call to the listed tool,
 // read back from T3 Code; the sign-in still used after the entry is switched off and on again; a
-// callback refused while the entry is off; a failed exchange; and a signed-in browser's approval.
+// callback refused while the entry is off; a failed exchange; and a signed-in browser's approval
+// at Supervised, which T3 Code holds below the thread's full access, so its send is refused.
 // Before 2026.12.1 the paired app gets no link: on the pin the host CLI (`openclaw mcp login`)
 // signs in and a bot sends; on later versions the CLI is refused while the gateway runs.
 
@@ -396,7 +397,8 @@ async function main(): Promise<number> {
       );
     });
 
-    const level = "Supervised";
+    // A thread T3 Code starts runs in full access, and a grant below its level cannot send to it.
+    const level = "Full access";
     // One send, read back from T3 Code itself.
     const send = async (name: string) => {
       const marker = `clawtrate-${randomUUID()}`;
@@ -601,17 +603,24 @@ async function main(): Promise<number> {
       expect(next.authorizationUrl !== used.authorizationUrl, "the same link again");
     });
 
-    // 12. The fewest steps for a person signed in to T3 Code: open the link, Approve.
+    // 12. The fewest steps for a person signed in to T3 Code: open the link, Approve. At
+    // Supervised, below the thread's full access, T3 Code refuses the send.
     await step("a signed-in browser approves", async () => {
       const next = await login();
       await page.goto(next.authorizationUrl);
       await readApprovalPage(page);
-      const landed = await approveAt(page, level, next.redirectUrl);
-      answers.signedInApproval = { level, landed };
+      const landed = await approveAt(page, "Supervised", next.redirectUrl);
+      answers.signedInApproval = { level: "Supervised", landed };
       expect(/connected/i.test(landed), `the gateway's page says "${landed}"`);
     });
     await owner.close();
-    await send("the new sign-in sends");
+    await step("a Supervised sign-in cannot send to a full-access thread", async () => {
+      const marker = `clawtrate-${randomUUID()}`;
+      const { toolResult } = await botSend(op!, threadId, marker);
+      answers.supervisedSend = clean(toolResult);
+      expect(toolResult.includes("runtime_mode_escalation_denied"), "T3 Code did not refuse it");
+      expect(!threadTexts(home, threadId).texts.includes(marker), "the message reached the thread");
+    });
     return 0;
   } catch {
     return 1;
