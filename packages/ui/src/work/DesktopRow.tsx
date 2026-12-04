@@ -4,7 +4,14 @@
 // by noVNC (MPL-2.0) on a channel to the host's observer (`DesktopChannel`).
 
 import type { ClawtrateBridge, DesktopPane } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { CollapseIcon } from "../icons.tsx";
 import { DesktopChannel } from "./desktop-channel.ts";
 import "./desktop.css";
@@ -86,38 +93,47 @@ function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLEleme
       channel.close();
     };
   }, [bridge, open, target, n, control]);
-  return client;
+  return {
+    focus: useCallback(() => client.current?.focus(), []),
+    // The viewer measures its picture with any transform included: measured again once still.
+    rescale: useCallback(() => {
+      if (client.current) client.current.scaleViewport = true;
+    }, []),
+  };
 }
 
 const reduced = () =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-/** The picture grows from where it was, or shrinks back to it: transform only. */
-function useGrow(element: HTMLElement | null, full: boolean) {
-  const from = useRef<DOMRect | null>(null);
-  const was = useRef(full);
-  if (element && was.current !== full && from.current === null)
-    from.current = element.getBoundingClientRect();
+/**
+ * The picture grows from where it was, or shrinks back to it: transform only. `from` takes where
+ * it is before it changes size; `settled` runs once it is still.
+ */
+function useGrow(element: HTMLElement | null, full: boolean, settled: () => void) {
+  const before = useRef<DOMRect | null>(null);
   useLayoutEffect(() => {
-    const before = from.current;
-    from.current = null;
-    if (was.current === full) return;
-    was.current = full;
-    if (!element || !before || reduced()) return;
+    const from = before.current;
+    before.current = null;
+    if (!element || !from || reduced()) return;
     const after = element.getBoundingClientRect();
     if (after.width === 0 || after.height === 0) return;
-    const dx = before.left - after.left;
-    const dy = before.top - after.top;
-    const sx = before.width / after.width;
-    const sy = before.height / after.height;
-    element.animate(
-      [
-        { transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
-        { transformOrigin: "0 0", transform: "none" },
-      ],
-      { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
-    );
-  }, [element, full]);
+    const dx = from.left - after.left;
+    const dy = from.top - after.top;
+    const sx = from.width / after.width;
+    const sy = from.height / after.height;
+    element
+      .animate(
+        [
+          { transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+          { transformOrigin: "0 0", transform: "none" },
+        ],
+        { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+      )
+      .finished.then(settled, settled);
+  }, [element, full, settled]);
+  return () => {
+    before.current = element?.getBoundingClientRect() ?? null;
+  };
 }
 
 export type DesktopRowProps = {
@@ -137,8 +153,8 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   if (full && !open) setFull(false);
   const [picture, setPicture] = useState<HTMLDivElement | null>(null);
   const [screen, setScreen] = useState<HTMLDivElement | null>(null);
-  const rfb = useRfb(bridge, desktop, open ? screen : null);
-  useGrow(picture, full);
+  const { focus, rescale } = useRfb(bridge, desktop, open ? screen : null);
+  const from = useGrow(picture, full, rescale);
   const rowRef = useRef<HTMLButtonElement | null>(null);
   const backRef = useRef<HTMLButtonElement | null>(null);
   const word = desktopWord(desktop, working);
@@ -146,6 +162,7 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     void bridge.send(command).catch(() => {});
 
   const close = () => {
+    from();
     setFull(false);
     requestAnimationFrame(() => rowRef.current?.focus());
   };
@@ -154,8 +171,8 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     backRef.current?.focus();
   }, [full]);
   useEffect(() => {
-    if (full && control) rfb.current?.focus();
-  }, [full, control, rfb]);
+    if (full && control) focus();
+  }, [full, control, focus]);
   useEffect(() => {
     // Escape returns only while watching: in control, it is the computer's key.
     if (!full || control) return;
@@ -171,7 +188,10 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   const pressable = status === "off" || status === "live";
   const press = () => {
     if (status === "off") send({ type: "desktopSetUp" });
-    else if (status === "live") setFull(true);
+    else if (status === "live") {
+      from();
+      setFull(true);
+    }
   };
   // The small picture is there while the computer is watched; never of this same screen.
   const thumb = open;

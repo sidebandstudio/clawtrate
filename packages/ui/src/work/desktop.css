@@ -182,7 +182,7 @@
   position: relative;
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
 }
@@ -191,10 +191,9 @@
   margin: 0;
 }
 
-@media (max-width: 520px) {
-  .desktop-sign-in {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* The account name on a row of its own; the password beside Sign in. */
+.desktop-sign-in .field:first-child {
+  grid-column: 1 / -1;
 }
 
 @media (prefers-reduced-motion: reduce) {
