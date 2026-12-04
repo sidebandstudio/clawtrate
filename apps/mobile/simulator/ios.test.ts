@@ -7408,7 +7408,12 @@ describe("the iOS app", () => {
       onTestFinished(() => closeDesktop?.());
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
-      const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
+      // The row reads the name this check gives the gateway, then its state.
+      const gatewayName = "Studio gateway";
+      const row = (text: string) => ({
+        id: "phone-computer-open",
+        text: lit(`${gatewayName}, ${text}`),
+      });
       const watching = { id: "phone-computer-watching", selected: true };
       const control = { id: "phone-computer-control" };
       const controlling = { ...control, selected: true, enabled: true };
@@ -7514,7 +7519,7 @@ describe("the iOS app", () => {
         waitFor({ id: "saved-gateway-0" }),
         tap({ id: "saved-gateway-0" }),
         tap(lit("Rename gateway…")),
-        typeInto("gateway-name-field", "Studio gateway"),
+        typeInto("gateway-name-field", gatewayName),
         tap({ id: "gateway-name-save" }),
         tap({ id: "gateways-back" }),
         tap({ id: "gateway-details-back" }),
