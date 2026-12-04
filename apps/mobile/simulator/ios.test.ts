@@ -6885,12 +6885,21 @@ describe("the iOS app", () => {
       waitFor({ id: titleId, text: lit(title) }, 60_000),
     ]);
     await shoot("regenerate-name-before");
-    await steps("regenerate-name-menu", [
-      { longPressOn: row },
-      waitFor("Regenerate name", 10_000),
-      see("Rename"),
-    ]);
-    await shoot("regenerate-name-menu");
+    const openMenu = (step: string) =>
+      steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
+    await openMenu("regenerate-name-menu");
+    if (process.env.CLAWTRATE_IOS_SHOTS) {
+      // The native action sheet takes the app's appearance when it opens.
+      await shoot("regenerate-name-menu", "light");
+      await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      await pause(1_500);
+      await openMenu("regenerate-name-dark-menu");
+      await shoot("regenerate-name-menu", "dark");
+    }
     await steps("regenerate-name-choose", [tap("Regenerate name")]);
     const name = await until(
       "the regenerated name on the gateway",
