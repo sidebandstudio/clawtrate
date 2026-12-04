@@ -1319,26 +1319,38 @@ describe("the iOS app", () => {
   });
 
   it("F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions", async () => {
-    await steps("main-bot-face", [
-      waitFor({ id: "main-bot-face" }),
-      see({ id: `bot-name-${MAIN_BOT}`, text: "Juniper" }),
-    ]);
-    const home = (await layout()).get("main-bot-face")![0]!;
-    expect(home.x2 - home.x1).toBeGreaterThan(TOUCH.avatarRow * 1.5);
+    const main = { id: `bot-${MAIN_BOT}` };
+    const profile = { id: "title-pill", text: "Juniper" };
+    const color = rgb(AVATAR_COLORS[defaultAvatar(MAIN_BOT).color]);
+    const expectFace = (width: number, box: { x1: number; y1: number; x2: number; y2: number }) => {
+      const pixel = screen(width);
+      let left = box.x2;
+      let right = box.x1;
+      for (let y = box.y1; y < box.y2; y += 2)
+        for (let x = box.x1; x < box.x2; x += 2)
+          if (near(pixel(x, y), color)) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+          }
+      expect(right - left).toBeGreaterThan(TOUCH.avatarRow * 1.25);
+      expect(Math.abs(left + right - box.x1 - box.x2)).toBeLessThanOrEqual(8);
+    };
+    await steps("main-bot-face", [waitFor(main), see({ ...main, text: "Juniper, .*" })]);
+    const home = await layout();
+    expectFace(home.get("home")![0]!.x2, home.get(main.id)![0]!);
     await shoot("main-bot-face");
     await steps("chat-face", [
-      tap({ id: `bot-${MAIN_BOT}` }),
-      waitFor({ id: "chat-face" }),
+      tap(main),
+      waitFor(profile),
       see({ id: "back" }),
-      see({ id: "title-pill", text: "Juniper" }),
       see({ id: "chat-more" }),
       notSee({ id: "conversation-tasks" }),
     ]);
     const chat = await layout();
-    const face = chat.get("chat-face")![0]!;
     const pill = chat.get("title-pill")![0]!;
-    expect(face.x2 - face.x1).toBeGreaterThan(TOUCH.avatarRow * 1.5);
-    expect(Math.abs(face.x1 + face.x2 - pill.x1 - pill.x2)).toBeLessThanOrEqual(2);
+    expectFace(chat.get("chat-header")![0]!.x2, pill);
+    expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
+    expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
     await shoot("chat-face");
     await steps("chat-more", [
       tap({ id: "chat-more" }),
@@ -1347,15 +1359,15 @@ describe("the iOS app", () => {
       tap("Task details"),
       waitFor({ id: "task-info" }),
       tap({ id: "back", text: "Back to chat" }),
-      waitFor({ id: "chat-face" }),
+      waitFor(profile),
     ]);
     await steps("chat-profile", [
-      tap({ id: "title-pill", text: "Juniper" }),
+      tap(profile),
       waitFor({ id: "profile-name", text: "Juniper" }),
       tap({ id: "back", text: "Back to chat" }),
-      waitFor({ id: "chat-face" }),
+      waitFor(profile),
       tap({ id: "back", text: "Back to bots" }),
-      waitFor({ id: "main-bot-face" }),
+      waitFor(main),
     ]);
   });
 
