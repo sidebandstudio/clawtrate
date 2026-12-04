@@ -3409,6 +3409,8 @@ export type Front = {
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
   desktopObservers(): number;
+  /** Drops the picture streams while the phone stays connected to the gateway. */
+  dropDesktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3587,6 +3589,11 @@ export async function serveFront(
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
     desktopObservers: () => desktop.size,
+    dropDesktopObservers: () => {
+      const observers = [...desktop];
+      for (const phone of observers) phone.terminate();
+      return observers.length;
+    },
     dropPhones: () => {
       const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
       for (const phone of connected) phone.terminate();

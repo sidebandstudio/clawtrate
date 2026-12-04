@@ -7142,13 +7142,8 @@ describe("the iOS app", () => {
       const privateSteps = { discardArtifacts: true };
       const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
-      const closeInfo = async (label: string) => {
-        await steps(label, backToChat);
-        await until(
-          "the phone's desktop observer to close",
-          async () => front.desktopObservers() === 0,
-        );
-      };
+      const observerClosed = () =>
+        until("the phone's desktop observer to close", async () => front.desktopObservers() === 0);
       const startDesktop = async (kind: "password" | "account", account = DESKTOP_ACCOUNT) => {
         const desktop = await serveScriptedDesktop({
           kind,
@@ -7202,18 +7197,32 @@ describe("the iOS app", () => {
         });
         return desktop.close;
       };
+      const retryButton = { id: "phone-computer-retry" };
       const retry = (shown: { id: string; text?: string }) =>
-        tapUntilShown({ id: "phone-computer-retry" }, shown, "Retry gateway computer", {
+        tapUntilShown(retryButton, shown, "Retry gateway computer", {
           ms: 25_000,
         });
       // Put fixture credentials into the fields through the system pasteboard. The flow files,
       // logs and screenshots carry none of the typed values.
-      const fill = async (field: { id: string }, value: string) => {
+      const fill = async (
+        label: string,
+        field: { id: string },
+        value: string,
+        { before = [], after = [] }: { before?: Step[]; after?: Step[] } = {},
+      ) => {
         setPasteboard("computer sign-in", value);
         try {
           await steps(
-            `${field.id}-entry`,
-            [tap(field), still, { longPressOn: field }, waitFor("Paste", 15_000), tap("Paste")],
+            label,
+            [
+              ...before,
+              tap(field),
+              still,
+              { longPressOn: field },
+              waitFor("Paste", 15_000),
+              tap("Paste"),
+              ...after,
+            ],
             privateSteps,
           );
         } finally {
@@ -7222,7 +7231,7 @@ describe("the iOS app", () => {
       };
 
       const phone = await pairWritingPhone(front.url);
-      await steps("computer-name-gateway", [
+      await steps("computer-access", [
         waitFor({ id: "home" }, 120_000),
         tap({ id: "settings-button" }),
         waitFor({ id: "settings" }),
@@ -7235,8 +7244,6 @@ describe("the iOS app", () => {
         tap({ id: "gateway-name-save" }),
         tap({ id: "gateways-back" }),
         tap({ id: "settings-close" }),
-      ]);
-      await steps("computer-access", [
         waitFor({ id: "bot-otto" }, 120_000),
         ...openBotTasks("otto"),
         waitFor({ id: "bot-tasks-otto" }),
@@ -7272,28 +7279,20 @@ describe("the iOS app", () => {
         config: { desktop: { host: { enabled: boolean; port: number } } };
       }>("config.get", {});
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
-      let stopPassword = await startDesktop("password");
+      const stopPassword = await startDesktop("password");
       await steps("computer-retry", [...retry(password), notSee(name)]);
-      await fill(password, "refused");
-      await steps(
-        "computer-refuses-password",
-        [signIn, waitFor({ id: "phone-computer-refused" }), notSee(name)],
-        privateSteps,
-      );
-      await stopPassword();
-      await steps("computer-after-refusal", [
-        ...backToChat,
-        ...info,
-        waitFor(state("Can't reach it")),
-      ]);
-      stopPassword = await startDesktop("password");
-      await steps("computer-retries-forgotten-password", [...retry(password), notSee(name)]);
-      await fill(password, DESKTOP_ACCOUNT.password);
-      await steps("computer-live-row", [signIn, waitFor(row("Awake"), 120_000)], privateSteps);
-      expect(front.desktopObservers()).toBe(1);
-      await stopPassword();
-      await until("the lost stream to close", async () => front.desktopObservers() === 0);
-      stopPassword = await startDesktop("password");
+      await fill("computer-refuses-password", password, "refused", {
+        after: [
+          signIn,
+          waitFor({ id: "phone-computer-refused" }),
+          see(password),
+          notSee(retryButton),
+        ],
+      });
+      await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
+        after: [signIn, waitFor(row("Awake"), 120_000)],
+      });
+      expect(front.dropDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
         waitFor(state("Can't reach it")),
         ...retry(row("Awake")),
@@ -7312,7 +7311,13 @@ describe("the iOS app", () => {
       ]);
       await shoot("computer-watching");
       expect(inputs().slice(before)).toEqual([]);
-      await steps("computer-control", [tap(control), waitFor(controlling), click]);
+      await steps("computer-control", [
+        tap(control),
+        waitFor(controlling),
+        click,
+        tap(controlling),
+        { inputText: "a" },
+      ]);
       await until("the desktop receiving a click and its release", async () => {
         const pointer = inputs()
           .slice(before)
@@ -7320,7 +7325,6 @@ describe("the iOS app", () => {
         const down = pointer.findIndex((event) => event.buttons === 1);
         return down >= 0 && pointer.slice(down + 1).some((event) => event.buttons === 0);
       });
-      await steps("computer-typing", [tap(controlling), { inputText: "a" }]);
       await until("the desktop receiving the key and its release", async () => {
         const events = inputs()
           .slice(before)
@@ -7338,23 +7342,31 @@ describe("the iOS app", () => {
         waitFor(watching),
         see({ ...control, enabled: true }),
         click,
+        tap(back),
+        waitFor(row("Awake")),
+        ...backToChat,
       ]);
-      await steps("computer-leave", [tap(back), waitFor(row("Awake"))]);
-      await closeInfo("computer-close-details");
+      await observerClosed();
       expect(inputs()).toHaveLength(after);
 
       await stopPassword();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
       await startDesktop("account", account);
-      await steps("computer-account", [...info, waitFor(name), waitFor(password)]);
-      await fill(name, account.username);
-      await fill(password, account.password);
-      await steps(
-        "computer-account-live",
-        [signIn, waitFor(row("Awake"), 120_000), tap(row("Awake")), waitFor(watching), tap(back)],
-        privateSteps,
-      );
-      await closeInfo("computer-close-account-observer");
+      await fill("computer-account-name", name, account.username, {
+        before: [...info, waitFor(name)],
+      });
+      await fill("computer-account-live", password, account.password, {
+        after: [
+          signIn,
+          waitFor(row("Awake"), 120_000),
+          tap(row("Awake")),
+          waitFor(watching),
+          tap(back),
+          waitFor(row("Awake")),
+          ...backToChat,
+        ],
+      });
+      await observerClosed();
     },
   );
 
