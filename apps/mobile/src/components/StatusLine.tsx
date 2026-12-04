@@ -149,7 +149,7 @@ export function StatusLine({
   const parts = (
     <>
       <View testID={`running-avatar-${line.tone}`} style={{ width: AVATAR, height: AVATAR }}>
-        <Avatar bot={bot} size={AVATAR} state={line.state} animate={moves} />
+        <Avatar bot={bot} size={AVATAR} state={line.state} animate={moves} native />
         {line.badge && (
           <View
             style={{

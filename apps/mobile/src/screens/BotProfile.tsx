@@ -192,6 +192,7 @@ type Props = {
   visible: boolean;
   backLabel?: string;
   preview: ReactNode;
+  onPreview?: ((reveal: BackReveal | null) => void) | undefined;
   onBack: () => void;
   onRoutines: () => void;
   onUsage: () => void;
@@ -207,6 +208,7 @@ export function BotProfile({
   visible,
   backLabel,
   preview,
+  onPreview,
   onBack,
   onRoutines,
   onUsage,
@@ -363,6 +365,7 @@ export function BotProfile({
           left={left}
           onBack={visible && !detail ? onBack : undefined}
           preview={preview}
+          onPreview={onPreview}
         >
           <SafeAreaView
             edges={edges}

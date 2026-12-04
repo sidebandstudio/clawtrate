@@ -1,6 +1,6 @@
 // The same main entry, sandboxed preload and renderer as the launch check.
 // Only this temporary build links the service to the test's own feed.
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { once } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
@@ -40,6 +40,8 @@ type TestApp = {
   resume: () => void;
   manifest: Record<string, unknown>;
   rendererRequests: string[];
+  /** The running app's process id. */
+  pid: () => number;
 };
 
 /** The app's own limit for making an offer's folders, and a moment to send the request. */
@@ -200,6 +202,7 @@ const test = base.extend<{
         resume: resume.resolve,
         manifest,
         rendererRequests,
+        pid: () => previous!.pid!,
       });
       if (testInfo.status === testInfo.expectedStatus) {
         // So the log measures each PowerShell step on this machine (#577).
@@ -749,6 +752,131 @@ if (process.platform !== "win32")
       chmodSync(profile, mode);
       await gateway.close();
     }
+  });
+
+// A press sent over the debugging protocol reaches the page past the window, so it can't tell
+// window-drag area from a control. This one is the system's own mouse, at the middle of the
+// element on screen. The window is brought to the front first: a click on a window behind
+// another only brings it forward.
+const MOUSE_CLICK = `ObjC.import("CoreGraphics");
+function run(argv) {
+  const point = { x: Number(argv[0]), y: Number(argv[1]) };
+  // Moved, left down, left up, at the HID event tap (0).
+  for (const type of [5, 1, 2]) {
+    $.CGEventPost(0, $.CGEventCreateMouseEvent(null, type, point, 0));
+    delay(0.1);
+  }
+}`;
+async function pressOnScreen(pid: number, page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The element to press is not on screen");
+  await pressAt(pid, page, box.x + box.width / 2, box.y + box.height / 2);
+}
+/** The same press at a point of the page, in its own coordinates. */
+async function pressAt(pid: number, page: Page, x: number, y: number) {
+  execFileSync("/usr/bin/osascript", [
+    "-e",
+    `tell application "System Events" to set frontmost of (first application process whose unix id is ${pid}) to true`,
+  ]);
+  const origin = await page.evaluate(() => ({
+    x: window.screenX,
+    y: window.screenY + window.outerHeight - window.innerHeight,
+  }));
+  execFileSync("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    MOUSE_CLICK,
+    String(origin.x + x),
+    String(origin.y + y),
+  ]);
+}
+
+// These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
+// never on a person's own machine or a self-hosted runner.
+const hostedMac =
+  process.platform === "darwin" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+if (hostedMac)
+  test.describe("F-231: the title bar, pressed with the mouse", () => {
+    test.use({ installer: "mac" });
+    test("F-524: the restart confirmation opened from the title bar takes a click", async ({
+      desktopApp,
+    }) => {
+      const { page, pid } = desktopApp;
+      desktopApp.resume();
+      const gateway = await sidebarGateway();
+      try {
+        await page.getByRole("button", { name: "Advanced" }).click();
+        await page.getByPlaceholder("Gateway address").fill(gateway.url);
+        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+        await expect(page.locator(".rail")).toBeVisible();
+        await openUpdates(page);
+        await requestFile(page);
+        await expect(
+          page.getByRole("button", { name: "Restart to Update", exact: true }),
+        ).toBeVisible(longWait(checkWait));
+        await page.keyboard.press("Escape");
+        const button = page.getByTestId("titlebar").getByRole("button", {
+          name: "Restart to Update: Clawtrate 1.1.0",
+        });
+        const dialog = page.getByRole("alertdialog", { name: "Restart to update?" });
+        // The button sits in its own no-drag area: the mouse reaches it.
+        await pressOnScreen(pid(), page, button);
+        await expect(dialog).toBeVisible();
+        await pressOnScreen(pid(), page, dialog.getByRole("button", { name: "Cancel" }));
+        await expect(dialog).toHaveCount(0);
+        await expect(button).toBeFocused();
+      } finally {
+        await gateway.close();
+      }
+    });
+
+    // Electron adds the conversation header's drag rectangle after the menu's own no-drag one,
+    // so only a press by the system's mouse shows which of the two takes it.
+    test("F-524: a bot's menu takes a click where it lies over the conversation header", async ({
+      desktopApp,
+    }) => {
+      const { page, pid } = desktopApp;
+      const gateway = await sidebarGateway();
+      try {
+        await page.getByRole("button", { name: "Advanced" }).click();
+        await page.getByPlaceholder("Gateway address").fill(gateway.url);
+        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+        await expect(page.locator(".rail")).toBeVisible();
+        // The window's smallest size, Work closed: the menu is moved up over the header.
+        execFileSync("/usr/bin/osascript", [
+          "-e",
+          `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
+        ]);
+        await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
+        if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
+          await page.getByRole("button", { name: "Hide work panel" }).click();
+        const row = page.getByTestId("bot").first();
+        const rowBox = (await row.boundingBox())!;
+        await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+          button: "right",
+        });
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        const item = (await menu.getByRole("menuitem").first().boundingBox())!;
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        const left = Math.max(item.x, header.x);
+        const right = Math.min(item.x + item.width, header.x + header.width);
+        const top = Math.max(item.y, header.y);
+        const bottom = Math.min(item.y + item.height, header.y + header.height);
+        expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
+        expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(
+          4,
+        );
+        // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
+        await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
+        await expect(menu).toHaveCount(0);
+      } finally {
+        await gateway.close();
+      }
+    });
   });
 
 async function openUpdates(page: Page) {
