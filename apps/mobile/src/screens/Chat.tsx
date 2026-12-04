@@ -116,11 +116,10 @@ import {
   type Column,
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
-import { useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
+import { StatusStrip, useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT, STRIP_BAND } from "../components/Top.tsx";
-import { StatusStrip } from "../components/Strip.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunLine, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -1629,11 +1628,8 @@ export function Chat({
         setInfo(true);
       }
     : undefined;
-  const menu = useRef({});
-  useEffect(() => {
-    const owner = menu.current;
-    return () => dismissSheet(owner);
-  }, [obscured, opened]);
+  const [menu] = useState(() => ({}));
+  useEffect(() => () => dismissSheet(menu), [menu, obscured, opened]);
   const openMore = () => {
     Keyboard.dismiss();
     const choices = [
@@ -1641,7 +1637,7 @@ export function Chat({
       ...(openInfo ? [{ title: "Task details", press: openInfo }] : []),
     ];
     showSheet(
-      menu.current,
+      menu,
       {
         options: [...choices.map(({ title }) => title), "Cancel"],
         cancelButtonIndex: choices.length,
