@@ -16,6 +16,7 @@ import {
 } from "../../../tools/dev-gateway/test/fixtures.ts";
 import WebSocket, { WebSocketServer } from "ws";
 import {
+  devT3CodeAddress,
   approvalInstructionsFor,
   devRunDir,
   readDevConnection,
@@ -424,5 +425,32 @@ describe("pairing instructions (A3)", () => {
         /^On the computer running OpenClaw, open .*, go to Settings › Devices and approve this device\. If that page asks to approve the browser first, or that computer has no browser, run this there instead\.$/,
       );
     }
+  });
+});
+
+describe("where a development host first tries T3 Code", () => {
+  it("only its own named instance's stand-in, on a port of a named block; never T3 Code's own port", () => {
+    const repo = tempDir("clawtrate-t3-repo-");
+    const write = (instance: string, text: string) => {
+      const dir = devRunDir(repo, instance);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "t3-code-address"), text);
+    };
+    write("t3a", "http://127.0.0.1:19409/mcp\n");
+    expect(devT3CodeAddress(repo, "t3a")).toBe("http://127.0.0.1:19409/mcp");
+    for (const text of [
+      "http://127.0.0.1:3773/mcp",
+      "http://localhost:19409/mcp",
+      "https://127.0.0.1:19409/mcp",
+      "http://127.0.0.1:19409/other",
+      "http://127.0.0.1:19001/mcp",
+      "http://127.0.0.1:19409/mcp?x=1",
+      "not an address",
+    ]) {
+      write("t3b", text);
+      expect(devT3CodeAddress(repo, "t3b"), text).toBeUndefined();
+    }
+    expect(devT3CodeAddress(repo, "t3c")).toBeUndefined();
+    expect(devT3CodeAddress(repo, null)).toBeUndefined();
   });
 });

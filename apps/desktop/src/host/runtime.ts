@@ -81,18 +81,8 @@ export function devT3CodeAddress(repoRoot: string, instance: string | null): str
   } catch {
     return undefined;
   }
-  try {
-    const url = new URL(text);
-    const ok =
-      url.href === text &&
-      url.protocol === "http:" &&
-      url.hostname === "127.0.0.1" &&
-      url.pathname === "/mcp" &&
-      isNamedInstancePort(Number(url.port));
-    return ok ? text : undefined;
-  } catch {
-    return undefined;
-  }
+  const port = /^http:\/\/127\.0\.0\.1:(\d+)\/mcp$/.exec(text)?.[1];
+  return port !== undefined && isNamedInstancePort(Number(port)) ? text : undefined;
 }
 
 /** The approve command to show. Only the development gateway gets the dev tooling's command. */
