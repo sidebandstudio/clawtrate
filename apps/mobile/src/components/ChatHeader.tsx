@@ -40,7 +40,7 @@ function Control({
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={expanded === undefined ? undefined : { expanded }}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => ({
         ...place,
         position: "absolute",
