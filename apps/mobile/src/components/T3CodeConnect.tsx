@@ -26,6 +26,7 @@ import {
   t3Shown,
 } from "../../../../packages/ui/src/bots/t3-code-words.ts";
 import { sameShown, shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { t3ApprovalOrigin, t3ApprovalOrigins } from "../host/t3-approval.ts";
 import type { T3ReturnNavigation } from "../host/t3-return.ts";
 import { T3ApprovalBrowser } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
@@ -35,9 +36,15 @@ import { useReduceMotion } from "./motion.ts";
 import { Button, Txt } from "./ui.tsx";
 
 const TITLE = "T3 Code";
-const ADDRESS = "T3 Code's MCP URL";
+const ADDRESS = "T3 Code's HTTPS address";
+const HTTPS_ADDRESS = "Enter a reachable HTTPS address.";
 
-type Sheet = { link: string; navigation: T3ReturnNavigation | null; stamp: ShownStamp };
+type Sheet = {
+  link: string;
+  origins: readonly string[];
+  navigation: T3ReturnNavigation | null;
+  stamp: ShownStamp;
+};
 
 export function T3CodeConnect({
   connection,
@@ -168,9 +175,18 @@ export function T3CodeConnect({
     const checked = t3Address(chosen);
     if ("problem" in checked) {
       setTyped(chosen);
-      setProblem(T3_ADDRESS_WORDS[checked.problem]);
+      setProblem(
+        checked.problem === "not-secure" ? HTTPS_ADDRESS : T3_ADDRESS_WORDS[checked.problem],
+      );
       return;
     }
+    const origin = t3ApprovalOrigin(checked.url);
+    if (!origin) {
+      setTyped("");
+      setProblem(HTTPS_ADDRESS);
+      return;
+    }
+    const origins = t3ApprovalOrigins(origin);
     Keyboard.dismiss();
     void press("connect", async (stamp) => {
       const out = await send({ type: "connectT3Code", address: checked.url, stamp });
@@ -180,10 +196,18 @@ export function T3CodeConnect({
       }
       if (out.status === "link" && current(stamp)) {
         if (!mounted.current) return send({ type: "endT3SignIn", stamp });
+        const approvalOrigin = t3ApprovalOrigin(out.link);
+        if (!approvalOrigin || !origins.includes(approvalOrigin)) {
+          if (mounted.current) {
+            setTyped("");
+            setProblem(HTTPS_ADDRESS);
+          }
+          return send({ type: "endT3SignIn", stamp });
+        }
         if (client.store.get().t3Code?.waiting) {
           setTyped(null);
           setBrowserFailed(false);
-          setSheet({ link: out.link, navigation: t3Return(), stamp });
+          setSheet({ link: out.link, origins, navigation: t3Return(), stamp });
         }
       }
       return null;
@@ -322,7 +346,7 @@ export function T3CodeConnect({
         />
       )}
       {problem && (
-        <Txt accessibilityRole="alert" size={S["text-sm"]}>
+        <Txt testID="t3-code-problem" accessibilityRole="alert" size={S["text-sm"]}>
           {problem}
         </Txt>
       )}
@@ -370,11 +394,17 @@ export function T3CodeConnect({
                 light={scheme === "light"}
                 page={{
                   link: openSheet.link,
+                  allowedOrigins: openSheet.origins,
                   callbackOrigin: openSheet.navigation?.origin ?? null,
                 }}
                 onReturn={({ nativeEvent }) => {
                   if (!inFlight.current && current(openSheet.stamp))
-                    openSheet.navigation?.receive(nativeEvent.url, "GET");
+                    openSheet.navigation?.receive(
+                      nativeEvent.url,
+                      "GET",
+                      nativeEvent.sourceOrigin,
+                      openSheet.origins,
+                    );
                 }}
                 onLoadFailed={() => setBrowserFailed(true)}
               />

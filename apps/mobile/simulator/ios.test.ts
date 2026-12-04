@@ -6,7 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import {
@@ -4673,7 +4673,7 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-655 F-656 F-657: on iPhone, T3 Code approval returns through the sheet, Cancel switches it off, and Disconnect removes it", async ({
+  it("F-655 F-656 F-657 F-659: on iPhone, T3 Code requires a reachable address, returns through the sheet, cancels and disconnects", async ({
     skip,
   }) => {
     const admin = await operator("Clawtrate T3 Code check", [
@@ -4686,20 +4686,31 @@ describe("the iOS app", () => {
       !openClawAtLeast(admin.serverVersion, 2026, 12, 1),
       "Sign-in by link needs OpenClaw 2026.12.1",
     );
-    const standIn = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
-    if (!standIn)
-      throw new Error("Start the iPhone development gateway with the T3 Code sign-in stand-in.");
+    const loopback = devT3CodeAddress(join(import.meta.dirname, "../../.."), env.instance);
+    const standIn = process.env.CLAWTRATE_IOS_T3_HTTPS;
+    if (!loopback || !standIn)
+      throw new Error("Start the iPhone development gateway with the T3 Code sign-in fixtures.");
+    const observed = join(openInstance(env.instance).stateDir, "t3-http-callbacks");
+    const callbacks = () => readFileSync(observed, "utf8");
+    // Prove the counter is on the gateway's own HTTP listener. This probe has no query.
+    const httpGateway = new URL(env.gateway);
+    httpGateway.protocol = "http:";
+    await fetch(new URL("/oauth/mcp/callback", httpGateway), { method: "OPTIONS" });
+    expect(callbacks()).toBe("OPTIONS /oauth/mcp/callback\n");
+    writeFileSync(observed, "");
     const read = () => loadT3Code((method, params) => admin.request(method, params));
     const standInLog = async (): Promise<T3HttpLog> =>
       (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
     const before = await standInLog();
 
     let waitingForUpgrade: unknown;
+    let configWrites = 0;
     const returns = new Map<string, boolean>();
     const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
       fromPhone(frame) {
         if (frame.method === "device.scopes.waitUpgrade")
           waitingForUpgrade = frame.params?.requestId;
+        if (frame.method === "config.patch") configWrites += 1;
         // Keep only the RPC id. The callback URL and its code never enter a test record.
         if (
           frame.id &&
@@ -4748,11 +4759,20 @@ describe("the iOS app", () => {
       )?.requestId;
     });
     await admin.request("device.pair.approve", { requestId });
-    await steps("t3-code-address", [
+    const writesBefore = configWrites;
+    await steps("t3-code-loopback", [
       scrollTo(connect, "UP", 120_000),
       waitFor(status(T3_STATE_WORDS["not-connected"])),
       tap(connect),
       waitFor({ id: "t3-code-address" }),
+      typeInto("t3-code-address", loopback),
+      { pressKey: "Enter" },
+      waitFor({ id: "t3-code-problem", text: lit("Enter a reachable HTTPS address.") }),
+      notSee(sheet),
+    ]);
+    expect(configWrites).toBe(writesBefore);
+    expect(await read()).toMatchObject({ entry: "none", on: false });
+    await steps("t3-code-address", [
       typeInto("t3-code-address", standIn),
       { pressKey: "Enter" },
       waitFor(sheet, 90_000),
@@ -4787,6 +4807,7 @@ describe("the iOS app", () => {
     // The gateway accepts the callback URL only while its OAuth state is pending. A browser
     // completing the gateway's HTTP callback would consume that state and this RPC would expire.
     expect([...returns.values()]).toEqual([true]);
+    expect(callbacks()).toBe("");
     expect((await standInLog()).tokens - before.tokens).toBe(1);
     expect(await read()).toMatchObject({
       entry: "ours",

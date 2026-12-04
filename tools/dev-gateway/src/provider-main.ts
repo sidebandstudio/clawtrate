@@ -20,6 +20,9 @@ const server = startFakeProvider({
   ...(pagesPort ? { pagesOrigin: `http://127.0.0.1:${pagesPort}` } : {}),
   ...(process.env.SCRIPTED_SKILL_REVIEW === "1" ? { skillReview: true } : {}),
   ...(process.env.SCRIPTED_PROVIDER_DUMP ? { dumpPath: process.env.SCRIPTED_PROVIDER_DUMP } : {}),
+  ...(process.env.SCRIPTED_T3_HTTPS_AUTHORITY
+    ? { t3HttpsAuthority: process.env.SCRIPTED_T3_HTTPS_AUTHORITY }
+    : {}),
 });
 server.on("listening", () => console.log(`scripted provider listening on 127.0.0.1:${port}`));
 const pages = pagesPort ? startScriptedPages({ port: pagesPort, log }) : null;

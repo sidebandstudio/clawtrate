@@ -3,7 +3,12 @@ import { T3_WINDOW_MS, type T3CatchReturn } from "@clawtrate/core";
 /** The approval sheet hands a navigation to the attempt that opened it. */
 export type T3ReturnNavigation = {
   origin: string;
-  receive: (address: string, method: string) => boolean;
+  receive: (
+    address: string,
+    method: string,
+    sourceOrigin: string,
+    allowedOrigins: readonly string[],
+  ) => boolean;
 };
 
 /** The callback address is passed through once. The attempt keeps only its expected return. */
@@ -29,17 +34,19 @@ export function createT3Return() {
       stop = () => {};
       signal.removeEventListener("abort", abort);
       clearTimeout(timer);
-      settle(address);
+      const complete = settle;
+      settle = () => {};
+      complete(address);
     }
     const navigation: T3ReturnNavigation = {
       origin: target.origin,
-      receive(address, method) {
+      receive(address, method, sourceOrigin, allowedOrigins) {
         if (current !== navigation) return false;
         if (Date.now() >= expires) {
           finish(null);
           return false;
         }
-        if (method !== "GET") return false;
+        if (method !== "GET" || !allowedOrigins.includes(sourceOrigin)) return false;
         const url = parse(address);
         if (
           !url ||

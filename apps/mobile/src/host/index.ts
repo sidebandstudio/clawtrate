@@ -30,9 +30,9 @@ export const SetupCodeScanner = requireNativeView<
 
 export const T3ApprovalBrowser = requireNativeView<
   ViewProps & {
-    page: { link: string; callbackOrigin: string | null };
+    page: { link: string; allowedOrigins: readonly string[]; callbackOrigin: string | null };
     light: boolean;
-    onReturn: (event: { nativeEvent: { url: string } }) => void;
+    onReturn: (event: { nativeEvent: { url: string; sourceOrigin: string } }) => void;
     onLoadFailed: () => void;
   }
 >("ClawtrateT3Approval");

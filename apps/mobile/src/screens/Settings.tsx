@@ -400,6 +400,9 @@ export function Settings({
             </Fact>
           )}
         </View>
+        {visible && connection.status === "connected" && (
+          <T3CodeConnect connection={connection} state={state.t3Code} now={now} />
+        )}
         <Button
           label="Gateways"
           large
@@ -407,9 +410,6 @@ export function Settings({
           testID="gateways-open"
         />
         <Access connection={connection} testID="settings-access" cleartextShown />
-        {visible && connection.status === "connected" && (
-          <T3CodeConnect connection={connection} state={state.t3Code} now={now} />
-        )}
         {problem && (
           <View
             testID="gateway-problem"
