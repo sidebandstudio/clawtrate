@@ -28,6 +28,7 @@ import {
   endingOf,
   heldByEngine,
   historyEnding,
+  resentCopies,
   saidErrorRow,
   steersMayRun,
   stoppedWithLines,
@@ -203,6 +204,7 @@ function turnError(
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot);
+  if (said.resentAway) return null;
   const W = ENDING_WORDS;
   const retry = said.retry;
   const notes = [
@@ -338,6 +340,8 @@ export type EndPlaces = {
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
   incomplete: Set<string>;
+  /** The failed copies that give way to a resend. */
+  resent: ReturnType<typeof resentCopies>;
 };
 
 /** Each run's place, kept while the run and history stay the same. */
@@ -363,6 +367,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
     before: new Map(),
     echoes: new Set(),
     incomplete: new Set(),
+    resent: resentCopies(transcript, transcript.sessionKey),
   };
   // Some gateways keep a message that started a run from another bot as an assistant row.
   const { placement } = runShape(transcript.runs);
@@ -377,6 +382,7 @@ function placeRuns(transcript: Transcript): EndPlaces {
     // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
     const said = saidErrorRow(run);
     if (said) places.echoes.add(said);
+    if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
       run,
       null,
