@@ -6893,7 +6893,13 @@ describe("the iOS app", () => {
     await openMenu("regenerate-name-menu");
     if (await shoot("regenerate-name-menu", "light")) {
       // The native action sheet takes the app's appearance when it opens.
-      await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
+      if (isIPhoneSE) textSize("large");
+      await steps("regenerate-name-close-menu", [
+        waitFor("Cancel", 10_000),
+        tap("Cancel"),
+        waitGone("Regenerate name"),
+      ]);
+      if (isIPhoneSE) textSize("accessibility-extra-extra-extra-large");
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       onTestFinished(() => {
         simctlOnce(["ui", env.device, "appearance", "light"]);
@@ -6918,6 +6924,13 @@ describe("the iOS app", () => {
       waitFor({ id: titleId, text: lit(name) }, 30_000),
       notSee({ id: "task-notice-text" }),
     ]);
+    if (isIPhoneSE) {
+      await steps("regenerate-name-show-row", [
+        { swipe: { start: "50%,85%", end: "50%,25%", duration: 1_000 } },
+        still,
+        see({ id: titleId, text: lit(name) }),
+      ]);
+    }
     await shoot("regenerate-name-renamed");
   });
 
