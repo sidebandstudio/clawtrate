@@ -189,6 +189,42 @@ describe("the node starts", () => {
   });
 });
 
+describe("Awake", () => {
+  it("waits for the gateway to confirm the pairing, though the app comes to the front meanwhile", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    expect(w.nodes).toHaveLength(1);
+    // Clawtrate brought to the front during the node's first handshake.
+    await mac.refresh();
+    expect(w.pane().status).toBe("setting-up");
+    w.connect();
+    expect(w.pane().status).toBe("awake");
+    // The connection lost: no longer Awake until it is confirmed again.
+    w.nodes[0]!.onState?.("closed");
+    await mac.refresh();
+    expect(w.pane().status).toBe("setting-up");
+  });
+
+  it("needs what the helper reports for Accessibility and for posting events", async () => {
+    for (const missing of ["accessibility", "postEvent"] as const) {
+      const w = world({ setUp: true });
+      w.status[missing] = false;
+      await new ThisMac(w.ctx).refresh();
+      expect(w.pane().status).toBe("needs-accessibility");
+      expect(w.nodes).toEqual([]);
+    }
+  });
+
+  it("never starts a saved set-up while this app's own pairing or a scope request waits", async () => {
+    const w = world({ setUp: true });
+    w.ctx.pairingWaits = () => true;
+    await new ThisMac(w.ctx).refresh();
+    expect(w.nodes).toEqual([]);
+    expect(w.pane().status).toBe("setting-up");
+  });
+});
+
 describe("the row's states", () => {
   it("follow the permissions and the node: Not set up, a missing permission, Awake, Working", async () => {
     const w = world({ screen: false, accessibility: false });

@@ -109,6 +109,8 @@ export class ThisMac {
   private releasing: Promise<unknown> = Promise.resolve();
   /** A node ran in this run: quitting asks it to let go, whatever the row says now. */
   private ran = false;
+  /** The gateway confirmed the node's pairing on its connection now: only then is it Awake. */
+  private connected = false;
   /** This node's own id, read from its key when it starts. */
   private nodeId: string | null = null;
 
@@ -151,8 +153,10 @@ export class ThisMac {
     if (turn !== this.turn) return;
     if (!this.wanted) return this.patch({ status: "off" });
     if (!status.screen) return this.patch({ status: "needs-screen" });
-    if (!this.ctx.host.accessibility(false)) return this.patch({ status: "needs-accessibility" });
-    if (this.node) return this.patch({ status: this.inUse ? "working" : "awake" });
+    // What the helper itself reports counts: Accessibility, and posting events, as it posts them.
+    if (!status.accessibility || !status.postEvent || !this.ctx.host.accessibility(false))
+      return this.patch({ status: "needs-accessibility" });
+    if (this.node) return this.patch({ status: this.readyWord() });
     await this.pair(url);
   }
 
@@ -192,13 +196,19 @@ export class ThisMac {
     await this.refresh();
   }
 
+  /** Awake or Working once the gateway confirmed the pairing; Setting up until then. */
+  private readyWord(): ThisMacStatus {
+    return !this.connected ? "setting-up" : this.inUse ? "working" : "awake";
+  }
+
   private async pair(url: string): Promise<void> {
+    // Never while this app's own pairing or a scope request of its own waits, on any start, a
+    // saved set-up's included: the next refresh.
+    if (this.ctx.pairingWaits()) return this.patch({ status: "setting-up" });
     const setUp = (await this.ctx.storage.get(THIS_MAC_SET_UP_KEY)) === "1";
     let code: string | null = null;
     if (!setUp) {
       if (!this.ctx.canAdmin()) return this.patch({ status: "needs-admin" });
-      // Never while this app's own pairing or a scope request of its own waits: the next refresh.
-      if (this.ctx.pairingWaits()) return this.patch({ status: "setting-up" });
       this.patch({ status: "setting-up" });
       code = await this.ctx.nodeCode(url);
       if (!code) return this.patch({ status: "failed" });
@@ -241,8 +251,12 @@ export class ThisMac {
       onState: (state) => {
         if (state === "connected") {
           clearTimeout(timer);
+          this.connected = true;
           void this.ctx.storage.set(THIS_MAC_SET_UP_KEY, "1");
-          this.patch({ status: this.inUse ? "working" : "awake" });
+          this.patch({ status: this.readyWord() });
+        } else if (state === "closed") {
+          this.connected = false;
+          if (this.node) this.patch({ status: "setting-up" });
         } else if (state === "pairing-refused") {
           clearTimeout(timer);
           this.stopNode();
@@ -262,7 +276,7 @@ export class ThisMac {
   private used(use: ComputerUse | null): void {
     if (!use) {
       this.ctx.host.onUse(null);
-      if (this.node) this.patch({ status: "awake", bot: null });
+      if (this.node) this.patch({ status: this.readyWord(), bot: null });
       return;
     }
     // The pill names a bot only once the use is tied to its task; until then, "a bot".
@@ -294,6 +308,7 @@ export class ThisMac {
     if (this.computer) this.releasing = Promise.all([this.releasing, this.computer.close()]);
     this.node?.stop();
     this.node = null;
+    this.connected = false;
     this.nodeUrl = null;
     this.computer = null;
     this.ctx.host.onUse(null);
