@@ -210,7 +210,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacFinding[]> 
     return pill;
   };
 
-  await held("Stop", async (pill) => {
+  const shown = await held("Stop", async (pill) => {
     // What the model was sent with the pill up: the wait's own screenshot comes after it.
     await sleep(4000);
     const shot = join(d.raw, "this-mac-desktop.png");
@@ -233,14 +233,16 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacFinding[]> 
   });
 
   // The bot's own press on the pill is refused: the pill is one of Clawtrate's windows. Its run
-  // takes the computer with a screenshot, which brings the pill up, then clicks where it is.
-  const pillAt = (x: number, y: number) => `${Math.round(x * 1000)} ${Math.round(y * 1000)}`;
-  const top = pillAt(0.5, (12 + 20) / screen.height);
+  // takes the computer with a screenshot, which brings the pill up where it was during the drag
+  // (the window server's place for it), then clicks its middle.
+  const middle = shown
+    ? `${Math.round(((shown.X + shown.Width / 2) / screen.width) * 1000)} ${Math.round(((shown.Y + shown.Height / 2) / screen.height) * 1000)}`
+    : null;
   from = windowLog(d.testWindowLog).length;
-  await send(`#computer ${top} ${top}`);
+  if (middle) await send(`#computer ${middle} ${middle}`);
   note(
     "the bot's press on the pill is refused",
-    await reply(/that point is on Clawtrate's own window/, 120),
+    middle !== null && (await reply(/that point is on Clawtrate's own window/, 120)),
   );
   note(
     "and nothing reached the test window",
