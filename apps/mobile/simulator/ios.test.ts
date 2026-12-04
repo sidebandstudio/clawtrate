@@ -7606,7 +7606,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-660: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
+  it("F-662: iPhone chat keeps one closed activity line per run and shows a waiting question", async ({
     annotate,
   }) => {
     await firstRun("otto", annotate);
@@ -7696,7 +7696,7 @@ describe("the iOS app", () => {
     await shoot("activity-question");
   });
 
-  it("F-661: iPhone chat shows a waiting approval with activity closed", async ({ annotate }) => {
+  it("F-663: iPhone chat shows a waiting approval with activity closed", async ({ annotate }) => {
     await firstRun("otto", annotate);
     const { key } = await gatewayTask("otto", "Pending approval check");
     const front = await protectedFront(Number(new URL(env.gateway).port));

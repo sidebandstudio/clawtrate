@@ -376,7 +376,7 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
-  it("F-087 F-660: the status button opens the actions in place and keeps VoiceOver focus", async () => {
+  it("F-087 F-662: the status button opens the actions in place and keeps VoiceOver focus", async () => {
     const { client, renderer, emit } = await opened();
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
@@ -804,7 +804,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     );
   });
 
-  it("F-660: a task update after the run ended does not restore the working line", () => {
+  it("F-662: a task update after the run ended does not restore the working line", () => {
     const row = { ...TASK, status: "running" as const, updatedAt: 300, runStartedAt: 100 };
     const ended = transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200 })]);
     expect(runningWords(row, ended, "Otto", LINK)).toBeNull();

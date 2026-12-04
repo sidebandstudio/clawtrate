@@ -66,7 +66,7 @@ const event = (stream: string, data: object, ts: number) => ({
   ts,
 });
 
-it("F-660: one completed summary counts calls and keeps the reply, results and run ending visible", () => {
+it("F-662: one completed summary counts calls and keeps the reply, results and run ending visible", () => {
   const raw = new RawTable();
   const activity = [
     event("lifecycle", { phase: "start", startedAt: 1_000 }, 1_000),
@@ -143,7 +143,7 @@ function feed(t: Transcript, ...events: ReturnType<typeof event>[]) {
 }
 
 it.each(["lifecycle", "record"])(
-  "F-661: pending approval stays visible when %s arrives first",
+  "F-663: pending approval stays visible when %s arrives first",
   (first) => {
     const initial = feed(
       transcript({ items: [items[0]!], runs: [{ ...run, anchorItemId: items[0]!.id }] }),
@@ -180,7 +180,7 @@ it.each(["lifecycle", "record"])(
   },
 );
 
-it("F-660: expanded actions stay around a question and a steer", () => {
+it("F-662: expanded actions stay around a question and a steer", () => {
   const [prompt, steer] = mapHistory([
     { role: "user", content: "Look at the notes", timestamp: 1_000 },
     { role: "user", content: "Use the other file", timestamp: 4_000 },
@@ -219,7 +219,7 @@ it("F-660: expanded actions stay around a question and a steer", () => {
   ]);
 });
 
-it("F-660: inserts an earlier live call before the same run's later history call", () => {
+it("F-662: inserts an earlier live call before the same run's later history call", () => {
   const [prompt, historyCall] = mapHistory([
     { role: "user", content: "Read the notes", timestamp: 1_000 },
     {
@@ -247,7 +247,7 @@ it("F-660: inserts an earlier live call before the same run's later history call
   ).toEqual(["earlier", "later"]);
 });
 
-it("F-660: a live call between two adjacent calls from history opens between them", () => {
+it("F-662: a live call between two adjacent calls from history opens between them", () => {
   const [prompt, historyCalls] = mapHistory([
     { role: "user", content: "Read the notes", timestamp: 1_000 },
     {
@@ -282,7 +282,7 @@ it("F-660: a live call between two adjacent calls from history opens between the
   ).toEqual(["first", "middle", "last"]);
 });
 
-it("F-660: before the prompt loads, the disclosure is already above that run's reply", () => {
+it("F-662: before the prompt loads, the disclosure is already above that run's reply", () => {
   const t = feed(
     transcript({ items: [], runs: [{ ...run, anchorItemId: items[0]!.id, text: "Here it is." }] }),
     startTool("read", 2_000),
