@@ -74,8 +74,7 @@ export function FoundRows({
     <ul className="b-choices b-found" aria-label="Found on your gateway" data-testid="found">
       {choices.map(({ row, path }) => {
         const known = KNOWN_PROVIDERS.find((entry) => entry.providers.includes(row.provider));
-        const name =
-          row.where === "local" ? row.label : (known?.name ?? providerName(row.provider));
+        const name = row.where === "local" ? row.label : providerName(row.provider);
         const logo =
           row.where === "local" ? (LOCAL_LOGOS[row.provider] ?? null) : (known?.logo ?? null);
         return (

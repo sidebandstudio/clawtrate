@@ -438,7 +438,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(found).not.toContainText(/connected|ready|signed in/i);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-found-dark-${size.name}.png`);
-      await found.getByRole("button", { name: /^Claude/ }).click();
+      await found.getByRole("button", { name: /^Anthropic/ }).click();
       await expect(dialog.getByTestId("api-key")).toBeVisible();
     });
 

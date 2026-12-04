@@ -600,6 +600,7 @@ test.describe("1440 dark", () => {
     await accounts(page);
     const found = page.getByTestId("found");
     await expect(found.locator("[data-found]")).toHaveCount(2);
+    await found.scrollIntoViewIfNeeded();
     await settle(page);
     await expect(page).toHaveScreenshot("settings-accounts-found-dark-1440.png");
   });

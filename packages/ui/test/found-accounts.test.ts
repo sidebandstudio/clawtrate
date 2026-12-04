@@ -158,7 +158,7 @@ describe("found accounts in Connect an account", () => {
     const html = connect(state());
     const list = foundList(html)!;
     expect(text(list)).toBe(
-      "Claude API key on this gateway OpenAI ChatGPT sign-in on this gateway",
+      "Anthropic API key on this gateway OpenAI ChatGPT sign-in on this gateway",
     );
     expect(html.indexOf(list)).toBeLessThan(html.indexOf('aria-label="Providers"'));
     expect(list).toContain('data-found="anthropic-api-key"');
