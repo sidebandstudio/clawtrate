@@ -65,6 +65,25 @@ for (const theme of THEMES)
     await context.close();
   });
 
+for (const theme of THEMES)
+  test(`the six chosen colours, each family idle and working, on the sidebar in ${theme}`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 760, height: 900 },
+      deviceScaleFactor: 2,
+      colorScheme: theme,
+    });
+    const page = await context.newPage();
+    await page.clock.setFixedTime(NOW);
+    await page.goto(`/?sheet=avatars&set=colours&theme=${theme}`);
+    // Six colours at 32 and 40 px, three families, idle and working, each a creature.
+    await expect(page.locator('[data-testid="sheet-cell"] svg.creature')).toHaveCount(6 * 2 * 6);
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page).toHaveScreenshot(`avatars-colours-${theme}.png`, { fullPage: true });
+    await context.close();
+  });
+
 test("with motion reduced, nothing moves and each state holds its still pose", async ({
   browser,
 }) => {

@@ -19,9 +19,10 @@ const AVATAR_FAMILIES = ["clawling", "shellfolk", "lantern"]         ;
 
 
 /**
- * The bot colours. Their order is the order the previous characters hashed
- * into, so a bot keeps its colour; orange gave way to orchid (the palette
- * guard, `isGuardedColor`).
+ * The bot colours, in picker order. The first eight are the order the previous
+ * characters hashed into, so a bot keeps its colour; orange gave way to orchid
+ * (the palette guard, `isGuardedColor`). The last six are only chosen, never
+ * given (`AVATAR_COLOR_NAMES`).
  */
 const AVATAR_COLORS = {
   green: "#58c26f",
@@ -32,9 +33,27 @@ const AVATAR_COLORS = {
   pink: "#ff6f9c",
   sky: "#45bdf5",
   lime: "#a5d955",
+  black: "#1c1e22",
+  white: "#f7f7f5",
+  grey: "#8e949c",
+  teal: "#21a99c",
+  navy: "#3d55b4",
+  magenta: "#d13dab",
 }         ;
 
-const AVATAR_COLOR_NAMES = Object.keys(AVATAR_COLORS)                 ;
+/** All fourteen, in picker order: what a person may choose. */
+const AVATAR_ALL_COLOR_NAMES = Object.keys(AVATAR_COLORS)                 ;
+/** The first eight, the colours a bot nobody chose for is given (`defaultAvatar`). */
+const AVATAR_COLOR_NAMES = AVATAR_ALL_COLOR_NAMES.slice(0, 8);
+/**
+ * The edge round a creature whose body would vanish into one of the pages:
+ * lighter than black, darker than white. The other twelve have none.
+ */
+const AVATAR_EDGE                                       = {
+  black: "#7a7f88",
+  white: "#959aa1",
+};
+const BLACK_EDGE = AVATAR_EDGE.black ;
 
 const CLAWLING_BODIES = ["dome", "tall", "wide", "round"]         ;
 const CLAWLING_EYES = ["pair", "splayed", "short", "single"]         ;
@@ -99,7 +118,7 @@ const SLOTS = ["head", "face", "neck"]         ;
 
 
 
-/** The accessories' colour when a choice names none: one of the eight, never the body's own. */
+/** The accessories' colour when a choice names none: one of the first eight, never the body's own. */
 const AVATAR_TRIM_DEFAULT                                   = {
   green: "violet",
   blue: "yellow",
@@ -109,6 +128,12 @@ const AVATAR_TRIM_DEFAULT                                   = {
   pink: "sky",
   sky: "pink",
   lime: "violet",
+  black: "yellow",
+  white: "blue",
+  grey: "pink",
+  teal: "yellow",
+  navy: "yellow",
+  magenta: "lime",
 };
 /** The crown's colour whatever the trim: the palette's yellow, rimmed with `shade(gold, 0.3)`. */
 const AVATAR_GOLD = AVATAR_COLORS.yellow;
@@ -134,6 +159,8 @@ function firstChoice(family              , color             )               {
 
 /** Pupils and mouths. */
 const AVATAR_INK = "#16181b";
+/** A black body's mouth, which ink would lose. */
+const AVATAR_INK_ON_BLACK = "#e4e5e7";
 /** Eye whites. */
 const AVATAR_WHITE = "#ffffff";
 /** The white ball from the Clawtrate logo: a Clawling's done, a Lantern's lure. */
@@ -242,7 +269,7 @@ function decodeAvatarChoice(text        )                      {
 }
 
 const alt = (list                   ) => `(?:${list.join("|")})`;
-const COLOR = alt(AVATAR_COLOR_NAMES);
+const COLOR = alt(AVATAR_ALL_COLOR_NAMES);
 /**
  * Version 2, exactly: the family's fields in order, then any of head, face
  * and neck in that order, then trim. Literal characters and case, so no
@@ -314,7 +341,8 @@ function parseAvatarChoice(input         )                      {
   const choice                         = { ...base };
   for (const key of worn) {
     const part = value[key];
-    if (!oneOf(key === "trim" ? AVATAR_COLOR_NAMES : AVATAR_ACCESSORIES[key], part)) return null;
+    if (!oneOf(key === "trim" ? AVATAR_ALL_COLOR_NAMES : AVATAR_ACCESSORIES[key], part))
+      return null;
     choice[key] = part;
   }
   if (worn.length > 0 && !wears(choice                )) return null;
@@ -326,7 +354,7 @@ function parseBase(value                         , extra        )               
   const own = (key        ) => (Object.hasOwn(value, key) ? value[key] : undefined);
   const family = own("family");
   const color = own("color");
-  if (!oneOf(AVATAR_FAMILIES, family) || !oneOf(AVATAR_COLOR_NAMES, color)) return null;
+  if (!oneOf(AVATAR_FAMILIES, family) || !oneOf(AVATAR_ALL_COLOR_NAMES, color)) return null;
   const parts = AVATAR_PARTS[family]                                     ;
   const partKeys = Object.keys(parts);
   const keys = Object.keys(value);
@@ -358,6 +386,13 @@ const AVATAR_PNG_KEYWORD = "clawtrate-avatar";
  */
 const AVATAR_PNG_KEYWORD_V2 = "clawtrate-avatar-v2";
 /**
+ * The keyword of a choice in one of the last six colours, as body or trim.
+ * A Clawtrate that knows only the first two keywords sees no tag of its own
+ * and shows the still picture; under either of them it would refuse the
+ * colour and draw another creature.
+ */
+const AVATAR_PNG_KEYWORD_V3 = "clawtrate-avatar-v3";
+/**
  * The longest picture Clawtrate writes, or reads a choice from: the data URL,
  * prefix included. Within what the gateway keeps.
  */
@@ -375,6 +410,17 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const KEYWORD_BYTES = [...AVATAR_PNG_KEYWORD].map((char) => char.charCodeAt(0));
 const KEYWORD_V2_BYTES = [...AVATAR_PNG_KEYWORD_V2].map((char) => char.charCodeAt(0));
+const KEYWORD_V3_BYTES = [...AVATAR_PNG_KEYWORD_V3].map((char) => char.charCodeAt(0));
+const KEYWORD_BYTES_OF = { v1: KEYWORD_BYTES, v2: KEYWORD_V2_BYTES, v3: KEYWORD_V3_BYTES };
+
+/** The keyword this build writes a choice under: v3 for a colour older builds don't know, else v2 for anything worn, else v1. */
+function keywordOf(choice              )                     {
+  const isNew = (color             ) => !AVATAR_COLOR_NAMES.includes(color);
+  // A crown alone is written with the default trim, which is always one of the first eight.
+  const crownAlone = choice.head === "crown" && !choice.face && !choice.neck;
+  if (isNew(choice.color) || (wears(choice) && !crownAlone && isNew(trimOf(choice)))) return "v3";
+  return wears(choice) ? "v2" : "v1";
+}
 
 /** Canonical base64 only: the right alphabet, length and padding, and zero pad bits. */
 function fromBase64(text        )                    {
@@ -548,15 +594,20 @@ function isChoiceChunk(chunk          )          {
 
 /**
  * Which of Clawtrate's tags a chunk is: version 1 (#300's rule, unchanged),
- * version 2 (its keyword and the NUL), or a broken version 2 tag (its keyword
- * with no separator anywhere), which no reader may pass over. Null otherwise.
+ * version 2 or 3 (its keyword and the NUL), or a broken version 2 or 3 tag
+ * (its keyword with no separator anywhere), which no reader may pass over.
+ * Null otherwise.
  */
-function tagOf(chunk          )                                {
+function tagOf(chunk          )                                       {
   if (isChoiceChunk(chunk)) return "v1";
-  if (chunk.type !== "tEXt" || !KEYWORD_V2_BYTES.every((byte, i) => chunk.data[i] === byte))
-    return null;
-  if (chunk.data[KEYWORD_V2_BYTES.length] === 0) return "v2";
-  return chunk.data.includes(0) ? null : "broken";
+  if (chunk.type !== "tEXt") return null;
+  for (const tag of ["v2", "v3"]         ) {
+    const keyword = KEYWORD_BYTES_OF[tag];
+    if (!keyword.every((byte, i) => chunk.data[i] === byte)) continue;
+    if (chunk.data[keyword.length] === 0) return tag;
+    return chunk.data.includes(0) ? null : "broken";
+  }
+  return null;
 }
 
 /** The choice text after a keyword: at most 200 printable ASCII bytes, or null. */
@@ -590,10 +641,11 @@ function readPng(url        )                     {
   // Two tags, of either keyword or both, are not one choice.
   if (marked.length > 1) return null;
   const tag = tagOf(marked[0] );
-  if (tag === "broken") return null;
-  const text = choiceText(marked[0] , tag === "v1" ? KEYWORD_BYTES : KEYWORD_V2_BYTES);
-  const choice = text === null ? null : tag === "v1" ? decodeV1(text) : decodeV2(text);
-  return choice ? { kind: "creature", choice } : null;
+  if (!tag || tag === "broken") return null;
+  const text = choiceText(marked[0] , KEYWORD_BYTES_OF[tag]);
+  const choice = text === null ? null : decodeAvatarChoice(text);
+  // One tag per Claw: only the keyword this build writes it under is read.
+  return choice && keywordOf(choice) === tag ? { kind: "creature", choice } : null;
 }
 
 /**
@@ -619,16 +671,19 @@ function isKeepablePicture(url        )          {
 
 /**
  * A PNG data URL with the choice written into it, right after its header,
- * replacing every tag it carried, either keyword's or a broken one: under
- * `AVATAR_PNG_KEYWORD` when nothing is worn, under `AVATAR_PNG_KEYWORD_V2`
- * when anything is. Null when the URL is not a well-formed PNG, the choice's
+ * replacing every tag it carried, any keyword's or a broken one: under
+ * `AVATAR_PNG_KEYWORD_V3` when its colour or trim is one of the last six,
+ * otherwise under `AVATAR_PNG_KEYWORD` when nothing is worn and
+ * `AVATAR_PNG_KEYWORD_V2` when anything is. Null when the URL is not a well-formed PNG, the choice's
  * text would not read back, or the result would be longer than `MAX_PICTURE_CHARS`.
  */
 function pictureWithChoice(url        , choice              )                {
   const png = pngOf(url);
   if (!png) return null;
   const { bytes, chunks } = png;
-  const keyword = wears(choice) ? AVATAR_PNG_KEYWORD_V2 : AVATAR_PNG_KEYWORD;
+  const keyword = { v1: AVATAR_PNG_KEYWORD, v2: AVATAR_PNG_KEYWORD_V2, v3: AVATAR_PNG_KEYWORD_V3 }[
+    keywordOf(choice)
+  ];
   const text = `${keyword}\0${encodeAvatarChoice(choice)}`;
   // Never write a tag this reader refuses: the bot would show its id's Clawling instead.
   if (!decodeAvatarChoice(encodeAvatarChoice(choice))) return null;
@@ -1843,10 +1898,11 @@ function pupilFor(state             , gaze       , up                       , do
 
 const clamp = (n        , lo        , hi        ) => Math.min(hi, Math.max(lo, n));
 
-/** The mouth, centred on x = 20 at the body's mouth line. */
-function mouth(state             , y        )              {
+/** The mouth, centred on x = 20 at the body's mouth line, in ink that reads on the body. */
+function mouth(state             , y        , color             )              {
+  const ink = color === "black" ? AVATAR_INK_ON_BLACK : AVATAR_INK;
   const line = {
-    stroke: AVATAR_INK,
+    stroke: ink,
     strokeWidth: 1.3,
     round: true,
     fill: "none",
@@ -1855,14 +1911,14 @@ function mouth(state             , y        )              {
   };
   switch (state) {
     case "thinking":
-      return circle(21, y + 0.5, 0.95, { fill: AVATAR_INK, fine: true, part: "mouth" });
+      return circle(21, y + 0.5, 0.95, { fill: ink, fine: true, part: "mouth" });
     case "working":
       return { kind: "path", d: `M18.4 ${fmt(y + 0.6)}H21.6`, ...line };
     case "waiting":
       return {
         kind: "path",
         d: `M17.8 ${fmt(y - 0.2)}H22.2Q22.2 ${fmt(y + 2.8)} 20 ${fmt(y + 2.8)}Q17.8 ${fmt(y + 2.8)} 17.8 ${fmt(y - 0.2)}Z`,
-        fill: AVATAR_INK,
+        fill: ink,
         fine: true,
         part: "mouth",
       };
@@ -2009,9 +2065,9 @@ function eyeBand(eyes                   )                        {
   };
 }
 
-/** A silhouette's edge, a darker shade of its own colour, so a trim in the body's colour still reads. */
+/** A silhouette's edge, a darker shade of its own colour (black's own edge), so a trim in the body's colour still reads. */
 const edge = (trim        )              => ({
-  stroke: shade(trim, 0.38),
+  stroke: trim === AVATAR_COLORS.black ? BLACK_EDGE : shade(trim, 0.38),
   strokeWidth: 0.5,
   round: true,
 });
@@ -2439,7 +2495,11 @@ function clawlingScene(
   const worn = wornAt(choice, state, sockets);
 
   children.push(group([body.shape], { fill: color, part: "body" }), ...worn.at("after-body"));
-  children.push(mouth(state, body.mouthY), ...worn.at("after-mouth"), ...worn.at("before-eyes"));
+  children.push(
+    mouth(state, body.mouthY, choice.color),
+    ...worn.at("after-mouth"),
+    ...worn.at("before-eyes"),
+  );
   eyes.forEach(({ side }, index) => {
     children.push(
       eye({
@@ -2527,7 +2587,9 @@ function shellfolkScene(
   v                 ,
 )        {
   const color = AVATAR_COLORS[choice.color];
-  const shell = shellShapes(choice.shell, color, shade(color, 0.27));
+  // A black shell's lines are its edge's grey: no shade of black would show.
+  const lines = choice.color === "black" ? BLACK_EDGE : shade(color, 0.27);
+  const shell = shellShapes(choice.shell, color, lines);
   const pupil = pupilFor(state, v.gaze, (x) => x, 0.25);
   // The hat stays on the shell, whatever the critter does.
   const head = seat(HEAD_SOCKETS.shellfolk[choice.shell], "before-opening");
@@ -2792,7 +2854,7 @@ function lanternScene(
       }),
     ),
     ...worn.bridge,
-    mouth(state, body.mouthY),
+    mouth(state, body.mouthY, choice.color),
     ...worn.at("after-mouth"),
   ]);
   return { root, sockets };
@@ -2817,13 +2879,45 @@ function avatarScene(
   state             ,
   variation                 ,
 )              {
-  const { root, sockets } =
+  const built =
     choice.family === "clawling"
       ? clawlingScene(choice, state, variation)
       : choice.family === "shellfolk"
         ? shellfolkScene(choice, state, variation)
         : lanternScene(choice, state, variation);
+  const { sockets } = built;
+  let { root } = built;
+  const colour = AVATAR_EDGE[choice.color];
+  if (colour) {
+    const under = root.children.flatMap((child) => outline(child, colour) ?? []);
+    root = { ...root, children: [group(under, { part: "edge" }), ...root.children] };
+  }
   return { choice, state, muted: state === "blocked", root, ...fitOf(choice), sockets };
 }
-window.ClawtrateCreatures = { AVATAR_FAMILIES, AVATAR_COLORS, AVATAR_COLOR_NAMES, CLAWLING_BODIES, CLAWLING_EYES, CLAWLING_CLAWS, SHELLFOLK_SHELLS, LANTERN_BODIES, LANTERN_LURES, LANTERN_EYES, AVATAR_HEADWEAR, AVATAR_FACEWEAR, AVATAR_NECKWEAR, AVATAR_ACCESSORIES, AVATAR_TRIM_DEFAULT, AVATAR_GOLD, AVATAR_PARTS, firstChoice, AVATAR_INK, AVATAR_WHITE, AVATAR_BALL, AVATAR_BALL_RIM, AVATAR_BALL_DIM, SHELLFOLK_CREAM, AVATAR_FINE_MIN_PX, AVATAR_STATES, avatarPose, avatarHash, defaultAvatar, avatarVariation, AVATAR_CHOICE_VERSION, encodeAvatarChoice, decodeAvatarChoice, parseAvatarChoice, AVATAR_PNG_KEYWORD, AVATAR_PNG_KEYWORD_V2, MAX_PICTURE_CHARS, readPicture, choiceFromPicture, isKeepablePicture, pictureWithChoice, avatarFor, isGuardedColor, shade, AVATAR_MOTIONS, avatarFitKey, avatarOutfitKey, AVATAR_EYE_CLIP, HEAD_SOCKETS, NECK_SOCKETS, LANTERN_HEADPHONES, avatarScene };
+
+/** How much wider than the shape it follows an edge is, in grid units: half of it shows outside. */
+const EDGE_WIDTH = 2.2;
+
+/**
+ * A shape in one colour, every stroke widened and every fill stroked by
+ * `EDGE_WIDTH`, moving as it moves. Drawn under the creature, it shows only
+ * round the creature's silhouette: its edge.
+ */
+function outline(shape             , colour        )                     {
+  const stroked = shape.stroke !== undefined && shape.stroke !== "none";
+  if (shape.fixedStroke || (shape.fill === "none" && !stroked)) return null;
+  const { part: _part, ...rest } = shape;
+  if (rest.kind === "group") {
+    const children = rest.children.flatMap((child) => outline(child, colour) ?? []);
+    return { ...rest, children, ...(rest.fill ? { fill: colour } : {}) };
+  }
+  return {
+    ...rest,
+    fill: rest.fill === "none" ? "none" : colour,
+    stroke: colour,
+    strokeWidth: round2((stroked ? (rest.strokeWidth ?? 1) : 0) + EDGE_WIDTH),
+    round: true,
+  };
+}
+window.ClawtrateCreatures = { AVATAR_FAMILIES, AVATAR_COLORS, AVATAR_ALL_COLOR_NAMES, AVATAR_COLOR_NAMES, AVATAR_EDGE, CLAWLING_BODIES, CLAWLING_EYES, CLAWLING_CLAWS, SHELLFOLK_SHELLS, LANTERN_BODIES, LANTERN_LURES, LANTERN_EYES, AVATAR_HEADWEAR, AVATAR_FACEWEAR, AVATAR_NECKWEAR, AVATAR_ACCESSORIES, AVATAR_TRIM_DEFAULT, AVATAR_GOLD, AVATAR_PARTS, firstChoice, AVATAR_INK, AVATAR_INK_ON_BLACK, AVATAR_WHITE, AVATAR_BALL, AVATAR_BALL_RIM, AVATAR_BALL_DIM, SHELLFOLK_CREAM, AVATAR_FINE_MIN_PX, AVATAR_STATES, avatarPose, avatarHash, defaultAvatar, avatarVariation, AVATAR_CHOICE_VERSION, encodeAvatarChoice, decodeAvatarChoice, parseAvatarChoice, AVATAR_PNG_KEYWORD, AVATAR_PNG_KEYWORD_V2, AVATAR_PNG_KEYWORD_V3, MAX_PICTURE_CHARS, readPicture, choiceFromPicture, isKeepablePicture, pictureWithChoice, avatarFor, isGuardedColor, shade, AVATAR_MOTIONS, avatarFitKey, avatarOutfitKey, AVATAR_EYE_CLIP, HEAD_SOCKETS, NECK_SOCKETS, LANTERN_HEADPHONES, avatarScene };
 })();

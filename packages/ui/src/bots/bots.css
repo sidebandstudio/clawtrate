@@ -367,9 +367,10 @@ button.b-job-text {
   object-fit: cover;
 }
 
+/* Two rows of seven. */
 .b-colors {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
   justify-content: center;
   gap: 6px;
 }
@@ -407,11 +408,14 @@ button.b-job-text {
   border: 0;
   border-radius: 50%;
   background: var(--swatch);
+  /* Black and white carry their creature's edge, so neither vanishes into the page. */
+  box-shadow: inset 0 0 0 1.5px var(--swatch-edge, transparent);
   cursor: pointer;
 }
 
 .b-color[aria-checked="true"] {
   box-shadow:
+    inset 0 0 0 1.5px var(--swatch-edge, transparent),
     0 0 0 3px var(--bg-pane),
     0 0 0 4.5px var(--text-muted);
 }
