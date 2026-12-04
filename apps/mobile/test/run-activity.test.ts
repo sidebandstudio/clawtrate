@@ -1,5 +1,6 @@
 import {
   applyAgentEvent,
+  callFromStep,
   applyApprovalRequested,
   normalizeApprovals,
   parseExecApproval,
@@ -53,14 +54,7 @@ function transcript(extra: Partial<Transcript>): Transcript {
 function project(t: Transcript, open = false) {
   const base = chatRows(TASK, t, "Otto", 41_000, LINK, undefined, { showThinking: true });
   const rows = withQuestions(withOutgoing(base, t, true, "Otto"), t, { canAnswer: true });
-  return withRunActivity(
-    rows,
-    t,
-    true,
-    (call) => call,
-    undefined,
-    () => open,
-  );
+  return withRunActivity(rows, t, true, callFromStep, undefined, () => open);
 }
 
 const event = (stream: string, data: object, ts: number) => ({
@@ -212,14 +206,7 @@ it("F-660: expanded actions stay around a question and a steer", () => {
     chatRows(TASK, t, "Otto", 6_000, LINK).find((row) => row.kind === "running")!,
   ];
   const shown = (open: boolean) =>
-    withRunActivity(
-      rows,
-      t,
-      true,
-      (call) => call,
-      undefined,
-      () => open,
-    );
+    withRunActivity(rows, t, true, callFromStep, undefined, () => open);
   expect(shown(false).map((row) => row.id)).toEqual([prompt!.id, run.id, "question", steer!.id]);
   expect(shown(true).map((row) => row.id)).toEqual([
     prompt!.id,

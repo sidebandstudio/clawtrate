@@ -33,13 +33,16 @@
 import {
   actionWords,
   botMainConversationKey,
+  callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
+  type ActionCall,
   type Bot,
   type ClawtrateState,
   type ReadingContext,
+  type Step,
   type Task,
 } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
@@ -252,7 +255,9 @@ const rowKey = (row: ConversationRow) => `${row.kind}:${row.id}`;
 /** Your messages, in history or still in the outbox. */
 const mine = (row: ConversationRow) => row.kind === "user" || row.kind === "outgoing";
 /** A card in a run's column of cards: an action's, or a message to another bot's (F-439). */
-const inColumn = (row: ConversationRow | undefined) =>
+const inColumn = (
+  row: ConversationRow | undefined,
+): row is Extract<ConversationRow, { kind: "action" | "messaged" }> =>
   row?.kind === "action" || row?.kind === "messaged";
 
 /** Where a chat opens: a message Search found, or the card of the run a Messaged card named. */
@@ -834,6 +839,7 @@ export function Chat({
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
   const [scrubbed] = useState(() => createKept<ShownRow, ShownRow>());
+  const [liveCalls] = useState(() => createKept<Step, ActionCall>());
   const [drawn] = useState(() => createDrawn<ReactNode>());
   const generation = generationOf(redact);
   // A bot's files are read only from the gateway whose history drew them (`historyStamps`).
@@ -1056,7 +1062,10 @@ export function Chat({
         shownRows,
         transcript,
         thinkingHere,
-        (call) => redactCall({ ...call, lastSeen: !online, readOnly: true }, redact),
+        (step, run) =>
+          liveCalls(step, generation, [online, run.state, run.error, run.ending, run.origin], () =>
+            redactCall({ ...callFromStep(step, run), lastSeen: !online, readOnly: true }, redact),
+          ),
         redactExcerpt,
         expanded,
       )
@@ -1443,8 +1452,27 @@ export function Chat({
           const botReplyTo = row.kind === "bot" && row.replyToId;
           const previous = rows[index - 1];
           const next = rows[index + 1];
-          const above = inColumn(previous);
-          const below = inColumn(next);
+          const above =
+            inColumn(row) && inColumn(previous) && previous.activityId === row.activityId;
+          const below = inColumn(row) && inColumn(next) && next.activityId === row.activityId;
+          // A projected action or thought can have a new array of the same calls or segments.
+          const content =
+            row.kind === "action"
+              ? { text: row.text, spoken: row.spoken }
+              : row.kind === "thought"
+                ? { ms: row.thought.ms, revision: row.revision }
+                : row;
+          const details =
+            row.kind === "action"
+              ? row.calls
+              : row.kind === "thought"
+                ? row.thought.segments.flatMap(({ id, text, startedAt, endedAt }) => [
+                    id,
+                    text,
+                    startedAt,
+                    endedAt,
+                  ])
+                : [];
           const made = viewOf(row);
           const view = made && sameView(rowKey(row), made);
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
@@ -1485,13 +1513,15 @@ export function Chat({
               ) : row.kind === "asked" ? (
                 <AskedLine row={row} connection={state.connection} />
               ) : row.kind === "approval" ? (
-                <Txt
-                  testID="pending-approval"
-                  size={S["text-sm"]}
-                  style={{ paddingHorizontal: 14 }}
-                >
-                  {actionWords.STATE_WORDS.waitingForApproval}
-                </Txt>
+                draw(rowKey(row), row, [], () => (
+                  <Txt
+                    testID="pending-approval"
+                    size={S["text-sm"]}
+                    style={{ paddingHorizontal: 14 }}
+                  >
+                    {actionWords.STATE_WORDS.waitingForApproval}
+                  </Txt>
+                ))
               ) : row.kind === "activity" ? (
                 draw(
                   rowKey(row),
@@ -1526,8 +1556,9 @@ export function Chat({
                 // chat now (`useCurrent`), so a kept row holds nothing of an earlier draw.
                 draw(
                   rowKey(row),
-                  row,
+                  content,
                   [
+                    ...details,
                     task.key,
                     generation,
                     row.kind === "files"

@@ -527,6 +527,30 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
 
+  it("keeps an opened live action as drawn while the reply streams", async () => {
+    const { client, renderer, stream, emit } = await opened();
+    await emit("tool", {
+      phase: "start",
+      name: "read",
+      toolCallId: "live-read",
+      args: { path: "backups.md" },
+    });
+    await press(one(renderer, "running"));
+    expect(native.drew).toContain("card live-read");
+    await emit("tool", {
+      phase: "result",
+      name: "read",
+      toolCallId: "live-read",
+      result: "Two backups.",
+    });
+    await stream("Looking at");
+    native.drew = [];
+    await stream(" the backups.");
+    expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
+    await press(one(renderer, "running"));
+    client.stop();
+  });
+
   it("F-439: draws again only the Messaged card whose recipient's run changed, and none while the reply streams", async () => {
     const send = (id: string, agentId: string, runId: string, seq: number) => [
       assistant(`s${seq}`, seq, [

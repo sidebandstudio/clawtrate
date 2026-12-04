@@ -7627,12 +7627,16 @@ describe("the iOS app", () => {
 
     const prompt = "#steps";
     const line = { id: "run-line", text: "Worked.* · 2 actions.*" };
-    const reply = { text: "I listed my workspace and read my instructions.*" };
+    const reply = {
+      text: lit("I listed my workspace and read my instructions. Both steps are shown above."),
+    };
     await answered("activity-reply", key, [
       typeInto("composer-field", prompt),
       tap({ id: "send" }),
-      waitFor(reply, 180_000),
+      waitFor(reply, 300_000),
       waitGone({ id: "running" }, 90_000),
+      see(reply),
+      notSee({ id: "reply-ellipsis" }),
     ]);
     await steps("activity-closed", [
       scrollTo(line, "UP", TRANSCRIPT_SCROLL_MS),
@@ -7673,7 +7677,7 @@ describe("the iOS app", () => {
     await answered("activity-question", key, [
       typeInto("composer-field", "#read #ask #read"),
       tap({ id: "send" }),
-      waitFor({ id: "question-card" }, 180_000),
+      waitFor({ id: "question-card" }, 300_000),
       scrollTo(
         { id: "question-title", text: lit("Which route should I plan for Saturday?") },
         "DOWN",

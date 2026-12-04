@@ -3,7 +3,6 @@ import {
   actionWords,
   activeRun,
   askUserQuestionId,
-  callFromStep,
   foldLineOf,
   groupFeed,
   lineOf,
@@ -15,6 +14,7 @@ import {
   type FeedEntry,
   type ReadingContext,
   type Run,
+  type Step,
   type Transcript,
 } from "@clawtrate/core";
 import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
@@ -22,6 +22,8 @@ import { isMessagedStep } from "./messaged.ts";
 import type { ChatShownRow } from "./questions.ts";
 
 type Detail = Extract<ChatShownRow, { kind: "action" | "thought" | "messaged" }>;
+type ActivityDetail = Detail & { activityId: string };
+type ReadStep = (step: Step, run: Run) => ActionCall;
 type Running = Extract<ChatShownRow, { kind: "running" }>;
 type Finished = Extract<ChatShownRow, { kind: "run-line" }>;
 
@@ -34,7 +36,8 @@ export type ActivityRow = {
   text: string;
 };
 export type ApprovalNotice = { kind: "approval"; id: string };
-export type ConversationRow = ChatShownRow | ActivityRow | ApprovalNotice;
+export type ConversationRow =
+  (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
 
 const callsOf = (row: Detail) =>
   row.kind === "action"
@@ -58,7 +61,7 @@ function liveDetails(
   historicalThoughts: Map<string, number>,
   openQuestions: ReadonlySet<string>,
   showThinking: boolean,
-  read: (call: ActionCall) => ActionCall,
+  readStep: ReadStep,
   excerpt: (text: string) => string,
 ): Detail[] {
   const ctx = readingContextOf(transcript);
@@ -74,18 +77,18 @@ function liveDetails(
       }
       return [{ type: "reasoning", segment: { ...segmentFromStep(step), text } }];
     }
-    const call = read(callFromStep(step, run));
-    if (drawnCalls.has(call.id)) return [{ type: "break", id: call.id, ref: null }];
+    const id = step.toolCallId ?? step.id;
+    if (drawnCalls.has(id)) return [{ type: "break", id, ref: null }];
     if (
       openQuestions.size > 0 &&
-      (openQuestions.has(call.id) ||
-        openQuestions.has(askUserQuestionId(run.id, call.id)) ||
-        openQuestions.has(askUserQuestionId(transcript.sessionKey, call.id)))
+      (openQuestions.has(id) ||
+        openQuestions.has(askUserQuestionId(run.id, id)) ||
+        openQuestions.has(askUserQuestionId(transcript.sessionKey, id)))
     )
-      return [{ type: "break", id: call.id, ref: null }];
+      return [{ type: "break", id, ref: null }];
     return isMessagedStep(step)
-      ? [{ type: "card", id: call.id, ref: null }]
-      : [{ type: "action", call }];
+      ? [{ type: "card", id, ref: null }]
+      : [{ type: "action", call: readStep(step, run) }];
   });
   const rows: Detail[] = [];
   const thought = (value: ReturnType<typeof mergeThoughts> | null) => {
@@ -114,7 +117,7 @@ type Block = {
   row: ActivityRow;
   at: number;
   calls: ActionCall[];
-  details: Placed<Detail>[];
+  details: Placed<ActivityDetail>[];
   finishedAt: number;
 };
 
@@ -126,7 +129,7 @@ export function withRunActivity(
   rows: readonly ChatShownRow[],
   transcript: Transcript,
   showThinking: boolean,
-  read: (call: ActionCall) => ActionCall,
+  readStep: ReadStep,
   excerpt: (text: string) => string = (text) => text,
   isOpen: (id: string) => boolean = () => false,
 ): ConversationRow[] {
@@ -193,18 +196,22 @@ export function withRunActivity(
     return anchor === undefined ? Math.min(at, reply ?? at) : anchor + 1;
   };
   const add = (target: Block, detail: Detail, at: number) => {
+    const placed = (row: Detail): Placed<ActivityDetail> => ({
+      row: { ...row, activityId: target.row.id },
+      at,
+    });
     if (detail.kind === "action") {
       target.calls.push(...detail.calls);
       const waiting = detail.calls.filter((call) => pending.has(call.id));
       if (waiting.length > 0) {
-        for (const call of waiting) kept.push({ row: actionDetail([call], ctx), at });
+        for (const call of waiting) kept.push(placed(actionDetail([call], ctx)));
         const rest = detail.calls.filter((call) => !pending.has(call.id));
-        if (rest.length > 0) target.details.push({ row: actionDetail(rest, ctx), at });
+        if (rest.length > 0) target.details.push(placed(actionDetail(rest, ctx)));
         return;
       }
     }
-    if (detail.kind === "messaged" && pending.has(detail.callId)) kept.push({ row: detail, at });
-    else target.details.push({ row: detail, at });
+    if (detail.kind === "messaged" && pending.has(detail.callId)) kept.push(placed(detail));
+    else target.details.push(placed(detail));
   };
 
   let turn = "history";
@@ -329,7 +336,7 @@ export function withRunActivity(
         historicalThoughts,
         questions,
         showThinking,
-        read,
+        readStep,
         excerpt,
       )) {
         const detailPlace = (id: string) => insertion.get(id) ?? start - 0.5;
