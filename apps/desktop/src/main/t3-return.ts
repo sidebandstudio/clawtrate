@@ -40,7 +40,7 @@ export function catchT3Return(
   signal: AbortSignal,
 ): Promise<{ taken: true } | { listening: true; returned: Promise<string | null> }> {
   const target = new URL(returnTo);
-  if (target.protocol !== "http:" || target.hostname !== "127.0.0.1" || target.port === "")
+  if (target.protocol !== "http:" || target.hostname !== "127.0.0.1")
     return Promise.resolve({ taken: true });
   let settle: (address: string | null) => void = () => {};
   const returned = new Promise<string | null>((resolve) => {
@@ -80,7 +80,8 @@ export function catchT3Return(
       settle(null);
       resolve({ taken: true });
     });
-    server.listen(Number(target.port), "127.0.0.1", () => {
+    // An http address with no port written is on port 80.
+    server.listen(Number(target.port || 80), "127.0.0.1", () => {
       if (signal.aborted) stop();
       else signal.addEventListener("abort", stop, { once: true });
       resolve({ listening: true, returned });

@@ -526,15 +526,14 @@ function linkState(search: string): string | null {
 
 /**
  * Where the browser's return lands when only the gateway's own computer can reach it: the
- * gateway's loopback callback (`http://127.0.0.1:<port>/…`) and no public origin. Null otherwise.
+ * gateway's loopback callback (`http://127.0.0.1[:<port>]/…`, port 80 when none is written) and
+ * no public origin. Null otherwise.
  */
 function loopbackReturn(read: RawRecord): string | null {
   if (read.usesPublicOrigin === true || typeof read.redirectUrl !== "string") return null;
   try {
     const url = new URL(read.redirectUrl);
-    return url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== ""
-      ? url.toString()
-      : null;
+    return url.protocol === "http:" && url.hostname === "127.0.0.1" ? url.toString() : null;
   } catch {
     return null;
   }

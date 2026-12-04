@@ -165,7 +165,6 @@ describe("the browser's return for a gateway on another computer", () => {
       `https://127.0.0.1:${port}/oauth/mcp/callback`,
       `http://localhost:${port}/oauth/mcp/callback`,
       `http://gateway.example.net:${port}/oauth/mcp/callback`,
-      "http://127.0.0.1/oauth/mcp/callback",
     ])
       expect(await catchT3Return(address, STATE, new AbortController().signal)).toEqual({
         taken: true,

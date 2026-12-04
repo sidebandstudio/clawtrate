@@ -19,6 +19,7 @@ import {
   T3_USUAL_ADDRESS,
   T3_WINDOW_MS,
   type T3Gateway,
+  readLogin,
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
 import {
@@ -940,6 +941,23 @@ describe("signing in to T3 Code", () => {
     expect(signal!.aborted).toBe(false);
     await engine.end(STAMP);
     expect(signal!.aborted).toBe(true);
+  });
+
+  it("a gateway's loopback callback with no port written is on port 80, and is listened for", () => {
+    const answer = (redirectUrl: string) => ({
+      status: "redirect",
+      authorizationUrl: LINK,
+      redirectUrl,
+      usesPublicOrigin: false,
+    });
+    expect(readLogin(answer("http://127.0.0.1/oauth/mcp/callback"))).toEqual({
+      link: LINK,
+      returnTo: "http://127.0.0.1/oauth/mcp/callback",
+      state: "a",
+    });
+    expect(readLogin(answer("http://127.0.0.1:80/oauth/mcp/callback"))).toMatchObject({
+      returnTo: "http://127.0.0.1/oauth/mcp/callback",
+    });
   });
 
   it("listens only for a gateway elsewhere whose callback is its own loopback address", async () => {
