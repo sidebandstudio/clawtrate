@@ -127,6 +127,15 @@ it("F-659: the type-it answer shows an empty address field and its hint", async 
   expect(phone.nodes("t3-code-address-hint")[0]?.props.children).toBe(
     "Enter the address of T3 Code on the gateway's computer.",
   );
+  await act(async () => phone.nodes("t3-code-address")[0]!.props.onChangeText(T3_USUAL_ADDRESS));
+  await phone.press("t3-code-submit");
+  expect(phone.nodes("t3-code-problem")[0]?.props.children).toBe(
+    "Enter a reachable HTTPS address.",
+  );
+  expect(phone.nodes("t3-code-address")[0]?.props.value).toBe("");
+  expect(
+    phone.send.mock.calls.filter(([command]) => command.type === "connectT3Code"),
+  ).toHaveLength(1);
   phone.close();
 });
 
