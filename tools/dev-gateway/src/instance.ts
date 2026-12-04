@@ -46,6 +46,12 @@ export const PROVIDER_PORT_OFFSET = 10;
  */
 export const PAGES_PORT_OFFSET = 1;
 export const BROWSER_PORT_OFFSET = 12;
+/**
+ * The port of the block the gateway's Host Desktop attaches to (`desktop.host.port`), in every
+ * config this tool writes, so the gateway never probes this computer's own screen sharing; only
+ * a scripted desktop (`scripted-desktop-server.ts`) listens on it.
+ */
+export const DESKTOP_PORT_OFFSET = 9;
 /** Ports a named instance never uses, whatever the range says. */
 export const RESERVED_PORTS: ReadonlySet<number> = new Set([
   DEFAULT_GATEWAY_PORT,

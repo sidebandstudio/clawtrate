@@ -100,6 +100,7 @@ import {
 } from "./env.ts";
 import {
   BROWSER_PORT_OFFSET,
+  DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
   isNamedInstancePort,
@@ -574,6 +575,9 @@ export function devConfig(
       ...(options.httpApi ? { http: { endpoints: { chatCompletions: { enabled: true } } } } : {}),
     },
     discovery: { mdns: { mode: "off" } },
+    // Host Desktop stays off until the app turns it on, and then attaches only to this
+    // instance's own port: never to this computer's own screen sharing on its default port.
+    desktop: { host: { enabled: false, port: ports.gatewayPort + DESKTOP_PORT_OFFSET } },
     update: { checkOnStart: false },
     // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
     // the system's file-event service was busy (#914).

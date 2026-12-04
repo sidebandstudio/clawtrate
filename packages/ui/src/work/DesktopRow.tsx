@@ -36,7 +36,23 @@ export function desktopWord(desktop: DesktopPane, working: boolean): string | nu
   }
 }
 
-type RFBClient = InstanceType<typeof import("@novnc/novnc").default>;
+/** The part of noVNC's RFB client (MPL-2.0) used here. */
+type RFBClient = EventTarget & {
+  viewOnly: boolean;
+  scaleViewport: boolean;
+  resizeSession: boolean;
+  focusOnClick: boolean;
+  background: string;
+  focus(): void;
+  disconnect(): void;
+};
+type RFBConstructor = new (
+  target: HTMLElement,
+  channel: object,
+  options: { shared: boolean },
+) => RFBClient;
+// @ts-expect-error noVNC ships no types: `RFBConstructor` is the part used here.
+const loadRfb = (): Promise<{ default: RFBConstructor }> => import("@novnc/novnc");
 
 /** One RFB client on the open observer, drawn into `target`; a new observer gets a new client. */
 function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLElement | null) {
@@ -48,7 +64,7 @@ function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLEleme
     let gone = false;
     let rfb: RFBClient | null = null;
     const channel = new DesktopChannel(bridge, n);
-    void import("@novnc/novnc").then(
+    void loadRfb().then(
       ({ default: RFB }) => {
         if (gone) return;
         rfb = new RFB(target, channel, { shared: true });
