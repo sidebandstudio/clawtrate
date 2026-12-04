@@ -1076,7 +1076,19 @@ export type ComputerNodeOptions = {
       | "closed",
     closed?: NodeClose,
   ) => void;
+  /**
+   * Each call the gateway sends the node: as it arrives (`null`), and as it is answered
+   * (`"answered"`) or refused, with the refusal's own code (`COMPUTER_REFUSED`, …), never its words.
+   */
+  onInvoke?: (command: InvokedCommand, answer: null | "answered" | string) => void;
 };
+
+export type InvokedCommand = "screen.snapshot" | "computer.act" | "another command";
+
+/** A refusal's own code: the word its text starts with, else its kind. */
+function refusalCodeOf(refusal: ComputerRefusal): string {
+  return /^([A-Z][A-Z_]{2,40}):/.exec(refusal.message)?.[1] ?? refusal.code;
+}
 
 /** A close of the node's socket: which side closed it, its code, and whether the connect went. */
 export type NodeClose = { by: "the node" | "the gateway"; code: number; connectSent: boolean };
@@ -1130,6 +1142,11 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
     const nodeId = String(frame.nodeId);
     const sessionKey = typeof frame.sessionKey === "string" ? frame.sessionKey : null;
     const paramsJSON = typeof frame.paramsJSON === "string" ? frame.paramsJSON : null;
+    const invoked: InvokedCommand =
+      frame.command === "screen.snapshot" || frame.command === "computer.act"
+        ? frame.command
+        : "another command";
+    options.onInvoke?.(invoked, null);
     let result: Record<string, unknown>;
     try {
       const payload =
@@ -1141,12 +1158,14 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
                 throw invalid("INVALID_REQUEST: unknown command");
               })();
       result = { ok: true, payloadJSON: JSON.stringify(payload) };
+      options.onInvoke?.(invoked, "answered");
     } catch (error) {
       const refusal =
         error instanceof ComputerRefusal
           ? error
           : unavailable("UNAVAILABLE: computer action failed");
       result = { ok: false, error: { code: refusal.code, message: refusal.message } };
+      options.onInvoke?.(invoked, refusalCodeOf(refusal));
     }
     // A request's connection that closed took the request with it: its answer is dropped.
     if (asked !== connection) return;
