@@ -94,6 +94,7 @@ export const INSTANCE_SUFFIXES = [
   "-native",
   "-help",
   "-helpbot",
+  "-found",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {
