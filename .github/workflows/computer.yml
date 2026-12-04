@@ -48,6 +48,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
+      # Nothing here posts input or takes a picture on anything but a throwaway GitHub-hosted runner,
+      # whatever runner carries this label; the steps that do are skipped elsewhere too.
+      - name: Refuse anything but a GitHub-hosted runner
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$GITHUB_ACTIONS" = true ]
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -65,6 +70,7 @@ jobs:
           xcrun swiftc -O -warnings-as-errors apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputer"
           xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
       - name: Open the test window
+        if: runner.environment == 'github-hosted'
         run: |
           "$RUNNER_TEMP/test-window" "$RUNNER_TEMP/window.log" > /dev/null 2>&1 &
           echo "TEST_WINDOW_PID=$!" >> "$GITHUB_ENV"
@@ -72,13 +78,14 @@ jobs:
           grep -q ready "$RUNNER_TEMP/window.log"
       - run: pnpm dev-gateway start --instance computer --with-computer --no-seed
       - name: A scripted bot uses this Mac through the node
+        if: runner.environment == 'github-hosted'
         run: >-
           node e2e-packaged/computer/check.ts --instance computer
           --hands "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
           --own-pid "$TEST_WINDOW_PID"
           | tee "$RUNNER_TEMP/computer-check.txt"
       - name: A picture of the runner's desktop afterwards
-        if: always()
+        if: always() && runner.environment == 'github-hosted'
         run: /usr/sbin/screencapture -x "$RUNNER_TEMP/after.png" || true
       - if: always()
         run: pnpm dev-gateway stop --instance computer || true

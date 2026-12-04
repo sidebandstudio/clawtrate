@@ -48,6 +48,14 @@ const { values } = parseArgs({
   },
 });
 if (!values.instance || !values.hands) throw new Error("--instance and --hands are required");
+// The helper drives the computer it runs on for real: only a GitHub-hosted runner, as first-run's.
+if (
+  values.hands !== "double" &&
+  (process.platform !== "darwin" ||
+    process.env.GITHUB_ACTIONS !== "true" ||
+    process.env.RUNNER_ENVIRONMENT !== "github-hosted")
+)
+  throw new Error("the native helper is driven only on a GitHub-hosted Mac; use --hands double");
 
 type Finding = { check: string; ok: boolean; detail?: unknown };
 const findings: Finding[] = [];
