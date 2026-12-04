@@ -71,6 +71,58 @@ for (const size of [WIDE, PHONE]) {
   }
 }
 
+/** What a first level may never show or say: addresses, ids, scopes, protocols, hooks. */
+const MACHINE_WORDS = [
+  /\b\d{1,3}(\.\d{1,3}){3}\b/,
+  /:\d{4,5}\b/,
+  /wss?:\/\//,
+  /\boperator\./,
+  /protocol \d/i,
+  /\bhook\b/i,
+  /scopes?\b/i,
+  /\b[0-9a-f]{8}\b/,
+  /\b[a-z][a-z-]*:[a-z][\w-]*\b/,
+  /system\.run|node ID|allowlist|approvals file/i,
+];
+
+/**
+ * A section's first level against the row rule, in the page: each row holding more than one grey
+ * line or value, the sentences outside an "i" other than what failed or is asking, the
+ * monospaced ids, and what it shows and says (accessible names and titles included).
+ */
+function rowRule(view: Element) {
+  const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
+  const outsideI = (each: Element) => !each.closest(".info-tip-card");
+  const rows = [
+    ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
+  ].filter((row) => shown(row) && outsideI(row));
+  // Every grey line and every value a row holds: a row's action is not one of them.
+  const SECOND =
+    "small, .b-choice-sub, .b-hint, .b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  const crowded = rows
+    .filter((row) => [...row.querySelectorAll(SECOND)].filter(shown).length > 1)
+    .map((row) => (row as HTMLElement).innerText);
+  const prose = [...view.querySelectorAll("p")]
+    .filter(
+      (each) =>
+        shown(each) &&
+        !each.closest(".info-tip-card, [role=alert], [role=status], .form-error, .b-note"),
+    )
+    .map((each) => (each as HTMLElement).innerText);
+  const mono = [...view.querySelectorAll(".mono, code")].filter(shown).length;
+  const names = [...view.querySelectorAll("[aria-label], [title], [alt]")]
+    .filter(outsideI)
+    .flatMap((each) =>
+      ["aria-label", "title", "alt"].map((name) => each.getAttribute(name)).filter(Boolean),
+    ) as string[];
+  // What failed says where it failed, in the words the connection gave: that is the task, and it
+  // is left out of the words checked here.
+  let text = (view as HTMLElement).innerText;
+  for (const alert of view.querySelectorAll("[role=alert]"))
+    text = text.replace((alert as HTMLElement).innerText, "");
+  return { crowded, prose, mono, names, text };
+}
+
 test.describe("settings sections, how they move and where they open", () => {
   test.use(contextFor(WIDE, "dark"));
 
@@ -148,51 +200,33 @@ test.describe("settings sections, how they move and where they open", () => {
   });
 
   // The row rule: a row is a name and at most one short grey line or value; an explanation is
-  // behind its "i"; no address, id, scope, protocol or hook on the first level.
-  test("every section but Updates keeps the row rule on its first level", async ({ page }) => {
-    await openFixture(page, ADMIN, "dark");
-    const settings = await open(page);
-    for (const section of ["Accounts", "General", "Computer", "Usage", "Gateway"]) {
-      await settings.getByRole("button", { name: section, exact: true }).click();
-      await expect(heading(page)).toHaveText(section);
-      await settle(page);
-      const found = await settings.locator(".b-view").evaluate((view) => {
-        const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
-        const rows = [
-          ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
-        ].filter((row) => shown(row) && !row.closest(".info-tip-card"));
-        const grey = rows
-          .filter((row) => row.querySelectorAll("small, .b-choice-sub, .b-hint").length > 1)
-          .map((row) => (row as HTMLElement).innerText);
-        // Sentences outside an "i", other than what failed or is asking: an explanation.
-        const prose = [...view.querySelectorAll("p")]
-          .filter(
-            (each) =>
-              shown(each) &&
-              !each.closest(".info-tip-card, [role=alert], [role=status], .form-error"),
-          )
-          .map((each) => (each as HTMLElement).innerText);
-        const mono = [...view.querySelectorAll(".mono, code")].filter(shown).length;
-        return { grey, prose, mono, text: (view as HTMLElement).innerText };
-      });
-      expect(found.grey, section).toEqual([]);
-      expect(found.prose, section).toEqual([]);
-      expect(found.mono, section).toBe(0);
-      for (const word of [
-        /\b\d{1,3}(\.\d{1,3}){3}\b/,
-        /:\d{4,5}\b/,
-        /wss?:\/\//,
-        /\boperator\./,
-        /protocol \d/i,
-        /\bhook\b/i,
-        /scopes?\b/i,
-        /\b[0-9a-f]{8}\b/,
-        /github-copilot:/,
-        /system\.run|node ID|allowlist|approvals file/i,
-      ])
-        expect(found.text, `${section}: ${word}`).not.toMatch(word);
-    }
-  });
+  // behind its "i"; no address, id, scope, protocol or hook on the first level, seen or spoken.
+  // It is walked in the states that test it most: offline and trying again, the accounts' read
+  // failed, and the default model on an account with no label.
+  for (const [state, query] of [
+    ["as it opens", ADMIN],
+    ["offline and trying again", `scene=offline-unreachable&${OTTO_DISK}&access=admin`],
+    ["with the accounts' read failed", `${ADMIN}&accounts=error`],
+    ["with the default model on an unlabeled account", `${ADMIN}&defacct=1&labels=none`],
+  ] as const)
+    test(`every section but Updates keeps the row rule on its first level, ${state}`, async ({
+      page,
+    }) => {
+      await openFixture(page, query, "dark");
+      const settings = await open(page);
+      for (const section of ["Accounts", "General", "Computer", "Usage", "Gateway"]) {
+        await settings.getByRole("button", { name: section, exact: true }).click();
+        await expect(heading(page)).toHaveText(section);
+        await settle(page);
+        const found = await settings.locator(".b-view").evaluate(rowRule);
+        expect(found.crowded, section).toEqual([]);
+        expect(found.prose, section).toEqual([]);
+        expect(found.mono, section).toBe(0);
+        for (const word of MACHINE_WORDS)
+          for (const said of [found.text, ...found.names])
+            expect(said, `${section}: ${word}`).not.toMatch(word);
+      }
+    });
 
   test("a device asking opens the Gateway, where it is", async ({ page }) => {
     await openFixture(page, "scene=devices-asking", "dark");

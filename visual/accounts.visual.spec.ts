@@ -454,9 +454,10 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&accounts=error`,
     ready: async (page) => {
       await accounts(page);
-      await expect(
-        page.getByRole("heading", { name: "Couldn't load the gateway's accounts" }),
-      ).toBeVisible();
+      // One line with Try again; Connect an account stays below it.
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("accounts-failed")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Connect an account" })).toBeVisible();
     },
   },
   {

@@ -25,7 +25,7 @@
     - spinbutton "Turn time limit minutes": "50"
     - button "Other chats"
     - heading "Bots" [level=4]
-    - button "Bot voice"
+    - button "Bot voice details": Bot voice
     - switch "Bot voice" [checked]
     - button "Check-ins 1 bot"
     - paragraph: Clawtrate can't tell where its section is in Marlow's instructions, so it leaves them as they are.

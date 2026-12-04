@@ -181,7 +181,7 @@ test("F-227: the Gateway shows Pairing pending, Connecting and Offline, and the 
   const cases: Array<[string, string, string | null]> = [
     ["pairing", "Pairing pending", null],
     ["connecting", "Connecting", null],
-    [`offline-unreachable&${OTTO_DISK}`, "Offline", "Can't reach the gateway"],
+    [`offline-unreachable&${OTTO_DISK}`, "Offline, trying again", "Can't reach the gateway"],
     [`offline&${OTTO_DISK}`, "Offline", "Can't reach the gateway"],
     ["pairing-ended", "Offline", "The pairing request is no longer pending"],
     [`protocol-mismatch&${OTTO_DISK}`, "Offline", "This gateway speaks another protocol"],
@@ -330,20 +330,27 @@ test("F-227 F-387 F-457: focus stays in Settings when Disconnect and Reconnect r
   await expect(gatewayButton).toBeFocused();
 });
 
-test("F-387: Reconnect from Offline is offered, and the pane shows the error while offline", async ({
+test("F-387: while it tries again by itself the row says so and offers Disconnect, which stops the retries; then Reconnect", async ({
   page,
 }) => {
   await openFixture(page, `scene=offline-unreachable&${OTTO_DISK}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Offline");
+  const state = dialog.getByTestId("gateway-state");
+  await expect(state).toHaveText("Offline, trying again");
   await expect(dialog.getByTestId("gateway-problem")).toContainText("Nothing answered");
+  // One action: Disconnect while it retries, Reconnect once stopped.
+  await expect(dialog.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await expect(state).toHaveText("Disconnected");
+  expect(await sent(page)).toContain("suspend");
+  await expect(dialog.getByRole("button", { name: "Disconnect" })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Reconnect" }).click();
   expect(await sent(page)).toContain("retry");
 });
 
-test("F-387: Reconnect to a gateway that still does not answer goes to Connecting, then back to Offline with the error", async ({
+test("F-387: Reconnect from a failed connection goes to Connecting, then back to trying again with the error", async ({
   page,
 }) => {
   await openFixture(page, `scene=offline-down&${OTTO_DISK}`, "light");
@@ -351,7 +358,8 @@ test("F-387: Reconnect to a gateway that still does not answer goes to Connectin
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   const state = dialog.getByTestId("gateway-state");
-  await expect(state).toHaveText("Offline");
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await expect(state).toHaveText("Disconnected");
   // The gateway's answer is held while the check looks: Connecting lasts only until it comes.
   await page.evaluate(() =>
     (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
@@ -362,11 +370,11 @@ test("F-387: Reconnect to a gateway that still does not answer goes to Connectin
   await page.evaluate(() =>
     (window as unknown as { clawtrateFixture: { release(): void } }).clawtrateFixture.release(),
   );
-  await expect(state).toHaveText("Offline");
+  await expect(state).toHaveText("Offline, trying again");
   const problem = dialog.getByTestId("gateway-problem");
   await expect(problem.locator("strong")).toHaveText("Can't reach the gateway");
   await expect(problem).toContainText("Nothing answered at 127.0.0.1:18789.");
-  // Reconnect is offered again.
-  await expect(dialog.getByRole("button", { name: "Reconnect" })).toBeVisible();
+  // It retries by itself again, so Disconnect is the row's action.
+  await expect(dialog.getByRole("button", { name: "Disconnect" })).toBeVisible();
   expect((await sent(page)).filter((type) => type === "retry")).toHaveLength(1);
 });

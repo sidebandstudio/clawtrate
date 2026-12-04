@@ -26,7 +26,7 @@
     - note: At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.
     - button "Other chats"
     - heading "Bots" [level=4]
-    - button "Bot voice"
+    - button "Bot voice details": Bot voice
     - switch "Bot voice" [checked]
     - button "Check-ins 1 bot"
   - status

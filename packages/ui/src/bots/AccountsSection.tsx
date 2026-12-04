@@ -406,7 +406,9 @@ export function useAccountsSection({
   const loading = accounts.status === "loading" || accounts.status === "idle";
   // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
   const partial = failedReadsNote(accounts, bots);
-  const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0) && (
+  // The saved accounts couldn't be read: one line with Try again, and what still works below it.
+  const failed = accounts.status === "error" && accounts.accounts.length === 0;
+  const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0 || failed) && (
     <dl className="facts settings-more-rows">
       <div>
         <button
@@ -427,26 +429,24 @@ export function useAccountsSection({
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
         </div>
-      ) : accounts.status === "error" && accounts.accounts.length === 0 ? (
-        <div className="work-empty">
-          <span className="empty-mark">
-            <WarnIcon />
-          </span>
-          <h4>Couldn't load the gateway's accounts</h4>
-          <div style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => void bridge.send({ type: "refreshAccounts" })}
-            >
-              Try again
-            </button>
-          </div>
-        </div>
       ) : (
         <>
-          {partial && (
+          {failed && (
+            <Note tone="warn" testId="accounts-failed">
+              <p>Couldn't load the gateway's accounts.</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => void bridge.send({ type: "refreshAccounts" })}
+                >
+                  Try again
+                </button>
+              </div>
+            </Note>
+          )}
+          {partial && !failed && (
             <Note tone="warn" testId="accounts-partial">
               <p>{partial}</p>
               <div className="b-actions">
@@ -491,7 +491,7 @@ export function useAccountsSection({
                 </ul>
               </div>
             ))
-          ) : found.length > 0 ? null : (
+          ) : found.length > 0 || failed ? null : (
             <div className="work-empty">
               <span className="empty-mark">
                 <LockIcon />

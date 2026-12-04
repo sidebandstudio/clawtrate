@@ -201,13 +201,9 @@ export function AccountRow({
   onOpen: () => void;
 }) {
   const state = stateWord(account, now);
-  const name = accountName(account, accounts);
-  // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
-  const line = accountLine(account, accounts, bots, now);
-  const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
   const { label } = accountParts(account, accounts);
   // Two rows that would read alike are told apart by the plain end of the id ("home" of
-  // "openai:home"), as one grey line; the whole id stays on the account's page.
+  // "openai:home"), in the name; the whole id stays on the account's page, seen or spoken.
   const reads = (each: GatewayAccount) => {
     const own = accountParts(each, accounts).label;
     return `${each.provider} ${own ? labelKey(own) : ""}`;
@@ -215,6 +211,12 @@ export function AccountRow({
   const twin = accounts.accounts.some(
     (other) => other.id !== account.id && reads(other) === reads(account),
   );
+  const end = twin ? account.id.slice(account.id.indexOf(":") + 1) : null;
+  const part = label && end ? `${label} · ${end}` : (label ?? end);
+  const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
+  // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
+  const line = accountLine(account, accounts, bots, now);
+  const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
   return (
     <li>
       <button
@@ -229,12 +231,9 @@ export function AccountRow({
           <span className="b-choice-title" title={name}>
             <span className="b-choice-name">
               {providerName(account.provider)}
-              {label && <span> · {label}</span>}
+              {part && <span> · {part}</span>}
             </span>
           </span>
-          {twin && (
-            <span className="b-choice-sub">{account.id.slice(account.id.indexOf(":") + 1)}</span>
-          )}
         </span>
         <span className="b-open-value">
           <span data-tone={state.tone ?? undefined}>{state.word}</span>

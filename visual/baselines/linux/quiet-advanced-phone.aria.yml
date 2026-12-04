@@ -16,7 +16,7 @@
     - spinbutton "Turn time limit minutes": "50"
     - button "Other chats"
     - heading "Bots" [level=4]
-    - button "Bot voice"
+    - button "Bot voice details": Bot voice
     - text: Changing it needs write access
     - switch "Bot voice" [checked] [disabled]
     - button "Check-ins 1 bot"

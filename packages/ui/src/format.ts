@@ -76,20 +76,23 @@ export function gatewayTitle(connection: {
 
 /**
  * The Gateway's first row names the gateway, never its address: the name it was given, else
- * "This computer" when it runs here, else its host alone. The address is on Details.
+ * "This computer" when it runs here, else its host when that is a name, else "Another
+ * computer" for an IP address. The address is on Details.
  */
 export function gatewayRowName(connection: {
   gatewayUrl: string | null;
   gatewayName: string | null;
 }): string {
   if (connection.gatewayName) return connection.gatewayName;
-  if (!connection.gatewayUrl) return gatewayTitle(connection);
+  let host = "";
   try {
-    const { hostname } = new URL(connection.gatewayUrl);
-    return loopbackHost(hostname) ? "This computer" : hostname;
+    host = new URL(connection.gatewayUrl ?? "").hostname;
   } catch {
-    return gatewayTitle(connection);
+    // No address, or not one: nothing to name it by.
   }
+  if (loopbackHost(host)) return "This computer";
+  const ip = /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith("[");
+  return host && !ip ? host : "Another computer";
 }
 
 /**
