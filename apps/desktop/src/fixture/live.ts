@@ -971,7 +971,7 @@ export function liveScene(
       };
     // The owner's case (#1649, F-654): a message the gateway couldn't run, its words none of the
     // card's known kinds, as OpenClaw 2026.11.10 writes a provider refusing the account's
-    // sign-in; the card says to choose another model, and Get help says what it was.
+    // sign-in; Get help says what it was.
     case "not-run-sign-in":
       return {
         initial: withRun(base, now, {

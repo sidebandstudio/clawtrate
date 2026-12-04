@@ -275,7 +275,7 @@ describe("F-654: the bot's checks", () => {
   });
 
   it("F-654: the owner's case: a message the gateway couldn't run, its cause 'other', is a sign-in to do again", () => {
-    // The card says "Choose another model for this bot."; Help says what the gateway's words said.
+    // Help says what the gateway's words said.
     const checks = botChecks(facts({ attempt: attempt({ words: SAID.auth[1] }) }));
     expect(checks.find((each) => each.id === "sign-in")).toMatchObject({
       outcome: "problem",

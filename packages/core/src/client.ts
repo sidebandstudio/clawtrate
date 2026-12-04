@@ -416,6 +416,7 @@ import {
   NotRunFiles,
   readComputerUse,
   repeatedNotRun,
+  resendsByItself,
   retryPlan,
   settingUpByRow,
   startSeen,
@@ -5665,6 +5666,29 @@ export class ClawtrateClient {
     );
     if (kept) kept.retriedAs = id;
     return sent;
+  }
+
+  /**
+   * The one automatic send for a message the gateway couldn't run for a passing fault
+   * (`resendsByItself`): Try again's own send, under its key. Decided only here, as the live event
+   * that fails a run of this device's arrives (`before` is the task's runs before it), so a
+   * revisit, a reload, a history read or a change of settings never sends one. A send of that key
+   * already here or recorded is left alone, and a refused one leaves the card with its Try again.
+   */
+  private resendPassingFaults(key: string, before: readonly Run[] | undefined): void {
+    const transcript = this.state.transcripts[key];
+    if (!transcript || !before || this.options.readOnly || !this.state.connection.canWrite) return;
+    for (const run of transcript.runs) {
+      const prior = before.find((each) => each.id === run.id);
+      if (!prior || prior.state === "failed" || !resendsByItself(run)) continue;
+      const id = notRunRetryKey(key, run.id);
+      if (this.outgoing(key, id) || notRunRetryRecorded(transcript, id)) continue;
+      try {
+        this.retryNotRun(key, run.id);
+      } catch {
+        // The card offers Try again.
+      }
+    }
   }
 
   /** Dismissing a card gives up its local retry copy. History and the original message stay. */
@@ -15655,10 +15679,12 @@ export class ClawtrateClient {
     const text = payload.state === "delta" ? projected : null;
     // final, aborted or error: the durable transcript now owns the text.
     const ends = payload.state !== "delta" && payload.state !== "status";
+    const before = this.state.transcripts[key]?.runs;
     this.updateActivity(key, (activity, ctx) => {
       const next = applyChatEvent(activity, payload, text, ctx);
       return ends ? markEndsUnread(activity, next) : next;
     });
+    if (payload.state === "error") this.resendPassingFaults(key, before);
     if (ends) this.scheduleHistory(key);
   }
 
@@ -15699,10 +15725,12 @@ export class ClawtrateClient {
     }
     const phase = asRecord(payload.data)?.phase;
     const ends = payload.stream === "lifecycle" && (phase === "end" || phase === "error");
+    const before = this.state.transcripts[key]?.runs;
     this.updateActivity(key, (activity, ctx) => {
       const next = applyAgentEvent(activity, payload, ctx).activity;
       return ends ? markEndsUnread(activity, next) : next;
     });
+    if (ends) this.resendPassingFaults(key, before);
     // A run of an open task starting: its bot's IDENTITY.md as the run finds it (`runStarted`).
     if (payload.stream === "lifecycle" && phase === "start" && this.openSessions.has(key)) {
       const botId = botIdFromSessionKey(key);
