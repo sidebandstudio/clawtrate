@@ -23,10 +23,13 @@ import { asRecord } from "./mapping.ts";
 export const DESKTOP_OBSERVE_METHOD = "desktop.observe";
 export const DESKTOP_RELEASE_METHOD = "desktop.release";
 export const DESKTOP_OBSERVE_PATH = "/desktop/observe";
-/** Bytes from the stream held for the viewer; a viewer that falls this far behind loses the view. */
-export const MAX_DESKTOP_BUFFER = 32 * 1024 * 1024;
+/**
+ * Bytes from the stream held for the viewer, a whole uncompressed 1080p picture; a viewer that
+ * falls this far behind loses the view.
+ */
+export const MAX_DESKTOP_BUFFER = 8 * 1024 * 1024;
 /** Bytes from the viewer held until the stream opens. */
-const MAX_DESKTOP_PENDING = 256 * 1024;
+export const MAX_DESKTOP_PENDING = 256 * 1024;
 /**
  * The most stream bytes one read answers with: base64 of them fits a web host's result frame
  * (262,144 characters, apps/desktop/src/web-host/server.ts). The rest waits for the next read.

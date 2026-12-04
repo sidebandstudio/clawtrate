@@ -26,7 +26,7 @@ import {
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
 import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
-import { MAX_SIGN_IN_BYTES } from "./desktop.ts";
+import { MAX_DESKTOP_BUFFER, MAX_DESKTOP_PENDING, MAX_SIGN_IN_BYTES } from "./desktop.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
@@ -743,6 +743,25 @@ export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
     opaque: "PNG bytes, at most `MAX_PICTURE_BYTES` each",
   },
 };
+/**
+ * The gateway's computer in each viewer's Computer tab (`DesktopView`, `desktop.ts`): the stream's
+ * bytes the viewer hasn't read, and the viewer's bytes until the stream opens, each counted as
+ * one value of its whole bound, in base64, as a read carries it.
+ */
+export const DESKTOP_VIEW_OWNERS: Record<string, Owner> = {
+  chunks: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_BUFFER / 3) * 4,
+    row: "computer",
+    opaque: "the stream's unread bytes, at most `MAX_DESKTOP_BUFFER` in all",
+  },
+  pending: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_PENDING / 3) * 4,
+    row: "computer",
+    opaque: "the viewer's bytes before the stream opens, at most `MAX_DESKTOP_PENDING` in all",
+  },
+};
 /** A forward's state listeners (`ForwardSupervisor`): functions. */
 export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
   listeners: { max: MAX_FORWARD_LISTENERS, each: N, row: null },
@@ -763,6 +782,7 @@ export function ownerClassFields(): Record<string, string[]> {
     ProcessTable: new Set(Object.keys(SSH_PROCESS_OWNERS)),
     ForwardSupervisor: new Set(Object.keys(SSH_FORWARD_OWNERS)),
     OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
+    DesktopView: new Set(Object.keys(DESKTOP_VIEW_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
     const parts = path.split(".");
@@ -810,6 +830,7 @@ export function ownerRows(viewers: number): Record<string, number> {
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
   add(OPENED_PICTURE_OWNERS, 1);
+  add(DESKTOP_VIEW_OWNERS, MAX_COMPUTER_PANES);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
 }
