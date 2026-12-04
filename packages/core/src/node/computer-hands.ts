@@ -18,7 +18,10 @@ export type HelperHands = Hands & {
 export function helperHands(path: string): HelperHands {
   let child: ChildProcess | null = null;
   let next = 1;
-  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
 
   const failAll = (why: string) => {
     for (const { reject } of pending.values()) reject(new Error(why));

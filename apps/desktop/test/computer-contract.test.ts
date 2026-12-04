@@ -33,21 +33,29 @@ type Contract = {
 function openclawDist(): string {
   const dir = process.env.OPENCLAW_PACKAGE_DIR ?? "";
   if (!dir || !existsSync(join(dir, "package.json")))
-    throw new Error(`OpenClaw is not installed at ${dir || "OPENCLAW_PACKAGE_DIR"}. Set OPENCLAW_PACKAGE_DIR.`);
-  const { version } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string };
+    throw new Error(
+      `OpenClaw is not installed at ${dir || "OPENCLAW_PACKAGE_DIR"}. Set OPENCLAW_PACKAGE_DIR.`,
+    );
+  const { version } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+    version: string;
+  };
   expect(version, "the OpenClaw this contract was read from").toBe("2026.10.6");
   return join(dir, "dist");
 }
 
 /** A chunk's exports by their own names; the bundle renames them. */
-async function chunk(dist: string, pattern: RegExp): Promise<{ text: string; named: Record<string, unknown> }> {
+async function chunk(
+  dist: string,
+  pattern: RegExp,
+): Promise<{ text: string; named: Record<string, unknown> }> {
   const file = readdirSync(dist).find((name) => pattern.test(name));
   expect(file, String(pattern)).toBeTruthy();
   const module = (await import(pathToFileURL(join(dist, file!)).href)) as Record<string, unknown>;
   const named: Record<string, unknown> = {};
   const text = readFileSync(join(dist, file!), "utf8");
   // `export { parseX as _, Y as a }`: map the short names back to the source names.
-  for (const [, source, short] of text.matchAll(/(\w+) as (\w+)/g)) if (short! in module) named[source!] = module[short!];
+  for (const [, source, short] of text.matchAll(/(\w+) as (\w+)/g))
+    if (short! in module) named[source!] = module[short!];
   return { text, named };
 }
 
@@ -59,15 +67,34 @@ beforeAll(async () => {
   const dist = openclawDist();
   contract = (await chunk(dist, /^computer-use-contract-.*\.mjs$/)).named as unknown as Contract;
   registration = (await chunk(dist, /^computer-use-[A-Za-z0-9_-]{8}\.mjs$/)).text;
-  tool = readFileSync(join(dist, readdirSync(dist).find((n) => /^computer-tool-[A-Za-z0-9_-]{8}\.mjs$/.test(n))!), "utf8");
+  tool = readFileSync(
+    join(
+      dist,
+      readdirSync(dist).find((n) => /^computer-tool-[A-Za-z0-9_-]{8}\.mjs$/.test(n))!,
+    ),
+    "utf8",
+  );
 });
 
-const DISPLAY: Display = { id: 7, x: 0, y: 0, width: 1512, height: 982, sourceWidth: 3024, sourceHeight: 1964 };
+const DISPLAY: Display = {
+  id: 7,
+  x: 0,
+  y: 0,
+  width: 1512,
+  height: 982,
+  sourceWidth: 3024,
+  sourceHeight: 1964,
+};
 const EXECUTION = "33333333-3333-4333-8333-333333333333";
 
 function stillHands(): Hands {
   return {
-    status: async () => ({ screen: true, accessibility: true, postEvent: true, desktop: "unlocked" }),
+    status: async () => ({
+      screen: true,
+      accessibility: true,
+      postEvent: true,
+      desktop: "unlocked",
+    }),
     displays: async () => [DISPLAY],
     capture: async () => ({ base64: "/9j/4AAQSkZJRgABAQ==" }),
     windows: async () => ({ frontmost: 9, windows: [] }),
@@ -106,7 +133,8 @@ describe("what this computer declares", () => {
   it("is a descriptor OpenClaw accepts, with only version 1 screen actions", () => {
     const descriptor = computerDescriptor("generation-1");
     expect(() => contract.parseComputerUseCapabilityDescriptor(descriptor)).not.toThrow();
-    for (const action of COMPUTER_ACTIONS) expect(contract.COMPUTER_USE_V1_ACTION_NAMES).toContain(action);
+    for (const action of COMPUTER_ACTIONS)
+      expect(contract.COMPUTER_USE_V1_ACTION_NAMES).toContain(action);
     expect(COMPUTER_COMMANDS).toEqual(["computer.act", "screen.snapshot"]);
   });
 });
@@ -132,7 +160,13 @@ describe("what it accepts", () => {
   });
 
   it("takes the screenshot params the tool sends", async () => {
-    const params = { executionId: EXECUTION, screenIndex: 0, maxWidth: 1280, quality: 0.7, format: "jpeg" };
+    const params = {
+      executionId: EXECUTION,
+      screenIndex: 0,
+      maxWidth: 1280,
+      quality: 0.7,
+      format: "jpeg",
+    };
     expect(() => contract.parseScreenSnapshotParamsJSON(JSON.stringify(params))).not.toThrow();
     const computer = new ThisComputer({ hands: stillHands(), ownPids: () => [1] });
     try {
@@ -147,14 +181,20 @@ describe("what it answers", () => {
   it("answers a screenshot the tool can use for coordinates, and an act result OpenClaw accepts", async () => {
     const computer = new ThisComputer({ hands: stillHands(), ownPids: () => [1] });
     try {
-      const shot = await computer.snapshot(JSON.stringify({ executionId: EXECUTION, maxWidth: 1280 }), null);
+      const shot = await computer.snapshot(
+        JSON.stringify({ executionId: EXECUTION, maxWidth: 1280 }),
+        null,
+      );
       const parsed = contract.parseScreenSnapshotResult(JSON.parse(JSON.stringify(shot)));
       // The tool refuses a screenshot without a frame id ("update the computer provider").
       expect(parsed.displayFrameId).toBe(frameId(DISPLAY, 1280));
       expect(parsed.width).toBe(1280);
       const done = await computer.act(JSON.stringify(toolParams("left_click")), null);
       expect(() => contract.parseComputerActResult(done)).not.toThrow();
-      const closed = await computer.act(JSON.stringify({ action: "__close_execution", executionId: EXECUTION }), null);
+      const closed = await computer.act(
+        JSON.stringify({ action: "__close_execution", executionId: EXECUTION }),
+        null,
+      );
       expect(() => contract.parseComputerActResult(closed)).not.toThrow();
     } finally {
       await computer.close();

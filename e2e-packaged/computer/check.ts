@@ -27,7 +27,11 @@ import {
   type Hands,
 } from "../../packages/core/src/computer-node.ts";
 import type { KeyValueStore, WebSocketLike } from "../../packages/core/src/host.ts";
-import { createPemSigner, helperHands, newDeviceKeyPem } from "../../packages/core/src/node/index.ts";
+import {
+  createPemSigner,
+  helperHands,
+  newDeviceKeyPem,
+} from "../../packages/core/src/node/index.ts";
 import { openInstance, openOperator, readDevConnection } from "../../tools/dev-gateway/src/cli.ts";
 import { COMPUTER_TEXT } from "../../tools/dev-gateway/src/scenarios.ts";
 
@@ -46,7 +50,9 @@ type Finding = { check: string; ok: boolean; detail?: unknown };
 const findings: Finding[] = [];
 const note = (check: string, ok: boolean, detail?: unknown) => {
   findings.push({ check, ok, ...(detail === undefined ? {} : { detail }) });
-  console.log(`${ok ? "ok  " : "FAIL"} ${check}${detail === undefined ? "" : ` ${JSON.stringify(detail)}`}`);
+  console.log(
+    `${ok ? "ok  " : "FAIL"} ${check}${detail === undefined ? "" : ` ${JSON.stringify(detail)}`}`,
+  );
 };
 const rec = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -76,17 +82,32 @@ function blankJpeg(width: number, height: number, dir: string): string {
   const input = join(dir, `${width}x${height}.png`);
   const output = join(dir, `${width}x${height}.jpg`);
   writeFileSync(input, png);
-  execFileSync("/usr/bin/sips", ["-s", "format", "jpeg", input, "--out", output], { stdio: "ignore" });
+  execFileSync("/usr/bin/sips", ["-s", "format", "jpeg", input, "--out", output], {
+    stdio: "ignore",
+  });
   return readFileSync(output).toString("base64");
 }
 
 function doubleHands(dir: string): Hands & { posts: HandEvent[][] } {
-  const display: Display = { id: 1, x: 0, y: 0, width: 1440, height: 900, sourceWidth: 2880, sourceHeight: 1800 };
+  const display: Display = {
+    id: 1,
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 900,
+    sourceWidth: 2880,
+    sourceHeight: 1800,
+  };
   const pictures = new Map<string, string>();
   const posts: HandEvent[][] = [];
   return {
     posts,
-    status: async () => ({ screen: true, accessibility: true, postEvent: true, desktop: "unlocked" }),
+    status: async () => ({
+      screen: true,
+      accessibility: true,
+      postEvent: true,
+      desktop: "unlocked",
+    }),
     displays: async () => [display],
     capture: async ({ width, height }) => {
       const key = `${width}x${height}`;
@@ -177,13 +198,19 @@ try {
   });
   await connected;
   const { deviceId } = await signer.loadIdentity();
-  const listed = (rec(await admin.request("node.list", {})).nodes as unknown[]).map(rec).find((n) => n.nodeId === deviceId);
-  note("the gateway lists the node, connected, with the Computer Use pair and its descriptor", Boolean(
-    listed?.connected === true &&
+  const listed = (rec(await admin.request("node.list", {})).nodes as unknown[])
+    .map(rec)
+    .find((n) => n.nodeId === deviceId);
+  note(
+    "the gateway lists the node, connected, with the Computer Use pair and its descriptor",
+    Boolean(
+      listed?.connected === true &&
       (listed.commands as string[]).includes("computer.act") &&
       (listed.commands as string[]).includes("screen.snapshot") &&
       rec(listed.computerUse).contractVersion === 2,
-  ), { commands: listed?.commands, caps: listed?.caps, platform: listed?.platform });
+    ),
+    { commands: listed?.commands, caps: listed?.caps, platform: listed?.platform },
+  );
 
   const run = async (label: string) => {
     const key = `agent:marlow:computer-check-${label}-${Date.now()}`;
@@ -194,22 +221,51 @@ try {
   };
 
   const first = await run("use");
-  note("the bot's run ends with every computer call answered", /Used the computer: \d+ calls/.test(first.text), first);
+  note(
+    "the bot's run ends with every computer call answered",
+    /Used the computer: \d+ calls/.test(first.text),
+    first,
+  );
   if (double) {
     const all = double.posts.flat();
-    note("a click went down and up", all.some((e) => e.type === "down") && all.some((e) => e.type === "up"));
+    note(
+      "a click went down and up",
+      all.some((e) => e.type === "down") && all.some((e) => e.type === "up"),
+    );
     const typed = all.flatMap((e) => (e.type === "text" && !e.up ? [e.text] : [])).join("");
     note("the computer text was typed", typed === COMPUTER_TEXT, typed);
-    note("a scroll went down", all.some((e) => e.type === "scroll" && e.dy < 0));
+    note(
+      "a scroll went down",
+      all.some((e) => e.type === "scroll" && e.dy < 0),
+    );
     note("a drag moved with the button down", all.filter((e) => e.type === "drag").length >= 20);
   } else {
     const log = existsSync(values["window-log"] ?? "")
-      ? readFileSync(values["window-log"]!, "utf8").trim().split("\n").filter(Boolean).map((l) => rec(JSON.parse(l)))
+      ? readFileSync(values["window-log"]!, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => rec(JSON.parse(l)))
       : [];
-    note("the test window was clicked", log.some((e) => e.kind === "click"));
-    note("the test window received the typed text", log.filter((e) => e.kind === "text").map((e) => e.text).join("") === COMPUTER_TEXT);
-    note("the test window was scrolled", log.some((e) => e.kind === "scroll"));
-    note("the test window saw a drag", log.some((e) => e.kind === "drag"));
+    note(
+      "the test window was clicked",
+      log.some((e) => e.kind === "click"),
+    );
+    note(
+      "the test window received the typed text",
+      log
+        .filter((e) => e.kind === "text")
+        .map((e) => e.text)
+        .join("") === COMPUTER_TEXT,
+    );
+    note(
+      "the test window was scrolled",
+      log.some((e) => e.kind === "scroll"),
+    );
+    note(
+      "the test window saw a drag",
+      log.some((e) => e.kind === "drag"),
+    );
   }
 
   const before = double?.posts.length ?? 0;
@@ -217,8 +273,17 @@ try {
   // the app finds the task to stop itself; here only the use is ended.
   stopAtFirstPost = () => void computer.stop();
   const second = await run("stop");
-  note("Stop ends the use: the run's later calls are refused as stopped", /COMPUTER_EXECUTION_CLOSED/.test(second.text), second);
-  if (double) note("no input went after Stop but the one under way", double.posts.length - before === 1, double.posts.length - before);
+  note(
+    "Stop ends the use: the run's later calls are refused as stopped",
+    /COMPUTER_EXECUTION_CLOSED/.test(second.text),
+    second,
+  );
+  if (double)
+    note(
+      "no input went after Stop but the one under way",
+      double.posts.length - before === 1,
+      double.posts.length - before,
+    );
 } finally {
   (node as { stop(): void } | null)?.stop();
   helper?.close();
@@ -226,5 +291,7 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 const failed = findings.filter((f) => !f.ok);
-console.log(failed.length ? `${failed.length} check(s) failed` : `all ${findings.length} checks passed`);
+console.log(
+  failed.length ? `${failed.length} check(s) failed` : `all ${findings.length} checks passed`,
+);
 process.exit(failed.length ? 1 : 0);

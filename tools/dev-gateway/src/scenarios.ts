@@ -80,8 +80,12 @@ const latestShot = (ctx: PlanContext): Shot | undefined =>
   [...ctx.results]
     .reverse()
     .map((r) => {
-      const found = r.name === "computer" && /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/.exec(r.text);
-      return found ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! } : undefined;
+      const found =
+        r.name === "computer" &&
+        /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/.exec(r.text);
+      return found
+        ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+        : undefined;
     })
     .find(Boolean);
 /** An address outside loopback, in a documentation range nothing answers. */
@@ -1894,7 +1898,13 @@ export const SCENARIOS: Scenario[] = [
         (ctx) => {
           const calls = ctx.results.filter((r) => r.name === "computer");
           const refused = calls.find((r) => /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text));
-          return [say(refused ? `The computer refused: ${refused.text.slice(0, 200)}` : `Used the computer: ${calls.length} calls.`)];
+          return [
+            say(
+              refused
+                ? `The computer refused: ${refused.text.slice(0, 200)}`
+                : `Used the computer: ${calls.length} calls.`,
+            ),
+          ];
         },
       ];
     },

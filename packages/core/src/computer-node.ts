@@ -98,7 +98,8 @@ const invalid = (words: string) => new ComputerRefusal("INVALID_REQUEST", words)
 const unavailable = (words: string) => new ComputerRefusal("UNAVAILABLE", words);
 
 export const REFUSALS = {
-  locked: () => unavailable("COMPUTER_DESKTOP_LOCKED: unlock this Mac through its normal login screen"),
+  locked: () =>
+    unavailable("COMPUTER_DESKTOP_LOCKED: unlock this Mac through its normal login screen"),
   unknown: () =>
     unavailable("COMPUTER_DESKTOP_UNKNOWN: the Mac could not verify its logged-in desktop session"),
   busy: () => unavailable("COMPUTER_HOST_BUSY: another provider execution owns this computer"),
@@ -114,7 +115,9 @@ export const REFUSALS = {
     ),
   ownWindow: () => unavailable("COMPUTER_REFUSED: that point is on Clawtrate's own window"),
   ownFocus: () =>
-    unavailable("COMPUTER_REFUSED: Clawtrate is the app in front; click the app to type into first"),
+    unavailable(
+      "COMPUTER_REFUSED: Clawtrate is the app in front; click the app to type into first",
+    ),
 };
 
 const EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -204,7 +207,11 @@ export function parseAct(paramsJSON: string | null | undefined): ActParams {
     if (!allowed.has(key)) throw invalid("COMPUTER_INVALID_REQUEST: invalid params");
   checkTypes(value);
   // Windows, elements and background delivery are not declared: never guessed onto the screen.
-  if (REFERENCES.some((key) => key in value && !(key === "deliveryMode" && value[key] === "foreground")))
+  if (
+    REFERENCES.some(
+      (key) => key in value && !(key === "deliveryMode" && value[key] === "foreground"),
+    )
+  )
     throw invalid("COMPUTER_INVALID_REQUEST: this computer acts on the screen only");
   return value as ActParams;
 }
@@ -240,8 +247,12 @@ export type Display = {
 };
 
 /** The screenshot's size for a reference width: the source's, narrowed to `refWidth`. */
-export function capturedSize(display: Display, refWidth: number): { width: number; height: number } {
-  if (display.sourceWidth <= refWidth) return { width: display.sourceWidth, height: display.sourceHeight };
+export function capturedSize(
+  display: Display,
+  refWidth: number,
+): { width: number; height: number } {
+  if (display.sourceWidth <= refWidth)
+    return { width: display.sourceWidth, height: display.sourceHeight };
   const height = Math.max(1, Math.round((display.sourceHeight * refWidth) / display.sourceWidth));
   return { width: refWidth, height };
 }
@@ -284,7 +295,13 @@ export function toGlobal(
 // Keys ------------------------------------------------------------------------------------------
 
 /** CGEventFlags. */
-export const FLAGS = { shift: 0x20000, control: 0x40000, option: 0x80000, command: 0x100000, fn: 0x800000 };
+export const FLAGS = {
+  shift: 0x20000,
+  control: 0x40000,
+  option: 0x80000,
+  command: 0x100000,
+  fn: 0x800000,
+};
 
 /** "cmd+shift" into CGEventFlags; an unknown word is refused, never dropped. */
 export function parseModifiers(raw: string | undefined): number {
@@ -292,14 +309,19 @@ export function parseModifiers(raw: string | undefined): number {
   let flags = 0;
   for (const piece of raw.split(/[+, ]/u).filter(Boolean)) {
     const word = piece.toLowerCase();
-    const flag =
-      ["cmd", "command", "meta", "super", "win", "windows"].includes(word) ? FLAGS.command
-      : word === "shift" ? FLAGS.shift
-      : ["ctrl", "control"].includes(word) ? FLAGS.control
-      : ["alt", "opt", "option"].includes(word) ? FLAGS.option
-      : ["fn", "function"].includes(word) ? FLAGS.fn
-      : null;
-    if (flag === null) throw invalid(`INVALID_REQUEST: unsupported modifier '${word.slice(0, 32)}'`);
+    const flag = ["cmd", "command", "meta", "super", "win", "windows"].includes(word)
+      ? FLAGS.command
+      : word === "shift"
+        ? FLAGS.shift
+        : ["ctrl", "control"].includes(word)
+          ? FLAGS.control
+          : ["alt", "opt", "option"].includes(word)
+            ? FLAGS.option
+            : ["fn", "function"].includes(word)
+              ? FLAGS.fn
+              : null;
+    if (flag === null)
+      throw invalid(`INVALID_REQUEST: unsupported modifier '${word.slice(0, 32)}'`);
     flags |= flag;
   }
   return flags;
@@ -307,24 +329,111 @@ export function parseModifiers(raw: string | undefined): number {
 
 /** macOS virtual key codes (ANSI layout). */
 const KEY_CODES: Record<string, number> = {
-  a: 0x00, s: 0x01, d: 0x02, f: 0x03, h: 0x04, g: 0x05, z: 0x06, x: 0x07, c: 0x08, v: 0x09,
-  b: 0x0b, q: 0x0c, w: 0x0d, e: 0x0e, r: 0x0f, y: 0x10, t: 0x11, "1": 0x12, "2": 0x13,
-  "3": 0x14, "4": 0x15, "6": 0x16, "5": 0x17, "=": 0x18, "9": 0x19, "7": 0x1a, "-": 0x1b,
-  "8": 0x1c, "0": 0x1d, "]": 0x1e, o: 0x1f, u: 0x20, "[": 0x21, i: 0x22, p: 0x23, l: 0x25,
-  j: 0x26, "'": 0x27, k: 0x28, ";": 0x29, "\\": 0x2a, ",": 0x2b, "/": 0x2c, n: 0x2d, m: 0x2e,
-  ".": 0x2f, "`": 0x32,
-  return: 0x24, enter: 0x24, tab: 0x30, space: 0x31, backspace: 0x33, delete: 0x33,
-  escape: 0x35, esc: 0x35, forwarddelete: 0x75, home: 0x73, end: 0x77, pageup: 0x74,
-  pagedown: 0x79, left: 0x7b, right: 0x7c, down: 0x7d, up: 0x7e,
-  f1: 0x7a, f2: 0x78, f3: 0x63, f4: 0x76, f5: 0x60, f6: 0x61, f7: 0x62, f8: 0x64, f9: 0x65,
-  f10: 0x6d, f11: 0x67, f12: 0x6f,
-  shift: 0x38, control: 0x3b, option: 0x3a, command: 0x37, fn: 0x3f, capslock: 0x39,
+  a: 0x00,
+  s: 0x01,
+  d: 0x02,
+  f: 0x03,
+  h: 0x04,
+  g: 0x05,
+  z: 0x06,
+  x: 0x07,
+  c: 0x08,
+  v: 0x09,
+  b: 0x0b,
+  q: 0x0c,
+  w: 0x0d,
+  e: 0x0e,
+  r: 0x0f,
+  y: 0x10,
+  t: 0x11,
+  "1": 0x12,
+  "2": 0x13,
+  "3": 0x14,
+  "4": 0x15,
+  "6": 0x16,
+  "5": 0x17,
+  "=": 0x18,
+  "9": 0x19,
+  "7": 0x1a,
+  "-": 0x1b,
+  "8": 0x1c,
+  "0": 0x1d,
+  "]": 0x1e,
+  o: 0x1f,
+  u: 0x20,
+  "[": 0x21,
+  i: 0x22,
+  p: 0x23,
+  l: 0x25,
+  j: 0x26,
+  "'": 0x27,
+  k: 0x28,
+  ";": 0x29,
+  "\\": 0x2a,
+  ",": 0x2b,
+  "/": 0x2c,
+  n: 0x2d,
+  m: 0x2e,
+  ".": 0x2f,
+  "`": 0x32,
+  return: 0x24,
+  enter: 0x24,
+  tab: 0x30,
+  space: 0x31,
+  backspace: 0x33,
+  delete: 0x33,
+  escape: 0x35,
+  esc: 0x35,
+  forwarddelete: 0x75,
+  home: 0x73,
+  end: 0x77,
+  pageup: 0x74,
+  pagedown: 0x79,
+  left: 0x7b,
+  right: 0x7c,
+  down: 0x7d,
+  up: 0x7e,
+  f1: 0x7a,
+  f2: 0x78,
+  f3: 0x63,
+  f4: 0x76,
+  f5: 0x60,
+  f6: 0x61,
+  f7: 0x62,
+  f8: 0x64,
+  f9: 0x65,
+  f10: 0x6d,
+  f11: 0x67,
+  f12: 0x6f,
+  shift: 0x38,
+  control: 0x3b,
+  option: 0x3a,
+  command: 0x37,
+  fn: 0x3f,
+  capslock: 0x39,
 };
 const KEY_ALIASES: Record<string, string> = {
-  arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down",
-  page_up: "pageup", page_down: "pagedown", kp_enter: "enter", minus: "-", equal: "=",
-  period: ".", comma: ",", slash: "/", semicolon: ";", backslash: "\\", grave: "`",
-  ctrl: "control", alt: "option", opt: "option", cmd: "command", meta: "command", super: "command",
+  arrowleft: "left",
+  arrowright: "right",
+  arrowup: "up",
+  arrowdown: "down",
+  page_up: "pageup",
+  page_down: "pagedown",
+  kp_enter: "enter",
+  minus: "-",
+  equal: "=",
+  period: ".",
+  comma: ",",
+  slash: "/",
+  semicolon: ";",
+  backslash: "\\",
+  grave: "`",
+  ctrl: "control",
+  alt: "option",
+  opt: "option",
+  cmd: "command",
+  meta: "command",
+  super: "command",
 };
 
 /** One combo, "cmd+shift+t" or "Return": its key and modifiers. */
@@ -336,7 +445,9 @@ function parseCombo(combo: string): { key: number; flags: number } {
   if (key === undefined || parts.some((part) => !part))
     throw invalid(`INVALID_REQUEST: unsupported key '${combo.slice(0, 32)}'`);
   // A modifier pressed as the key carries its own flag, as a held Shift does.
-  const own = ["shift", "control", "option", "command", "fn"].includes(name) ? parseModifiers(name) : 0;
+  const own = ["shift", "control", "option", "command", "fn"].includes(name)
+    ? parseModifiers(name)
+    : 0;
   return { key, flags: parseModifiers(parts.join("+")) | own };
 }
 
@@ -368,11 +479,14 @@ export type HandEvent =
 export function stillPressed(events: readonly HandEvent[], posted: number): HandEvent[] {
   const down = new Map<string, HandEvent>();
   for (const event of events.slice(0, posted)) {
-    if (event.type === "down") down.set(`b:${event.button ?? "left"}`, { ...event, type: "up", delayMs: 0 });
+    if (event.type === "down")
+      down.set(`b:${event.button ?? "left"}`, { ...event, type: "up", delayMs: 0 });
     else if (event.type === "up") down.delete(`b:${event.button ?? "left"}`);
-    else if (event.type === "keydown") down.set(`k:${event.key}`, { type: "keyup", key: event.key, flags: 0 });
+    else if (event.type === "keydown")
+      down.set(`k:${event.key}`, { type: "keyup", key: event.key, flags: 0 });
     else if (event.type === "keyup") down.delete(`k:${event.key}`);
-    else if (event.type === "text" && !event.up) down.set(`t:${event.text}`, { type: "text", text: event.text, up: true });
+    else if (event.type === "text" && !event.up)
+      down.set(`t:${event.text}`, { type: "text", text: event.text, up: true });
     else if (event.type === "text") down.delete(`t:${event.text}`);
   }
   return [...down.values()];
@@ -431,12 +545,17 @@ function clickEvents(
 
 function textEvents(text: string): HandEvent[] {
   const events: HandEvent[] = [];
-  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(
+    text,
+  )) {
     if (segment === "\n" || segment === "\t") {
       const key = segment === "\n" ? KEY_CODES.return! : KEY_CODES.tab!;
       events.push({ type: "keydown", key, delayMs: 1 }, { type: "keyup", key });
     } else {
-      events.push({ type: "text", text: segment, delayMs: 1 }, { type: "text", text: segment, up: true });
+      events.push(
+        { type: "text", text: segment, delayMs: 1 },
+        { type: "text", text: segment, up: true },
+      );
     }
   }
   return events;
@@ -477,7 +596,9 @@ export class ThisComputer {
   }
 
   get use(): ComputerUse | null {
-    return this.owner ? { executionId: this.owner.executionId, sessionKey: this.owner.sessionKey } : null;
+    return this.owner
+      ? { executionId: this.owner.executionId, sessionKey: this.owner.sessionKey }
+      : null;
   }
 
   /** `screen.snapshot`. Without an execution it is a one-off, still refused while another holds the computer. */
@@ -533,7 +654,8 @@ export class ThisComputer {
     this.assertCurrent(params.executionId);
     await this.post(events);
     this.assertCurrent(params.executionId);
-    if (params.action === "left_mouse_down") this.heldButton = { flags: parseModifiers(params.modifiers) };
+    if (params.action === "left_mouse_down")
+      this.heldButton = { flags: parseModifiers(params.modifiers) };
     if (params.action === "left_mouse_up") this.heldButton = null;
     return { ok: true };
   }
@@ -549,7 +671,8 @@ export class ThisComputer {
 
   /** Releases what an execution holds and lets the computer go; for an execution not holding it, nothing. */
   async close(executionId?: string): Promise<void> {
-    if (!this.owner || (executionId !== undefined && this.owner.executionId !== executionId)) return;
+    if (!this.owner || (executionId !== undefined && this.owner.executionId !== executionId))
+      return;
     await this.release(this.owner.executionId);
   }
 
@@ -564,7 +687,9 @@ export class ThisComputer {
     this.heldButton = null;
     if (held) {
       const at = await this.options.hands.cursor();
-      await this.enqueue(() => this.options.hands.post([{ type: "up", ...at, button: "left", flags: held.flags }]));
+      await this.enqueue(() =>
+        this.options.hands.post([{ type: "up", ...at, button: "left", flags: held.flags }]),
+      );
     }
   }
 
@@ -591,7 +716,9 @@ export class ThisComputer {
     const status = await this.options.hands.status();
     if (status.desktop === "locked") throw REFUSALS.locked();
     if (status.desktop !== "unlocked") throw REFUSALS.unknown();
-    this.options.onPermission?.(!status.screen ? "screen" : !status.accessibility ? "accessibility" : null);
+    this.options.onPermission?.(
+      !status.screen ? "screen" : !status.accessibility ? "accessibility" : null,
+    );
     return status;
   }
 
@@ -599,20 +726,31 @@ export class ThisComputer {
     return which === "screen" ? REFUSALS.screen() : REFUSALS.accessibility();
   }
 
-  private async display(screenIndex: number | undefined): Promise<{ display: Display; index: number }> {
+  private async display(
+    screenIndex: number | undefined,
+  ): Promise<{ display: Display; index: number }> {
     const displays = (await this.options.hands.displays()).toSorted((a, b) => a.id - b.id);
-    if (!displays.length) throw invalid("INVALID_REQUEST: no displays available for screen snapshot");
+    if (!displays.length)
+      throw invalid("INVALID_REQUEST: no displays available for screen snapshot");
     const index = screenIndex ?? 0;
     const display = displays[index];
     if (!display) throw invalid(`INVALID_REQUEST: invalid screen index ${index}`);
-    if (!validGeometry(display)) throw invalid("INVALID_REQUEST: no displays available for screen snapshot");
+    if (!validGeometry(display))
+      throw invalid("INVALID_REQUEST: no displays available for screen snapshot");
     return { display, index };
   }
 
   private async events(params: ActParams): Promise<HandEvent[]> {
-    const flags = params.action === "type" || params.action.endsWith("key") ? 0 : parseModifiers(params.modifiers);
-    const pointer = ["type", "key", "hold_key"].includes(params.action) ? null : await this.display(params.screenIndex);
-    const usesPoints = [params.x, params.y, params.fromX, params.fromY].some((v) => v !== undefined);
+    const flags =
+      params.action === "type" || params.action.endsWith("key")
+        ? 0
+        : parseModifiers(params.modifiers);
+    const pointer = ["type", "key", "hold_key"].includes(params.action)
+      ? null
+      : await this.display(params.screenIndex);
+    const usesPoints = [params.x, params.y, params.fromX, params.fromY].some(
+      (v) => v !== undefined,
+    );
     if (pointer && usesPoints) {
       if (!params.refWidth) throw invalid("INVALID_REQUEST: refWidth must be a positive integer");
       if (!params.displayFrameId) throw invalid("INVALID_REQUEST: displayFrameId is required");
@@ -633,7 +771,12 @@ export class ThisComputer {
       return at;
     };
     const held = this.heldButton;
-    if (held && ["left_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down"].includes(params.action))
+    if (
+      held &&
+      ["left_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down"].includes(
+        params.action,
+      )
+    )
       throw invalid("INVALID_REQUEST: left button is already held by a split drag");
     switch (params.action) {
       case "left_click":
@@ -641,12 +784,22 @@ export class ThisComputer {
       case "middle_click":
       case "double_click":
       case "triple_click": {
-        const button = params.action === "right_click" ? "right" : params.action === "middle_click" ? "middle" : "left";
-        const count = params.action === "triple_click" ? 3 : params.action === "double_click" ? 2 : 1;
+        const button =
+          params.action === "right_click"
+            ? "right"
+            : params.action === "middle_click"
+              ? "middle"
+              : "left";
+        const count =
+          params.action === "triple_click" ? 3 : params.action === "double_click" ? 2 : 1;
         return clickEvents(required(), button, count, flags);
       }
       case "mouse_move":
-        return [held ? { type: "drag", ...required(), flags: held.flags } : { type: "move", ...required(), flags }];
+        return [
+          held
+            ? { type: "drag", ...required(), flags: held.flags }
+            : { type: "move", ...required(), flags },
+        ];
       case "left_click_drag": {
         const to = required();
         const from = point(params.fromX, params.fromY) ?? to;
@@ -660,7 +813,11 @@ export class ThisComputer {
             delayMs: Math.round((params.durationMs ?? DRAG_MS) / DRAG_STEPS),
           };
         });
-        return [{ type: "down", ...from, button: "left", flags }, ...steps, { type: "up", ...to, button: "left", flags }];
+        return [
+          { type: "down", ...from, button: "left", flags },
+          ...steps,
+          { type: "up", ...to, button: "left", flags },
+        ];
       }
       case "left_mouse_down":
       case "left_mouse_up": {
@@ -671,12 +828,22 @@ export class ThisComputer {
         return [{ type, ...at, button: "left", flags: flags | (held?.flags ?? 0) }];
       }
       case "scroll": {
-        if (!params.scrollDirection) throw invalid("INVALID_REQUEST: scrollDirection is required for scroll");
+        if (!params.scrollDirection)
+          throw invalid("INVALID_REQUEST: scrollDirection is required for scroll");
         const lines = Math.min(MAX_SCROLL_TICKS, params.scrollAmount ?? 3) * LINES_PER_TICK;
-        const dy = params.scrollDirection === "up" ? lines : params.scrollDirection === "down" ? -lines : 0;
-        const dx = params.scrollDirection === "left" ? lines : params.scrollDirection === "right" ? -lines : 0;
+        const dy =
+          params.scrollDirection === "up" ? lines : params.scrollDirection === "down" ? -lines : 0;
+        const dx =
+          params.scrollDirection === "left"
+            ? lines
+            : params.scrollDirection === "right"
+              ? -lines
+              : 0;
         const at = point(params.x, params.y);
-        return [...(at ? [{ type: "move" as const, ...at }] : []), { type: "scroll", dx, dy, flags }];
+        return [
+          ...(at ? [{ type: "move" as const, ...at }] : []),
+          { type: "scroll", dx, dy, flags },
+        ];
       }
       case "type":
         if (!params.text) throw invalid("INVALID_REQUEST: text is required for this action");
@@ -707,7 +874,8 @@ export class ThisComputer {
     const points: { x: number; y: number }[] = events.flatMap((event) =>
       "x" in event ? [{ x: event.x, y: event.y }] : [],
     );
-    if (params.action === "scroll" && !points.length) points.push(await this.options.hands.cursor());
+    if (params.action === "scroll" && !points.length)
+      points.push(await this.options.hands.cursor());
     for (const at of points) {
       const top = windows.find(
         (w) => at.x >= w.x && at.x < w.x + w.width && at.y >= w.y && at.y < w.y + w.height,
@@ -737,7 +905,11 @@ export class ThisComputer {
 /** The bootstrap token in a `device.pair.setupCode` code, or null. */
 export function setupCodeToken(code: string): string | null {
   try {
-    const standard = code.trim().replace(/^oc-pair:\/\//iu, "").replace(/-/gu, "+").replace(/_/gu, "/");
+    const standard = code
+      .trim()
+      .replace(/^oc-pair:\/\//iu, "")
+      .replace(/-/gu, "+")
+      .replace(/_/gu, "/");
     const bytes = fromBase64(standard.padEnd(Math.ceil(standard.length / 4) * 4, "="));
     if (!bytes) return null;
     // The same UTF-8 decoding setup-code.ts uses: malformed bytes are refused.
@@ -774,7 +946,10 @@ const nodeTokenKey = (url: string, deviceId: string) =>
 export function startComputerNode(options: ComputerNodeOptions): { stop(): void } {
   let bootstrapToken = options.setupCode ? setupCodeToken(options.setupCode) : null;
   const lifecycle = new GatewayBrowserDeviceAuthLifecycle({
-    loadIdentity: async () => ({ ...(await options.signer.loadIdentity()), sign: (p) => options.signer.sign(p) }),
+    loadIdentity: async () => ({
+      ...(await options.signer.loadIdentity()),
+      sign: (p) => options.signer.sign(p),
+    }),
     tokenStore: {
       load: async ({ deviceId }) => {
         const saved = await options.storage.get(nodeTokenKey(options.url, deviceId));
@@ -785,8 +960,14 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
       clear: ({ deviceId }) => options.storage.delete(nodeTokenKey(options.url, deviceId)),
     },
   });
-  const client = { id: "node-host", displayName: options.displayName, version: options.version, platform: "macos", deviceFamily: "Mac", mode: "node" } as const;
-  let protocol: GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>;
+  const client = {
+    id: "node-host",
+    displayName: options.displayName,
+    version: options.version,
+    platform: "macos",
+    deviceFamily: "Mac",
+    mode: "node",
+  } as const;
   const answer = async (frame: Record<string, unknown>) => {
     const id = String(frame.id);
     const nodeId = String(frame.nodeId);
@@ -804,19 +985,26 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
               })();
       result = { ok: true, payloadJSON: JSON.stringify(payload) };
     } catch (error) {
-      const refusal = error instanceof ComputerRefusal ? error : unavailable("UNAVAILABLE: computer action failed");
+      const refusal =
+        error instanceof ComputerRefusal
+          ? error
+          : unavailable("UNAVAILABLE: computer action failed");
       result = { ok: false, error: { code: refusal.code, message: refusal.message } };
     }
     await protocol.request("node.invoke.result", { id, nodeId, ...result }).catch(() => {});
   };
-  protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
+  const protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
     createSocket: (handlers: GatewayProtocolSocketHandlers) => {
       const socket = options.createSocket(options.url);
       socket.onopen = () => handlers.open();
       socket.onmessage = (event) => handlers.message(String(event.data));
       socket.onclose = (event) => handlers.close(event.code, event.reason);
       socket.onerror = () => handlers.error(new Error("socket error"));
-      return { isOpen: () => socket.readyState === 1, send: (d) => socket.send(d), close: (c, r) => socket.close(c, r) };
+      return {
+        isOpen: () => socket.readyState === 1,
+        send: (d) => socket.send(d),
+        close: (c, r) => socket.close(c, r),
+      };
     },
     createRequestId: randomId,
     buildConnectPlan: ({ nonce, challengeTs }) =>
@@ -859,7 +1047,11 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
       options.onState?.("closed");
     },
     onEvent: (event: EventFrame) => {
-      if (event.event === "node.invoke.request" && event.payload && typeof event.payload === "object")
+      if (
+        event.event === "node.invoke.request" &&
+        event.payload &&
+        typeof event.payload === "object"
+      )
         void answer(event.payload as Record<string, unknown>);
     },
     handshake: { mode: "require-challenge", timeoutMs: 10_000 },

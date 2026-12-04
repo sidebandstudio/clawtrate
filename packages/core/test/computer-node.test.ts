@@ -3,6 +3,7 @@
 // clicks and types nothing.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toBase64, utf8Bytes } from "../src/bytes.ts";
 import {
   ComputerRefusal,
   frameId,
@@ -19,7 +20,15 @@ import {
 
 const OWN = 501;
 const OTHER = 777;
-const DISPLAY: Display = { id: 1, x: 0, y: 0, width: 1440, height: 900, sourceWidth: 2880, sourceHeight: 1800 };
+const DISPLAY: Display = {
+  id: 1,
+  x: 0,
+  y: 0,
+  width: 1440,
+  height: 900,
+  sourceWidth: 2880,
+  sourceHeight: 1800,
+};
 const REF = 1440;
 const FRAME = frameId(DISPLAY, REF);
 const A = "11111111-1111-4111-8111-111111111111";
@@ -33,7 +42,13 @@ function hands(overrides: { status?: Partial<Status>; frontmost?: number } = {})
   let gate: Promise<void> | null = null;
   let cancelled = false;
   const double = {
-    status: vi.fn(async () => ({ screen: true, accessibility: true, postEvent: true, desktop: "unlocked" as const, ...overrides.status })),
+    status: vi.fn(async () => ({
+      screen: true,
+      accessibility: true,
+      postEvent: true,
+      desktop: "unlocked" as const,
+      ...overrides.status,
+    })),
     displays: vi.fn(async () => [DISPLAY]),
     capture: vi.fn(async (request: Parameters<Hands["capture"]>[0]) => {
       captures.push(request);
@@ -81,7 +96,10 @@ afterEach(async () => {
   for (const computer of computers.splice(0)) await computer.close();
 });
 
-function computer(h: ReturnType<typeof hands>, seen: { uses?: (ComputerUse | null)[]; missing?: MissingPermission[] } = {}) {
+function computer(
+  h: ReturnType<typeof hands>,
+  seen: { uses?: (ComputerUse | null)[]; missing?: MissingPermission[] } = {},
+) {
   const made = new ThisComputer({
     hands: h.double,
     ownPids: () => [OWN],
@@ -113,7 +131,9 @@ describe("nothing is accepted while the screen is locked", () => {
       const c = computer(h);
       const shot = await refusal(c.snapshot(act({ executionId: A }), null));
       expect(shot.code).toBe("UNAVAILABLE");
-      expect(shot.message).toMatch(desktop === "locked" ? /^COMPUTER_DESKTOP_LOCKED:/ : /^COMPUTER_DESKTOP_UNKNOWN:/);
+      expect(shot.message).toMatch(
+        desktop === "locked" ? /^COMPUTER_DESKTOP_LOCKED:/ : /^COMPUTER_DESKTOP_UNKNOWN:/,
+      );
       await refusal(c.act(clickOther(), null));
       expect(h.captures).toEqual([]);
       expect(h.posts).toEqual([]);
@@ -126,7 +146,17 @@ describe("Clawtrate's own windows", () => {
     const h = hands();
     const c = computer(h);
     const own = await refusal(
-      c.act(act({ action: "left_click", executionId: A, x: 100, y: 100, refWidth: REF, displayFrameId: FRAME }), null),
+      c.act(
+        act({
+          action: "left_click",
+          executionId: A,
+          x: 100,
+          y: 100,
+          refWidth: REF,
+          displayFrameId: FRAME,
+        }),
+        null,
+      ),
     );
     expect(own.message).toMatch(/^COMPUTER_REFUSED: that point is on Clawtrate's own window/);
     expect(h.posts).toEqual([]);
@@ -140,7 +170,16 @@ describe("Clawtrate's own windows", () => {
     const c = computer(h);
     await refusal(
       c.act(
-        act({ action: "left_click_drag", executionId: A, fromX: 1000, fromY: 400, x: 100, y: 400, refWidth: REF, displayFrameId: FRAME }),
+        act({
+          action: "left_click_drag",
+          executionId: A,
+          fromX: 1000,
+          fromY: 400,
+          x: 100,
+          y: 400,
+          refWidth: REF,
+          displayFrameId: FRAME,
+        }),
         null,
       ),
     );
@@ -182,7 +221,9 @@ describe("one bot uses the computer at a time", () => {
     await refusal(c.act(clickOther(B), "agent:pip:task-2"));
     // A one-off screenshot, with no execution, is busy too.
     await refusal(c.snapshot(act({}), "agent:pip:task-2"));
-    expect(await c.act(act({ action: "__close_execution", executionId: A }), null)).toEqual({ ok: true });
+    expect(await c.act(act({ action: "__close_execution", executionId: A }), null)).toEqual({
+      ok: true,
+    });
     await c.snapshot(act({ executionId: B }), "agent:pip:task-2");
     expect(uses).toEqual([
       { executionId: A, sessionKey: "agent:marlow:task-1" },
@@ -212,13 +253,18 @@ describe("a missing permission", () => {
     const missing: MissingPermission[] = [];
     const noScreen = computer(hands({ status: { screen: false } }), { missing });
     const shot = await refusal(noScreen.snapshot(act({ executionId: A }), null));
-    expect([shot.code, shot.message]).toEqual(["UNAVAILABLE", expect.stringMatching(/^SCREEN_RECORDING_REQUIRED:/)]);
+    expect([shot.code, shot.message]).toEqual([
+      "UNAVAILABLE",
+      expect.stringMatching(/^SCREEN_RECORDING_REQUIRED:/),
+    ]);
     await noScreen.close();
     const noHands = computer(hands({ status: { accessibility: false } }), { missing });
     const click = await refusal(noHands.act(clickOther(), null));
     expect(click.message).toMatch(/^ACCESSIBILITY_REQUIRED:/);
     const noPost = computer(hands({ status: { postEvent: false } }), { missing });
-    expect((await refusal(noPost.act(clickOther(B), null))).message).toMatch(/^POST_EVENT_REQUIRED:/);
+    expect((await refusal(noPost.act(clickOther(B), null))).message).toMatch(
+      /^POST_EVENT_REQUIRED:/,
+    );
     expect(missing).toEqual(["screen", "accessibility", null]);
   });
 });
@@ -229,7 +275,10 @@ describe("Stop", () => {
     const uses: (ComputerUse | null)[] = [];
     const c = computer(h, { uses });
     const open = h.hold();
-    const holding = c.act(act({ action: "hold_key", executionId: A, keys: "shift+a", durationMs: 5000 }), "agent:marlow:task-1");
+    const holding = c.act(
+      act({ action: "hold_key", executionId: A, keys: "shift+a", durationMs: 5000 }),
+      "agent:marlow:task-1",
+    );
     await vi.waitFor(() => expect(h.posts).toHaveLength(1));
     const stopping = c.stop();
     open();
@@ -240,15 +289,29 @@ describe("Stop", () => {
     expect(h.posts[1]).toEqual([{ type: "keyup", key: 0x00, flags: 0 }]);
     expect(uses.at(-1)).toBeNull();
     const after = h.posts.length;
-    expect((await refusal(c.act(clickOther(), "agent:marlow:task-1"))).message).toMatch(/^COMPUTER_EXECUTION_CLOSED:/);
-    expect((await refusal(c.snapshot(act({ executionId: A }), null))).message).toMatch(/^COMPUTER_EXECUTION_CLOSED:/);
+    expect((await refusal(c.act(clickOther(), "agent:marlow:task-1"))).message).toMatch(
+      /^COMPUTER_EXECUTION_CLOSED:/,
+    );
+    expect((await refusal(c.snapshot(act({ executionId: A }), null))).message).toMatch(
+      /^COMPUTER_EXECUTION_CLOSED:/,
+    );
     expect(h.posts).toHaveLength(after);
   });
 
   it("releases a button held across turns", async () => {
     const h = hands();
     const c = computer(h);
-    await c.act(act({ action: "left_mouse_down", executionId: A, x: 1000, y: 400, refWidth: REF, displayFrameId: FRAME }), null);
+    await c.act(
+      act({
+        action: "left_mouse_down",
+        executionId: A,
+        x: 1000,
+        y: 400,
+        refWidth: REF,
+        displayFrameId: FRAME,
+      }),
+      null,
+    );
     await c.stop();
     expect(h.posts.at(-1)).toEqual([{ type: "up", x: 1000, y: 400, button: "left", flags: 0 }]);
   });
@@ -267,11 +330,31 @@ describe("the frame and geometry checks", () => {
     const h = hands();
     const c = computer(h);
     const stale = await refusal(
-      c.act(act({ action: "left_click", executionId: A, x: 1000, y: 400, refWidth: 1280, displayFrameId: FRAME }), null),
+      c.act(
+        act({
+          action: "left_click",
+          executionId: A,
+          x: 1000,
+          y: 400,
+          refWidth: 1280,
+          displayFrameId: FRAME,
+        }),
+        null,
+      ),
     );
     expect(stale.message).toMatch(/changed since the screenshot/);
     const outside = await refusal(
-      c.act(act({ action: "left_click", executionId: A, x: 1500, y: 400, refWidth: REF, displayFrameId: FRAME }), null),
+      c.act(
+        act({
+          action: "left_click",
+          executionId: A,
+          x: 1500,
+          y: 400,
+          refWidth: REF,
+          displayFrameId: FRAME,
+        }),
+        null,
+      ),
     );
     expect(outside.message).toMatch(/outside the captured screen/);
     expect(h.posts).toEqual([]);
@@ -283,17 +366,21 @@ describe("the frame and geometry checks", () => {
       "COMPUTER_UNSUPPORTED_ACTION: zoom",
     );
     expect(
-      (await refusal(c.act(act({ action: "left_click", executionId: A, windowRef: "w1", x: 1, y: 1 }), null))).code,
+      (
+        await refusal(
+          c.act(act({ action: "left_click", executionId: A, windowRef: "w1", x: 1, y: 1 }), null),
+        )
+      ).code,
     ).toBe("INVALID_REQUEST");
     expect((await refusal(c.act(act({ action: "left_click", x: 1, y: 1 }), null))).message).toMatch(
       /executionId is required/,
     );
-    expect((await refusal(c.act(act({ action: "key", executionId: A, keys: "hyper+k" }), null))).message).toMatch(
-      /unsupported/,
-    );
-    expect((await refusal(c.act(act({ action: "left_mouse_up", executionId: A }), null))).message).toMatch(
-      /left button is not held by computer control/,
-    );
+    expect(
+      (await refusal(c.act(act({ action: "key", executionId: A, keys: "hyper+k" }), null))).message,
+    ).toMatch(/unsupported/);
+    expect(
+      (await refusal(c.act(act({ action: "left_mouse_up", executionId: A }), null))).message,
+    ).toMatch(/left button is not held by computer control/);
   });
 });
 
@@ -305,14 +392,20 @@ describe("the events", () => {
       { type: "up", x: 3, y: 3, button: "left" },
       { type: "keydown", key: 56, flags: 0 },
     ];
-    expect(stillPressed(events, 2)).toEqual([{ type: "up", x: 1, y: 1, button: "left", delayMs: 0 }]);
+    expect(stillPressed(events, 2)).toEqual([
+      { type: "up", x: 1, y: 1, button: "left", delayMs: 0 },
+    ]);
     expect(stillPressed(events, 3)).toEqual([]);
     expect(stillPressed(events, 4)).toEqual([{ type: "keyup", key: 56, flags: 0 }]);
   });
 
   it("read the node's bootstrap token from a setup code, and nothing from a malformed one", () => {
     const token = "a".repeat(43);
-    const code = btoa(JSON.stringify({ url: "ws://127.0.0.1:18789", bootstrapToken: token, expiresAtMs: 1 }))
+    const code = toBase64(
+      utf8Bytes(
+        JSON.stringify({ url: "ws://127.0.0.1:18789", bootstrapToken: token, expiresAtMs: 1 }),
+      ),
+    )
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
       .replace(/=+$/, "");
