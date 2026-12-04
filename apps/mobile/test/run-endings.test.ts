@@ -318,6 +318,18 @@ describe("F-647: a message sent again in the chat", () => {
       items: mapHistory(rows),
       runs: runsFromHistory(rows, null, { raw: new RawTable(), sessionKey: KEY, now: 10_000 }),
     });
+  const heldRetry: OutgoingMessage = {
+    id: retry,
+    text: ASK,
+    mode: "steer",
+    status: "held",
+    runId: "asking",
+    messageSeq: null,
+    leftAt: null,
+    createdAt: 10_000,
+    error: null,
+    attachments: [],
+  };
   const messages = (t: Transcript) =>
     shown(t).flatMap((row) =>
       row.kind === "user"
@@ -392,6 +404,37 @@ describe("F-647: a message sent again in the chat", () => {
       { key: `${other}:user`, text: ASK },
     ]);
     expect(rowOf(t, "turn-error")).toMatchObject({ runId: original, tryAgain: "offered" });
+  });
+
+  it("keeps Edit and Cancel when a pending question holds Try again on the shelf", () => {
+    const t = { ...fromHistory(history), outbox: [heldRetry] };
+    expect(rowOf(t, "turn-error")).toBeUndefined();
+    expect(shown(t).at(-1)).toMatchObject({
+      kind: "outgoing",
+      id: retry,
+      text: ASK,
+      caption: "Held until you answer",
+      actions: [
+        { label: "Edit", command: "takeBackMessage" },
+        { label: "Cancel", command: "cancelQueued" },
+      ],
+    });
+  });
+
+  it("keeps the resend Stop parked when a history reload leaves the original off the page", () => {
+    const parked: OutgoingMessage = { ...heldRetry, status: "not-sent", runId: null };
+    const t = { ...fromHistory([failed]), hasMore: true, outbox: [parked] };
+    expect(t.runs).toContainEqual(expect.objectContaining({ id: original, state: "failed" }));
+    expect(messages(t)).toEqual([{ key: retry, text: ASK }]);
+    expect(shown(t).at(-1)).toMatchObject({
+      kind: "outgoing",
+      id: retry,
+      caption: "Not sent",
+      actions: [
+        { label: "Send", command: "retryMessage" },
+        { label: "Remove", command: "deleteMessage" },
+      ],
+    });
   });
 });
 

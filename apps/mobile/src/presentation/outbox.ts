@@ -381,9 +381,9 @@ export function withOutgoing(
   return [
     ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots),
     ...rows.slice(end),
-    ...shelfMessages(transcript)
-      .filter(drawn)
-      .map((message) => outgoingRow(message, connected, writes, answersHere, sendNow)),
+    ...shelfMessages(transcript).map((message) =>
+      outgoingRow(message, connected, writes, answersHere, sendNow),
+    ),
   ];
 }
 
