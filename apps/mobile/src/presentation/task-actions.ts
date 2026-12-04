@@ -32,9 +32,10 @@ export type HeldTaskAction = "rename" | "regenerate" | "mark" | "archive" | "del
  * name follows Rename.
  * A bot's main task has no Archive or Delete.
  */
-export function heldTaskActions(task: Task, writes: boolean): HeldTaskAction[] {
+export function heldTaskActions(task: Task, writes: boolean, liveWrite: boolean): HeldTaskAction[] {
   return taskMenuItems(task, writes).flatMap<HeldTaskAction>((item) => {
-    if (item === "rename" && namedInAutoLabel(task.key)) return ["rename", "regenerate"];
+    if (item === "rename" && liveWrite && task.sessionId && namedInAutoLabel(task.key))
+      return ["rename", "regenerate"];
     return item === "pin" || item === "copy" ? [] : [item];
   });
 }
@@ -147,7 +148,9 @@ export const TASK_ACTION_WORDS = {
   draftKeptAgain: (title: string) =>
     `Couldn't remove what was typed in ${title} from this iPhone. It goes when this iPhone next saves a draft.`,
   renameFailed: (title: string) => `rename ${title}`,
+  regeneratingName: "Regenerating name",
   nameUnchanged: "The name already fits this task.",
+  nameTimedOut: "Clawtrate couldn't confirm a new name in time.",
   newMainFailed: (botName: string) => `start a task for ${botName}`,
   archivedOpen: (botName: string) => `Show ${botName}'s archived tasks`,
   dismiss: "Dismiss",

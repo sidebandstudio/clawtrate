@@ -27,7 +27,7 @@ import {
   type Store,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -90,6 +90,8 @@ import { Button, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
+/** Give the gateway time for its model calls, even if the connection drops after the press. */
+export const REGENERATE_NAME_WAIT_MS = 120_000;
 
 /** A line under the list: a refusal, or what an action did beyond its name, with Restore. */
 type Notice = {
@@ -103,10 +105,15 @@ type Notice = {
   retry?: () => void;
 };
 
-type NameRequest = { sessionId: Task["sessionId"]; at: GatewayStamp };
+type NameRequest = {
+  sessionId: string;
+  botId: string;
+  at: GatewayStamp;
+  notice?: Pick<Notice, "text" | "tone">;
+};
 type NameRequests = ReadonlyMap<string, NameRequest>;
 
-// A task list can close and reopen while the request is still out.
+// A list can close before an answer. Its result stays here until that list shows it.
 const namingByClient = new WeakMap<ClawtrateClient, Store<NameRequests>>();
 
 function taskNameRequests(client: ClawtrateClient): Store<NameRequests> {
@@ -155,6 +162,7 @@ export function useTaskActions({
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
+  const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
   // The gateway this list was opened on: its sheets act there and nowhere else.
   const opened = useOpenedOn(state.connection);
   // The list shown came from that gateway, which is the one named now.
@@ -225,14 +233,33 @@ export function useTaskActions({
   }, [notice?.text, notice?.restore]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Said by VoiceOver, scrubbed. */
-  const say = (words: string) =>
-    AccessibilityInfo.announceForAccessibilityWithOptions(redact(words), { queue: true });
-  const tell = (next: Notice) => {
-    if (!mounted.current) return;
-    const text = redact(next.text);
-    setNotice({ ...next, text });
-    say(text);
-  };
+  const say = useCallback(
+    (words: string) =>
+      AccessibilityInfo.announceForAccessibilityWithOptions(redact(words), { queue: true }),
+    [redact],
+  );
+  const tell = useCallback(
+    (next: Notice) => {
+      if (!mounted.current) return;
+      const text = redact(next.text);
+      setNotice({ ...next, text });
+      say(text);
+    },
+    [redact, say],
+  );
+  useEffect(() => {
+    if (!mounted.current || notice || !stillOn(opened, client.store.get().connection)) return;
+    // Read the store at the point of claiming so two lists can never show the same result.
+    const current = pendingNames.get();
+    for (const [key, request] of current) {
+      if (!request.notice || request.botId !== bot.id || !sameStamp(request.at, opened)) continue;
+      const remaining = new Map(current);
+      remaining.delete(key);
+      pendingNames.set(remaining);
+      tell(request.notice);
+      break;
+    }
+  }, [bot.id, client, nameRequests, notice, opened, pendingNames, state.connection, tell]);
   /** Run an action; a refusal is said in the notice, scrubbed and cut as the composer's are. */
   const run = async (what: string, action: () => Promise<void>) => {
     try {
@@ -351,38 +378,55 @@ export function useTaskActions({
 
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {
     const { key, sessionId } = held;
-    if (matchesNameRequest(pendingNames.get().get(key), sessionId, at)) return;
-    const request = { sessionId, at };
+    if (!sessionId) return tell({ text: W.taskChanged, tone: "danger" });
+    const current = pendingNames.get().get(key);
+    if (!current?.notice && matchesNameRequest(current, sessionId, at)) return;
+    const connection = client.store.get().connection;
+    if (
+      connection.status !== "connected" ||
+      !connection.canWrite ||
+      !sameStamp(at, gatewayStamp(connection))
+    )
+      return tell({ text: W.connectionChanged, tone: "danger" });
+    const request = { sessionId, botId: bot.id, at };
     pendingNames.update((all) => new Map(all).set(key, request));
     setNotice(null);
+    say(W.regeneratingName);
 
-    let feedback: Notice | undefined;
+    let feedback: NameRequest["notice"];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), REGENERATE_NAME_WAIT_MS);
+    });
     try {
-      const outcome = await send({ type: "regenerateTaskName", key, stamp: at });
-      if (outcome.status === "unchanged") feedback = { text: W.nameUnchanged, tone: "info" };
-      if (outcome.status === "failed") feedback = { text: outcome.reason, tone: "danger" };
+      const command = { type: "regenerateTaskName" as const, key, sessionId, stamp: at };
+      const outcome = await Promise.race([send(command), deadline]);
+      if (!outcome) feedback = { text: W.nameTimedOut, tone: "danger" };
+      else if (outcome.status === "unchanged") feedback = { text: W.nameUnchanged, tone: "info" };
+      else if (outcome.status === "failed")
+        feedback = { text: redact(outcome.reason), tone: "danger" };
     } catch (failure) {
       feedback = { text: refusalWords(failure, redact), tone: "danger" };
     } finally {
-      pendingNames.update((all) => {
-        if (all.get(key) !== request) return all;
-        const next = new Map(all);
-        next.delete(key);
-        return next;
-      });
+      clearTimeout(timer);
     }
-    const now = client.store.get();
-    if (
-      feedback &&
-      stillOn(at, now.connection) &&
-      sameTask(held, now.tasksByBot[bot.id] ?? [], null)
-    )
-      tell(feedback);
+    pendingNames.update((all) => {
+      if (all.get(key) !== request) return all;
+      const next = new Map(all);
+      if (feedback) next.set(key, { ...request, notice: feedback });
+      else next.delete(key);
+      return next;
+    });
   };
 
-  const regenerating = (task: Task) =>
-    stillOn(opened, state.connection) &&
-    matchesNameRequest(nameRequests.get(task.key), task.sessionId, opened);
+  const regenerating = (task: Task) => {
+    const request = nameRequests.get(task.key);
+    return (
+      !request?.notice &&
+      stillOn(opened, state.connection) &&
+      matchesNameRequest(request, task.sessionId, opened)
+    );
+  };
 
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
@@ -538,7 +582,7 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes);
+    const actions = heldTaskActions(task, writes, liveWrite);
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;

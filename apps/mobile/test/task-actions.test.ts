@@ -58,23 +58,38 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "archive",
       "delete",
     ]);
-    expect(heldTaskActions(dashboard(), true)).toEqual([
+    expect(heldTaskActions(dashboard(), true, true)).toEqual([
       "rename",
       "regenerate",
       "mark",
       "archive",
       "delete",
     ]);
-    expect(heldTaskActions(task(), true)).toEqual(["rename", "mark", "archive", "delete"]);
+    expect(heldTaskActions(task(), true, true)).toEqual(["rename", "mark", "archive", "delete"]);
   });
 
   it("on a connection that only reads, nothing: each would be refused", () => {
-    expect(heldTaskActions(dashboard(), false)).toEqual([]);
+    expect(heldTaskActions(dashboard(), false, false)).toEqual([]);
     expect(archivedMenuItems(false)).toEqual([]);
   });
 
+  it("requires a live write grant and a held session for Regenerate name", () => {
+    expect(heldTaskActions(dashboard(), true, false)).toEqual([
+      "rename",
+      "mark",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(dashboard({ sessionId: null }), true, true)).toEqual([
+      "rename",
+      "mark",
+      "archive",
+      "delete",
+    ]);
+  });
+
   it("F-424: a bot's main task is neither archived nor deleted, so neither is offered", () => {
-    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true)).toEqual([
+    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true, true)).toEqual([
       "rename",
       "mark",
     ]);
@@ -82,7 +97,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
 
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
     const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
-    expect(taskSheet(idle, heldTaskActions(idle, true), false)).toEqual({
+    expect(taskSheet(idle, heldTaskActions(idle, true, true), false)).toEqual({
       title: "A long title that a row cuts short at the default size",
       message: "Archive: ends anything running in this task.",
       options: ["Rename", "Regenerate name", "Mark as unread", "Archive", "Delete…", "Cancel"],
@@ -91,7 +106,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     });
     // Unread, it is Mark as read; working, Archive asks first and its note goes.
     const working = dashboard({ status: "running", unread: true });
-    expect(taskSheet(working, heldTaskActions(working, true), true)).toEqual({
+    expect(taskSheet(working, heldTaskActions(working, true, true), true)).toEqual({
       title: "Disk space",
       options: [
         "Rename",
@@ -108,7 +123,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
     // The main task's sheet has no Delete, so nothing in red.
     const main = task({ key: "agent:otto:main", isMain: true });
-    expect(taskSheet(main, heldTaskActions(main, true), false)).toEqual({
+    expect(taskSheet(main, heldTaskActions(main, true, true), false)).toEqual({
       title: "Disk space",
       options: ["Rename", "Mark as unread", "Cancel"],
       cancelButtonIndex: 2,

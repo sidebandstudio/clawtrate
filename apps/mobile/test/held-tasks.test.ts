@@ -37,6 +37,7 @@ import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.t
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createAttached } from "../src/attached.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
+import { REGENERATE_NAME_WAIT_MS } from "../src/components/TaskActions.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
@@ -653,8 +654,14 @@ describe("Regenerate name", () => {
     expect(menu.options.userInterfaceStyle).toBe(reduce ? "light" : "dark");
     await choose(menu, "Regenerate name");
     expect(drawn.commands).toEqual([
-      { type: "regenerateTaskName", key, stamp: gatewayStamp(client.state.connection) },
+      {
+        type: "regenerateTaskName",
+        key,
+        sessionId: "s-disk",
+        stamp: gatewayStamp(client.state.connection),
+      },
     ]);
+    expect(native.announced).toEqual(["Regenerating name"]);
     expect(titleOf(drawn, key)).toBe("Disk space");
     expect(row(drawn, key).props.accessibilityState.busy).toBe(true);
     expect(row(drawn, key).props.accessibilityLabel).toBe("Disk space, working");
@@ -666,6 +673,7 @@ describe("Regenerate name", () => {
     await choose(sheet, "Cancel");
     await act(async () => staleAction({ nativeEvent: { actionName: "regenerate" } }));
     expect(drawn.commands).toHaveLength(1);
+    expect(native.announced).toEqual(["Regenerating name"]);
 
     await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
     expect(row(drawn, key).props.accessibilityState.busy).toBe(false);
@@ -696,7 +704,7 @@ describe("Regenerate name", () => {
 
     await act(async () => pending.resolve(outcome));
     expect(notice(drawn)).toBe(line);
-    expect(native.announced).toEqual([line]);
+    expect(native.announced).toEqual(["Regenerating name", line]);
     expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
     expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
     expect((await hold(drawn, DASHBOARD))?.options.disabledButtonIndices).toBeUndefined();
@@ -713,12 +721,63 @@ describe("Regenerate name", () => {
     await act(async () => pending.reject(new Error(reason)));
     const safe = reason.replace(SECRET, REDACTED);
     expect(notice(drawn)).toBe(safe);
-    expect(native.announced).toEqual([safe]);
+    expect(native.announced).toEqual(["Regenerating name", safe]);
     expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
     expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
   });
 
-  it("keeps the row working when the task list reopens before the request settles", async () => {
+  it("takes Regenerate name out during reconnect and refuses the option from an older sheet", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const drawn = await draw(client);
+    const menu = (await hold(drawn, DASHBOARD))!;
+    expect(menu.options.options).toContain("Regenerate name");
+
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting", canWrite: false },
+      }));
+    });
+    await choose(menu, "Regenerate name");
+    expect(drawn.commands).toEqual([]);
+    expect(native.announced).toEqual([TASK_ACTION_WORDS.connectionChanged]);
+    const offlineMenu = (await hold(drawn, DASHBOARD))!;
+    expect(offlineMenu.options.options).toContain("Rename");
+    expect(offlineMenu.options.options).not.toContain("Regenerate name");
+  });
+
+  it("clears the working row at the deadline and ignores a late failure", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+      await act(async () => drawn.renderer.unmount());
+      const reopened = await draw(client);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REGENERATE_NAME_WAIT_MS - 1);
+      });
+      expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(true);
+      expect(all(reopened, "task-notice-text")).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(false);
+      expect(notice(reopened)).toBe(TASK_ACTION_WORDS.nameTimedOut);
+      await act(async () => pending.resolve({ status: "failed", reason: "A late failure." }));
+      expect(notice(reopened)).toBe(TASK_ACTION_WORDS.nameTimedOut);
+      expect(native.announced).toEqual(["Regenerating name", TASK_ACTION_WORDS.nameTimedOut]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [{ status: "unchanged", name: "Disk space" }, "The name already fits this task."],
+    [{ status: "failed", reason: "The name couldn't be saved." }, "The name couldn't be saved."],
+  ] as const)("shows %j once on the matching list after it reopens", async (outcome, line) => {
     const { client } = await phone([DASHBOARD_ROW]);
     const pending = deferred<TaskNameOutcome>();
     const drawn = await draw(client, { regenerate: () => pending.promise });
@@ -727,8 +786,24 @@ describe("Regenerate name", () => {
 
     const reopened = await draw(client);
     expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(true);
-    await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
+    await act(async () => pending.resolve(outcome));
     expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(notice(reopened)).toBe(line);
+    await act(async () => reopened.renderer.unmount());
+    expect(all(await draw(client), "task-notice-text")).toHaveLength(0);
+    expect(native.announced).toEqual(["Regenerating name", line]);
+  });
+
+  it("keeps a result received while the list is closed", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    await act(async () => drawn.renderer.unmount());
+    await act(async () => pending.resolve({ status: "unchanged", name: "Disk space" }));
+    expect(native.announced).toEqual(["Regenerating name"]);
+    expect(notice(await draw(client))).toBe(TASK_ACTION_WORDS.nameUnchanged);
+    expect(native.announced).toEqual(["Regenerating name", TASK_ACTION_WORDS.nameUnchanged]);
   });
 });
 
