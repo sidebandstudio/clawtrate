@@ -1321,6 +1321,14 @@ describe("The this-Mac phase's account of the app's windows", () => {
       appWindows: 2,
       mainWindow: { width: 1114, height: 1020, onScreen: true },
       coveredBy: [],
+      // That list's 300 by 40 window of the app's is the pill.
+      pillUp: true,
+    });
+    // The pill, above every ordinary window: named as such, never taken for the app's window.
+    const withPill = [{ pid: 10, layer: 1000, bounds: box(362, 37, 300, 40) }, ...list];
+    expect(windowFacts(withPill, ids, screen, true)).toMatchObject({
+      pillUp: true,
+      mainWindow: { width: 1114, height: 1020 },
     });
     const covered = [list[4]!, ...list.slice(0, 4)];
     expect(
@@ -1332,6 +1340,7 @@ describe("The this-Mac phase's account of the app's windows", () => {
       appWindows: 0,
       mainWindow: null,
       coveredBy: [],
+      pillUp: false,
     });
   });
 });

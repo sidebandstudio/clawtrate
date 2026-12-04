@@ -137,7 +137,20 @@ on run argv
       end if
       return "ok"
     end if
-    set appWindow to front window of appProcess
+    -- The app's main window, its largest: never the pill, a small panel of the same process that
+    -- is its front window while a bot uses this Mac.
+    set appWindow to missing value
+    set biggest to 0
+    repeat with candidate in windows of appProcess
+      try
+        set {candidateWidth, candidateHeight} to size of candidate
+        if candidateWidth * candidateHeight > biggest then
+          set biggest to candidateWidth * candidateHeight
+          set appWindow to contents of candidate
+        end if
+      end try
+    end repeat
+    if appWindow is missing value then set appWindow to front window of appProcess
     if mode is "bounds" then
       set {leftEdge, topEdge} to position of appWindow
       set {windowWidth, windowHeight} to size of appWindow

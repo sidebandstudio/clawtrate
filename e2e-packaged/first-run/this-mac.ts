@@ -123,6 +123,8 @@ export type WindowFacts = {
   mainWindow: { width: number; height: number; onScreen: boolean } | null;
   /** The windows in front of it that overlap it, by whose. */
   coveredBy: ("the test window" | "another app")[];
+  /** The pill is up: the app's 300 by 40 panel, above every ordinary window. */
+  pillUp: boolean;
 };
 export type ThisMacResult = {
   steps: ThisMacStep[];
@@ -230,6 +232,9 @@ export function windowFacts(
               ? "System Settings"
               : "another app",
     appWindows: own.length,
+    pillUp: list.some(
+      ({ pid, bounds }) => pid === ids.app && bounds.Width === 300 && bounds.Height === 40,
+    ),
     mainWindow: main
       ? {
           width: Math.round(main.bounds.Width),
@@ -783,7 +788,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   const held = async (label: string, act: (pill: Box) => Promise<void>) => {
     const from = windowLog(d.testWindowLog).length;
     const message = computerMessage("#computer-hold", geometry!.points);
-    // The hold lasts 20 seconds: the pill is looked for at once, and the message checked after.
+    // The hold lasts 20 seconds: the pill is looked for at once, then the message is checked,
+    // before the step's own action (Stop, the helper's end, the app's quit).
     await send(message, false);
     need(
       `${label}: the bot's drag reached the test window`,
@@ -797,13 +803,13 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       "the drag still held",
     );
     need(`${label}: the pill is up during the held drag`, pill !== null, "the pill window");
+    await typedAsSent(message);
     await act(pill!);
     need(
       `${label}: the button is let go`,
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "up"), 30),
       "the button's release in the test window",
     );
-    await typedAsSent(message);
     return pill!;
   };
 
