@@ -119,11 +119,22 @@ export type ThisMacResult = {
   geometry?: Geometry | null;
 };
 
-/** In points, from the top left of the main screen, as the window server gives them. */
+/**
+ * In points, from the top left of the main screen, as the window server gives them; recorded as
+ * far as "place the windows" got, a failure's included.
+ */
 export type Geometry = {
   screen: Screen;
-  app: Box;
-  testWindow: Box;
+  /** The part of the screen no menu bar or Dock covers. */
+  visible: Box | null;
+  /** The space asked between the windows and from the edges. */
+  gap: number;
+  app: Box | null;
+  /** The test window as the workflow opened it. */
+  testWindowOpened: Box | null;
+  /** Where it went: beside the app's window (to its right), or below it. */
+  arrangement: "beside" | "below" | null;
+  testWindow: Box | null;
   /** The bot's two points in the test window, in thousandths of the screen. */
   points: number[];
 };
@@ -320,12 +331,49 @@ const GAP = 16;
 export const overlaps = (a: Box, b: Box) =>
   a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
 
-/** Where the test window goes: to the right of Clawtrate's, apart from it, on the screen. */
-export function besideApp(app: Box, test: Box, screen: Screen): Box | null {
-  const X = app.X + app.Width + GAP;
-  const Width = Math.min(test.Width, screen.width - X - GAP);
-  const Height = Math.min(test.Height, screen.height - 2 * GAP - 25);
-  return Width >= 160 && Height >= 120 ? { X, Y: Math.max(test.Y, 25 + GAP), Width, Height } : null;
+/** The test window's size: what a click, a drag and a typed word need, and no more. */
+export const TEST_SIZE = { Width: 320, Height: 160 };
+/** The least it may be for that. */
+const LEAST = { Width: 160, Height: 80 };
+
+/**
+ * Where the test window goes, in the visible part of the screen, apart from the app's window: in
+ * the free strip to its right when that is wide enough, else in the one below it; null if
+ * neither is. Its size is `TEST_SIZE`, or the strip's where that is smaller.
+ */
+export function placeFor(
+  app: Box,
+  visible: Box,
+): { arrangement: "beside" | "below"; box: Box } | null {
+  const top = visible.Y + GAP;
+  const strips = [
+    {
+      arrangement: "beside" as const,
+      X: app.X + app.Width + GAP,
+      Y: Math.max(app.Y, top),
+      Width: visible.X + visible.Width - (app.X + app.Width) - 2 * GAP,
+      Height: visible.Y + visible.Height - Math.max(app.Y, top) - GAP,
+    },
+    {
+      arrangement: "below" as const,
+      X: visible.X + GAP,
+      Y: app.Y + app.Height + GAP,
+      Width: visible.Width - 2 * GAP,
+      Height: visible.Y + visible.Height - (app.Y + app.Height) - 2 * GAP,
+    },
+  ];
+  const strip = strips.find((s) => s.Width >= LEAST.Width && s.Height >= LEAST.Height);
+  return strip
+    ? {
+        arrangement: strip.arrangement,
+        box: {
+          X: strip.X,
+          Y: strip.Y,
+          Width: Math.min(strip.Width, TEST_SIZE.Width),
+          Height: Math.min(strip.Height, TEST_SIZE.Height),
+        },
+      }
+    : null;
 }
 
 /**
@@ -372,6 +420,17 @@ async function windows(): Promise<{ pid: number; layer: number; bounds: Box }[]>
     join(import.meta.dirname, "window-server.js"),
   ]);
   return JSON.parse(stdout) as { pid: number; layer: number; bounds: Box }[];
+}
+
+/** The main screen's part no menu bar or Dock covers, from its top left as windows are placed. */
+async function visibleArea(): Promise<Box> {
+  const { stdout } = await run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    'ObjC.import("AppKit"); const s = $.NSScreen.mainScreen; const f = s.frame; const v = s.visibleFrame; JSON.stringify({ X: v.origin.x - f.origin.x, Y: f.size.height - (v.origin.y - f.origin.y) - v.size.height, Width: v.size.width, Height: v.size.height })',
+  ]);
+  return JSON.parse(stdout) as Box;
 }
 
 async function screenSize(): Promise<Screen> {
@@ -635,34 +694,53 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // has them: the app keeps a width of its own (its window's minimum), so it is read, not assumed.
     await step("place the windows", async () => {
       screen = await screenSize();
+      const visible = await visibleArea().catch(() => null);
+      const area = visible ?? { X: 0, Y: 25, Width: screen.width, Height: screen.height - 25 };
+      geometry = {
+        screen,
+        visible,
+        gap: GAP,
+        app: null,
+        testWindowOpened: null,
+        arrangement: null,
+        testWindow: null,
+        points: [],
+      };
+      // Clawtrate's window to the visible area's top left, at half of it: it keeps its own
+      // minimum (900 by 560), so what it took is read, not assumed.
       await run("/usr/bin/osascript", [
         "-e",
         `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
-          set position of front window to {0, 25}
-          set size of front window to {${Math.round(screen.width * 0.5)}, ${Math.round(screen.height - 60)}}
+          set position of front window to {${Math.round(area.X)}, ${Math.round(area.Y)}}
+          set size of front window to {${Math.round(area.Width / 2)}, ${Math.round(area.Height / 2)}}
         end tell`,
       ]);
       const before = await frames();
       const app = largest(before.app);
+      geometry.app = app;
+      geometry.testWindowOpened = before.test;
       need("Clawtrate's window is on the screen", app !== null, "Clawtrate's window");
       need("the test window is on the screen", before.test !== null, "the test window");
-      const place = besideApp(app!, before.test!, screen);
+      const place = placeFor(app!, area);
+      geometry.arrangement = place?.arrangement ?? null;
       need(
-        "there is room for the test window beside Clawtrate's",
+        "there is room for the test window beside or below Clawtrate's",
         place !== null,
-        "room beside Clawtrate's window",
+        "room beside or below Clawtrate's window",
       );
       await run("/usr/bin/osascript", [
         "-e",
         `tell application "System Events" to tell (first process whose unix id is ${d.testWindowPid})
-          set position of window 1 to {${Math.round(place!.X)}, ${Math.round(place!.Y)}}
-          set size of window 1 to {${Math.round(place!.Width)}, ${Math.round(place!.Height)}}
+          set position of window 1 to {${Math.round(place!.box.X)}, ${Math.round(place!.box.Y)}}
+          set size of window 1 to {${Math.round(place!.box.Width)}, ${Math.round(place!.box.Height)}}
         end tell`,
       ]).catch((error: unknown) => d.privately("this-mac moving the test window", error));
       const after = await frames();
       const test = after.test;
+      geometry.app = largest(after.app);
+      geometry.testWindow = test;
       need(
-        "the test window is beside Clawtrate's, apart from it",
+        "the test window is beside or below Clawtrate's, apart from it",
         test !== null &&
           test.X >= 0 &&
           test.X + test.Width <= screen.width &&
@@ -670,13 +748,12 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         "the test window apart from Clawtrate's",
       );
       const points = pointsIn(test!, after.app, screen);
-      geometry = { screen, app: largest(after.app)!, testWindow: test!, points: points ?? [] };
+      geometry.points = points ?? [];
       need(
         "a point in the test window off Clawtrate's windows",
         points !== null,
         "points in the test window",
       );
-      console.log(`this-mac: geometry ${JSON.stringify(geometry)}`);
     });
 
     // The Work pane's Computer tab, the pane opened first when it is closed.
@@ -746,7 +823,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // A press on Clawtrate's own window, on purpose: the helper's guard refuses it, a rule the walk
     // holds. Its middle, in thousandths of the screen, as the bot is given points.
     await step("a bot's press on Clawtrate's own window", async () => {
-      const { app } = geometry!;
+      const app = geometry!.app!;
       const middle = [
         Math.round(((app.X + app.Width / 2) / screen.width) * 1000),
         Math.round(((app.Y + app.Height / 2) / screen.height) * 1000),
@@ -863,5 +940,6 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   } catch (error) {
     if (!(error instanceof Missed)) throw error;
   }
+  console.log(`this-mac: geometry ${JSON.stringify(geometry)}`);
   return { steps, checks, geometry };
 }

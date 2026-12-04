@@ -50,9 +50,9 @@ import {
   appNotes,
   computerMessage,
   conversationFacts,
-  besideApp,
   modelSawOf,
   overlaps,
+  placeFor,
   pointsIn,
   rowWordOf,
   windowFacts,
@@ -1354,37 +1354,45 @@ describe("The this-Mac phase's messages to the scripted computer scenarios", () 
 
 describe("The this-Mac phase's geometry", () => {
   const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
-  // As the hosted Mac had them: the app kept its minimum width (900) over the test window's left.
   const screen = { width: 1280, height: 800 };
-  const app = box(0, 25, 900, 686);
-  const opened = box(794, 240, 410, 208);
+  /** The app's window at the visible area's top left, at its minimum (900 by 560). */
+  const app = box(0, 25, 900, 560);
 
   it("finds no point for the bot where the app's window covers the test window", () => {
-    expect(overlaps(app, opened)).toBe(true);
-    // The points the phase sent then, 700,400 and 860,480, were on Clawtrate's window.
-    expect((700 / 1000) * screen.width).toBeLessThan(app.X + app.Width);
-    expect(pointsIn(box(794, 240, 130, 208), [app], screen)).toBeNull();
+    // As the hosted Mac had them before: the app kept 900 over the test window's left part.
+    const covered = box(794, 240, 130, 208);
+    expect(overlaps(box(0, 25, 900, 686), covered)).toBe(true);
+    expect(pointsIn(covered, [box(0, 25, 900, 686)], screen)).toBeNull();
   });
 
-  it("puts the test window beside the app, apart from it, and its points inside it, off the app", () => {
-    const place = besideApp(app, opened, screen)!;
-    expect(place.X).toBeGreaterThanOrEqual(app.X + app.Width);
-    expect(place.X + place.Width).toBeLessThanOrEqual(screen.width);
-    expect(overlaps(app, place)).toBe(false);
-    const points = pointsIn(place, [app], screen)!;
-    expect(points).toHaveLength(4);
+  it("fits a small test window to the right of the app's when that strip is wide enough", () => {
+    const place = placeFor(app, box(0, 25, 1280, 705))!;
+    expect(place.arrangement).toBe("beside");
+    expect(place.box).toEqual({ X: 916, Y: 41, Width: 320, Height: 160 });
+    expect(overlaps(app, place.box)).toBe(false);
+    const points = pointsIn(place.box, [app], screen)!;
     for (const [mx, my] of [points.slice(0, 2), points.slice(2)] as [number, number][]) {
       const x = (mx / 1000) * screen.width;
       const y = (my / 1000) * screen.height;
-      expect(x).toBeGreaterThan(place.X);
-      expect(x).toBeLessThan(place.X + place.Width);
-      expect(y).toBeGreaterThan(place.Y);
-      expect(y).toBeLessThan(place.Y + place.Height);
-      expect(x).toBeGreaterThan(app.X + app.Width);
+      expect(x).toBeGreaterThan(place.box.X);
+      expect(x).toBeLessThan(place.box.X + place.box.Width);
+      expect(y).toBeGreaterThan(place.box.Y);
+      expect(y).toBeLessThan(place.box.Y + place.box.Height);
     }
   });
 
-  it("says there is no room when the app fills the screen", () => {
-    expect(besideApp(box(0, 25, 1200, 686), opened, screen)).toBeNull();
+  it("puts it below the app's on a screen too narrow beside it, above the Dock", () => {
+    const small = { width: 1024, height: 768 };
+    // The visible area ends where the Dock begins.
+    const visible = box(0, 25, 1024, 673);
+    const place = placeFor(app, visible)!;
+    expect(place.arrangement).toBe("below");
+    expect(place.box.Y).toBeGreaterThanOrEqual(app.Y + app.Height);
+    expect(place.box.Y + place.box.Height).toBeLessThanOrEqual(visible.Y + visible.Height);
+    expect(pointsIn(place.box, [app], small)).not.toBeNull();
+  });
+
+  it("says there is no room when the app's window fills the visible area", () => {
+    expect(placeFor(box(0, 25, 1024, 690), box(0, 25, 1024, 700))).toBeNull();
   });
 });
