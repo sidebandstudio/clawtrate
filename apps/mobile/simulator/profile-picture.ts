@@ -86,7 +86,10 @@ const save = { id: "profile-edit-save", text: "Save" };
 const check = { id: "profile-edit-save", text: "Check picture" };
 const change = { id: "profile-change-picture" };
 const errorText = (words: string) => ({ id: "profile-edit-error", text: lit(words) });
-const editorGone = waitGone({ id: "profile-edit-save" });
+// The phone reads the current picture before writing. The competing save alone took 45 s
+// on CI, before the earlier request reached the gateway and the phone could show its reply.
+const PICTURE_SAVE_MS = 180_000;
+const editorGone = waitGone({ id: "profile-edit-save" }, PICTURE_SAVE_MS);
 
 export async function checkPictureSaves(
   admin: Awaited<ReturnType<typeof operator>>,
@@ -191,6 +194,7 @@ export async function checkPictureSaves(
       tap(save),
       waitFor(
         errorText("This bot's picture changed since you opened it. Look at it again, then choose."),
+        PICTURE_SAVE_MS,
       ),
       see(save),
     ]),
