@@ -4,30 +4,19 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
+    - term: 127.0.0.1:18789
     - definition: Connected
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: operator.read, operator.write, operator.approvals, operator.questions, operator.admin, operator.pairing
-    - term: Access
-    - definition: Full control
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
+    - definition:
+      - button "Disconnect"
     - button "Connect a phone"
     - dialog "Connect a phone":
       - heading "Connect a phone" [level=2]
       - status: The gateway's answer didn't agree with its own code, so no code is shown.
       - button "Close"
-    - button "Disconnect"
+    - button "T3 Code Not connected"
+    - button "OpenClaw settings"
+    - button "Details"
     - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected.
-    - region "T3 Code":
-      - heading "T3 Code" [level=4]
-      - paragraph: Not connected
-      - button "Connect T3 Code"
   - status
 - region "Conversation":
   - button "Back to bots"

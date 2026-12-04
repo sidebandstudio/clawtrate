@@ -16,11 +16,14 @@ async function models(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  // A label step left open comes back first: Back to accounts leaves it for the list.
+  // A label step left open comes back first: a label and Done finish it, back to the list.
   const row = settings.getByRole("button", { name: /^Default model/ });
-  const back = settings.getByRole("button", { name: "Back to accounts" });
-  await expect(row.or(back).first()).toBeVisible();
-  if (await back.isVisible()) await back.click();
+  const label = settings.getByRole("textbox", { name: "Label" });
+  await expect(row.or(label).first()).toBeVisible();
+  if (await label.isVisible()) {
+    await label.fill("Notes");
+    await settings.getByRole("button", { name: "Done" }).click();
+  }
   await row.click();
   await expect(settings.getByRole("heading", { name: "Default model", level: 3 })).toBeVisible();
 }

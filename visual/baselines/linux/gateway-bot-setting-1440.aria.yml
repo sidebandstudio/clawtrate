@@ -3,18 +3,29 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Advanced":
+    - paragraph: Clawtrate 0.1.0
+  - region "General":
     - button "Close settings"
-    - heading "Advanced" [level=3]
+    - heading "General" [level=3]
+    - text: Turn time limit
+    - button "About Turn time limit"
+    - spinbutton "Turn time limit minutes": "50"
+    - text: Bot voice
+    - button "About Bot voice"
+    - text: On, as the gateway reads it, by default.
+    - switch "Bot voice" [checked] [disabled]
+    - paragraph: Changing it needs write access.
+    - term: Prompt hook permitted
+    - definition: "Yes"
+    - link "Where the guide doesn't reach":
+      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach
+    - group: What the guide asks the bots to do
     - text: Show commands
     - button "About Show commands"
     - switch "Show commands"
@@ -30,6 +41,7 @@
     - text: Show the gateway's own bot
     - button "About Show the gateway's own bot"
     - switch "Show the gateway's own bot"
+    - button "Check-ins"
   - status
 - navigation "Bots":
   - button "Routines"

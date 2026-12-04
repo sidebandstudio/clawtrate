@@ -3,18 +3,16 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Machines":
+    - paragraph: Clawtrate 0.1.0
+  - region "Computer":
     - button "Close settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
     - heading "Machines" [level=4]
     - term: The gateway's machine
     - definition: Connected · No matching stored host setting
