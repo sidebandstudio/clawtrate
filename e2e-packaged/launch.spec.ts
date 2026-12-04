@@ -280,12 +280,9 @@ test("starts with the update tracks compiled into the packaged app", async () =>
       window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
     ).clawtrateHost.desktopUpdates.get(),
   );
-  expect(updates).toMatchObject({
-    revision: 0,
-    preferenceIssue: null,
-    lastCheck: null,
-    pendingTrack: null,
-  });
+  expect(updates).toMatchObject({ preferenceIssue: null, pendingTrack: null });
+  // A build with a feed checks by itself at launch, and that read may end before this one.
+  if (!updates.tracks.length) expect(updates).toMatchObject({ revision: 0, lastCheck: null });
   const tracks = updates.tracks.map(({ track }) => track);
   const supported = ["stable", "nightly"] as const;
   expect(tracks).toEqual(supported.filter((track) => tracks.includes(track)));
@@ -295,7 +292,7 @@ test("starts with the update tracks compiled into the packaged app", async () =>
     expect(updates.selectedTrack).toBe(
       tracks.find((track) => track === updates.runningTrack) ?? tracks[0],
     );
-    expect(updates.state).toEqual({ kind: "not-checked" });
+    expect(["not-checked", "offered", "nothing-newer"]).toContain(updates.state.kind);
     return;
   }
   expect(updates).toMatchObject({

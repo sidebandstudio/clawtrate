@@ -24,5 +24,5 @@
       - term: Updates
       - definition: Not checked yet.
       - button "Check for Updates"
-      - paragraph: Checks beta.updates.example for a newer build, only when you choose to.
+      - paragraph: Checks beta.updates.example for a newer build.
     - status: Not checked yet. This build can't install updates itself.

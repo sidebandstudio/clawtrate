@@ -2,7 +2,7 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
@@ -176,15 +176,18 @@ export function RoundButton({
   onPress,
   children,
   testID,
+  ref,
 }: {
   label: string;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
 }) {
   const { c, scheme } = useTheme();
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}

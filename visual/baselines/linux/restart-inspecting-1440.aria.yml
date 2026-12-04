@@ -27,4 +27,6 @@
     - group "Update status":
       - term: Updates
       - definition: Checking the downloaded update for Clawtrate 0.2.0…
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Checking the downloaded update for Clawtrate 0.2.0…

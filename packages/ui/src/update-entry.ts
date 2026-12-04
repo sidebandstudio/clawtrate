@@ -1,10 +1,10 @@
 // The title bar's update button (docs/design/titlebar.md, section 3): what the
-// host's update snapshot says, in one button's words. Only "Restart to Update"
-// acts, through the same confirmation as Settings; every other state opens
-// Settings → Updates, which explains it, and Restarting does nothing.
+// host's update snapshot says, in one button's words. "Update available" and
+// "Restart to Update" open the update's panel under the button; every other
+// state opens Settings → Updates, which explains it, and Restarting does nothing.
 
 import type { DesktopUpdateSnapshot, UpdateTrack } from "@clawtrate/core";
-import { restartCapability } from "./update-restart.ts";
+import { downloadBlocked, restartCapability } from "./update-restart.ts";
 import { showUpdateFooter } from "./Updates.tsx";
 
 export type UpdateEntry = {
@@ -27,7 +27,7 @@ export type UpdateEntry = {
   name: string;
   tone: "plain" | "ready" | "warn";
   icon: "download" | "restart" | "clock" | "warn" | "busy";
-  press: "updates" | "confirm" | "none";
+  press: "updates" | "panel" | "none";
   /** Downloading: the share received, 0 to 100, rounded down to tens. */
   received?: number;
 };
@@ -53,8 +53,17 @@ export function updateEntry(
   ): UpdateEntry => ({ state: kind, text, name: named(text, version, press), tone, icon, press });
   switch (state.kind) {
     case "offered":
-      return entry("offered", "Update available", "download", "plain", state.version);
+      return entry(
+        "offered",
+        "Update available",
+        "download",
+        "plain",
+        state.version,
+        downloadBlocked(s.install) ? "updates" : "panel",
+      );
     case "downloading": {
+      // A download the app started by itself shows only once it is ready.
+      if (state.background) return null;
       if (state.received >= state.expected)
         return {
           ...entry("verifying", "Checking download…", "download", "plain", state.version),
@@ -68,7 +77,7 @@ export function updateEntry(
     }
     case "verified":
       return restartCapability(s)
-        ? entry("ready", "Restart to Update", "restart", "ready", state.version, "confirm")
+        ? entry("ready", "Restart to Update", "restart", "ready", state.version, "panel")
         : entry("downloaded", "Update downloaded", "download", "plain", state.version);
     case "preparing":
     case "handing-off":

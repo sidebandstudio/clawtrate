@@ -489,6 +489,8 @@ export type TranscriptItem = {
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any

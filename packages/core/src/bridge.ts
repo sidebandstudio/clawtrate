@@ -4153,6 +4153,9 @@ class ViewerSession implements BridgeSession {
   }
 
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    // Giving back control closes the old observer before it waits for anything.
+    if (command.type === "computerLeave" || (command.type === "desktopControl" && !command.control))
+      return this.run(command) as Promise<BridgeResultFor<C>>;
     if (this.inFlight >= MAX_VIEWER_PENDING_COMMANDS) {
       const busy = "Too many requests are waiting; try again when they finish.";
       if (command.type === "setBotPicture") return Promise.reject(new PictureSaveRefused(busy));
