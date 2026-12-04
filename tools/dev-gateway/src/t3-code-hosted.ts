@@ -575,7 +575,11 @@ async function main(): Promise<number> {
       const { redirectUrl } = await login();
       await switchTo(false);
       const landed = await approveAt(page, level, redirectUrl);
-      answers.offLanded = landed;
+      const shown = await page
+        .locator("body")
+        .innerText()
+        .catch(() => "");
+      answers.offLanded = { heading: landed, text: clean(shown.slice(0, 300)) };
       await switchTo(true);
       expect(!/connected/i.test(landed), `the gateway's page says "${landed}"`);
     });
