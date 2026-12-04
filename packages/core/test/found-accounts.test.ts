@@ -11,7 +11,8 @@ import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
 import { FIND_MS, foundOn, readFound, SETUP_DETECT } from "../src/found-accounts.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { deferred, GatewayError, until } from "./fake-gateway.ts";
+import { URL_A, URL_B } from "./client-harness.ts";
+import { deferred, GatewayError, tokenKey, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -213,15 +214,17 @@ describe("asking the finder", () => {
     client.stop();
   });
 
-  it("never asks a gateway the host keeps it off, such as a development gateway", async () => {
+  it("a host that doesn't ask never asks any gateway, a second one included", async () => {
     const fake = finderGateway();
-    const at: string[] = [];
-    const { client } = await accountsClient({
-      gateway: fake,
-      findAccountsAt: (url) => (at.push(url), false),
-    });
+    const { client, storage } = await accountsClient({ gateway: fake, findAccounts: false });
     await client.findAccounts();
-    expect(at).toEqual([client.state.connection.gatewayUrl]);
+    // Connected by hand to another gateway with admin: still never asked.
+    fake.identity = "gateway-b";
+    storage.data.set(tokenKey(URL_B), storage.data.get(tokenKey(URL_A))!);
+    await client.connect({ url: URL_B });
+    await until(() => client.state.connection.gatewayId === "gateway-b");
+    expect(client.state.connection.canAdmin).toBe(true);
+    await client.findAccounts();
     expect(fake.gateway.calls(SETUP_DETECT)).toEqual([]);
     client.stop();
   });

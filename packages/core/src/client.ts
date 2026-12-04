@@ -1155,12 +1155,11 @@ export type ClientOptions = {
    */
   readOnly?: boolean;
   /**
-   * Whether the gateway's account finder (`found-accounts.ts`) may be asked of the gateway at this
-   * address; every gateway when absent. The finder runs the agent tools of the computer the
-   * gateway runs on, so a host whose development gateway runs on the developer's own computer
-   * keeps it off there.
+   * Ask the gateway's account finder (`found-accounts.ts`) at all; true when absent. The finder
+   * runs the agent tools of the computer the gateway runs on, and a development build's gateway
+   * runs on the developer's own: only a packaged app asks it by itself.
    */
-  findAccountsAt?: (url: string) => boolean;
+  findAccounts?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -9594,9 +9593,11 @@ export class ClawtrateClient {
 
   /** Ask the gateway's finder for the model accounts its computer has, once a connection. */
   findAccounts(): Promise<void> {
-    const { status, gatewayUrl } = this.state.connection;
-    if (this.options.readOnly || status !== "connected") return Promise.resolve();
-    if (this.options.findAccountsAt && !(gatewayUrl && this.options.findAccountsAt(gatewayUrl)))
+    if (
+      this.options.readOnly ||
+      this.options.findAccounts === false ||
+      this.state.connection.status !== "connected"
+    )
       return Promise.resolve();
     return this.accounts.findAccounts();
   }
