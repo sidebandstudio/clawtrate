@@ -9,6 +9,7 @@ import {
   browserUse,
   commandRows,
   commandsRanOn,
+  computerWorking,
   foldFailures,
   readMachine,
   recentActions,
@@ -521,5 +522,31 @@ describe("without the computer plugin: failures said once (#1243)", () => {
         reason,
       ),
     ).toEqual({ stepId: "tool:f1", reason: "no browser" });
+  });
+});
+
+describe("the gateway's computer at work", () => {
+  const running = (
+    args: Record<string, unknown>,
+    details: Record<string, unknown> | null = null,
+  ) => ({
+    t: transcript("agent:otto:main", [
+      run("r1", [
+        step("c1", "computer", 1000, {
+          status: "running",
+          endedAt: null,
+          args,
+          ...(details ? { details } : {}),
+        }),
+      ]),
+    ]),
+  });
+  it("is working for a running call on the gateway, and not for one that names another computer", () => {
+    expect(computerWorking(running({ action: "screenshot" }))).toBe(true);
+    expect(computerWorking(running({ action: "screenshot", target: "gateway" }))).toBe(true);
+    expect(computerWorking(running({ action: "screenshot", target: "node" }))).toBe(false);
+    expect(computerWorking(running({ action: "click", node: "studio-mac" }))).toBe(false);
+    expect(computerWorking(running({ action: "click", environmentId: "env-1" }))).toBe(false);
+    expect(computerWorking(running({ action: "click" }, { nodeId: "studio-mac" }))).toBe(false);
   });
 });

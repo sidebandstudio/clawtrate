@@ -67,6 +67,8 @@ function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLEleme
   const open = desktop.status === "connecting" || desktop.status === "live";
   const { n, control } = desktop;
   const client = useRef<RFBClient | null>(null);
+  /** Counts the clients made: what waits for one (focus after Take control) runs again. */
+  const [made, setMade] = useState(0);
   useEffect(() => {
     if (!open || !target || n === 0) return;
     let gone = false;
@@ -84,6 +86,7 @@ function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLEleme
         // A computer that asks the viewer itself for a password isn't one this view signs in to.
         rfb.addEventListener("credentialsrequired", () => rfb?.disconnect());
         client.current = rfb;
+        setMade((count) => count + 1);
       },
       () => channel.close(),
     );
@@ -95,6 +98,7 @@ function useRfb(bridge: ClawtrateBridge, desktop: DesktopPane, target: HTMLEleme
     };
   }, [bridge, open, target, n, control]);
   return {
+    made,
     focus: useCallback(() => client.current?.focus(), []),
     // The viewer measures its picture with any transform included: measured again once still.
     rescale: useCallback(() => {
@@ -154,7 +158,7 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   if (full && !open) setFull(false);
   const [picture, setPicture] = useState<HTMLDivElement | null>(null);
   const [screen, setScreen] = useState<HTMLDivElement | null>(null);
-  const { focus, rescale } = useRfb(bridge, desktop, open ? screen : null);
+  const { made, focus, rescale } = useRfb(bridge, desktop, open ? screen : null);
   const from = useGrow(picture, full, rescale);
   const rowRef = useRef<HTMLButtonElement | null>(null);
   const word = desktopWord(desktop, working);
@@ -178,8 +182,9 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     picture?.focus();
   }, [full, picture]);
   useEffect(() => {
+    // In control, keys go to the computer as soon as its client is there: no click first.
     if (full && control) focus();
-  }, [full, control, focus]);
+  }, [full, control, focus, made]);
   useEffect(() => {
     // Escape returns only while watching: in control, it is the computer's key.
     if (!full || control) return;

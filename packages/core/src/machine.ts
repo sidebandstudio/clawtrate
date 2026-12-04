@@ -97,7 +97,8 @@ export function browserUse(transcript: Pick<Transcript, "runs"> | undefined): {
 
 /**
  * Whether a `computer` call is running on the gateway's own computer now, in any task read here:
- * a call that names a node runs on that node's computer instead.
+ * a call that names a node or an environment, in its arguments or its result, runs on that
+ * computer instead. (A later call keeps the computer an earlier one chose without naming it.)
  */
 export function computerWorking(
   transcripts: Readonly<Record<string, Pick<Transcript, "runs">>>,
@@ -108,7 +109,10 @@ export function computerWorking(
         (step) =>
           step.toolName === "computer" &&
           (step.status === "running" || step.status === "waiting") &&
-          typeof step.details?.nodeId !== "string",
+          typeof step.details?.nodeId !== "string" &&
+          step.args?.target !== "node" &&
+          typeof step.args?.node !== "string" &&
+          typeof step.args?.environmentId !== "string",
       ),
     ),
   );

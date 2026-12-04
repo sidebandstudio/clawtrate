@@ -1494,6 +1494,8 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     const take = full.getByRole("button", { name: "Take control" });
     await take.click();
     await expect(take).toHaveAttribute("aria-pressed", "true");
+    // Keys go to the computer at once: its picture has the focus, with no click first.
+    await expect(full.locator(".desktop-screen canvas")).toBeFocused();
     await full.getByRole("button", { name: "Back" }).click();
     await expect(full).toHaveCount(0);
     await expect
