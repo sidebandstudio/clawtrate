@@ -6819,10 +6819,7 @@ describe("the iOS app", () => {
   });
 
   it("F-660: on iPhone, Regenerate name replaces a task's name", async () => {
-    if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
-      textSize("accessibility-extra-extra-extra-large");
-      onTestFinished(() => textSize("large"));
-    }
+    const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
     type Provider = { models: Record<string, unknown>[] };
     type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
     const config = await gatewayCall<Config>("config.get", {});
@@ -6868,6 +6865,7 @@ describe("the iOS app", () => {
     launch({ fresh: true, devGateway: front.url });
     await steps("regenerate-name-connect", [
       waitFor({ id: "welcome" }),
+      ...(isIPhoneSE ? [scrollTo({ id: "connect-a-gateway" }, "DOWN")] : []),
       tap({ id: "connect-a-gateway" }),
       ...typeAddress(front.url, env.token),
       waitFor({ id: "pairing" }, 90_000),
@@ -6884,6 +6882,11 @@ describe("the iOS app", () => {
       ...openBotTasks("marlow"),
       waitFor({ id: titleId, text: lit(title) }, 60_000),
     ]);
+    if (isIPhoneSE) {
+      textSize("accessibility-extra-extra-extra-large");
+      onTestFinished(() => textSize("large"));
+      await steps("regenerate-name-large-text", [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
+    }
     await shoot("regenerate-name-before");
     const openMenu = (step: string) =>
       steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
