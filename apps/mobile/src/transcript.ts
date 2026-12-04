@@ -605,6 +605,7 @@ export function chatRows(
     rows.push(...ended(places.before.get(item.id)));
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
+    if (places.resent.items.has(item.id)) continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
