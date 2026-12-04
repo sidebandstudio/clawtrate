@@ -2763,6 +2763,13 @@ export class ClawtrateClient {
     linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
     devBuild: () => this.options.devBuild === true,
     local: () => this.gatewayHere(),
+    gatewayHost: () => {
+      try {
+        return new URL(this.state.connection.gatewayUrl ?? "").hostname;
+      } catch {
+        return "";
+      }
+    },
     catchReturn: () => this.options.catchT3Return,
     now: () => this.now(),
   });
@@ -10510,8 +10517,8 @@ export class ClawtrateClient {
    * server on for every bot), and the gateway's link to open in their browser. The engine runs the
    * window from there (`t3-sign-in.ts`).
    */
-  startT3SignIn(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
-    return this.t3.start(address, stamp);
+  startT3SignIn(address: string, stamp: GatewayStamp, remembered = false): Promise<T3StartAnswer> {
+    return this.t3.start(address, stamp, remembered);
   }
 
   /** The app came back to the front: the open window asks at once whether its link was used. */
@@ -17758,14 +17765,18 @@ export class ClawtrateClient {
    * gateway was saved with, as the host gives it. The one place a proved route is named, for the
    * full-access gate.
    */
-  /** The gateway runs on this computer: a loopback address, or local connect's proved route. */
+  /**
+   * The gateway is known to run on this computer: a loopback address, or local connect's proved
+   * route. An address not known, or that can't be read, is another computer.
+   */
   private gatewayHere(): boolean {
     const url = this.state.connection.gatewayUrl;
-    if (url === null || this.socketsProved(url)) return true;
+    if (url === null) return false;
+    if (this.socketsProved(url)) return true;
     try {
       return loopbackHost(new URL(url).hostname);
     } catch {
-      return true;
+      return false;
     }
   }
 
