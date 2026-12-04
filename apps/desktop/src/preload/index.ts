@@ -164,6 +164,7 @@ const api: DesktopHostApi = {
       typeof id === "string"
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
+    setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {

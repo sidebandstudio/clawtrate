@@ -26,5 +26,5 @@
       - term: Updates
       - definition: Couldn't hand the update to the installer.
       - button "Check for Updates"
-      - paragraph: Checks stable.updates.example for a newer build, only when you choose to.
+      - paragraph: Checks stable.updates.example for a newer build.
     - status: Couldn't hand the update to the installer.

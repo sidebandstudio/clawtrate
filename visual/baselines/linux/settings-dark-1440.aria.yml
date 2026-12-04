@@ -3,35 +3,38 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Gateway":
+    - paragraph: Clawtrate 0.1.0
+  - region "Accounts":
     - button "Close settings"
-    - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Offline
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: None while not connected
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
-    - alert:
-      - strong: Can't reach the gateway
-      - text: Nothing answered at 127.0.0.1:18789. Check that the gateway is running and that the address is right.
-    - button "Reconnect"
-    - button "Disconnect"
-    - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
+    - heading "Accounts" [level=3]
+    - button "Default model"
+    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - button "OpenAI openai:work, Subscription, Marlow, Otto. Open.": OpenAI openai:work Subscription · Marlow, Otto
+      - listitem:
+        - button "OpenAI openai:home, Subscription, Pip. Open.": OpenAI openai:home Subscription · Pip
+      - listitem:
+        - button "xAI xai:personal, Subscription, Not used yet. Open.": xAI xai:personal Subscription · Not used yet
+      - listitem:
+        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
+    - heading "API keys" [level=4]
+    - list:
+      - listitem:
+        - button "Anthropic anthropic:manual, API key, Not used yet. Open.": Anthropic anthropic:manual API key · Not used yet
+    - heading "Kept by one bot" [level=4]
+    - list:
+      - listitem:
+        - button "Anthropic anthropic:pip, API key, Only Pip can use it. Open.": Anthropic anthropic:pip API key · Only Pip can use it
+    - paragraph: Labels are shown to admin connections only, so accounts are named by provider and id here.
+    - region "Access": Read-only. Connecting and changing accounts needs admin access.
   - status
 - navigation "Bots":
   - button "Routines"

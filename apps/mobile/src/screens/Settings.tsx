@@ -29,7 +29,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
 import { Access } from "../components/Access.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
-import { FONT_LICENSES } from "../font-licenses.ts";
+import { DESKTOP_LICENSES, FONT_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Choice, Dot, RoundButton, Txt } from "../components/ui.tsx";
@@ -41,8 +41,7 @@ import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.t
 import { useReduceMotion } from "../components/motion.ts";
 import { FONTS, S, TOUCH, type BubblePreference, useTheme } from "../theme/index.ts";
 
-/** Where the embedded fonts' licenses are read. */
-const LICENSES_TITLE = "Font licenses";
+const LICENSES_TITLE = "Third-party licenses";
 
 function Fact({
   label,
@@ -631,7 +630,7 @@ export function Settings({
                 testID="licenses"
                 contentContainerStyle={{ padding: S["space-4"], gap: S["space-4"] }}
               >
-                {FONT_LICENSES.map((license) => (
+                {[...FONT_LICENSES, ...DESKTOP_LICENSES].map((license) => (
                   <View key={license.name} style={{ gap: S["space-2"] }}>
                     <Txt weight="medium" accessibilityRole="header">
                       {license.name}

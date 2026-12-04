@@ -1,11 +1,12 @@
 // The same main entry, sandboxed preload and renderer as the launch check.
 // Only this temporary build links the service to the test's own feed.
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { once } from "node:events";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   statSync,
   mkdtempSync,
   readdirSync,
@@ -40,6 +41,8 @@ type TestApp = {
   resume: () => void;
   manifest: Record<string, unknown>;
   rendererRequests: string[];
+  /** The running app's process id. */
+  pid: () => number;
 };
 
 /** The app's own limit for making an offer's folders, and a moment to send the request. */
@@ -72,9 +75,12 @@ type ProbeWindow = Window & {
 const test = base.extend<{
   desktopApp: TestApp;
   installer: "unsigned" | "mac" | "mac-unconfirmed" | "manual";
+  /** Whether the app's own checks, at launch and every hour, run. */
+  quietChecks: boolean;
 }>({
   installer: ["manual", { option: true }],
-  desktopApp: async ({ playwright, installer }, use, testInfo) => {
+  quietChecks: [false, { option: true }],
+  desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
@@ -189,6 +195,10 @@ const test = base.extend<{
         });
         return page;
       }
+      if (quietChecks) {
+        mkdirSync(profile, { recursive: true });
+        writeFileSync(join(profile, "quiet-checks"), "");
+      }
       const page = await launch("0.1.0");
       await use({
         page,
@@ -200,6 +210,7 @@ const test = base.extend<{
         resume: resume.resolve,
         manifest,
         rendererRequests,
+        pid: () => previous!.pid!,
       });
       if (testInfo.status === testInfo.expectedStatus) {
         // So the log measures each PowerShell step on this machine (#577).
@@ -302,9 +313,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   const line = page.locator(".updates-section dd").last();
   await expect(line).toHaveText("Not checked yet.");
-  await expect(
-    page.getByText("Checks 127.0.0.1 for a newer build, only when you choose to."),
-  ).toBeVisible();
+  await expect(page.getByText("Checks 127.0.0.1 for a newer build.")).toBeVisible();
   await expect(page.getByText("Clawtrate 0.1.0", { exact: false }).first()).toBeVisible();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
@@ -751,6 +760,178 @@ if (process.platform !== "win32")
     }
   });
 
+// A press sent over the debugging protocol reaches the page past the window, so it can't tell
+// window-drag area from a control. This one is the system's own mouse, at the middle of the
+// element on screen. The window is brought to the front first: a click on a window behind
+// another only brings it forward.
+const MOUSE_CLICK = `ObjC.import("CoreGraphics");
+function run(argv) {
+  const point = { x: Number(argv[0]), y: Number(argv[1]) };
+  // Moved, left down, left up, at the HID event tap (0).
+  for (const type of [5, 1, 2]) {
+    $.CGEventPost(0, $.CGEventCreateMouseEvent(null, type, point, 0));
+    delay(0.1);
+  }
+}`;
+async function pressOnScreen(pid: number, page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The element to press is not on screen");
+  await pressAt(pid, page, box.x + box.width / 2, box.y + box.height / 2);
+}
+/** The same press at a point of the page, in its own coordinates. */
+async function pressAt(pid: number, page: Page, x: number, y: number) {
+  execFileSync("/usr/bin/osascript", [
+    "-e",
+    `tell application "System Events" to set frontmost of (first application process whose unix id is ${pid}) to true`,
+  ]);
+  const origin = await page.evaluate(() => ({
+    x: window.screenX,
+    y: window.screenY + window.outerHeight - window.innerHeight,
+  }));
+  execFileSync("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    MOUSE_CLICK,
+    String(origin.x + x),
+    String(origin.y + y),
+  ]);
+}
+
+/** Connects the app to an in-memory gateway, so the shell and its title bar show. */
+async function connect(page: Page, url: string) {
+  await page.getByRole("button", { name: "Advanced" }).click();
+  await page.getByPlaceholder("Gateway address").fill(url);
+  await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+  await expect(page.locator(".rail")).toBeVisible();
+}
+
+test.describe("the app's own checks", () => {
+  test.use({ installer: "mac", quietChecks: true });
+  test("F-231: an update found at launch shows itself at the top left, and downloads on a press", async ({
+    desktopApp,
+  }) => {
+    const { page, server, filePath, rendererRequests } = desktopApp;
+    desktopApp.resume();
+    const gateway = await sidebarGateway();
+    try {
+      // Nobody pressed anything: the check at launch read the feed and nothing else.
+      await expect.poll(() => feedRequests(server)).toEqual(["/stable"]);
+      await connect(page, gateway.url);
+      const button = page.getByTestId("titlebar").getByRole("button", {
+        name: "Update available: Clawtrate 1.1.0",
+      });
+      await expect(button).toBeVisible();
+      expect(feedRequests(server)).toEqual(["/stable"]);
+      await button.click();
+      const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+      await panel.getByRole("button", { name: "Download", exact: true }).click();
+      await expect(
+        page
+          .getByTestId("titlebar")
+          .getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" }),
+      ).toBeVisible(longWait(checkWait));
+      expect(feedRequests(server)).toEqual(["/stable", filePath]);
+      expect(rendererRequests).toEqual([]);
+    } finally {
+      await gateway.close();
+    }
+  });
+});
+
+// These post real mouse input to the whole desktop: only ever on a throwaway GitHub-hosted Mac,
+// never on a person's own machine or a self-hosted runner.
+const hostedMac =
+  process.platform === "darwin" &&
+  process.env.GITHUB_ACTIONS === "true" &&
+  process.env.RUNNER_ENVIRONMENT === "github-hosted";
+if (hostedMac)
+  test.describe("F-231: the title bar, pressed with the mouse", () => {
+    test.use({ installer: "mac" });
+    test("F-524: the update's panel opened from the title bar takes a click", async ({
+      desktopApp,
+    }) => {
+      const { page, pid, profile } = desktopApp;
+      desktopApp.resume();
+      const gateway = await sidebarGateway();
+      try {
+        await connect(page, gateway.url);
+        await openUpdates(page);
+        await requestFile(page);
+        await expect(
+          page.getByRole("button", { name: "Restart to Update", exact: true }),
+        ).toBeVisible(longWait(checkWait));
+        await page.keyboard.press("Escape");
+        const button = page.getByTestId("titlebar").getByRole("button", {
+          name: "Restart to Update: Clawtrate 1.1.0",
+        });
+        const panel = page.getByTestId("titlebar").getByRole("dialog", { name: "Clawtrate 1.1.0" });
+        // The button sits in its own no-drag area: the mouse reaches it.
+        await pressOnScreen(pid(), page, button);
+        await expect(panel).toBeVisible();
+        // Held while preparing, so the window stays to show what Restart started.
+        writeFileSync(join(profile, "hold-inspect"), "");
+        await pressOnScreen(
+          pid(),
+          page,
+          panel.getByRole("button", { name: "Restart", exact: true }),
+        );
+        await expect(page.getByTestId("restarting")).toContainText(
+          "Your bots keep working while Clawtrate updates.",
+        );
+        await expect.poll(() => existsSync(join(profile, "restart-calls"))).toBe(true);
+      } finally {
+        rmSync(join(profile, "hold-inspect"), { force: true });
+        await gateway.close();
+      }
+    });
+
+    // Electron adds the conversation header's drag rectangle after the menu's own no-drag one,
+    // so only a press by the system's mouse shows which of the two takes it.
+    test("F-524: a bot's menu takes a click where it lies over the conversation header", async ({
+      desktopApp,
+    }) => {
+      const { page, pid } = desktopApp;
+      const gateway = await sidebarGateway();
+      try {
+        await page.getByRole("button", { name: "Advanced" }).click();
+        await page.getByPlaceholder("Gateway address").fill(gateway.url);
+        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+        await expect(page.locator(".rail")).toBeVisible();
+        // The window's smallest size, Work closed: the menu is moved up over the header.
+        execFileSync("/usr/bin/osascript", [
+          "-e",
+          `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
+        ]);
+        await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
+        if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
+          await page.getByRole("button", { name: "Hide work panel" }).click();
+        const row = page.getByTestId("bot").first();
+        const rowBox = (await row.boundingBox())!;
+        await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+          button: "right",
+        });
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        const item = (await menu.getByRole("menuitem").first().boundingBox())!;
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        const left = Math.max(item.x, header.x);
+        const right = Math.min(item.x + item.width, header.x + header.width);
+        const top = Math.max(item.y, header.y);
+        const bottom = Math.min(item.y + item.height, header.y + header.height);
+        expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
+        expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(
+          4,
+        );
+        // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
+        await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
+        await expect(menu).toHaveCount(0);
+      } finally {
+        await gateway.close();
+      }
+    });
+  });
+
 async function openUpdates(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   if (!(await page.locator(".updates-section").isVisible()))
@@ -866,9 +1047,7 @@ test.describe("unsigned build", () => {
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
     const check = page.getByRole("button", { name: "Check for Updates" });
-    await expect(check).toHaveAccessibleDescription(
-      "Checks 127.0.0.1 for a newer build, only when you choose to.",
-    );
+    await expect(check).toHaveAccessibleDescription("Checks 127.0.0.1 for a newer build.");
     await check.click();
     await expect.poll(() => feedRequests(server)).toEqual(["/stable", "/stable"]);
     await expect(page.locator(".update-result dd")).toHaveText(

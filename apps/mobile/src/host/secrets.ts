@@ -37,6 +37,11 @@ function tokensIn(key: string, value: string): string[] {
   }
   if (!parsed || typeof parsed !== "object") return [];
   const record = parsed as Record<string, unknown>;
+  // Core seals the computer sign-in as a device-token record, with the password in token.
+  if (key.endsWith(":desktop-sign-in"))
+    return [record.username, record.token].filter(
+      (part): part is string => typeof part === "string",
+    );
   // The saved connection carries the bootstrap token; a token record its device token.
   if (key === "connection" || key.startsWith("deviceToken:")) {
     return typeof record.token === "string" ? [record.token] : [];

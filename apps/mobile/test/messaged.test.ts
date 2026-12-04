@@ -76,7 +76,9 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -95,6 +97,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       setAccessibilityFocus: () => {},
@@ -102,16 +105,6 @@ vi.mock("react-native", async () => {
       isReduceMotionEnabled: async () => false,
     },
     findNodeHandle: () => null,
-    Animated: {
-      View: "AnimatedView",
-      Value: class {
-        value: number;
-        constructor(value: number) {
-          this.value = value;
-        }
-      },
-      timing: () => ({ start: () => {}, stop: () => {} }),
-    },
   };
 });
 vi.mock("expo-clipboard", () => ({
@@ -995,15 +988,15 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
       onTasks: () => {},
       backLabel: `Back to ${SECRET}`,
     });
-    expect(textOf(one(drawn, "task-line"))).toBe("Otto");
+    expect(one(drawn, "title-pill").props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
     // Back's label names a bot, whose name is scrubbed before it is said.
     const back = drawn.renderer.root.findAll((node) => node.props.accessibilityLabel);
     const said = back.map((node) => node.props.accessibilityLabel as string);
     expect(said).toContain(`Back to ${REDACTED}`);
     expect(said.join(" ")).not.toContain(SECRET);
-    const tasks = one(drawn, "conversation-tasks");
-    expect(tasks.props.accessibilityLabel).toBe("Otto's tasks, 1");
-    expect(styleOf(tasks).minHeight).toBeGreaterThanOrEqual(44);
+    const more = one(drawn, "chat-more");
+    expect(more.props.accessibilityLabel).toBe("More chat actions");
     scroll.scrollToEnd.mockClear();
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });

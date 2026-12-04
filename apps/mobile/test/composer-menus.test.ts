@@ -51,7 +51,9 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -62,6 +64,7 @@ vi.mock("react-native", async () => {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
     },

@@ -86,7 +86,7 @@ export type DesktopPane = {
   control: boolean;
   /** The computer refused the last sign-in: it was forgotten, and the form shows again. */
   refused: boolean;
-  /** The open observer's number: the viewer reads and writes only it. 0 before the first. */
+  /** The open observer's number: the viewer reads and writes only it. 0 when starting without one. */
   n: number;
 };
 
@@ -131,6 +131,11 @@ export function desktopSignIns(deps: {
   gatewayUrl(): string | null;
 }): DesktopSignIns & {
   forget(gateway: { gatewayId: string | null; gatewayUrl: string | null }): Promise<void>;
+  forgetSaved(
+    url: string,
+    gatewayIds: readonly string[],
+    retainedIds: readonly string[] | null,
+  ): Promise<void>;
 } {
   const session = deps.session;
   const at = (gatewayId = deps.gatewayId()) => {
@@ -153,18 +158,25 @@ export function desktopSignIns(deps: {
     chain = next.catch(() => undefined);
     return next;
   };
-  const forget = (gateway: { gatewayId: string | null; gatewayUrl: string | null }) => {
-    forgets += 1;
+  const forgetAt = (
+    url: string | null,
+    gatewayIds: readonly (string | null)[],
+    retainedIds: readonly string[] | null = [],
+  ) => {
+    const current = deps.gatewayId();
+    if (retainedIds && (!current || !retainedIds.includes(current))) forgets += 1;
     return serial(async () => {
-      const index = byAddress(gateway.gatewayUrl);
-      const kept = index ? await deps.storage.get(index).catch(() => null) : null;
-      for (const gatewayId of new Set([gateway.gatewayId, kept])) {
-        const place = gatewayId ? at(gatewayId) : null;
+      const index = byAddress(url);
+      // An unverified saved address can still belong to the indexed gateway.
+      const indexed = index ? await deps.storage.get(index).catch(() => null) : null;
+      const erase = retainedIds ? new Set([...gatewayIds, indexed]) : [];
+      for (const gatewayId of erase) {
+        const place = gatewayId && !retainedIds?.includes(gatewayId) ? at(gatewayId) : null;
         if (!place) continue;
         session.delete(place.key);
         await deps.storage.delete(place.key);
       }
-      if (index && kept !== null) await deps.storage.delete(index);
+      if (index && indexed !== null) await deps.storage.delete(index);
     });
   };
   return {
@@ -210,8 +222,9 @@ export function desktopSignIns(deps: {
         );
       });
     },
-    clear: () => forget({ gatewayId: deps.gatewayId(), gatewayUrl: deps.gatewayUrl() }),
-    forget,
+    clear: () => forgetAt(deps.gatewayUrl(), [deps.gatewayId()]),
+    forget: ({ gatewayId, gatewayUrl }) => forgetAt(gatewayUrl, [gatewayId]),
+    forgetSaved: forgetAt,
   };
 }
 
@@ -567,7 +580,7 @@ export class DesktopView {
     if (!this.shown || this.status() !== "sign-in") return;
     this.close();
     const turn = this.turn;
-    this.patch({ status: "connecting", asks: null, refused: false });
+    this.patch({ status: "connecting", asks: null, refused: false, n: 0 });
     await this.ctx.signIns.save(signIn).catch(() => undefined);
     if (turn !== this.turn) return;
     await this.observe(false, signIn);
@@ -809,7 +822,7 @@ export class DesktopView {
 
   /** The stream's bytes the viewer hasn't had, once there are some; its end once it ended. */
   read(n: number): Promise<DesktopRead> {
-    if (n !== this.ctx.get()?.n) return Promise.resolve({ end: true });
+    if (n === 0 || n !== this.ctx.get()?.n) return Promise.resolve({ end: true });
     if (this.chunks.length > 0) return Promise.resolve(this.take());
     if (this.ended) return Promise.resolve({ end: true });
     // One reader: an earlier read waiting gives way.

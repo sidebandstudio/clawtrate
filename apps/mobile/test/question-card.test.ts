@@ -32,13 +32,14 @@ import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { PROTECTED_BAND } from "../src/components/Top.tsx";
+import { STRIP_BAND } from "../src/components/Top.tsx";
+import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
-import { CHAT_MIN } from "../src/presentation/panes.ts";
+import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -52,6 +53,7 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   focused: [] as string[],
   gatewayRead: vi.fn(),
+  choose: undefined as ((index: number) => void) | undefined,
 }));
 
 vi.mock("react-native", async () => ({
@@ -63,6 +65,12 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Keyboard: { dismiss: () => {} },
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (_: unknown, choose: (index: number) => void) => {
+      native.choose = choose;
+    },
+    dismissActionSheet: () => {},
+  },
   Image: "Image",
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
@@ -172,6 +180,7 @@ beforeEach(() => {
   windowed.chat = [0, 0, 390, 400];
   windowed.field = [0, 120, 390, 48];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 /** What each test drew and opened: put away after it, also when an assertion failed. */
 const live = { renderers: [] as ReactTestRenderer[], clients: [] as ClawtrateClient[] };
@@ -258,14 +267,16 @@ const createNodeMock = (element: ReactElement) =>
       ? input
       : (element.props as { testID?: string }).testID === "question-own-row"
         ? fieldRow
-        : (element.props as { testID?: string }).testID === "title-pill"
-          ? { id: "title-pill" }
+        : (element.props as { testID?: string }).testID === "chat-more"
+          ? { id: "chat-more" }
           : element.type === "View" &&
               (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
             ? { id: "file-heading" }
             : null;
 
 type Screen = {
+  shape?: WindowShape;
+  BarView?: (props: BarProps) => ReactElement;
   task?: Task;
   swipe?: boolean;
   onRead?: () => void;
@@ -297,6 +308,7 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
   }
   let renderer!: ReactTestRenderer;
   await act(async () => {
+    const chat = createElement(Live, screen);
     renderer = create(
       createElement(
         RuntimeContext.Provider,
@@ -304,7 +316,13 @@ async function draw(client: ClawtrateClient, screen: Screen = {}): Promise<Drawn
         createElement(
           ThemeContext.Provider,
           { value: themeFor(screen.dark ? "dark" : "light") },
-          createElement(Live, screen),
+          screen.shape && screen.BarView
+            ? createElement(
+                VerticalBarHost.Provider,
+                { value: { shape: screen.shape, BarView: screen.BarView } },
+                chat,
+              )
+            : chat,
         ),
       ),
       { createNodeMock },
@@ -1181,7 +1199,7 @@ describe("opening a task that waits for an answer", () => {
     const { client } = await asked([ROUTE]);
     const drawn = await draw(client, { task: WAITING });
     const { scroller, row } = await laidOut(drawn);
-    expect(moves()).toEqual([{ y: 60 + 1_500 - PROTECTED_BAND - S["space-2"], animated: false }]);
+    expect(moves()).toEqual([{ y: 60 + 1_500 - STRIP_BAND - S["space-2"], animated: false }]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
       row.props.onLayout(layout(1_520, 340));
@@ -1461,8 +1479,39 @@ describe("a task's files on iPhone", () => {
       { timeout: 3000 },
     );
   }
-  const open = (drawn: Drawn) => press(one(drawn, "title-pill"));
+  const open = async (drawn: Drawn) => {
+    await press(one(drawn, "chat-more"));
+    await act(async () => native.choose?.(0));
+  };
   const back = (drawn: Drawn, to: string) => press(buttons(drawn, `Back to ${to}`)[0]!);
+
+  it("F-622: closing Task details returns focus to More in the system bar", async () => {
+    const focused = vi.fn();
+    const { drawn } = await setup({
+      shape: {
+        width: 459,
+        height: 667,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+        regions: [],
+      },
+      BarView: (props) => {
+        if (props.focusItem) focused(props.focusItem);
+        return createElement("NativeBar", { ...props, testID: "native-bar" });
+      },
+    });
+    const barPress = (id: string) =>
+      act(async () => one(drawn, "native-bar").props.onItemPress({ nativeEvent: { id } }));
+    await barPress("chat-more");
+    await act(async () => native.choose?.(0));
+    expect(one(drawn, "task-info")).toBeDefined();
+    await barPress("back");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+    expect(focused).toHaveBeenCalledExactlyOnceWith("chat-more");
+  });
 
   it("F-618: swipes from the reader through its folders and info to chat without reading or focusing previews", async () => {
     const onRead = vi.fn();
@@ -1512,7 +1561,7 @@ describe("a task's files on iPhone", () => {
     await (await drag()).release(240);
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(one(drawn, "transcript")).toBeDefined();
-    expect(native.focused).toContain("title-pill");
+    await rendered(() => native.focused.includes("chat-more"));
     expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
   });
 
@@ -1576,10 +1625,9 @@ describe("a task's files on iPhone", () => {
           : [{ name: "notes", path: "notes", kind: "directory" }],
     });
     expect(gateway.calls("sessions.files.list")).toEqual([]);
-    expect(one(drawn, "title-pill").props).toMatchObject({
+    expect(one(drawn, "chat-more").props).toMatchObject({
       accessibilityRole: "button",
-      accessibilityHint: "Opens task info",
-      style: { minHeight: 44 },
+      accessibilityLabel: "More chat actions",
     });
     await open(drawn);
     await rendered(() => !!noteRow(drawn));
@@ -1682,7 +1730,7 @@ describe("a task's files on iPhone", () => {
     await back(drawn, "chat");
     expect(one(drawn, "transcript")).toBe(transcript);
     expect(chat.props.accessibilityElementsHidden).toBe(false);
-    expect(native.focused.at(-1)).toBe("title-pill");
+    await rendered(() => native.focused.at(-1) === "chat-more");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
   });
 
@@ -1751,7 +1799,10 @@ describe("a task's files on iPhone", () => {
     });
     await act(async () => second.resolve(answer("Old gateway read")));
     expect(all(drawn, "task-info")).toHaveLength(0);
-    expect(one(drawn, "title-pill").props.onPress).toBeUndefined();
+    native.choose = undefined;
+    await press(one(drawn, "chat-more"));
+    await act(async () => native.choose?.(0));
+    expect(all(drawn, "task-info")).toHaveLength(0);
   });
 
   it("holds Share and Save to Files after reconnect until the open file is read again", async () => {

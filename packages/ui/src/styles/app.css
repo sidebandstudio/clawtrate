@@ -40,6 +40,16 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* While anything is open over the window (a dialog, a menu, a popover, a modal drawer, or a view
+   marked data-covers-window), nothing in the window drags it: open-over-window.ts marks the root,
+   and every element then has no region at all. Electron lays its drag regions over the no-drag
+   ones in its own order, so a drag band under an overlay could otherwise take a press meant for
+   the overlay. No region rather than no-drag, so the page does not count every element as a
+   region on each layout. */
+:root[data-covered] * {
+  -webkit-app-region: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
