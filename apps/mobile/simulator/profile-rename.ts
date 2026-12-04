@@ -199,7 +199,9 @@ export async function checkNameSaves(
   };
   const error = (words: string) => ({ id: "profile-edit-error", text: `^${lit(words)}$` });
   const confirmed = (name: string) => [
-    waitGone({ id: "profile-edit-save" }),
+    // config.patch alone took 56 s on CI. The editor closes after reading the new name
+    // from the gateway and recording the confirmed rename, on top of the write itself.
+    waitGone({ id: "profile-edit-save" }, 180_000),
     waitFor({ id: "profile-name", text: name }),
   ];
 
