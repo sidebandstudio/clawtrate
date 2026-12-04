@@ -19,21 +19,21 @@
       - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI openai:work, Subscription, Marlow, Otto. Open.": OpenAI work Connected
+        - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI · work Connected
       - listitem:
-        - button "OpenAI openai:home, Subscription, Pip. Open.": OpenAI home Connected
+        - button "OpenAI · home, Subscription, Pip. Open.": OpenAI · home Connected
       - listitem:
-        - button "xAI xai:personal, Subscription, Not used yet. Open.": xAI Connected
+        - button "xAI, Subscription, Not used yet. Open.": xAI Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
+        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic anthropic:manual, API key, Not used yet. Open.": Anthropic manual Connected
+        - button "Anthropic · manual, API key, Not used yet. Open.": Anthropic · manual Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic anthropic:pip, API key, Only Pip can use it. Open.": Anthropic pip Connected
+        - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic · pip Connected
     - region "Access": Read-only. Connecting and changing accounts needs admin access.
   - status
 - navigation "Bots":
