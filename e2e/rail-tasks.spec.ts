@@ -476,6 +476,108 @@ test("F-054: a small model names a new task, the same name on every device (#750
   }
 });
 
+test("F-054: Regenerate name puts a model's name back over a typed one, and says when the name already fits (#1673)", async () => {
+  test.setTimeout(240_000);
+  // A small model that writes titles, as in the case above (#750). Put back afterwards.
+  type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
+  type Provider = { models: Record<string, unknown>[] };
+  const got = await gatewayCall<Config>("config.get", {});
+  const own = got.config.models.providers.scripted!.models;
+  const small = { ...own[0]!, id: "dev-2", name: "Scripted small model" };
+  await gatewayCall("config.patch", {
+    raw: JSON.stringify({
+      models: { providers: { scripted: { models: [...own, small] } } },
+      agents: { defaults: { utilityModel: "scripted/dev-2" } },
+    }),
+    baseHash: got.hash,
+  });
+  try {
+    const before = new Set((await listed("pip")).map((row) => row.key));
+    await botRow(page, "Pip").first().click();
+    await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+    await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
+    await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
+    const words = `Water the tomato beds ${STAMP}`;
+    await page.getByTestId("composer-input").fill(words);
+    await page.getByTestId("composer-input").press("Enter");
+    let key = "";
+    await gateway
+      .poll(
+        async () => {
+          key = (await listed("pip")).find((row) => !before.has(row.key))?.key ?? "";
+          return key;
+        },
+        { timeout: 20_000 },
+      )
+      .toMatch(/^agent:pip:dashboard:/);
+    made.add(key);
+    const named = async () => (await listed("pip")).find((each) => each.key === key);
+    // 1. The model's name, by itself: not the name made with no model.
+    let name = "";
+    await gateway
+      .poll(
+        async () => {
+          const row = await named();
+          name = row?.autoLabel ?? "";
+          return name !== "" && name !== plainTaskName(words) && row?.label === undefined;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    const row = page.locator(`.task[data-key="${key}"]`);
+    await expect(row).toContainText(name, { timeout: 20_000 });
+    // 2. Renamed by hand, then "Regenerate name": the typed name gives way to the model's.
+    const typed = `Typed ${STAMP}`;
+    await taskMenu(page, name);
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.getByRole("textbox", { name: `Rename ${name}` }).fill(typed);
+    await page.keyboard.press("Enter");
+    await gateway.poll(async () => (await named())?.label, { timeout: 20_000 }).toBe(typed);
+    await expect(row).toContainText(typed, { timeout: 20_000 });
+    await taskMenu(page, typed);
+    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+    let again = "";
+    await gateway
+      .poll(
+        async () => {
+          const each = await named();
+          again = each?.autoLabel ?? "";
+          return each?.label === undefined && again !== "" && again !== typed;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    await expect(row).toContainText(again, { timeout: 20_000 });
+    await expect(row).not.toContainText(typed);
+    await expect(row).not.toHaveAttribute("aria-busy", "true");
+    await unfold(second, "Pip");
+    await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(again, {
+      timeout: 20_000,
+    });
+    // 3. Pressed again: the same name comes, so one line says it fits, and nothing changes.
+    await taskMenu(page, again);
+    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+    await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.", {
+      timeout: 60_000,
+    });
+    await expect(row).not.toHaveAttribute("aria-busy", "true");
+    await expect(row).toContainText(again);
+    const after = await named();
+    expect([after?.autoLabel, after?.label]).toEqual([again, undefined]);
+  } finally {
+    const now = await gatewayCall<Config>("config.get", {});
+    await gatewayCall("config.patch", {
+      raw: JSON.stringify({
+        models: { providers: { scripted: { models: own } } },
+        agents: { defaults: { utilityModel: null } },
+      }),
+      baseHash: now.hash,
+      replacePaths: ["models.providers.scripted.models"],
+    });
+  }
+});
+
 test("F-054: a task the gateway's models can't name gets a name with no model, and Regenerate name answers from its menu (#741, #1673)", async () => {
   test.setTimeout(180_000);
   const before = new Set((await listed("pip")).map((row) => row.key));
