@@ -402,6 +402,9 @@ test.describe("window dragging", () => {
       expect(await bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
       await open(page);
       expect(await dragging(page)).toEqual([]);
+      // Closed, the bands drag again.
+      await page.keyboard.press("Escape");
+      await expect.poll(() => bands(page)).toEqual(["titlebar", "rail-top", "conversation-header"]);
     });
 
   test.describe("1100", () => {
