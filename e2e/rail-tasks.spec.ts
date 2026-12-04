@@ -535,6 +535,19 @@ test("F-054: Regenerate name puts a model's name back over a typed one, and says
     await page.keyboard.press("Enter");
     await gateway.poll(async () => (await named())?.label, { timeout: 20_000 }).toBe(typed);
     await expect(row).toContainText(typed, { timeout: 20_000 });
+    // The bot's reply is in the history first, so both presses read the same conversation.
+    await gateway
+      .poll(
+        async () => {
+          const history = await gatewayCall<{ messages?: { role?: string }[] }>("chat.history", {
+            sessionKey: key,
+            limit: 50,
+          });
+          return (history.messages ?? []).some((each) => each.role === "assistant");
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
     await taskMenu(page, typed);
     await page.getByRole("menuitem", { name: "Regenerate name" }).click();
     let again = "";
