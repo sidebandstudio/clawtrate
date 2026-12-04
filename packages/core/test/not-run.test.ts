@@ -3621,6 +3621,57 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
     }
   });
 
+  it("only the live failure decides: a revisit, a settings change or a history read sends nothing", async () => {
+    const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+    const { client, transcript } = await openTask({ gateway });
+    try {
+      // The automatic send is refused at the call, and the person deletes it.
+      const id = client.sendMessage(KEY, "Check the disk.");
+      await until(() => transcript().runs[0]?.bound === true);
+      const again = notRunRetryKey(KEY, id);
+      const send = gateway.handlers["chat.send"]!;
+      gateway.handlers["chat.send"] = (params) => {
+        if ((params as Row).idempotencyKey === again)
+          throw new GatewayError({ code: "INVALID_REQUEST", message: "Refused." });
+        return send(params);
+      };
+      fail(gateway, id, UNAVAILABLE);
+      await until(
+        () => transcript().outbox.find((message) => message.id === again)?.status === "failed",
+      );
+      client.deleteMessage(KEY, again);
+      expect(transcript().outbox.some((message) => message.id === again)).toBe(false);
+      // A change of the turn limit revisits every task.
+      await client.setTurnLimit(30);
+      // A message whose failure this device learns only from history.
+      const later = client.sendMessage(KEY, "Check the disk again.");
+      await until(() => transcript().runs.some((run) => run.id === later && run.bound));
+      gateway.handlers["chat.history"] = () => ({
+        messages: [
+          userRow(later, "Check the disk again."),
+          {
+            ...beforeReplyRow(later),
+            content: `Your request couldn't be completed: ${UNAVAILABLE}`,
+          },
+        ],
+        hasMore: false,
+      });
+      client.reloadSession(KEY);
+      await until(() => {
+        const run = transcript().runs.find((each) => each.id === later);
+        return run?.state === "failed" && notRunCause(run.error?.message)?.kind === "passing-fault";
+      });
+      await sleep(100);
+      expect(gateway.calls("chat.send").map((each) => (each as Row).idempotencyKey)).toEqual([
+        id,
+        again,
+        later,
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("two devices on the conversation cause one run: only the sender sends it again, and the other's Try again shares its key", async () => {
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
     // The gateway runs a key once (`respondChatSendRetry`).
