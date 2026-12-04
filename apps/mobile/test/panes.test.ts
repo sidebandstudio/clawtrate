@@ -134,7 +134,7 @@ describe("the iPhone app's panes", () => {
     expect(panes(farEdge)).toEqual({ kind: "stack" });
   });
 
-  it("gives a chat the full inner display when the list is hidden and restores the split", () => {
+  it("F-666: gives a chat the full inner display when the list is hidden and restores the split", () => {
     for (const window of [UNFOLDED_PORTRAIT, UNFOLDED_LANDSCAPE]) {
       const layout = panes(window);
       if (layout.kind !== "split") throw new Error("expected a split");
