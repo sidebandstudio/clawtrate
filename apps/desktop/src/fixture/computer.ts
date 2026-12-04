@@ -33,7 +33,7 @@
 //                     (the fixture takes any but "wrong"), on and watched (a `computer`
 //                     call running, for working), unreachable, this device without admin, or this
 //                     app on the gateway's own computer. The picture is the scripted desktop's.
-//   &thismac=off|settingup|needsscreen|needsaccessibility|failed|awake|working
+//   &thismac=off|settingup|needsscreen|needsaccessibility|failed|needsadmin|awake|working
 //                     this Mac for the bot (`this-mac.ts`): the row on the gateway's own computer,
 //                     in that state; working is Juniper's. The row's press shows its few words.
 //   &takerace=grant   a grant that arrives after the take was cancelled
@@ -142,6 +142,7 @@ export const THIS_MAC_STATES = {
   needsscreen: "needs-screen",
   needsaccessibility: "needs-accessibility",
   failed: "failed",
+  needsadmin: "needs-admin",
   awake: "awake",
   working: "working",
 } as const;

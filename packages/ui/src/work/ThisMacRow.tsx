@@ -62,6 +62,16 @@ export function ThisMacRow({ bridge, name, pane }: ThisMacRowProps) {
           </span>
         )}
       </button>
+      {status === "needs-admin" && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => void bridge.send({ type: "requestAccess", tier: "admin" }).catch(() => {})}
+        >
+          Request admin access
+        </button>
+      )}
       {(fix || status === "failed") && (
         <button type="button" className="button" data-size="sm" onClick={press}>
           {fix ? "Allow" : "Retry"}
