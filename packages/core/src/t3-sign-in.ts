@@ -59,8 +59,11 @@ export type T3StartAnswer =
   /** Saving the address or recording the window didn't go through: nothing more was sent. */
   | { status: "stopped"; outcome: T3Outcome };
 
-/** How often an open window asks whether its link was used. */
+/** How often an open window asks whether its link was used, and looks at the clock for its bound. */
 export const T3_CHECK_MS = 3_000;
+
+/** How many times a switch-off refused because the settings changed meanwhile is sent in all. */
+const OFF_TRIES = 3;
 
 export type T3Timers = {
   after: (run: () => void, ms: number) => unknown;
@@ -192,6 +195,18 @@ export class T3SignInEngine {
     }
   }
 
+  /**
+   * The person is leaving this gateway (another one chosen, or this one forgotten or suspended):
+   * an open window is closed on it first, read back. When that can't be done (the connection is
+   * already gone), the next connect to that gateway does it.
+   */
+  async leaving(): Promise<void> {
+    const live = this.live;
+    if (!live) return;
+    this.drop();
+    await this.close(live.gateway, { windowAt: null }, live).catch(() => {});
+  }
+
   /** The person's press: the address saved, the window recorded, then opened, then the link. */
   async start(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
     if (this.live) return { status: "link", link: this.live.link };
@@ -278,12 +293,7 @@ export class T3SignInEngine {
       bound: null,
     };
     this.live = live;
-    // The bound closes the window by itself, whatever ask or answer is still in flight.
-    live.bound = this.timers.after(
-      // `finish` drops this attempt first; a failure after that has nothing more to end.
-      () => void this.finish(live, "timed-out").catch(() => {}),
-      Math.max(attempt.windowAt + T3_WINDOW_MS - this.now(), 0),
-    );
+    this.watch(live);
     if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
     else this.tick(live);
     this.patch({ waiting: true });
@@ -297,10 +307,11 @@ export class T3SignInEngine {
    */
   async check(): Promise<void> {
     const live = this.live;
-    if (!live || live.checking) return;
+    if (!live) return;
+    if (this.over(live)) return this.finish(live, "timed-out").catch(() => {});
+    if (live.checking) return;
     live.checking = true;
     try {
-      if (this.now() - live.windowAt >= T3_WINDOW_MS) return await this.finish(live, "timed-out");
       // A return this computer listens for answers for itself: nothing is asked meanwhile.
       if (live.listening) return;
       let login: ReturnType<typeof readLogin>;
@@ -353,6 +364,28 @@ export class T3SignInEngine {
     }
   }
 
+  /** The bound is the clock's, from the window's time in the receipt. */
+  private over(live: Live): boolean {
+    return this.now() - live.windowAt >= T3_WINDOW_MS;
+  }
+
+  /**
+   * The bound closes the window by itself, whatever ask or answer is still in flight. It looks at
+   * the clock at least every `T3_CHECK_MS`: a timer a sleeping computer held back closes a window
+   * past its bound as soon as it wakes.
+   */
+  private watch(live: Live): void {
+    live.bound = this.timers.after(
+      () => {
+        if (this.live !== live) return;
+        // `finish` drops this attempt first; a failure after that has nothing more to end.
+        if (this.over(live)) void this.finish(live, "timed-out").catch(() => {});
+        else this.watch(live);
+      },
+      Math.min(Math.max(live.windowAt + T3_WINDOW_MS - this.now(), 0), T3_CHECK_MS),
+    );
+  }
+
   /** The next ask, `T3_CHECK_MS` after the last one ended, while the window is open. */
   private tick(live: Live): void {
     live.poll = this.timers.after(() => {
@@ -368,9 +401,10 @@ export class T3SignInEngine {
    */
   async end(stamp: GatewayStamp): Promise<T3Outcome> {
     const gateway = await this.deps.gateway("Switching T3 Code off", stamp);
+    const live = this.live ?? undefined;
     this.drop();
     this.patch({ ended: null, tried: null });
-    return this.close(gateway, { windowAt: null });
+    return this.close(gateway, { windowAt: null }, undefined, live);
   }
 
   /** Disconnect: exactly Clawtrate's entry taken out, then its receipt; read back. As `end`. */
@@ -405,18 +439,28 @@ export class T3SignInEngine {
     });
   }
 
-  /** Switch off, on `attempt`'s entry only when given; what is shown is what the gateway holds. */
+  /**
+   * Switch off, on `attempt`'s entry only when given; what is shown is what the gateway holds. A
+   * switch-off refused because the settings changed between its read and its patch is sent again
+   * from a fresh read, a few times, while the gateway still holds `held`'s entry (any of
+   * Clawtrate's, without one); only then is it left on, for Turn off.
+   */
   private async close(
     gateway: T3Gateway,
     marks: { windowAt: null; signedInAt?: number },
     attempt?: T3Attempt,
+    held: T3Attempt | undefined = attempt,
   ): Promise<T3Outcome> {
-    const outcome = await switchT3Code(
-      gateway,
-      false,
-      marks,
-      attempt ? (seen) => sameAttempt(seen, attempt) : undefined,
-    );
+    const only = attempt ? (seen: T3CodeView) => sameAttempt(seen, attempt) : undefined;
+    let outcome = await switchT3Code(gateway, false, marks, only);
+    for (
+      let tries = 1;
+      tries < OFF_TRIES &&
+      outcome.status === "changed" &&
+      (held ? sameAttempt(outcome.view, held) : outcome.view.entry === "ours");
+      tries += 1
+    )
+      outcome = await switchT3Code(gateway, false, marks, only);
     if ("view" in outcome && outcome.view) this.show(outcome.view);
     else await this.read().catch(() => {});
     return outcome;

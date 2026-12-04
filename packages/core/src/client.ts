@@ -3221,6 +3221,8 @@ export class ClawtrateClient {
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
       if (switched) this.requireNoPendingGatewayMessages();
+      // T3 Code's sign-in window is closed on the gateway it was opened on, before leaving it.
+      if (switched) await this.t3.leaving();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -3285,6 +3287,7 @@ export class ClawtrateClient {
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
+      if (this.settings?.url !== url) await this.t3.leaving();
       this.selectionApplied = selection;
       // The person chose to connect, and that choice is now the attempt: a new pairing may ask
       // for full access, unless a refusal or loss accepted since this Connect began says not.
@@ -3344,6 +3347,7 @@ export class ClawtrateClient {
     return this.changeConnection(async () => {
       const target = validateGatewayUrl(url);
       if (!this.isAllowed(target)) throw new GatewayNotAllowedError(target);
+      if (this.settings?.url !== target) await this.t3.leaving();
       this.selectionApplied = selection;
       if (this.settings?.url !== target) this.abandonAccessRequest("Switched to another gateway.");
       this.setupCode = null;
@@ -3436,6 +3440,7 @@ export class ClawtrateClient {
         this.selectAgain(asked, previous);
         return;
       }
+      await this.t3.leaving();
       // Forgotten first: a gateway the host could not forget stays connected, as it stays saved,
       // and stays the selection it was. A record another client on this store saved or changed
       // since is that client's, and stays, even for this gateway.
@@ -3849,6 +3854,7 @@ export class ClawtrateClient {
   async suspend(): Promise<void> {
     return this.connectionCommand(async (stops) => {
       if (!this.settings) return;
+      await this.t3.leaving();
       // Saved, so a restart does not reconnect by itself; a token typed for this attempt ends with it.
       // Taken before the read: a refusal during it ends the attempt and drops its token from memory.
       const url = this.settings.url;
