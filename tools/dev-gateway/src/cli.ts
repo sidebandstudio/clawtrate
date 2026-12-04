@@ -2175,6 +2175,7 @@ async function stopProcess(target: StopTarget, identify: Identify): Promise<bool
  */
 async function stopLocked(inst: DevInstance): Promise<void> {
   if (!lstatOrNull(inst.runFile)) {
+    forgetStandInAddress(inst);
     console.log(
       `Nothing to stop: this checkout has no running processes on record for ${label(inst)}.`,
     );
@@ -2197,6 +2198,7 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     // The folder is gone or holds another run: the file proves nothing about
     // any process, so it is dropped and nothing is signalled.
     rmSync(inst.runFile, { force: true });
+    forgetStandInAddress(inst);
     console.log(
       `Discarded this checkout's stale run file for ${label(inst)}: ` +
         `${marker ? "its folder now holds another run" : "its folder is gone"}. Nothing was signalled.`,
@@ -2257,6 +2259,12 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     );
   }
   rmSync(inst.runFile, { force: true });
+  forgetStandInAddress(inst);
+}
+
+/** T3 Code's stand-in goes with the run, so no later run finds its address. */
+function forgetStandInAddress(inst: DevInstance): void {
+  rmSync(join(inst.runDir, T3_CODE_ADDRESS_FILE), { force: true });
 }
 
 function lstatOrNull(path: string) {

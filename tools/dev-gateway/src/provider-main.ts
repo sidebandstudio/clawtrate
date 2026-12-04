@@ -5,7 +5,7 @@
 
 import { startFakeProvider } from "./fake-provider.ts";
 import { startScriptedPages } from "./scripted-pages.ts";
-import { startT3CodeHttp } from "./t3-code-http.ts";
+import { standInPort, startT3CodeHttp } from "./t3-code-http.ts";
 import { PROVIDER_PORT } from "./env.ts";
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
@@ -24,7 +24,9 @@ const server = startFakeProvider({
 server.on("listening", () => console.log(`scripted provider listening on 127.0.0.1:${port}`));
 const pages = pagesPort ? startScriptedPages({ port: pagesPort, log }) : null;
 pages?.on("listening", () => console.log(`scripted pages listening on 127.0.0.1:${pagesPort}`));
-const t3Port = process.env.SCRIPTED_T3_CODE_PORT ? Number(process.env.SCRIPTED_T3_CODE_PORT) : null;
+const t3Port = process.env.SCRIPTED_T3_CODE_PORT
+  ? standInPort(process.env.SCRIPTED_T3_CODE_PORT, port)
+  : null;
 const t3 = t3Port ? await startT3CodeHttp(t3Port, log) : null;
 if (t3) console.log(`T3 Code's stand-in listening on ${t3.url}`);
 const shutdown = () => {

@@ -2,12 +2,22 @@
 // discovery documents to a tool call that carries its token, and how an instance gets it. It
 // listens on a port the system picks, on loopback.
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { devConfig, main, openInstance, sandboxProblems, start } from "../src/cli.ts";
-import { startT3CodeHttp, T3_APPROVE_LABEL } from "../src/t3-code-http.ts";
+import { Server } from "node:http";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import {
+  devConfig,
+  main,
+  openInstance,
+  sandboxProblems,
+  start,
+  stop,
+  T3_CODE_ADDRESS_FILE,
+} from "../src/cli.ts";
+import { standInPort, startT3CodeHttp, T3_APPROVE_LABEL } from "../src/t3-code-http.ts";
+import { liveProcess, seedInstance, stopChildren, tempDir, testInstance } from "./fixtures.ts";
 
 const PORTS = { gatewayPort: 19400, providerPort: 19410 };
 const STAND_IN = "http://127.0.0.1:19409/mcp";
@@ -15,6 +25,7 @@ const CALLBACK = "http://127.0.0.1:19400/oauth/mcp/callback";
 
 const closing: (() => Promise<void>)[] = [];
 const temps: string[] = [];
+afterAll(stopChildren);
 afterEach(async () => {
   for (const close of closing.splice(0)) await close();
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -114,22 +125,30 @@ describe("T3 Code's HTTP stand-in", () => {
       }),
     );
     expect(JSON.stringify(listed)).toContain("t3_thread_send");
-    // What happened, as a check reads it: counts and calls, never a code or a token.
+    await mcp(t3.url, String(token.access_token), {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "t3_thread_send", arguments: { threadId: "t-1", message: "a private line" } },
+    });
+    // What happened, as a check reads it: counts and tool names, never a code, a token or what
+    // a call carried.
     const log = await json(await fetch(`${t3.origin}/stand-in/log`));
     expect(log).toEqual({
       registered: 1,
       approved: 1,
       tokens: 1,
-      calls: [],
+      calls: ["t3_thread_send"],
       refused: 1,
-      served: 1,
+      served: 2,
     });
     expect(JSON.stringify(log)).not.toContain(String(token.access_token));
+    expect(JSON.stringify(log)).not.toContain("a private line");
     // Withdrawn, as T3 Code's Settings would: the token is refused from then on.
     await fetch(`${t3.origin}/stand-in/revoke`, { method: "POST" });
     const after = await mcp(t3.url, String(token.access_token), {
       jsonrpc: "2.0",
-      id: 3,
+      id: 4,
       method: "tools/list",
     });
     expect(after.status).toBe(401);
@@ -196,5 +215,38 @@ describe("--with-t3-code-sign-in", () => {
     expect(sandboxProblems(entry({}), PORTS)).toEqual(
       expect.arrayContaining(["mcp.servers.t3code is not allowed"]),
     );
+  });
+
+  it("listens on its instance's own port or one the system picks, never T3 Code's own", async () => {
+    expect(standInPort("19409", PORTS.providerPort)).toBe(19409);
+    for (const asked of ["3773", "19408", "19429", "0", "", "19409x"])
+      expect(() => standInPort(asked, PORTS.providerPort)).toThrow(/own port/);
+    // A scripted model outside the named range has no block, even where the sum would be 3773.
+    expect(() => standInPort("3773", 3774)).toThrow(/own port/);
+    // Refused before any listen: a double stands in for the listen, so nothing is bound.
+    const listen = vi.spyOn(Server.prototype, "listen").mockImplementation(() => {
+      throw new Error("listened");
+    });
+    try {
+      await expect(startT3CodeHttp(3773)).rejects.toThrow(/own port/);
+      expect(listen).not.toHaveBeenCalled();
+    } finally {
+      listen.mockRestore();
+    }
+  });
+
+  it("leaves no address behind once its run is stopped", async () => {
+    const home = tempDir("clawtrate-t3-home-");
+    const runRoot = tempDir("clawtrate-t3-run-");
+    const inst = testInstance(home, runRoot, "t3stale");
+    const address = join(inst.runDir, T3_CODE_ADDRESS_FILE);
+    // A run that is stopped, and a stop with nothing running, as a start without the flag
+    // makes before anything else.
+    seedInstance(home, "t3stale", { runRoot, gateway: liveProcess(), provider: liveProcess() });
+    for (let round = 0; round < 2; round += 1) {
+      writeFileSync(address, `${STAND_IN}\n`);
+      await stop(inst);
+      expect(existsSync(address)).toBe(false);
+    }
   });
 });

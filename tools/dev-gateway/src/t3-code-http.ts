@@ -14,7 +14,7 @@
 //   POST /oauth/mcp/revoke                            withdraws a token
 //   POST /mcp                                         Streamable HTTP JSON-RPC; without a valid
 //                                                     token, 401 with T3 Code's challenge
-// and two of its own, for a check: GET /stand-in/log (what happened, counts and tool calls, never a
+// and two of its own, for a check: GET /stand-in/log (what happened, counts and tool names, never a
 // code or token) and POST /stand-in/revoke (every sign-in withdrawn, as T3 Code's Settings › Sharing
 // & access would).
 // What it simplifies, and says so: the approve page stands in for T3 Code's whole approval (a
@@ -27,6 +27,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { isNamedInstancePort, PROVIDER_PORT_OFFSET, T3_CODE_PORT_OFFSET } from "./instance.ts";
 import { createT3Code } from "./t3-code-mcp.ts";
 
 /** T3 Code's two MCP scopes (`MCP_OAUTH_SCOPES`). */
@@ -48,8 +49,8 @@ export type T3HttpLog = {
   registered: number;
   approved: number;
   tokens: number;
-  /** Tool calls that carried a valid token, by tool name. */
-  calls: { name: string; arguments: Record<string, unknown> }[];
+  /** Tool calls that carried a valid token, by tool name only. */
+  calls: string[];
   /** MCP requests refused for want of a valid token. */
   refused: number;
   /** MCP requests answered, each with a valid token. */
@@ -323,11 +324,7 @@ export function createT3CodeHttp(say: (line: string) => void = () => {}) {
         params?: Record<string, unknown>;
       };
       if (message.method === "tools/call") {
-        const params = message.params ?? {};
-        log.calls.push({
-          name: String(params.name),
-          arguments: (params.arguments as Record<string, unknown> | undefined) ?? {},
-        });
+        log.calls.push(String(message.params?.name));
       }
       const out = tools.handle(message);
       if (!out) return send(response, 202, "");
@@ -353,7 +350,20 @@ export function createT3CodeHttp(say: (line: string) => void = () => {}) {
   };
 }
 
-/** Start the stand-in on a loopback port (0: any free one). */
+/**
+ * The stand-in's port for the instance whose scripted model listens on `providerPort`: the one of
+ * its own block, or an error. Never T3 Code's own port, whatever the environment asks for.
+ */
+export function standInPort(requested: string, providerPort: number): number {
+  const own = providerPort - PROVIDER_PORT_OFFSET + T3_CODE_PORT_OFFSET;
+  if (!isNamedInstancePort(providerPort) || !isNamedInstancePort(own) || Number(requested) !== own)
+    throw new Error(
+      `T3 Code's stand-in listens only on its instance's own port, not ${JSON.stringify(requested)}`,
+    );
+  return own;
+}
+
+/** Start the stand-in on a loopback port: 0 (any free one) or a named instance's. */
 export async function startT3CodeHttp(
   port = 0,
   say?: (line: string) => void,
@@ -364,6 +374,8 @@ export async function startT3CodeHttp(
   revokeAll: () => void;
   close: () => Promise<void>;
 }> {
+  if (port !== 0 && !isNamedInstancePort(port))
+    throw new Error(`T3 Code's stand-in listens only on an instance's own port, not ${port}`);
   const standIn = createT3CodeHttp(say);
   const server: Server = createServer((request, response) => {
     standIn.handle(request, response).catch(() => {
