@@ -3,7 +3,7 @@
 // One tab stop: the chosen row, or the first when none is; arrows move and
 // choose; Home and End go to the ends; Space or Enter chooses.
 
-import type { AccountsState, Bot, GatewayAccount } from "@clawtrate/core";
+import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import {
@@ -201,6 +201,15 @@ export function AccountRow({
   const state = stateWord(account, now);
   const name = accountName(account, accounts);
   const { label } = accountParts(account, accounts);
+  // Two rows that would read alike are told apart by the plain end of the id ("home" of
+  // "openai:home"), as one grey line; the whole id stays on the account's page.
+  const reads = (each: GatewayAccount) => {
+    const own = accountParts(each, accounts).label;
+    return `${each.provider} ${own ? labelKey(own) : ""}`;
+  };
+  const twin = accounts.accounts.some(
+    (other) => other.id !== account.id && reads(other) === reads(account),
+  );
   return (
     <li>
       <button
@@ -210,7 +219,7 @@ export function AccountRow({
         aria-label={`${name}, ${state.word}. Open.`}
         onClick={onOpen}
       >
-        {/* Its provider and label: the id is on its page, never on the list (no machine words). */}
+        {/* Its provider and label: the id is on its page, not on the list (no machine words). */}
         <span className="b-choice-text">
           <span className="b-choice-title" title={name}>
             <span className="b-choice-name">
@@ -218,6 +227,9 @@ export function AccountRow({
               {label && <span> · {label}</span>}
             </span>
           </span>
+          {twin && (
+            <span className="b-choice-sub">{account.id.slice(account.id.indexOf(":") + 1)}</span>
+          )}
         </span>
         <span className="b-open-value">
           <span data-tone={state.tone ?? undefined}>{state.word}</span>

@@ -14,12 +14,22 @@ const GUIDE = readFileSync(
   "utf8",
 ).trim();
 
+/**
+ * Settings › General › Bot voice, where the switch's state, the hook and the guide are. A gateway
+ * without the plugin shows no Bot voice row, so those stay on General.
+ */
 async function openPane(page: Page, query = "", theme: "light" | "dark" = "light") {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
+  if (/voice=(missing|unclear)/.test(query)) return settings;
+  await settings
+    .getByRole("button", { name: /^Bot voice/ })
+    .first()
+    .click();
+  await expect(settings.getByRole("heading", { name: "Bot voice", level: 3 })).toBeVisible();
   return settings;
 }
 

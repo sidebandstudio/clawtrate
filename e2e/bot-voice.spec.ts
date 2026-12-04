@@ -266,6 +266,11 @@ async function openVoice() {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "General", exact: true }).click();
+  // Its page, with the hook: General's row has only the switch.
+  await settings
+    .getByRole("button", { name: /^Bot voice/ })
+    .first()
+    .click();
   return settings.getByRole("switch", { name: "Bot voice" });
 }
 

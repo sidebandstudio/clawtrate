@@ -2341,13 +2341,16 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   const titles = await group.locator(".b-choice-title").allInnerTexts();
   expect(new Set(titles).size).toBe(titles.length);
   await page.keyboard.press("Escape");
-  // Settings → Accounts: the rows read differently too, and each offers a label.
+  // Settings › Accounts: the rows read differently too, by the plain end of the id, and an
+  // account's page offers a label.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  const rows = await settings.locator(".b-choice-title").allInnerTexts();
+  const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
-  await settings.getByRole("button", { name: "Add a label to OpenAI openai:home" }).click();
+  await expect(settings.locator(".settings-account-rows")).not.toContainText("openai:");
+  await settings.locator('[data-account="openai:home"]').click();
+  await settings.getByRole("button", { name: "Add a label" }).click();
   const field = settings.getByRole("textbox", { name: "Label" });
   await expect(field).toBeFocused();
   await field.fill("Home");
