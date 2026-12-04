@@ -42,7 +42,6 @@ import {
   type ReadingContext,
   type Task,
 } from "@clawtrate/core";
-import { contextWords } from "../../../../packages/ui/src/format.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -156,7 +155,14 @@ import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentati
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
-import { chatRows, runningActionRow, runningWords } from "../transcript.ts";
+import {
+  chatFaceEnding,
+  chatFaceState,
+  chatReplyIdentity,
+  chatRows,
+  runningActionRow,
+  runningWords,
+} from "../transcript.ts";
 import {
   OUTBOX_WORDS,
   withOutgoing,
@@ -676,32 +682,19 @@ export function NoChat() {
   );
 }
 
-/** The transcript starts with its task's name and the context use the gateway reported. */
-function TaskHeading({ title, context }: { title: string; context: Task["context"] }) {
+/** The transcript starts with its task's name. */
+function TaskHeading({ title }: { title: string }) {
   const { redact } = useRuntime();
-  const words = contextWords(context);
   return (
-    <>
-      <Txt
-        testID="task-line"
-        accessibilityRole="header"
-        size={S["text-base"]}
-        weight="medium"
-        style={{ textAlign: "center" }}
-      >
-        {redact(title)}
-      </Txt>
-      {words && (
-        <Txt
-          testID="task-context"
-          size={S["text-xs"]}
-          color="text-faint"
-          style={{ textAlign: "center", fontVariant: ["tabular-nums"] }}
-        >
-          {words}
-        </Txt>
-      )}
-    </>
+    <Txt
+      testID="task-line"
+      accessibilityRole="header"
+      size={S["text-base"]}
+      weight="medium"
+      style={{ textAlign: "center" }}
+    >
+      {redact(title)}
+    </Txt>
   );
 }
 
@@ -916,7 +909,12 @@ export function Chat({
   const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
   const showingInfo = info && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
-  const closeInfo = () => setInfo(false);
+  const [focusMore, setFocusMore] = useState(false);
+  const moreButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const closeInfo = () => {
+    setInfo(false);
+    setFocusMore(true);
+  };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
   const visible = useRef(!obscured);
@@ -1615,6 +1613,15 @@ export function Chat({
 
   const taskCount = onTasks ? tasksUnderBot(state.tasksByBot[bot.id] ?? []).length : 0;
   const vertical = useVerticalBar(!covered);
+  useEffect(() => {
+    if (!focusMore) return;
+    const frame = requestAnimationFrame(() => {
+      if (!vertical && moreButton.current && !obscured)
+        AccessibilityInfo.sendAccessibilityEvent(moreButton.current, "focus");
+      setFocusMore(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusMore, obscured, vertical]);
   const back = redact(backLabel ?? `Back to ${bot.name}'s tasks`);
   const openTasks =
     onTasks &&
@@ -1646,18 +1653,13 @@ export function Chat({
       (index) => choices[index]?.press(),
     );
   };
-  const faceState =
-    running?.kind === "running"
-      ? running.state
-      : (runningWords(task, transcript, bot.name, fresh)?.state ?? "idle");
-  const reply = rows.findLast((row) => row.kind === "bot" || row.kind === "files")?.id ?? null;
-  const last = transcript?.runs.findLast(
-    ({ state }) => state === "completed" || state === "failed" || state === "stopped",
+  const faceState = chatFaceState(
+    task,
+    transcript,
+    running?.kind === "running" ? running : runningWords(task, transcript, bot.name, fresh),
   );
-  const faceEnding =
-    last && (last.state === "completed" || last.state === "failed" || last.state === "stopped")
-      ? { id: last.id, state: last.state }
-      : undefined;
+  const reply = chatReplyIdentity(rows, transcript);
+  const faceEnding = chatFaceEnding(transcript?.runs);
   const conversation = (
     <SafeAreaView
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -1678,6 +1680,7 @@ export function Chat({
         onBack={onBack}
         onProfile={canShowInfo ? onProfile : undefined}
         onMore={openMore}
+        moreRef={moreButton}
       />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         <ScrollView
@@ -1827,9 +1830,7 @@ export function Chat({
             onLayout={(event) => measure(TASK_LINE, event)}
             style={{ paddingBottom: S["space-2"] }}
           >
-            {(!task.isMain || task.context) && (
-              <TaskHeading title={task.isMain ? bot.name : task.title} context={task.context} />
-            )}
+            {!task.isMain && <TaskHeading title={task.title} />}
           </View>
           {body}
           {setupAsk?.state === "unasked" && (
@@ -1921,6 +1922,7 @@ export function Chat({
     <View style={{ flex: 1 }}>
       {vertical && !showingInfo && (
         <VerticalBar
+          focusItem={focusMore ? "chat-more" : undefined}
           actions={[
             barBack(back, onBack),
             barAction("chat-more", "ellipsis", "More chat actions", "trailing", openMore),

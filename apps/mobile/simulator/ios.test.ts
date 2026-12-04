@@ -1072,10 +1072,16 @@ describe("the iOS app", () => {
         tap({ id: "bot-otto" }),
         waitFor({ id: "chat-more" }, 20_000),
         see({ id: "title-pill", text: "Otto" }),
-        see({ id: "chat-face" }),
       ]);
       await inBar("back", "chat-more");
       await shoot("duo-bar-conversation");
+      await steps("duo-bar-task-details", [
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "chat-more" }),
+      ]);
+      await inBar("back", "chat-more");
       await steps("duo-bar-back-and-tasks", [
         ...chatTasks(),
         waitFor({ id: "bot-tasks-otto" }, 20_000),
@@ -3010,7 +3016,7 @@ describe("the iOS app", () => {
         expect(at.get(first)?.[0]?.[axis], first).toBeLessThan(at.get(second)?.[0]?.[axis] ?? -1);
       };
       await precedes(pip.id, marlow.id, "y1");
-      await precedes(juniper.id, otto.id, "y1");
+      await precedes(otto.id, juniper.id, "y1");
       await shoot("bot-order-before");
 
       await steps("bot-order-move-row", [{ longPressOn: pip }, waitFor("Move down", 10_000)]);
@@ -6762,7 +6768,7 @@ describe("the iOS app", () => {
     expect(sends).toHaveLength(2);
   });
 
-  it("F-059: on iPhone, a new task shows no context line until the gateway reports both counts, then its header shows the counts after each run", async ({
+  it("F-059: on iPhone, Task details shows context use when the gateway reports both counts after a run", async ({
     annotate,
   }) => {
     await firstRun("otto", annotate);
@@ -6796,8 +6802,15 @@ describe("the iOS app", () => {
         waitFor(heading),
         notSee({ id: "task-context" }),
         notSee("Context: .*"),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+        notSee({ id: "task-context" }),
       ]);
       await shoot("task-context-empty");
+      await steps("context-empty-back", [
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "chat-more" }),
+      ]);
 
       for (const [name, message, reply] of [
         ["first", "Please reply in plain text.", "Here is a plain reply"],
@@ -6824,17 +6837,17 @@ describe("the iOS app", () => {
           return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
         });
         await annotate(`The gateway reported "${words}" after the ${name} run.`);
-        await answered(`context-${name}-header`, key, [
+        await answered(`context-${name}-details`, key, [
           waitGone({ id: "stop" }),
-          scrollTo(heading, "UP", TRANSCRIPT_SCROLL_MS),
-          // A row under the floating controls counts as visible to Maestro. Drag the
-          // transcript to its top to dismiss the keyboard and uncover the whole heading.
-          { swipe: { start: "50%,35%", end: "50%,70%", duration: 450 } },
-          still,
-          see(heading),
+          notSee({ id: "task-context" }),
+          ...chatAction("Task details"),
           waitFor({ id: "task-context", text: lit(words) }),
         ]);
         await shoot(`task-context-${name}`);
+        await steps(`context-${name}-back`, [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "chat-more" }),
+        ]);
       }
     } finally {
       await front.close();

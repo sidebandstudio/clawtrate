@@ -1,5 +1,5 @@
 import type { Bot } from "@clawtrate/core";
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ComponentRef, type Ref } from "react";
 import { Pressable, View } from "react-native";
 import type { AvatarState } from "../../../../packages/ui/src/live.ts";
 import { replyMotion } from "../presentation/avatar-motion.ts";
@@ -25,6 +25,7 @@ export function ChatHeader({
   onBack,
   onProfile,
   onMore,
+  moreRef,
 }: {
   bot: Bot;
   pose: AvatarState;
@@ -37,6 +38,7 @@ export function ChatHeader({
   onBack: () => void;
   onProfile?: (() => void) | undefined;
   onMore: () => void;
+  moreRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -89,7 +91,7 @@ export function ChatHeader({
         accessibilityLabel={redact(bot.name)}
         accessibilityHint="Opens bot profile"
         disabled={!onProfile}
-        onPress={onProfile}
+        onPress={onProfile ? () => onProfile() : undefined}
         style={({ pressed }) => ({
           flexShrink: 1,
           alignItems: "center",
@@ -128,7 +130,7 @@ export function ChatHeader({
         </Txt>
       </Pressable>
       {!vertical && (
-        <RoundButton label="More chat actions" testID="chat-more" onPress={onMore}>
+        <RoundButton ref={moreRef} label="More chat actions" testID="chat-more" onPress={onMore}>
           <Txt weight="strong" size={20} maxFontSizeMultiplier={1} accessibilityElementsHidden>
             …
           </Txt>

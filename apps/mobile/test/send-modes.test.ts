@@ -60,7 +60,9 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -78,8 +80,9 @@ vi.mock("react-native", async () => {
         native.sheets.push({ options, choose }),
       dismissActionSheet: () => {},
     },
-    AppState: native.app,
+    AppState: Object.assign(native.app, { addEventListener: motion.AppState.addEventListener }),
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),

@@ -493,6 +493,7 @@ function Screens({
       seen={seen}
       now={now}
       kept={keptBot}
+      active={show.list === "home" && !newBotOpen && !settingsOpen}
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}

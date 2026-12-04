@@ -235,6 +235,7 @@ export function Home({
   seen,
   now,
   kept,
+  active = true,
   onOpenBot,
   onNewBot,
   onProfile,
@@ -247,6 +248,7 @@ export function Home({
   now: number;
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
+  active?: boolean;
   onOpenBot: (botId: string) => void;
   onNewBot?: () => void;
   onProfile: (botId: string) => void;
@@ -339,24 +341,36 @@ export function Home({
   const note = listNote(state.bots.length, state.discovery);
   const newBot = !!onNewBot && canWrite(state.connection);
   const entries: Entry[] = [];
-  if (main && mainGroup)
-    entries.push({
-      kind: "main",
-      id: `main:${main.bot.id}`,
-      row: main,
-      group: mainGroup,
-      pinned: mainGroup === model.pinned,
-    });
-  const pins = model.pinned.filter((row) => row !== main);
-  for (let i = 0; i < pins.length; i += 3)
-    entries.push({ kind: "pin", id: `pin:${pins[i]!.bot.id}`, rows: pins.slice(i, i + 3) });
+  const addMain = (row: BotRow, group: BotRow[], pinned: boolean) =>
+    entries.push({ kind: "main", id: `main:${row.bot.id}`, row, group, pinned });
+  // With no saved position, show the Main Bot first. A pin or an edited order
+  // gives it a place in its own group, like any other bot.
+  const lifted = main && mainGroup !== model.pinned && !actions.arrangement?.order.length;
+  if (lifted && main && mainGroup) addMain(main, mainGroup, false);
+  let tiles: BotRow[] = [];
+  const addTiles = () => {
+    if (tiles.length) entries.push({ kind: "pin", id: `pin:${tiles[0]!.bot.id}`, rows: tiles });
+    tiles = [];
+  };
+  for (const row of model.pinned) {
+    if (row === main) {
+      addTiles();
+      addMain(row, model.pinned, true);
+    } else {
+      tiles.push(row);
+      if (tiles.length === 3) addTiles();
+    }
+  }
+  addTiles();
   const addRows = (group: BotRow[]) => {
-    for (const row of group)
+    for (const row of group) {
       if (row !== main) entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group });
+      else if (!lifted) addMain(row, group, false);
+    }
   };
   addRows(model.rows);
   for (const section of model.sections) {
-    if (!section.rows.some((row) => row !== main)) continue;
+    if (lifted && section.rows.every((row) => row === main)) continue;
     entries.push({ kind: "section", id: `section:${section.name}`, name: section.name });
     addRows(section.rows);
   }
@@ -453,7 +467,7 @@ export function Home({
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
         renderItem={({ item }) => {
-          const animate = visible.has(item.id);
+          const animate = active && visible.has(item.id);
           switch (item.kind) {
             case "main":
               return (
