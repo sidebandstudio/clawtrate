@@ -1002,22 +1002,23 @@ let thisMacClosed = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
-  // The node stops with the app; a key or button a bot held is let go before the app ends.
-  if (!thisMacClosed && runtime) {
-    event.preventDefault();
-    const bound = new Promise<void>((done) => setTimeout(done, 2_000));
-    void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {
-      thisMacClosed = true;
-      app.quit();
-    });
-    return;
-  }
   // The programs setup started, and the workers in their groups, end before the app does:
   // quitting waits for them (killed after their grace), then quits again.
   if (!programsEnded && programs.running().length + programs.groupsLeft() > 0) {
     event.preventDefault();
     void programs.stopAllAndWait().finally(() => {
       programsEnded = true;
+      app.quit();
+    });
+    return;
+  }
+  // The node stops with the app; a key or button a bot held is let go before the app ends.
+  const node = runtime?.client.state.computer?.thisMac.status;
+  if (!thisMacClosed && runtime && (node === "awake" || node === "working")) {
+    event.preventDefault();
+    const bound = new Promise<void>((done) => setTimeout(done, 2_000));
+    void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {
+      thisMacClosed = true;
       app.quit();
     });
     return;
