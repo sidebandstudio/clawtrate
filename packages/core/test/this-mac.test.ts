@@ -7,7 +7,7 @@ import type { ComputerNodeOptions, HandEvent, Hands } from "../src/computer-node
 import type { KeyValueStore } from "../src/host.ts";
 import {
   noThisMac,
-  THIS_MAC_NOTES,
+  isThisMacNote,
   THIS_MAC_SET_UP_KEY,
   ThisMac,
   tiedTaskOf,
@@ -460,9 +460,13 @@ describe("the set-up's notes", () => {
     await mac.refresh();
     await mac.press();
     w.nodes[0]!.onState?.("socket-open");
-    w.nodes[0]!.onState?.("closed");
+    w.nodes[0]!.onState?.("connect-unmade");
+    w.nodes[0]!.onState?.("closed", { by: "the node", code: 1008, connectSent: false });
+    w.nodes[0]!.onState?.("socket-open");
+    w.nodes[0]!.onState?.("closed", { by: "the gateway", code: 1013, connectSent: true });
     w.nodes[0]!.onState?.("socket-open");
     w.connect();
+    w.nodes[0]!.onState?.("closed", { by: "the gateway", code: 1006, connectSent: true });
     expect(w.notes).toEqual([
       "the row's press starts the set-up",
       "the helper reads Screen Recording as granted",
@@ -473,12 +477,17 @@ describe("the set-up's notes", () => {
       "the node's setup code was made",
       "the node starts with its setup code",
       "the node's socket opened",
-      "the node's socket closed before the gateway answered",
+      "the node could not make its connect",
+      "the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent",
+      "the node's socket opened",
+      "the node's socket closed before the gateway answered: by the gateway, code 1013, its connect sent",
       "the node's socket opened",
       "the gateway confirmed the node's pairing",
+      "the node's connection closed",
     ]);
-    expect(w.notes.every((note) => (THIS_MAC_NOTES as readonly string[]).includes(note))).toBe(
-      true,
+    expect(w.notes.every(isThisMacNote)).toBe(true);
+    expect(isThisMacNote("the node's socket closed before the gateway answered: by me")).toBe(
+      false,
     );
   });
 

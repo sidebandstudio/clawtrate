@@ -1061,13 +1061,25 @@ export type ComputerNodeOptions = {
   /** A node-only setup code for a first pairing; never asked when a node token is saved. */
   setupCode?: string;
   /**
-   * The node's connection, as it goes: its socket open, the gateway's answer to its pairing (its
-   * hello, or a refusal that waits for an owner's approval or is final), and its close.
+   * The node's connection, as it goes: its socket open, a connect it could not make (its key not
+   * read or kept), the gateway's answer to its pairing (its hello, or a refusal that waits for an
+   * owner's approval or is final), and its close, with who closed it, the code and whether its
+   * connect had been sent.
    */
   onState?: (
-    state: "socket-open" | "connected" | "pairing-waits" | "pairing-refused" | "closed",
+    state:
+      | "socket-open"
+      | "connect-unmade"
+      | "connected"
+      | "pairing-waits"
+      | "pairing-refused"
+      | "closed",
+    closed?: NodeClose,
   ) => void;
 };
+
+/** A close of the node's socket: which side closed it, its code, and whether the connect went. */
+export type NodeClose = { by: "the node" | "the gateway"; code: number; connectSent: boolean };
 
 /** The gateway's code for a refused connect: its details' own, else the frame's. */
 function refusalCode(error: unknown): unknown {
@@ -1107,6 +1119,11 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
   } as const;
   /** Counts the connections: an answer goes back only on the one its request came on. */
   let connection = 0;
+  /** The current socket as the node knows it: the code it closed it with, its connect sent. */
+  let mine: { closedWith: number | null; connectSent: boolean } = {
+    closedWith: null,
+    connectSent: false,
+  };
   const answer = async (frame: Record<string, unknown>) => {
     const asked = connection;
     const id = String(frame.id);
@@ -1135,9 +1152,23 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
     if (asked !== connection) return;
     await protocol.request("node.invoke.result", { id, nodeId, ...result }).catch(() => {});
   };
+  const connectParamsOf = (plan: GatewayBrowserDeviceAuthPlan) => ({
+    minProtocol: PROTOCOL_VERSION,
+    maxProtocol: PROTOCOL_VERSION,
+    client: { ...client, instanceId: plan.identity?.deviceId },
+    role: "node",
+    scopes: [],
+    caps: [...COMPUTER_CAPS],
+    commands: [...COMPUTER_COMMANDS],
+    computerUse: computerDescriptor(options.generation),
+    ...(plan.device ? { device: plan.device } : {}),
+    ...(plan.auth ? { auth: plan.auth } : {}),
+  });
   const protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
     createSocket: (handlers: GatewayProtocolSocketHandlers) => {
       const socket = options.createSocket(options.url);
+      const own: typeof mine = { closedWith: null, connectSent: false };
+      mine = own;
       socket.onopen = () => {
         options.onState?.("socket-open");
         handlers.open();
@@ -1148,7 +1179,10 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
       return {
         isOpen: () => socket.readyState === 1,
         send: (d) => socket.send(d),
-        close: (c, r) => socket.close(c, r),
+        close: (c, r) => {
+          own.closedWith ??= c ?? 1000;
+          socket.close(c, r);
+        },
       };
     },
     createRequestId: randomId,
@@ -1161,18 +1195,14 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
         nonce,
         challengeTs: challengeTs ?? null,
       }),
-    buildConnectParams: (plan) => ({
-      minProtocol: PROTOCOL_VERSION,
-      maxProtocol: PROTOCOL_VERSION,
-      client: { ...client, instanceId: plan.identity?.deviceId },
-      role: "node",
-      scopes: [],
-      caps: [...COMPUTER_CAPS],
-      commands: [...COMPUTER_COMMANDS],
-      computerUse: computerDescriptor(options.generation),
-      ...(plan.device ? { device: plan.device } : {}),
-      ...(plan.auth ? { auth: plan.auth } : {}),
-    }),
+    buildConnectParams: (plan) => {
+      mine.connectSent = true;
+      return connectParamsOf(plan);
+    },
+    onConnectPlanError: () => {
+      options.onState?.("connect-unmade");
+      return { closeCode: 1008, closeReason: "connect failed" };
+    },
     onConnectHello: async (hello, { plan }) => {
       await lifecycle.acceptHello(hello, plan);
       // The code is used once; the node's own token is what reconnects.
@@ -1189,10 +1219,14 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
       return { closeCode: 1008, closeReason: "connect refused", stop: true };
     },
     resolveClose: () => ({ retry: true, notify: true }),
-    onClose: () => {
+    onClose: ({ code }) => {
       connection += 1;
       void options.computer.close();
-      options.onState?.("closed");
+      options.onState?.("closed", {
+        by: mine.closedWith === null ? "the gateway" : "the node",
+        code: mine.closedWith ?? code,
+        connectSent: mine.connectSent,
+      });
     },
     onEvent: (event: EventFrame) => {
       if (
