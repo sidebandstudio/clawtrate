@@ -1189,12 +1189,13 @@ describe("The this-Mac phase's account of the app's set-up", () => {
       "[core] Could not reconnect to the gateway; trying again.\n",
       "noise [core] this-mac: the node's socket opened\n",
       "[core] this-mac: the node's socket opened\n",
-      "[core] this-mac: the node's socket closed before the gateway answered\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by ws://127.0.0.1\n",
     ].join("");
     expect(appNotes(output, before.length)).toEqual([
       "the helper reads Screen Recording as granted",
       "the node's socket opened",
-      "the node's socket closed before the gateway answered",
+      "the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent",
     ]);
   });
 });

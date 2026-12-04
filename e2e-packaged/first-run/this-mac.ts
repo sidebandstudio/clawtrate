@@ -27,7 +27,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { THIS_MAC_NOTES } from "../../packages/core/src/this-mac.ts";
+import { isThisMacNote } from "../../packages/core/src/this-mac.ts";
 
 const run = promisify(execFile);
 
@@ -73,7 +73,7 @@ export type ThisMacStep = {
   screenshot: string | null;
   /** Why no picture was kept, in the walk's fixed words, for a failed step without one. */
   pictureWithheld: string | null;
-  /** What the app's set-up said during the step, in `THIS_MAC_NOTES`'s words only. */
+  /** What the app's set-up said during the step, in the set-up's own words only (`isThisMacNote`). */
   appSaid: string[];
 };
 export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
@@ -108,7 +108,7 @@ const rowWordOf = (elements: { role: string; text: string }[]) =>
 export function appNotes(output: string, from = 0): string[] {
   return [...output.slice(from).matchAll(/^\[core\] this-mac: (.+)$/gm)]
     .map(([, words]) => words!)
-    .filter((words) => (THIS_MAC_NOTES as readonly string[]).includes(words))
+    .filter(isThisMacNote)
     .slice(-30);
 }
 
