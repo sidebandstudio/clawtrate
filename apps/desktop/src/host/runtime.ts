@@ -183,6 +183,10 @@ export async function startHostRuntime(options: {
       return !options.devOnly;
     },
     ...(options.readOnly ? { readOnly: true } : {}),
+    // The gateway's account finder runs the agent tools of the computer the gateway runs on: the
+    // development gateway's is the developer's own, so it is asked there only by a run that sets
+    // CLAWTRATE_DEV_FINDER=1, as the hosted end-to-end check on a discarded runner does.
+    findAccountsAt: (url) => !(dev && url === dev.url) || process.env.CLAWTRATE_DEV_FINDER === "1",
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.

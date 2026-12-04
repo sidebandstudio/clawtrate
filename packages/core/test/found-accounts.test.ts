@@ -213,6 +213,19 @@ describe("asking the finder", () => {
     client.stop();
   });
 
+  it("never asks a gateway the host keeps it off, such as a development gateway", async () => {
+    const fake = finderGateway();
+    const at: string[] = [];
+    const { client } = await accountsClient({
+      gateway: fake,
+      findAccountsAt: (url) => (at.push(url), false),
+    });
+    await client.findAccounts();
+    expect(at).toEqual([client.state.connection.gatewayUrl]);
+    expect(fake.gateway.calls(SETUP_DETECT)).toEqual([]);
+    client.stop();
+  });
+
   it("holds nothing while the finder is slow, and a failed one says nothing", async () => {
     const held = deferred<unknown>();
     const fake = finderGateway({ answer: () => held.promise });

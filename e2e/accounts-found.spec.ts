@@ -143,7 +143,10 @@ test("first setup offers the key and the ChatGPT sign-in the gateway's finder fo
     });
     record.hostPending = true;
     saveRecord(RECORDS, record);
-    const started = startHost(instance, process.env.CLAWTRATE_E2E_STATIC!, record.dirs[0]!);
+    // The finder is asked of a development gateway only by a host told to.
+    const started = startHost(instance, process.env.CLAWTRATE_E2E_STATIC!, record.dirs[0]!, {
+      env: { CLAWTRATE_DEV_FINDER: "1" },
+    });
     const alive = processIdentity(started.host.pid!);
     if (alive.state !== "alive") {
       started.url.catch(() => {});
