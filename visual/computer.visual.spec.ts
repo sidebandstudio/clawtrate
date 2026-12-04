@@ -295,6 +295,7 @@ const DESKTOP = `${COMPUTER}&computer=nopluginempty`;
 const DESKTOP_WORDS = [
   ["off", "Not set up"],
   ["signin", "Sign in"],
+  ["password", "Sign in"],
   ["live", "Awake"],
   ["working", "Working"],
   ["unreachable", "Can't reach it"],

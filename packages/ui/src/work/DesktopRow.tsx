@@ -266,6 +266,8 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
                   <button
                     type="button"
                     aria-pressed={control}
+                    // Only a live picture can be taken.
+                    disabled={status !== "live"}
                     onClick={() => send({ type: "desktopControl", control: true })}
                   >
                     Take control
@@ -302,7 +304,12 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
         </button>
       )}
       {status === "sign-in" && (
-        <SignIn name={name} refused={desktop.refused} onSignIn={(signIn) => send(signIn)} />
+        <SignIn
+          name={name}
+          password={desktop.asks === "password"}
+          refused={desktop.refused}
+          onSignIn={(signIn) => send(signIn)}
+        />
       )}
     </div>
   );
@@ -311,10 +318,13 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
 /** The computer's account name and password, once: they go to the host and nowhere else. */
 function SignIn({
   name,
+  password: passwordOnly,
   refused,
   onSignIn,
 }: {
   name: string;
+  /** The computer asks for its VNC password alone, not an account. */
+  password: boolean;
   refused: boolean;
   onSignIn: (command: { type: "desktopSignIn"; username: string; password: string }) => void;
 }) {
@@ -323,29 +333,31 @@ function SignIn({
   const [tooLong, setTooLong] = useState<"Account name" | "Password" | null>(null);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!username.trim() || !password) return;
+    if ((!passwordOnly && !username.trim()) || !password) return;
     const long = (text: string) => new TextEncoder().encode(text).length > MAX_SIGN_IN_BYTES;
     const which = long(username) ? "Account name" : long(password) ? "Password" : null;
     setTooLong(which);
     if (which) return;
-    onSignIn({ type: "desktopSignIn", username, password });
+    onSignIn({ type: "desktopSignIn", username: passwordOnly ? "" : username, password });
     setPassword("");
   };
   return (
     <form className="desktop-sign-in" onSubmit={submit} aria-label={`Sign in to ${name}`}>
-      <label className="field">
-        <span className="visually-hidden">Account name</span>
-        <input
-          className="input"
-          name="desktop-account"
-          value={username}
-          onChange={(event) => setUsername(event.target.value)}
-          aria-invalid={tooLong === "Account name" || undefined}
-          placeholder="Account name"
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </label>
+      {!passwordOnly && (
+        <label className="field">
+          <span className="visually-hidden">Account name</span>
+          <input
+            className="input"
+            name="desktop-account"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            aria-invalid={tooLong === "Account name" || undefined}
+            placeholder="Account name"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+      )}
       <label className="field">
         <span className="visually-hidden">Password</span>
         <input

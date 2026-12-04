@@ -14,12 +14,13 @@ import {
 } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { desktopSession, type DesktopSession } from "./scripted-desktop.ts";
+import { desktopSession, type DesktopInput, type DesktopSession } from "./scripted-desktop.ts";
 
 /** The port this tool never serves on: a Mac's own Screen Sharing. */
 const SCREEN_SHARING_PORT = 5900;
 const ARD = 30;
-const VNC_PASSWORD = 2;
+
+export type ScriptedDesktop = { port: number; close(): Promise<void> };
 
 const refuse = (socket: Socket) => {
   const reason = Buffer.from("Authentication failed");
@@ -29,15 +30,8 @@ const refuse = (socket: Socket) => {
   socket.end(Buffer.concat([failed, reason]));
 };
 
-/** The VNC password sign-in, server side: a random challenge, answered with the password as DES key. */
-async function passwordSignIn(socket: Socket, read: ReturnType<typeof reader>, password: string) {
-  socket.write("RFB 003.008\n");
-  await read.take(12);
-  socket.write(Buffer.from([1, VNC_PASSWORD]));
-  if ((await read.take(1))[0] !== VNC_PASSWORD) throw new Error("no sign-in chosen");
-  const challenge = randomBytes(16);
-  socket.write(challenge);
-  const answer = await read.take(16);
+/** The VNC password's answer to `challenge`: the password, bits reversed, as its DES key. */
+function passwordAnswer(password: string, challenge: Buffer): Buffer {
   const key = Buffer.alloc(8);
   Buffer.from(password, "utf8").copy(key, 0, 0, 8);
   for (let i = 0; i < 8; i++) {
@@ -50,13 +44,8 @@ async function passwordSignIn(socket: Socket, read: ReturnType<typeof reader>, p
     key[i] = reversed;
   }
   const cipher = createCipheriv("des-ede", Buffer.concat([key, key]), null).setAutoPadding(false);
-  const ok = Buffer.concat([cipher.update(challenge), cipher.final()]).equals(answer);
-  if (ok) socket.write(Buffer.alloc(4));
-  else refuse(socket);
-  return ok;
+  return Buffer.concat([cipher.update(challenge), cipher.final()]);
 }
-
-export type ScriptedDesktop = { port: number; close(): Promise<void> };
 
 /** A byte queue read in exact amounts, for the sign-in before the session takes over. */
 function reader(socket: Socket) {
@@ -162,24 +151,47 @@ export async function startScriptedDesktop(options: {
     socket.once("close", () => sockets.delete(socket));
     socket.on("error", () => socket.destroy());
     const read = reader(socket);
-    const signedIn =
-      options.kind === "password"
-        ? passwordSignIn(socket, read, options.account.password)
-        : signIn(socket, read, options.account);
-    void signedIn.then(
-      (ok) => {
-        if (!ok) return;
-        const session = desktopSession({
-          start: "clientInit",
+    const record = (input: DesktopInput) =>
+      appendFileSync(options.record, `${JSON.stringify(input)}\n`);
+    const run = (session: DesktopSession, rest: Buffer) => {
+      sessions.add(session);
+      socket.once("close", () => sessions.delete(session));
+      socket.on("data", (chunk: Buffer) => session.receive(chunk));
+      if (rest.length > 0) session.receive(rest);
+    };
+    if (options.kind === "password") {
+      // The VNC password sign-in is the session's own; `read` has nothing yet.
+      const challenge = randomBytes(16);
+      read.detach();
+      run(
+        desktopSession({
+          start: "version",
           tick,
           send: (bytes) => socket.write(bytes),
-          onInput: (input) => appendFileSync(options.record, `${JSON.stringify(input)}\n`),
-        });
-        sessions.add(session);
-        socket.once("close", () => sessions.delete(session));
-        socket.on("data", (chunk: Buffer) => session.receive(chunk));
-        const rest = read.detach();
-        if (rest.length > 0) session.receive(rest);
+          onInput: record,
+          password: {
+            challenge,
+            check: (answer) =>
+              passwordAnswer(options.account.password, challenge).equals(Buffer.from(answer)),
+            close: () => socket.end(),
+          },
+        }),
+        Buffer.alloc(0),
+      );
+      return;
+    }
+    void signIn(socket, read, options.account).then(
+      (ok) => {
+        if (!ok) return;
+        run(
+          desktopSession({
+            start: "clientInit",
+            tick,
+            send: (bytes) => socket.write(bytes),
+            onInput: record,
+          }),
+          read.detach(),
+        );
       },
       () => socket.destroy(),
     );

@@ -1506,6 +1506,20 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     }
   });
 
+  test("F-141: a computer that asks for its VNC password alone gets the password, and is watched", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    const form = row.getByRole("form", { name: /^Sign in to/ });
+    await expect(form.getByPlaceholder("Account name")).toHaveCount(0);
+    await form.getByPlaceholder("Password").fill("anything");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
+    await expect(row.locator(".desktop-screen canvas")).toBeVisible();
+    expect((await sentOf(page, "desktopSignIn"))[0]).toMatchObject({ username: "" });
+  });
+
   test("F-141: an account name or password too long to send is said, and kept", async ({
     page,
   }) => {

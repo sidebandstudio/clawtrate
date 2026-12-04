@@ -143,7 +143,7 @@ export function desktopSignIns(deps: {
       if (!place) return null;
       if (!(await deps.secure())) return session.get(place.key) ?? null;
       const raw = await deps.storage.get(place.key);
-      let record: Record<string, unknown> | null = null;
+      let record: Record<string, unknown> | null;
       try {
         record = raw ? asRecord(JSON.parse(raw)) : null;
       } catch {

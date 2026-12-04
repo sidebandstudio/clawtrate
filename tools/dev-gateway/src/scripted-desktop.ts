@@ -145,8 +145,14 @@ export function desktopSession(options: {
   onInput?(input: DesktopInput): void;
   start: "version" | "clientInit";
   tick?: number;
+  /**
+   * From "version": a VNC password sign-in, with this challenge and this check of its answer;
+   * a wrong answer is refused and `close` ends the connection. Without it, no sign-in.
+   */
+  password?: { challenge: Uint8Array; check(answer: Uint8Array): boolean; close(): void };
 }): DesktopSession {
-  let phase: "version" | "security" | "clientInit" | "messages" = options.start;
+  let phase: "version" | "security" | "answer" | "closed" | "clientInit" | "messages" =
+    options.start;
   let queue = new Uint8Array(0);
   let format = DEFAULT_FORMAT;
   let tick = options.tick ?? 0;
@@ -182,17 +188,38 @@ export function desktopSession(options: {
     if (phase === "version") {
       if (!need(12)) return false;
       drop(12);
-      send([1, 1]);
+      send(options.password ? [1, 2] : [1, 1]);
       phase = "security";
       return true;
     }
     if (phase === "security") {
       if (!need(1)) return false;
       drop(1);
-      send(u32(0));
-      phase = "clientInit";
+      if (options.password) {
+        send(options.password.challenge);
+        phase = "answer";
+      } else {
+        send(u32(0));
+        phase = "clientInit";
+      }
       return true;
     }
+    if (phase === "answer") {
+      const answer = need(16);
+      if (!answer) return false;
+      drop(16);
+      if (options.password!.check(answer.slice())) {
+        send(u32(0));
+        phase = "clientInit";
+        return true;
+      }
+      const reason = [..."Authentication failed"].map((c) => c.charCodeAt(0));
+      send([...u32(1), ...u32(reason.length), ...reason]);
+      phase = "closed";
+      options.password!.close();
+      return false;
+    }
+    if (phase === "closed") return false;
     if (phase === "clientInit") {
       if (!need(1)) return false;
       drop(1);

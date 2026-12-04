@@ -157,6 +157,11 @@
   color: #04261f;
 }
 
+.desktop-pill button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .desktop-pill button:focus-visible {
   outline: 2px solid #3ee6c1;
   outline-offset: 2px;
@@ -192,7 +197,7 @@
 }
 
 /* The account name on a row of its own; the password beside Sign in. */
-.desktop-sign-in .field:first-child {
+.desktop-sign-in .field:has([name="desktop-account"]) {
   grid-column: 1 / -1;
 }
 

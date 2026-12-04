@@ -27,9 +27,10 @@
 //             nativeneedsadmin (no plugin; the gateway's own browser route, and no admin here)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
-//   &desktop=off|signin|live|working|unreachable|needsadmin|same
+//   &desktop=off|signin|password|live|working|unreachable|needsadmin|same
 //                     the gateway's own computer (its hello lists `desktop.observe`): Host Desktop
-//                     off, on and asking for the computer's sign-in, on and watched (a `computer`
+//                     off, on and asking for the computer's Apple account or its VNC password
+//                     (the fixture takes any), on and watched (a `computer`
 //                     call running, for working), unreachable, this device without admin, or this
 //                     app on the gateway's own computer. The picture is the scripted desktop's.
 //   &takerace=grant   a grant that arrives after the take was cancelled
@@ -118,6 +119,7 @@ export type ComputerMode = (typeof COMPUTER_STATES)[number];
 export const DESKTOP_STATES = [
   "off",
   "signin",
+  "password",
   "live",
   "working",
   "unreachable",
@@ -684,6 +686,9 @@ export function computerFixture(
           wsPath: `/desktop/observe?token=${"0123abcd".repeat(6)}`,
           expiresAtMs: Date.now() + 60_000,
           control: p.control === true,
+          ...(desktop === "password"
+            ? { auth: "vnc-password" }
+            : { auth: "ard-account", preauthenticated: true }),
         };
       case "desktop.release":
         return { released: true };
@@ -881,8 +886,22 @@ export function computerFixture(
           start: "version",
           // A still picture: the scenes are compared with their baselines.
           tick: 3,
+          // The computer's own VNC password sign-in, which the app does; any password is taken.
+          ...(desktop === "password"
+            ? {
+                password: {
+                  challenge: new Uint8Array(16),
+                  check: () => true,
+                  close: () => this.close(),
+                },
+              }
+            : {}),
+          // On the next turn, as a network delivers it.
           send: (bytes) => {
-            if (this.readyState === 1) this.onmessage?.({ data: bytes.slice().buffer });
+            const data = bytes.slice().buffer;
+            setTimeout(() => {
+              if (this.readyState === 1) this.onmessage?.({ data });
+            }, 0);
           },
         });
       }, 0);
