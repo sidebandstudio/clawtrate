@@ -1156,6 +1156,58 @@ describe("the iOS app", () => {
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it("F-622 F-668: one Back and one More stay in order around the centered chat header", async () => {
+      await steps("duo-chat-controls", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "title-pill", text: "Otto" }),
+        see({ id: "back" }),
+        see({ id: "chat-more" }),
+      ]);
+      const check = async (posture: "folded" | "upright" | "wide") => {
+        const boxes = await layout();
+        for (const id of ["back", "chat-more", "title-pill", "chat-header", "transcript"]) {
+          expect(boxes.get(id), id).toHaveLength(1);
+        }
+        const [back] = boxes.get("back")!;
+        const [more] = boxes.get("chat-more")!;
+        const [pill] = boxes.get("title-pill")!;
+        const [header] = boxes.get("chat-header")!;
+        const [transcript] = boxes.get("transcript")!;
+        const center = (box: typeof header) => (box!.x1 + box!.x2) / 2;
+        expect(Math.abs(center(pill) - center(header))).toBeLessThanOrEqual(1);
+        expect(Math.abs(transcript!.y1 - header!.y1)).toBeLessThanOrEqual(1);
+        expect(boxes.has("conversation-tasks")).toBe(false);
+        if (posture === "upright") {
+          expect(center(back)).toBeLessThan(center(more));
+          expect(Math.abs(back!.y1 - more!.y1)).toBeLessThanOrEqual(1);
+        } else {
+          expect(Math.abs(center(back) - center(more))).toBeLessThanOrEqual(2);
+          expect(back!.y1).toBeLessThan(more!.y1);
+        }
+        await shoot(`duo-chat-controls-${posture}`);
+      };
+      await check("folded");
+      if (foldTool) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await steps(`duo-controls-${posture}`, [waitFor({ id: "conversation-list" })]);
+            await check(posture);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+      await steps("duo-chat-controls-open-menu", [
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+        tap({ id: "back", text: "Back to chat" }),
+        waitFor({ id: "chat-more" }),
+        tap({ id: "back" }),
+        waitFor({ id: "home" }),
+      ]);
+    });
+
     it("F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar", async () => {
       quit();
       launch({ devGateway: gateway });

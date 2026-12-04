@@ -184,4 +184,11 @@ describe("keeping the reader's place up to date", () => {
     const saved = readingPlace(NARROW, 310)!;
     expect(keptPlace({ width: 669, contentLaidOut: false }, saved, WIDE, 500)).toBe(saved);
   });
+
+  it("F-668: keeps the first readable line below the floating header when messages rewrap", () => {
+    const saved = keptPlace(null, null, NARROW, 180, 130);
+    expect(saved).toEqual({ key: "bot:2", into: 100, height: 400 });
+    expect(returnOffset({ width: 669, contentLaidOut: true }, saved, WIDE, 1000, 110)).toBe(130);
+    expect(keptPlace(null, null, NARROW, 0, 130)).toBeNull();
+  });
 });

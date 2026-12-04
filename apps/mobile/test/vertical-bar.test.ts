@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { barBack, barTaskInfo } from "../src/presentation/vertical-bar.ts";
+import { barBack, barTaskInfo, chatBarActions } from "../src/presentation/vertical-bar.ts";
 
 it("F-622: the native Back item carries its test ID, placement and action", () => {
   const back = vi.fn();
@@ -18,6 +18,20 @@ it("F-622: the native Back item carries its test ID, placement and action", () =
   });
   leading.press();
   expect(back).toHaveBeenCalledOnce();
+});
+
+it("F-668: a chat puts quiet Back and More controls in the same order on the rail", () => {
+  const back = vi.fn();
+  const more = vi.fn();
+  const items = chatBarActions("Back to bots", back, more);
+  expect(items.map(({ id, group, quiet }) => ({ id, group, quiet }))).toEqual([
+    { id: "back", group: "leading", quiet: true },
+    { id: "chat-more", group: "leading", quiet: true },
+  ]);
+  items[0]!.press();
+  items[1]!.press();
+  expect(back).toHaveBeenCalledOnce();
+  expect(more).toHaveBeenCalledOnce();
 });
 
 it("F-622: Task info carries the redacted bot name and the title pill's hint", () => {

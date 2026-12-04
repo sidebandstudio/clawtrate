@@ -1197,8 +1197,12 @@ describe("opening a task that waits for an answer", () => {
     scroll.scrollTo.mockClear();
     const { client } = await asked([ROUTE]);
     const drawn = await draw(client, { task: WAITING });
+    const headerHeight = 124;
+    await act(async () => {
+      one(drawn, "chat-header-overlay").props.onLayout(layout(0, headerHeight));
+    });
     const { scroller, row } = await laidOut(drawn);
-    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
+    expect(moves()).toEqual([{ y: 60 + 1_500 - headerHeight - S["space-2"] * 2, animated: false }]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
       row.props.onLayout(layout(1_520, 340));

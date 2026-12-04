@@ -96,6 +96,7 @@ import { Composer } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
+import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
@@ -120,7 +121,7 @@ import {
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
 import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
-import { barAction, barBack } from "../presentation/vertical-bar.ts";
+import { chatBarActions } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -795,6 +796,7 @@ export function Chat({
   setupAsk = null,
   backSwipe,
   sidebar,
+  duo = false,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -814,6 +816,7 @@ export function Chat({
   onTasks?: (() => void) | undefined;
   onProfile?: (() => void) | undefined;
   sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
+  duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
@@ -858,6 +861,8 @@ export function Chat({
   const [atEnd, setAtEnd] = useState(startAtEnd);
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const readingTop = headerHeight + S["space-2"];
   // Where the title and each row sit in the scroll content, the reader's place
   // among them, and, while the view goes back to that place after the chat
   // changed width, that width and whether the content has its layout there
@@ -1115,7 +1120,7 @@ export function Chat({
     // With nothing to go back to, the rows are not read: each row's layout calls this.
     if (returning.current === null || place.current === null) return;
     const { view, content } = extent.current;
-    const y = returnOffset(returning.current, place.current, laidOut(), content - view);
+    const y = returnOffset(returning.current, place.current, laidOut(), content - view, readingTop);
     if (y !== null) scroller.current?.scrollTo({ y, animated: false });
   };
   /**
@@ -1197,7 +1202,7 @@ export function Chat({
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
-        { scrollY: scrollY.current, view, content, band: 0, gap: S["space-2"] },
+        { scrollY: scrollY.current, view, content, band: readingTop, gap: S["space-2"] },
       );
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
@@ -1229,7 +1234,7 @@ export function Chat({
       if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
       const top = bodyTop.current + box.y;
-      const y = Math.max(0, Math.min(content - view, top - S["space-2"]));
+      const y = Math.max(0, Math.min(content - view, top - readingTop - S["space-2"]));
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
@@ -1264,8 +1269,8 @@ export function Chat({
       line !== undefined &&
         rowsOnScreen(
           [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
-          scrollY.current,
-          view,
+          scrollY.current + readingTop,
+          view - readingTop,
         ).length > 0,
     );
     const withFiles = new Set(
@@ -1276,7 +1281,7 @@ export function Chat({
       ),
     );
     const botFiles = new Set(rows.filter((row) => row.kind === "files").map(rowKey));
-    const visibleRows = rowsOnScreen(laidOut(), scrollY.current, view);
+    const visibleRows = rowsOnScreen(laidOut(), scrollY.current + readingTop, view - readingTop);
     const visibleFiles = visibleRows.filter((key) => botFiles.has(key));
     if (
       visibleFiles.length !== visibleBotFiles.size ||
@@ -1307,13 +1312,13 @@ export function Chat({
     opened.positioned = true;
     const box = boxes.current.get(opened.key);
     const { view, content } = extent.current;
-    if (!box || opened.toggleY === null || view <= 0) return;
+    if (!box || opened.toggleY === null || view <= readingTop) return;
     const top = bodyTop.current + box.y + opened.toggleY;
     const bottom = bodyTop.current + box.y + box.height;
-    // At the end, the button and attribution stay in the viewport.
-    const fits = content - view <= top;
-    // Otherwise show as much as fits while keeping the button in the viewport.
-    const maxY = Math.min(content - view, top);
+    // At the end, the button and attribution stay below the floating header.
+    const fits = content - view <= top - readingTop;
+    // Otherwise show as much as fits without moving the button behind the header.
+    const maxY = Math.min(content - view, top - readingTop);
     const y =
       opened.following && fits
         ? Math.max(0, content - view)
@@ -1683,23 +1688,38 @@ export function Chat({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <ChatHeader
-        bot={bot}
-        pose={faceState}
-        reply={reply}
-        ending={faceEnding}
-        current={fresh.current && ready}
-        visible={!obscured}
-        vertical={vertical}
-        back={back}
-        onBack={onBack}
-        onProfile={canShowInfo ? onProfile : undefined}
-        onMore={openMore}
-        moreRef={moreButton}
-        sidebar={sidebar}
-      />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
-        {!obscured && statusStrip}
+        <View
+          testID="chat-header-overlay"
+          pointerEvents="box-none"
+          onLayout={({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)}
+          style={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1,
+          }}
+        >
+          <ChatBackdrop />
+          <ChatHeader
+            bot={bot}
+            pose={faceState}
+            reply={reply}
+            ending={faceEnding}
+            current={fresh.current && ready}
+            visible={!obscured}
+            vertical={vertical}
+            duo={duo}
+            back={back}
+            onBack={onBack}
+            onProfile={canShowInfo ? onProfile : undefined}
+            onMore={openMore}
+            moreRef={moreButton}
+            sidebar={sidebar}
+          />
+          {!obscured && statusStrip}
+        </View>
         <ScrollView
           ref={scroller}
           testID="transcript"
@@ -1708,7 +1728,7 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: S["space-2"],
+            paddingTop: readingTop,
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
@@ -1736,7 +1756,13 @@ export function Chat({
             if (end || heading.current) followedAt.current = contentOffset.y;
             setAtEnd(end);
             scrollY.current = contentOffset.y;
-            place.current = keptPlace(returning.current, place.current, laidOut(), scrollY.current);
+            place.current = keptPlace(
+              returning.current,
+              place.current,
+              laidOut(),
+              scrollY.current,
+              readingTop,
+            );
             look();
           }}
           onMomentumScrollEnd={() => {
@@ -1835,6 +1861,7 @@ export function Chat({
                   place.current,
                   laidOut(),
                   scrollY.current,
+                  readingTop,
                 );
               });
             }
@@ -1933,10 +1960,7 @@ export function Chat({
       {vertical && !showingInfo && (
         <VerticalBar
           focusItem={focusMore ? "chat-more" : undefined}
-          actions={[
-            barBack(back, onBack),
-            barAction("chat-more", "ellipsis", "More chat actions", "trailing", openMore),
-          ]}
+          actions={chatBarActions(back, onBack, openMore)}
         />
       )}
       {backSwipe ? (

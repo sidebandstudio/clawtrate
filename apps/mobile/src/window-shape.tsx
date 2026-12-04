@@ -8,6 +8,7 @@ import { requireNativeView } from "expo";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
 import { VerticalBarHost, type BarProps } from "./components/VerticalBar.tsx";
+import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
 
 const LayoutView = requireNativeView<
@@ -15,6 +16,7 @@ const LayoutView = requireNativeView<
 >("ClawtrateLayout");
 
 const BarView = requireNativeView<BarProps>("ClawtrateBar");
+const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
 
 const ShapeContext = createContext<WindowShape | null>(null);
 
@@ -29,7 +31,9 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
         style={StyleSheet.absoluteFill}
         onLayoutChange={({ nativeEvent }) => setShape(nativeEvent)}
       />
-      <VerticalBarHost.Provider value={{ shape, BarView }}>{children}</VerticalBarHost.Provider>
+      <VerticalBarHost.Provider value={{ shape, BarView }}>
+        <ChatBackdropHost.Provider value={ChatBackdrop}>{children}</ChatBackdropHost.Provider>
+      </VerticalBarHost.Provider>
     </ShapeContext.Provider>
   );
 }
