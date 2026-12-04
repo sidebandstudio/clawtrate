@@ -1077,7 +1077,10 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
     deviceFamily: "Mac",
     mode: "node",
   } as const;
+  /** Counts the connections: an answer goes back only on the one its request came on. */
+  let connection = 0;
   const answer = async (frame: Record<string, unknown>) => {
+    const asked = connection;
     const id = String(frame.id);
     const nodeId = String(frame.nodeId);
     const sessionKey = typeof frame.sessionKey === "string" ? frame.sessionKey : null;
@@ -1100,6 +1103,8 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
           : unavailable("UNAVAILABLE: computer action failed");
       result = { ok: false, error: { code: refusal.code, message: refusal.message } };
     }
+    // A request's connection that closed took the request with it: its answer is dropped.
+    if (asked !== connection) return;
     await protocol.request("node.invoke.result", { id, nodeId, ...result }).catch(() => {});
   };
   const protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
@@ -1152,6 +1157,7 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
     },
     resolveClose: () => ({ retry: true, notify: true }),
     onClose: () => {
+      connection += 1;
       void options.computer.close();
       options.onState?.("closed");
     },
