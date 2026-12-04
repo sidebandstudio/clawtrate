@@ -196,6 +196,13 @@ function ModePill({
     return () => slide.stop();
   }, [control, position, reduce]);
   const bounds = Math.max(0, width / 2 - 4);
+  // Keep both labels whole at accessibility text sizes on the smallest phone.
+  const label = {
+    numberOfLines: 1,
+    maxFontSizeMultiplier: 2,
+    adjustsFontSizeToFit: true,
+    style: styles.segmentText,
+  };
   return (
     <View
       onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
@@ -207,7 +214,7 @@ function ModePill({
           styles.mark,
           {
             width: bounds,
-            backgroundColor: c["bg-bubble"],
+            backgroundColor: c["bg-selected"],
             transform: [
               {
                 translateX: position.interpolate({ inputRange: [0, 1], outputRange: [0, bounds] }),
@@ -223,7 +230,7 @@ function ModePill({
         testID="phone-computer-watching"
         style={styles.segment}
       >
-        <Txt size={S["text-sm"]} weight="medium">
+        <Txt size={S["text-sm"]} weight="medium" {...label}>
           Watching
         </Txt>
       </Pressable>
@@ -236,7 +243,7 @@ function ModePill({
         testID="phone-computer-control"
         style={styles.segment}
       >
-        <Txt size={S["text-sm"]} weight="medium" color={live ? "text" : "text-faint"}>
+        <Txt size={S["text-sm"]} weight="medium" color={live ? "text" : "text-faint"} {...label}>
           Take control
         </Txt>
         {control && <KeyboardIcon color={c["text-muted"]} />}
@@ -265,7 +272,7 @@ export function TaskComputer({
   opened: GatewayStamp;
   taskKey: string;
   onExpanded: (full: boolean) => void;
-  children: (row: ReactNode) => ReactNode;
+  children: (row: ReactNode, signIn: ReactNode) => ReactNode;
 }) {
   const { c, scheme } = useTheme();
   const { send, session, client, redact } = useRuntime();
@@ -379,6 +386,7 @@ export function TaskComputer({
         : words[status];
   const expandable = status === "off" || (live && !control);
   const name = redact(gatewayTitle(state.connection));
+  const signingIn = online && advertised && status === "sign-in";
   const box = full ? frame : thumb;
   const transform = transition
     ? [
@@ -394,7 +402,11 @@ export function TaskComputer({
     : [];
 
   const row = online && advertised && (
-    <View testID="phone-computer-row" onLayout={measureThumb} style={styles.row}>
+    <View
+      testID="phone-computer-row"
+      onLayout={measureThumb}
+      style={[styles.row, !signingIn && styles.fixedRow]}
+    >
       <Pressable
         testID="phone-computer-open"
         accessible={expandable}
@@ -441,13 +453,6 @@ export function TaskComputer({
       {status === "needs-admin" && (
         <Access connection={state.connection} testID="phone-computer-access" need="admin" compact />
       )}
-      {status === "sign-in" && (
-        <SignIn
-          asks={desktop.asks}
-          refused={desktop.refused}
-          submit={(username, password) => command({ type: "desktopSignIn", username, password })}
-        />
-      )}
     </View>
   );
 
@@ -467,7 +472,18 @@ export function TaskComputer({
         accessibilityElementsHidden={full}
         pointerEvents={full ? "none" : "auto"}
       >
-        {children(row)}
+        {children(
+          row,
+          signingIn ? (
+            <SignIn
+              asks={desktop.asks}
+              refused={desktop.refused}
+              submit={(username, password) =>
+                command({ type: "desktopSignIn", username, password })
+              }
+            />
+          ) : null,
+        )}
       </View>
       {full && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
       {open && box && (
@@ -564,7 +580,8 @@ export function TaskComputer({
 }
 
 const styles = {
-  row: { marginHorizontal: S["space-4"], marginBottom: S["space-3"], gap: S["space-2"] },
+  row: { gap: S["space-2"] },
+  fixedRow: { marginHorizontal: S["space-4"], marginBottom: S["space-3"] },
   summary: {
     minHeight: 60,
     flexDirection: "row",
@@ -602,10 +619,10 @@ const styles = {
     justifyContent: "center",
     minHeight: TOUCH.taskRow,
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: 4,
     paddingHorizontal: 6,
     paddingVertical: 4,
   },
+  segmentText: { flexShrink: 1 },
   keyboard: { position: "absolute", top: 0, left: 0, width: 1, height: 1, opacity: 0 },
 } as const;

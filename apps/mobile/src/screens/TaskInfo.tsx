@@ -23,6 +23,7 @@ import {
 import {
   AccessibilityInfo,
   Image,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   View,
@@ -727,14 +728,9 @@ export function TaskInfo({
     backLabel: string,
     preview = false,
     computerRow?: ReactNode,
-  ) => (
-    <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-      {!vertical && (
-        <View style={styles.header}>
-          <BackButton label={redact(backLabel)} onPress={goBack} />
-        </View>
-      )}
-      {computerRow}
+    computerSignIn?: ReactNode,
+  ) => {
+    const content = (
       <ScrollView
         key={JSON.stringify([folder?.path, file?.source, file?.path])}
         keyboardShouldPersistTaps="handled"
@@ -749,9 +745,15 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
+        {computerSignIn && (
+          <>
+            {computerRow}
+            {computerSignIn}
+          </>
+        )}
         <LevelTitle
           text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
-          active={!preview}
+          active={!preview && !computerSignIn}
         />
         {file ? (
           <Reader
@@ -886,8 +888,27 @@ export function TaskInfo({
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
-  );
+    );
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+        {!vertical && (
+          <View style={styles.header}>
+            <BackButton label={redact(backLabel)} onPress={goBack} />
+          </View>
+        )}
+        {computerSignIn ? (
+          <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+            {content}
+          </KeyboardAvoidingView>
+        ) : (
+          <>
+            {computerRow}
+            {content}
+          </>
+        )}
+      </SafeAreaView>
+    );
+  };
   return (
     <View testID={task ? "task-info" : "bot-files"} accessibilityViewIsModal style={styles.overlay}>
       {vertical && !computerExpanded && (
@@ -957,7 +978,7 @@ export function TaskInfo({
             taskKey={task.key}
             onExpanded={setComputerExpanded}
           >
-            {(row) => page(folder, file, back, false, row)}
+            {(row, signIn) => page(folder, file, back, false, row, signIn)}
           </TaskComputer>
         ) : (
           page(folder, file, back)
