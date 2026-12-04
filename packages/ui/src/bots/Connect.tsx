@@ -568,10 +568,7 @@ export function useConnect({
           connection={connection}
           onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
         />
-        <p className="b-lead">
-          Sign in with a subscription you already pay for. Your gateway does the sign-in and keeps
-          it; Clawtrate never sees your password and never keeps the sign-in.
-        </p>
+        {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
         {tiles.length > 0 && (
           <ul className="b-tiles" aria-label="Providers">
             {shown.map(tileButton)}
