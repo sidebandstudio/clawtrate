@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
 import {
@@ -238,6 +239,11 @@ export function Composer({
     [draftKey],
   );
   const [files, setFiles] = useState<Attached[]>([]);
+  // Files live only in this window: a restart asks first while any wait here.
+  useEffect(() => {
+    holdFiles(draftKey, files.length);
+    return () => holdFiles(draftKey, 0);
+  }, [draftKey, files.length]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;

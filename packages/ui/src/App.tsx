@@ -5,6 +5,7 @@ import { ConnectScreen } from "./ConnectScreen.tsx";
 import { readPreference, useBubbles, useTheme } from "./preferences.ts";
 import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
+import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
@@ -12,6 +13,7 @@ import { ThisComputerStage } from "./this-computer.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
+import { Restarting } from "./Restarting.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 
 /**
@@ -139,7 +141,8 @@ export function App({
   // seen. A load still being tried, or one that failed, is not a lost
   // connection (#592).
   const lost = status !== "connected";
-  const waitingMessages = restartWaitingMessages(state);
+  const unsentHere = useUnsentHere();
+  const waitingMessages = restartWaitingMessages(state, unsentHere);
   const openUpdates = () => openSettings("updates");
   // Settings' Check-ins lead to a bot's routines, which the shell shows (#604).
   const routinesLink = useRef<((botId: string) => void) | null>(null);
@@ -171,6 +174,8 @@ export function App({
             />
           )}
           <UpdateAnnouncer reading={updated} />
+          {(updated.snapshot?.state.kind === "preparing" ||
+            updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
           {helpOpen && (
             <GetHelp
               key={
