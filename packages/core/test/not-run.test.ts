@@ -1900,9 +1900,8 @@ describe("F-480 #988: recovering a message that never ran", () => {
       const id = first.client.retryNotRun(KEY, original);
       expect(first.client.retryNotRun(KEY, original)).toBe(id);
       await until(() => gateway.calls("chat.send").length === 1);
-      await until(
-        () => first.transcript().outbox.find((message) => message.id === id)?.status === "unknown",
-      );
+      // The lost reply leaves it unknown, and it gives way to the card: its key stays the one.
+      await until(() => !first.transcript().outbox.some((message) => message.id === id));
       await until(() => second.client.state.connection.gatewayId === "gateway");
       expect(second.client.retryNotRun(KEY, original)).toBe(id);
       expect(first.client.retryNotRun(KEY, original)).toBe(id);
