@@ -2982,6 +2982,16 @@ textarea {
   font-weight: 600;
 }
 
+.t3-connect-form {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.t3-connect-form .input {
+  width: 100%;
+}
+
 .t3-connect-words {
   display: inline-block;
   animation: t3-state-in 180ms ease-out;

@@ -437,7 +437,7 @@ export function T3CodeConnect({
           </button>
         </div>
       )}
-      {(shown === "connected" || shown === "expired") && admin && (
+      {shown === "connected" && admin && (
         <div className="settings-actions">
           <button
             type="button"
