@@ -387,6 +387,7 @@ describe("the gateway's own computer", () => {
       secure: async () => true,
       gatewayId: () => gatewayId,
       deviceId: () => "device-1",
+      session: new Map(),
     });
     await store.save(SIGN_IN);
     expect(await store.load()).toEqual(SIGN_IN);

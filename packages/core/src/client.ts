@@ -2806,8 +2806,11 @@ export class ClawtrateClient {
     },
     log: (level, message) => this.log(level, message),
   });
+  /** The gateway computer's sign-in on a host without secure storage: this process only. */
+  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
   /** The gateway computer's sign-in, bound to the gateway's own identity (`desktopSignIns`). */
   private readonly signIns = desktopSignIns({
+    session: this.sessionSignIns,
     storage: {
       get: (key) => this.host.storage.get(key),
       set: (key, value) => this.host.storage.set(key, value),

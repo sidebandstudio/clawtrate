@@ -125,8 +125,10 @@ export function desktopSignIns(deps: {
   secure(): Promise<boolean>;
   gatewayId(): string | null;
   deviceId(): string | null;
+  /** Where a host without secure storage keeps one, in this process only: its owner's. */
+  session: Map<string, DesktopSignIn>;
 }): DesktopSignIns & { forget(gatewayId: string | null): Promise<void> } {
-  const session = new Map<string, DesktopSignIn>();
+  const session = deps.session;
   const at = (gatewayId = deps.gatewayId()) => {
     const deviceId = deps.deviceId();
     return gatewayId && deviceId ? { key: desktopSignInKey(gatewayId, deviceId), gatewayId } : null;

@@ -19,6 +19,14 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
+  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
+  "packages/core/src/des.ts:FP": "static, DES's final permutation",
+  "packages/core/src/des.ts:E": "static, DES's expansion",
+  "packages/core/src/des.ts:P": "static, DES's round permutation",
+  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
+  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
+  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
+  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/memory-items.ts:USER_TEMPLATES":
     "static, the two forms of the template OpenClaw writes as USER.md",
