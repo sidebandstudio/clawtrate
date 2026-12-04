@@ -263,4 +263,24 @@ describe("the computer helper", () => {
     const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
     expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
   });
+
+  it("refuses typing by where keys go now, asked of Accessibility for each event", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const code = source
+      .split("\n")
+      .filter((line) => !/^\s*\/\//.test(line))
+      .join("\n");
+    // The helper runs no main run loop, so NSWorkspace's frontmost app keeps its first reading: a
+    // bot typed into Clawtrate's own window while it named another app (the packaged walk).
+    expect(code).not.toContain("frontmostApplication");
+    const guard = /func refusal\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+    expect(guard).toMatch(
+      /if goingDown \{\s*guard let target = keyTarget\(\) else \{ return "unchecked" \}\s*if exclude\.contains\(target\) \{ return "own-focus" \}/,
+    );
+    const target = /func keyTarget\(\)[\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+    expect(target).toContain("AXUIElementCreateSystemWide()");
+    expect(target).toContain("kAXFocusedApplicationAttribute");
+    // A reading it cannot make is no answer: the guard refuses then.
+    expect(target).toMatch(/else \{ return nil \}/);
+  });
 });
