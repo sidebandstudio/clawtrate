@@ -264,6 +264,24 @@ describe("the computer helper", () => {
     expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
   });
 
+  it("refuses a pointer event by the element under it too, and lets go ahead of queued work", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const point = /func pointRefusal\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    // A window that lets the mouse through can't hide one of the app's under it.
+    expect(point).toContain("windowRefusal(point, exclude: exclude)");
+    expect(point).toContain('guard let owner = elementOwner(point) else { return "unchecked" }');
+    expect(point).toContain('exclude.contains(owner) ? "own-window" : nil');
+    const refusal = /func refusal\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(refusal.match(/pointRefusal\(point, exclude: exclude\)/g)).toHaveLength(2);
+    expect(refusal).not.toContain("windowRefusal");
+    // The release is answered on the reading thread, before anything queued behind it.
+    const reader = /Thread\.detachNewThread \{[\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(reader.indexOf('"release"')).toBeGreaterThan(-1);
+    expect(reader.indexOf("try release(request)")).toBeLessThan(
+      reader.indexOf("queue.yield(request)"),
+    );
+  });
+
   it("takes a screenshot of other processes' windows only, as listed before the frame", () => {
     const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
     const capture = /func capture\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
