@@ -18,6 +18,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import {
   devT3CodeAddress,
   approvalInstructionsFor,
+  asksAccountFinder,
   devRunDir,
   readDevConnection,
   SavedGatewayRefusedError,
@@ -404,6 +405,16 @@ describe("development eligibility needs proof, not two agreeing files (A1)", () 
     expect(approvalInstructionsFor(named)(DEFAULT_GATEWAY_URL, "req-1").command).toBe(
       "openclaw devices approve req-1",
     );
+  });
+});
+
+describe("the gateway's account finder", () => {
+  it("is asked by the packaged app alone, unless a run sets CLAWTRATE_DEV_FINDER=1", () => {
+    expect(asksAccountFinder(true, {})).toBe(true);
+    // A development build or the web host, whichever gateway it is connected to.
+    expect(asksAccountFinder(false, {})).toBe(false);
+    expect(asksAccountFinder(false, { CLAWTRATE_DEV_FINDER: "true" })).toBe(false);
+    expect(asksAccountFinder(false, { CLAWTRATE_DEV_FINDER: "1" })).toBe(true);
   });
 });
 

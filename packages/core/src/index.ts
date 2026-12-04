@@ -40,6 +40,7 @@ export * from "./computer.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";
+export * from "./found-accounts.ts";
 export * from "./routines.ts";
 export * from "./search.ts";
 export {

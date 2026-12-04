@@ -592,3 +592,30 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("1440 dark", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+  test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    // Settings on another section never asks the gateway's finder; Accounts does.
+    const finds = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
+      );
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    expect(await finds()).toBe(0);
+    await page.keyboard.press("Escape");
+    await accounts(page);
+    expect(await finds()).toBeGreaterThan(0);
+    const found = page.getByTestId("found");
+    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await found.scrollIntoViewIfNeeded();
+    await settle(page);
+    await expect(page).toHaveScreenshot("settings-accounts-found-dark-1440.png");
+  });
+});

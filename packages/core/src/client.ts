@@ -98,6 +98,7 @@ import {
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
+import { SETUP_DETECT } from "./found-accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -1160,6 +1161,12 @@ export type ClientOptions = {
    * never requested, so every write fails at once.
    */
   readOnly?: boolean;
+  /**
+   * Ask the gateway's account finder (`found-accounts.ts`) at all; true when absent. The finder
+   * runs the agent tools of the computer the gateway runs on, and a development build's gateway
+   * runs on the developer's own: only a packaged app asks it by itself.
+   */
+  findAccounts?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -2473,7 +2480,9 @@ export class ClawtrateClient {
   private checkInReads = 0;
   /** Provider accounts per bot (`accounts-engine.ts`); its state is `accounts`. */
   private readonly accounts = new AccountsEngine({
-    offers: (method) => method === SETUP_AUTH_START && this.setupAuthAdvertised,
+    offers: (method) =>
+      (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
+      (method === SETUP_DETECT && this.setupDetectAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2796,6 +2805,8 @@ export class ClawtrateClient {
   private voiceAdvertised: boolean | null = null;
   /** Whether the latest hello's `features.methods` lists the setup sign-in (#932). */
   private setupAuthAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
+  private setupDetectAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -9610,6 +9621,17 @@ export class ClawtrateClient {
     return this.accounts.load();
   }
 
+  /** Ask the gateway's finder for the model accounts its computer has, once a connection. */
+  findAccounts(): Promise<void> {
+    if (
+      this.options.readOnly ||
+      this.options.findAccounts === false ||
+      this.state.connection.status !== "connected"
+    )
+      return Promise.resolve();
+    return this.accounts.findAccounts();
+  }
+
   /** Read one provider's full list for "View more"; the answer is kept nowhere. */
   loadModelCatalog(provider: string): Promise<ModelList> {
     // The gateway's words go to the screen with no credential this client holds.
@@ -14156,6 +14178,7 @@ export class ClawtrateClient {
     this.taskModelsAdvertised =
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
+    this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
