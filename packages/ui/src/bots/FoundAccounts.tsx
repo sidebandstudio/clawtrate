@@ -39,8 +39,9 @@ export function useFindAccounts(connection: ConnectionState, when = true): void 
 }
 
 /**
- * The found accounts this connection can offer, each with the way it connects. One with no way to
- * connect here is left out: a row the person can't act on is noise.
+ * The found accounts this connection can offer, each with the way it connects: a key, its
+ * provider's key form; Codex or a local model, its provider's ways to sign in. One with no such
+ * way here is left out: a row the person can't act on is noise.
  */
 export function foundChoices(
   accounts: AccountsState,
@@ -51,8 +52,9 @@ export function foundChoices(
   const tiles = providerTiles(accounts.methods, accounts.accounts, accounts.keyProviders);
   const out: Array<{ row: FoundAccount; path: FoundPath }> = [];
   for (const row of rows) {
-    if (row.where === "key" && accounts.keyProviders.some((p) => p.provider === row.provider)) {
-      out.push({ row, path: { key: row.provider } });
+    if (row.where === "key") {
+      if (accounts.keyProviders.some((p) => p.provider === row.provider))
+        out.push({ row, path: { key: row.provider } });
       continue;
     }
     const known = KNOWN_PROVIDERS.find((entry) => entry.providers.includes(row.provider));

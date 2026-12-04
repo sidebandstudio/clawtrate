@@ -56,7 +56,13 @@ const ROWS: FoundAccount[] = [
 ];
 
 function state(
-  options: { found?: boolean; on?: Partial<ConnectionState>; accounts?: GatewayAccount[] } = {},
+  options: {
+    found?: boolean;
+    on?: Partial<ConnectionState>;
+    accounts?: GatewayAccount[];
+    /** The gateway takes no Anthropic key here, and offers an Anthropic sign-in instead. */
+    noKeyForm?: boolean;
+  } = {},
 ): AccountsState {
   const on = { gatewayId: "gateway-a", target: 7, connectedAt: 100, ...options.on };
   return {
@@ -68,6 +74,20 @@ function state(
     accounts: options.accounts ?? [],
     methods: [
       {
+      ...(options.noKeyForm
+        ? [
+            {
+              id: "anthropic/claude-plan",
+              provider: "anthropic",
+              providerLabel: "Anthropic",
+              label: "Claude plan",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              group: "subscription" as const,
+            },
+          ]
+        : []),
         id: "openai/openai",
         provider: "openai",
         providerLabel: "OpenAI",
@@ -78,7 +98,7 @@ function state(
         group: "subscription",
       },
     ],
-    keyProviders: [{ provider: "anthropic", hasKey: false, method: null }],
+    keyProviders: options.noKeyForm ? [] : [{ provider: "anthropic", hasKey: false, method: null }],
     ...(options.found === false
       ? {}
       : {
@@ -167,6 +187,12 @@ describe("found accounts in Connect an account", () => {
   it("never say a found account is connected, signed in or ready", () => {
     const list = text(foundList(connect(state()))!);
     expect(list).not.toMatch(/connected|signed in|ready|verified|working/i);
+  });
+
+  it("never send a found key to a sign-in: with no key form for it, the key isn't offered", () => {
+    const html = connect(state({ noKeyForm: true }));
+    expect(foundList(html)).not.toContain('data-found="anthropic-api-key"');
+    expect(foundList(html)).toContain('data-found="codex-cli"');
   });
 
   it("are offered to an admin connection only", () => {
