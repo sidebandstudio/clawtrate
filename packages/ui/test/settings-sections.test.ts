@@ -60,7 +60,7 @@ describe("Settings' sections", () => {
 describe("the Gateway's first row", () => {
   const at = (change: Partial<ConnectionState>): ConnectionState => ({
     ...initialState.connection,
-    gatewayUrl: "wss://192.0.2.7:18789",
+    gatewayUrl: "wss://gateway.example:18789",
     ...change,
   });
 
@@ -90,10 +90,10 @@ describe("the Gateway's first row", () => {
   });
 
   it("is named by the gateway's name or where it runs, never by its address", () => {
-    expect(gatewayRowName({ gatewayName: "Home", gatewayUrl: "wss://192.0.2.7:18789" })).toBe(
+    expect(gatewayRowName({ gatewayName: "Home", gatewayUrl: "wss://gateway.example:18789" })).toBe(
       "Home",
     );
-    expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://192.0.2.7:18789" })).toBe(
+    expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://gateway.example:18789" })).toBe(
       "Another computer",
     );
     expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://[2001:db8::1]:18789" })).toBe(
