@@ -45,7 +45,7 @@ import {
 } from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
-import { appNotes } from "../e2e-packaged/first-run/this-mac.ts";
+import { appNotes, rowWordOf } from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
   settingsReadLog,
@@ -1197,5 +1197,18 @@ describe("The this-Mac phase's account of the app's set-up", () => {
       "the node's socket opened",
       "the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent",
     ]);
+  });
+});
+
+describe("The this-Mac phase's read of the row", () => {
+  it("takes the row's word from its button's name, the only place Accessibility gives it", () => {
+    // ThisMacRow.tsx names its button "<name>, <word>"; the word on screen is not its own element.
+    expect(
+      rowWordOf([
+        { role: "AXButton", text: "Show work panel" },
+        { role: "AXButton", text: "Clawtrate on this Mac, awake" },
+      ]),
+    ).toBe("awake");
+    expect(rowWordOf([{ role: "AXStaticText", text: "Awake" }])).toBeNull();
   });
 });

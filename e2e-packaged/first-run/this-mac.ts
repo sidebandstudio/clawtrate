@@ -98,7 +98,7 @@ const ROW_WORDS = [
   "awake",
   "working",
 ];
-const rowWordOf = (elements: { role: string; text: string }[]) =>
+export const rowWordOf = (elements: { role: string; text: string }[]) =>
   elements
     .filter(({ role }) => role === "AXButton")
     .map(({ text }) => text.slice(text.lastIndexOf(", ") + 2))
@@ -261,7 +261,6 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     });
     console.log(`this-mac: passed ${name} (${seconds()} s)`);
   };
-  const words = async () => (await d.read()).map(({ text }) => text);
   const send = async (message: string) => {
     await d.focus();
     await d.compose();
@@ -330,7 +329,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       await press("Continue");
       need(
         "the row's press pairs the node and the row says Awake",
-        await until(async () => (await words()).includes("Awake"), 90),
+        // The row's button is named "<name>, awake" (ThisMacRow.tsx): its word is read from there.
+        await until(async () => rowWordOf(await d.read()) === "awake", 90),
         "the row saying Awake",
       );
     });
