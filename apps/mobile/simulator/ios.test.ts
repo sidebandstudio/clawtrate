@@ -6818,6 +6818,98 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-660: on iPhone, Regenerate name replaces a task's name", async () => {
+    if (process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)") {
+      textSize("accessibility-extra-extra-extra-large");
+      onTestFinished(() => textSize("large"));
+    }
+    type Provider = { models: Record<string, unknown>[] };
+    type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
+    const config = await gatewayCall<Config>("config.get", {});
+    const models = config.config.models.providers.scripted!.models;
+    const utility = { ...models[0]!, id: "dev-2", name: "Scripted small model" };
+    await gatewayCall("config.patch", {
+      baseHash: config.hash,
+      raw: JSON.stringify({
+        models: { providers: { scripted: { models: [...models, utility] } } },
+        agents: { defaults: { utilityModel: "scripted/dev-2" } },
+      }),
+    });
+    onTestFinished(async () => {
+      const latest = await gatewayCall<Config>("config.get", {});
+      await gatewayCall("config.patch", {
+        baseHash: latest.hash,
+        raw: JSON.stringify({
+          models: { providers: { scripted: { models } } },
+          agents: { defaults: { utilityModel: null } },
+        }),
+        replacePaths: ["models.providers.scripted.models"],
+      });
+    });
+
+    const { key, title } = await gatewayTask("marlow", "Weekend garden plan");
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "Plan the spring garden beds. #text",
+      idempotencyKey: key,
+    });
+    await until(
+      "Marlow's scripted reply",
+      async () => {
+        const row = (await sessions()).find((each) => each.key === key);
+        return row?.status === "done" && row.lastMessagePreview;
+      },
+      180_000,
+    );
+
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    launch({ fresh: true, devGateway: front.url });
+    await steps("regenerate-name-connect", [
+      waitFor({ id: "welcome" }),
+      tap({ id: "connect-a-gateway" }),
+      ...typeAddress(front.url, env.token),
+      waitFor({ id: "pairing" }, 90_000),
+    ]);
+    await until("the app's pairing request", async () =>
+      (await devices()).pending.find((each) => each.displayName === "Clawtrate iPhone"),
+    );
+    devGateway("approve");
+    const row = { id: `task-${lit(key)}` };
+    const titleId = `task-title-${lit(key)}`;
+    await steps("regenerate-name-open", [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-marlow" }, 60_000),
+      ...openBotTasks("marlow"),
+      waitFor({ id: titleId, text: lit(title) }, 60_000),
+    ]);
+    await shoot("regenerate-name-before");
+    await steps("regenerate-name-menu", [
+      { longPressOn: row },
+      waitFor("Regenerate name", 10_000),
+      see("Rename"),
+    ]);
+    await shoot("regenerate-name-menu");
+    await steps("regenerate-name-choose", [tap("Regenerate name")]);
+    const name = await until(
+      "the regenerated name on the gateway",
+      async () => {
+        const { session } = await gatewayCall<{ session?: { label?: string } }>(
+          "sessions.describe",
+          { key },
+        );
+        return session?.label && session.label !== title ? session.label : null;
+      },
+      60_000,
+    );
+    await steps("regenerate-name-renamed", [
+      waitFor({ id: titleId, text: lit(name) }, 30_000),
+      notSee({ id: "task-notice-text" }),
+    ]);
+    await shoot("regenerate-name-renamed");
+  });
+
   it("F-058: on iPhone, two tasks of the same bot run together and each receives its own reply", async ({
     annotate,
   }) => {
