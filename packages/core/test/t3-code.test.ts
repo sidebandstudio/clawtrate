@@ -451,6 +451,10 @@ function signingGateway(
     offLost?: boolean;
     /** Runs as the proof is asked for: another device's change meanwhile. */
     duringProof?: () => void;
+    /** The proof's answer waits for this (held in flight). */
+    proofHold?: Promise<void>;
+    /** The asks after the first that are never answered (a poll that hangs). */
+    pollHangs?: boolean;
     /** The gateway's own callback, as it names it, and whether it has a public origin. */
     redirectUrl?: string;
     publicOrigin?: boolean;
@@ -485,6 +489,8 @@ function signingGateway(
     }
     if (method === "mcp.authLogin") {
       extra.push({ method, params: clone(params) });
+      if (options.pollHangs && extra.filter((c) => c.method === method).length > 1)
+        return new Promise(() => {});
       if (!on()) throw new AnswerError("This MCP server has no shared OAuth sign-in.");
       if (options.loginFails) throw new AnswerError("MCP sign-in could not be started.");
       if (options.authorized) return { status: "authorized", serverName: "t3code" };
@@ -505,6 +511,7 @@ function signingGateway(
     if (method === "tools.invoke") {
       extra.push({ method, params: clone(params) });
       options.duringProof?.();
+      await options.proofHold;
       return on() && (options.signedIn?.() ?? false)
         ? {
             ok: false,
@@ -565,6 +572,8 @@ function engineOn(
     devBuild?: boolean;
     local?: boolean;
     catchReturn?: T3CatchReturn;
+    /** The gateway refuses the call's stamp (another gateway or connection meanwhile). */
+    refused?: () => boolean;
   } = {},
 ) {
   let state: T3CodeState = initialT3Code;
@@ -576,7 +585,10 @@ function engineOn(
       state = value;
     },
     request: gw.access.request,
-    gateway: async () => gw.access,
+    gateway: async () => {
+      if (options.refused?.()) throw new Error("The connection changed.");
+      return gw.access;
+    },
     canWrite: () => options.canWrite ?? true,
     linkSignIn: () => options.linkSignIn ?? true,
     devBuild: () => options.devBuild ?? false,
@@ -652,6 +664,30 @@ describe("signing in to T3 Code", () => {
       expect(write.params.replacePaths).toBeUndefined();
     }
     expect((gw.config().mcp as { servers: Json }).servers.t3code).toEqual(ENTRY);
+  });
+
+  it("an old attempt's proof that answers after Cancel and a new Connect leaves the new attempt as it is", async () => {
+    let release: () => void = () => {};
+    const proofHold = new Promise<void>((resolve) => (release = resolve));
+    const gw = signingGateway({ links: [LINK, LINK_2, LINK], signedIn: () => true, proofHold });
+    const { engine, state, pass, timers } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    // The return was used: the old attempt's proof is in flight.
+    await pass(T3_CHECK_MS);
+    expect(gw.extra.filter((c) => c.method === "tools.invoke")).toHaveLength(1);
+    await engine.end(STAMP);
+    expect(gw.on()).toBe(false);
+    expect(await engine.start(ADDRESS, STAMP)).toEqual({ status: "link", link: LINK });
+    const waiting = timers();
+    release();
+    for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+    // The new attempt keeps its window, its timers and its link.
+    expect(gw.on()).toBe(true);
+    expect(timers()).toBe(waiting);
+    expect(state()).toMatchObject({ waiting: true, view: { on: true, signedInAt: null } });
+    // And its own bound still closes it.
+    await pass(T3_WINDOW_MS);
+    expect(gw.on()).toBe(false);
   });
 
   it("the engine waits on its own timer while the link is the same, then proves the sign-in and closes the window: connected", async () => {

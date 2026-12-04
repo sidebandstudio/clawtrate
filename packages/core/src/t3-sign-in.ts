@@ -112,6 +112,8 @@ type Live = T3Attempt & {
   bound: unknown;
   /** Ends this computer's listening for the return, for a gateway on another computer. */
   listening: AbortController | null;
+  /** An ask, or the return's answer, is in flight for this attempt. */
+  checking: boolean;
 };
 
 const said = (error: unknown) =>
@@ -120,7 +122,6 @@ const said = (error: unknown) =>
 export class T3SignInEngine {
   /** The one open window of this run: its link, its bound and the entry it started on. */
   private live: Live | null = null;
-  private checking = false;
   private rereading: Promise<unknown> | null = null;
   private rereadAgain = false;
   private readonly deps: T3EngineDeps;
@@ -272,6 +273,7 @@ export class T3SignInEngine {
       link: login.link,
       gateway,
       listening,
+      checking: false,
       poll: null,
       bound: this.timers.after(
         () => void this.check(),
@@ -292,8 +294,8 @@ export class T3SignInEngine {
    */
   async check(): Promise<void> {
     const live = this.live;
-    if (!live || this.checking) return;
-    this.checking = true;
+    if (!live || live.checking) return;
+    live.checking = true;
     try {
       if (this.now() - live.windowAt >= T3_WINDOW_MS) return await this.finish(live, "timed-out");
       // A return this computer listens for answers for itself: nothing is asked meanwhile.
@@ -310,12 +312,15 @@ export class T3SignInEngine {
       if ("authorized" in login) return await this.finish(live, "authorized");
       // The extra link that last ask made is left to expire on the gateway.
       const proved = await proveT3SignIn(live.gateway);
+      // After every wait, only the attempt still current acts: Cancel and a new Connect meanwhile
+      // leave this one's answer unused.
+      if (this.live !== live) return;
       await this.finish(live, proved ? "proved" : "not-completed");
     } catch {
       // The connection changed under the step: the next connect switches the window off.
-      this.drop();
+      if (this.live === live) this.drop();
     } finally {
-      this.checking = false;
+      live.checking = false;
     }
   }
 
@@ -325,7 +330,7 @@ export class T3SignInEngine {
    */
   private async returned(live: Live, callbackUrl: string | null): Promise<void> {
     if (this.live !== live || callbackUrl === null) return;
-    this.checking = true;
+    live.checking = true;
     try {
       const answer = await live.gateway
         .request("mcp.authLogin", { serverName: T3_SERVER, callbackUrl })
@@ -339,9 +344,9 @@ export class T3SignInEngine {
       if (this.live !== live) return;
       await this.finish(live, answer === "authorized" ? "proved" : "not-completed");
     } catch {
-      this.drop();
+      if (this.live === live) this.drop();
     } finally {
-      this.checking = false;
+      live.checking = false;
     }
   }
 
@@ -376,6 +381,8 @@ export class T3SignInEngine {
     live: Live,
     how: "proved" | "not-completed" | "authorized" | "timed-out",
   ): Promise<void> {
+    // An attempt that is no longer current ends nothing: not another attempt's timers, nor its window.
+    if (this.live !== live) return;
     this.drop();
     // Only a used return followed by a passed proof stamps a new time; and only on the entry
     // this attempt started on.
