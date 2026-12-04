@@ -2,8 +2,9 @@
 // Mac. One state word, and one press: "Not set up" shows a few plain words and Continue, which
 // asks macOS's two prompts and pairs; a missing permission shows the one press that fixes it.
 
-import type { ClawtrateBridge, ThisMacPane } from "@clawtrate/core";
+import type { ClawtrateBridge, ConnectionState, ThisMacPane } from "@clawtrate/core";
 import { useState } from "react";
+import { FullControlAsk } from "../FullControl.tsx";
 import "./desktop.css";
 
 /** The row's one state word on this computer. */
@@ -35,9 +36,11 @@ export type ThisMacRowProps = {
   /** This computer's name: the gateway as this device names it. */
   name: string;
   pane: ThisMacPane;
+  /** The connection, for "Needs full control": the app's own full-control offer. */
+  connection: ConnectionState;
 };
 
-export function ThisMacRow({ bridge, name, pane }: ThisMacRowProps) {
+export function ThisMacRow({ bridge, name, pane, connection }: ThisMacRowProps) {
   const [asking, setAsking] = useState(false);
   const { status } = pane;
   if (asking && status !== "off") setAsking(false);
@@ -62,16 +65,7 @@ export function ThisMacRow({ bridge, name, pane }: ThisMacRowProps) {
           </span>
         )}
       </button>
-      {status === "needs-admin" && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => void bridge.send({ type: "requestAccess", tier: "admin" }).catch(() => {})}
-        >
-          Request admin access
-        </button>
-      )}
+      {status === "needs-admin" && <FullControlAsk connection={connection} />}
       {(fix || status === "failed") && (
         <button type="button" className="button" data-size="sm" onClick={press}>
           {fix ? "Allow" : "Retry"}
