@@ -52,7 +52,7 @@ import {
 } from "./bots/UpdateOpenClaw.tsx";
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
 import { CommandLine, failureTitle } from "./ConnectScreen.tsx";
-import { gatewayTitle } from "./format.ts";
+import { gatewayRowName, gatewayTitle } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
@@ -97,26 +97,6 @@ export function gatewayState(connection: ConnectionState): string {
       // An attempt under way is connecting; waiting for the next one is offline.
       return connection.retryAt === null ? "Connecting" : "Offline";
   }
-}
-
-/**
- * The Gateway's first row's name: the gateway's own name, or where it runs. Never its address,
- * which is on Details.
- */
-export function gatewayRowName(connection: {
-  gatewayUrl: string | null;
-  gatewayName: string | null;
-}): string {
-  if (connection.gatewayName) return connection.gatewayName;
-  let host = "";
-  try {
-    host = new URL(connection.gatewayUrl ?? "").hostname;
-  } catch {
-    // No address, or not one: it runs elsewhere.
-  }
-  return host === "localhost" || host === "[::1]" || /^127\./.test(host)
-    ? "This computer"
-    : "Another computer";
 }
 
 /**

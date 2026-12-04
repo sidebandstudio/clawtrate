@@ -3,13 +3,8 @@
 import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
-import {
-  gatewayRow,
-  gatewayRowName,
-  SETTINGS_PAGES,
-  SETTINGS_SECTIONS,
-  viewMove,
-} from "../src/Settings.tsx";
+import { gatewayRowName } from "../src/format.ts";
+import { gatewayRow, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
   it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
@@ -93,8 +88,9 @@ describe("the Gateway's first row", () => {
     expect(gatewayRowName({ gatewayName: "Home", gatewayUrl: "wss://gateway.example:18789" })).toBe(
       "Home",
     );
+    // A host that is a name is the name it was given; an IP address (below) is not one.
     expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://gateway.example:18789" })).toBe(
-      "Another computer",
+      "gateway.example",
     );
     expect(gatewayRowName({ gatewayName: null, gatewayUrl: "wss://[2001:db8::1]:18789" })).toBe(
       "Another computer",
