@@ -26,6 +26,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { gatewayTitle } from "../format.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
 import { DesktopRow } from "./DesktopRow.tsx";
+import { ThisMacRow } from "./ThisMacRow.tsx";
 import { pictureWords, useFrames, useNow, type FrameCanvases, type Picture } from "./frames.ts";
 import { ScreenView } from "./ScreenView.tsx";
 import "./computer.css";
@@ -307,23 +308,29 @@ export function ComputerTab(props: ComputerTabProps) {
   // The gateway's own computer, when its hello offers it: the tab's row. With it, a task that
   // never used the browser shows nothing of the browser.
   const desktop = computer?.desktop === true;
+  // On the gateway's own computer, with a helper that serves this app: the bot's hands here.
+  const thisMac = (computer?.thisMac.status ?? "unavailable") !== "unavailable";
 
   return (
     <div className="computer" data-testid="computer">
-      {desktop && (
-        <DesktopRow
-          bridge={bridge}
-          name={gatewayTitle(connection)}
-          desktop={pane?.desktop ?? noDesktop}
-          working={props.working}
-        />
+      {thisMac ? (
+        <ThisMacRow bridge={bridge} name={gatewayTitle(connection)} pane={computer!.thisMac} />
+      ) : (
+        desktop && (
+          <DesktopRow
+            bridge={bridge}
+            name={gatewayTitle(connection)}
+            desktop={pane?.desktop ?? noDesktop}
+            working={props.working}
+          />
+        )
       )}
       {held}
       {banner}
       {stuck}
       {noPlugin ? (
         <NoPluginScreen name={name} transcript={transcript} />
-      ) : desktop && !use.used ? null : (
+      ) : (desktop || thisMac) && !use.used ? null : (
         <section className="work-section computer-section" aria-labelledby="computer-screen">
           <h3 id="computer-screen">Screen</h3>
           <ScreenSection
