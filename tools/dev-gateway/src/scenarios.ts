@@ -1738,10 +1738,20 @@ export const SCENARIOS: Scenario[] = [
     name: "t3-send",
     phrase: "hand this to the t3 code thread",
     bots: "any bot, on an instance started with `--with-t3-code`",
-    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain.`,
+    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain. \`#t3-send <thread> <message>\` sends that one word to that thread instead, as the hosted check does on a real T3 Code.`,
     steps: () => [
       think("This is a coding change. I will send it to the T3 Code thread."),
-      tool(T3_SEND_TOOL, { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE, mode: "queue" }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const [, threadId, message] = /#t3-send\s+(\S+)\s+(\S+)/.exec(ctx.prompt ?? "") ?? [];
+          return tool(T3_SEND_TOOL, {
+            threadId: threadId ?? T3_THREADS[0],
+            message: message ?? T3_SEND_MESSAGE,
+            mode: "queue",
+          });
+        },
+      },
       (ctx) => {
         const result = lastResult(ctx, T3_SEND_TOOL);
         return [

@@ -173,7 +173,7 @@ export const LIVE_VIEWS: Array<{
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
-        "Try again, or choose another model for this bot.",
+        "The gateway's reason is under Details.",
       ),
   },
   {
