@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FONT_PACKAGES, licenseText } from "../scripts/font-licenses.ts";
-import { FONT_LICENSES } from "../src/font-licenses.ts";
+import { desktopNotices, FONT_PACKAGES, licenseText } from "../scripts/font-licenses.ts";
+import { DESKTOP_LICENSES, FONT_LICENSES } from "../src/font-licenses.ts";
 
 describe("the fonts' licenses travel with the app", () => {
   it("carries each embedded font's whole license, as its package ships it", () => {
@@ -30,4 +30,10 @@ describe("the fonts' licenses travel with the app", () => {
         font,
       ).toBe(true);
   });
+});
+
+it("carries the desktop viewer's licenses and notices", () => {
+  expect(DESKTOP_LICENSES).toEqual(desktopNotices());
+  expect(DESKTOP_LICENSES[0]?.text).toContain("Mozilla Public License Version 2.0");
+  expect(DESKTOP_LICENSES[0]?.text).toContain("pako");
 });

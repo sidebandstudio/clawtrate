@@ -34,7 +34,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
+import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
 import {
   callGateway,
   openInstance,
@@ -3383,6 +3383,7 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  desktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3448,6 +3449,7 @@ export async function serveFront(
   let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const desktop = new Set<WebSocket>();
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
@@ -3462,6 +3464,27 @@ export async function serveFront(
     }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      if (req.url?.startsWith(`${DESKTOP_OBSERVE_PATH}?`)) {
+        // No RPC tracing on the binary stream. Its ticket and bytes stay between the sockets.
+        desktop.add(phone);
+        for (const [source, target] of [
+          [phone, gateway],
+          [gateway, phone],
+        ] as const) {
+          relays.add(source);
+          source.on("message", (data, binary) => {
+            if (target.readyState === WebSocket.OPEN) target.send(data, { binary });
+          });
+          source.once("close", (code, reason) => {
+            relays.delete(source);
+            desktop.delete(source);
+            if (code === 1006 || target.readyState === WebSocket.CONNECTING) target.terminate();
+            else target.close(code === 1005 ? undefined : code, reason);
+          });
+          source.on("error", () => target.terminate());
+        }
+        return;
+      }
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
@@ -3536,6 +3559,7 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    desktopObservers: () => desktop.size,
     dropPhones: () => {
       const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
       for (const phone of connected) phone.terminate();

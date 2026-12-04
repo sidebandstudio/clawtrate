@@ -6,8 +6,9 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ADMIN_SCOPES,
@@ -80,6 +81,12 @@ import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import { DESKTOP_PORT_OFFSET } from "../../../tools/dev-gateway/src/instance.ts";
+import { startScriptedDesktop } from "../../../tools/dev-gateway/src/scripted-desktop-server.ts";
+import {
+  DESKTOP_ACCOUNT,
+  type DesktopInput,
+} from "../../../tools/dev-gateway/src/scripted-desktop.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -6849,6 +6856,195 @@ describe("the iOS app", () => {
       waitFor({ id: "home" }),
     ]);
   });
+
+  it(
+    "F-655 F-656: on iPhone, Task Details signs in to the gateway computer, watches it and gives back control",
+    {
+      tags: ["host-desktop"],
+    },
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "clawtrate-ios-desktop-"));
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+      const record = join(dir, "input.jsonl");
+      appendFileSync(record, "");
+      const inputs = () =>
+        readFileSync(record, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as DesktopInput);
+      const { gatewayPort } = instancePorts(openInstance(env.instance));
+      const port = gatewayPort + DESKTOP_PORT_OFFSET;
+      const admin = await operator("Clawtrate computer check", ["operator.admin"]);
+      onTestFinished(() => admin.close());
+      let upgradeId: string | undefined;
+      const writes: unknown[] = [];
+      const front = await protectedFront(gatewayPort, undefined, undefined, {
+        fromPhone(frame) {
+          if (frame.method === "config.patch")
+            writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "device.scopes.waitUpgrade")
+            upgradeId = (frame.params as { requestId: string }).requestId;
+          return null;
+        },
+      });
+      onTestFinished(() => front.close());
+      // The two servers take the same port in turn. The gateway and phone keep their identity.
+      let desktop = await startScriptedDesktop({
+        kind: "password",
+        port,
+        record,
+        account: { username: "", password: DESKTOP_ACCOUNT.password },
+      });
+      onTestFinished(() => desktop.close());
+
+      const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
+      const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
+      const watching = { id: "phone-computer-watching", selected: true };
+      const control = { id: "phone-computer-control" };
+      const controlling = { ...control, selected: true, enabled: true };
+      const back = { id: "phone-computer-back" };
+      const password = { id: "phone-computer-password" };
+      const name = { id: "phone-computer-name" };
+      const signIn = { id: "phone-computer-sign-in" };
+      const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const closeInfo = async (label: string) => {
+        await steps(label, [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "transcript" }),
+        ]);
+        await until(
+          "the phone's desktop observer to close",
+          async () => front.desktopObservers() === 0,
+        );
+      };
+      // Put fixture credentials into the fields through the system pasteboard. The flow files,
+      // logs and screenshots carry none of the typed values.
+      const fill = async (field: { id: string }, value: string) => {
+        setPasteboard("computer sign-in", value);
+        try {
+          await steps(`${field.id}-entry`, [
+            { longPressOn: field },
+            waitFor("Paste", 15_000),
+            tap("Paste"),
+          ]);
+        } finally {
+          setPasteboard("clear sign-in pasteboard", "");
+        }
+      };
+
+      const phone = await pairWritingPhone(front.url);
+      await steps("computer-name-gateway", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "settings-button" }),
+        waitFor({ id: "settings" }),
+        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "gateways-open" }),
+        waitFor({ id: "saved-gateway-0" }),
+        tap({ id: "saved-gateway-0" }),
+        tap(lit("Rename gateway…")),
+        typeInto("gateway-name-field", "Studio gateway"),
+        tap({ id: "gateway-name-save" }),
+        tap({ id: "gateways-back" }),
+        tap({ id: "settings-close" }),
+      ]);
+      await steps("computer-access", [
+        waitFor({ id: "bot-otto" }, 120_000),
+        ...openBotTasks("otto"),
+        waitFor({ id: "bot-tasks-otto" }),
+        tap({ id: `task-${lit("agent:otto:disk-space")}` }),
+        waitFor({ id: "title-pill" }),
+        ...info,
+        waitFor(state("Needs full control")),
+        notSee({ id: "phone-computer-thumbnail" }),
+        tap({ id: "phone-computer-access-ask" }),
+      ]);
+      expect(writes).toEqual([]);
+      const requestId = await until(
+        "the phone waiting for approval of its desktop access",
+        async () => {
+          if (!upgradeId) return null;
+          const { pending } = await admin.request<{ pending: Device[] }>("device.pair.list", {});
+          return pending.find(
+            (request) =>
+              request.requestId === upgradeId &&
+              request.deviceId === phone.deviceId &&
+              request.scopes?.includes("operator.admin"),
+          )?.requestId;
+        },
+      );
+      await admin.request("device.pair.approve", { requestId });
+      await steps("computer-first-press", [
+        waitFor(row("Not set up"), 120_000),
+        tap(row("Not set up")),
+        waitFor(password),
+        notSee(name),
+      ]);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
+      await fill(password, "refused");
+      await steps("computer-refuses-password", [
+        tap(signIn),
+        waitFor({ id: "phone-computer-refused" }),
+        notSee(name),
+      ]);
+      await fill(password, DESKTOP_ACCOUNT.password);
+      await steps("computer-live-row", [tap(signIn), waitFor(row("Awake"), 120_000)]);
+      expect(front.desktopObservers()).toBe(1);
+      await shoot("computer-row");
+
+      const click = { tapOn: { point: "50%,45%" } };
+      const before = inputs().length;
+      await steps("computer-watching", [
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+      ]);
+      await shoot("computer-watching");
+      expect(inputs().slice(before)).toEqual([]);
+      await steps("computer-control", [tap(control), waitFor(controlling), click]);
+      await until("the desktop receiving a click and its release", async () => {
+        const pointer = inputs()
+          .slice(before)
+          .filter((event) => event.kind === "pointer");
+        const down = pointer.findIndex((event) => event.buttons === 1);
+        return down >= 0 && pointer.slice(down + 1).some((event) => event.buttons === 0);
+      });
+      await steps("computer-typing", [tap(controlling), { inputText: "a" }]);
+      await until("the desktop receiving the key", async () =>
+        inputs()
+          .slice(before)
+          .some((event) => event.kind === "key" && event.down && event.keysym === 97),
+      );
+      const after = inputs().length;
+      await steps("computer-back-to-watching", [
+        tap(back),
+        waitFor(row("Awake")),
+        tap(row("Awake")),
+        waitFor(watching),
+        see({ ...control, enabled: true }),
+        click,
+      ]);
+      await steps("computer-leave", [tap(back), waitFor(row("Awake"))]);
+      await closeInfo("computer-close-details");
+      expect(inputs()).toHaveLength(after);
+
+      await desktop.close();
+      const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
+      desktop = await startScriptedDesktop({ kind: "account", port, record, account });
+      await steps("computer-account", [...info, waitFor(name), waitFor(password)]);
+      await fill(name, account.username);
+      await fill(password, account.password);
+      await steps("computer-account-live", [
+        tap(signIn),
+        waitFor(row("Awake"), 120_000),
+        tap(row("Awake")),
+        waitFor(watching),
+        tap(back),
+      ]);
+      await closeInfo("computer-close-account-observer");
+    },
+  );
 
   it("F-423 F-090 F-429: an exposed thought opens above its iPhone reply", async ({ annotate }) => {
     const { key } = await gatewayTask("otto", "Reasoning check");

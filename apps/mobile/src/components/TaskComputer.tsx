@@ -1,0 +1,611 @@
+import {
+  computerWorking,
+  MAX_SIGN_IN_BYTES,
+  noDesktop,
+  utf8Bytes,
+  type ClawtrateState,
+  type DesktopPane,
+  type GatewayStamp,
+} from "@clawtrate/core";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
+import {
+  Animated,
+  Easing,
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  TextInput,
+  View,
+  type LayoutRectangle,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
+import { fileConnection } from "../task-files.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { Access } from "./Access.tsx";
+import type { DesktopKeys } from "./DesktopPicture.tsx";
+import { KeyboardIcon } from "./icons.tsx";
+import { useInFront, useReduceMotion } from "./motion.ts";
+import { Button, Txt } from "./ui.tsx";
+
+const DesktopPicture = lazy(() => import("./DesktopPicture.tsx"));
+const ease = () => Easing.out(Easing.cubic);
+
+const words: Record<DesktopPane["status"], string> = {
+  unknown: "",
+  checking: "Checking",
+  off: "Not set up",
+  "setting-up": "Setting up",
+  "sign-in": "Sign in",
+  connecting: "Connecting",
+  live: "Awake",
+  unreachable: "Can't reach it",
+  "needs-admin": "Needs full control",
+  "read-only": "Read-only",
+  "same-computer": "",
+};
+
+function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
+  const [opacity] = useState(() => new Animated.Value(reduce ? 1 : 0));
+  useEffect(() => {
+    if (reduce) {
+      opacity.setValue(1);
+      return;
+    }
+    const fade = Animated.timing(opacity, {
+      toValue: 1,
+      duration: 150,
+      easing: ease(),
+      useNativeDriver: true,
+    });
+    fade.start();
+    return () => fade.stop();
+  }, [opacity, reduce]);
+  return (
+    <Animated.View style={{ opacity }}>
+      <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-state">
+        {word}
+      </Txt>
+    </Animated.View>
+  );
+}
+
+function SignIn({
+  asks,
+  refused,
+  submit,
+}: {
+  asks: DesktopPane["asks"];
+  refused: boolean;
+  submit: (username: string, password: string) => void;
+}) {
+  const { c, scheme } = useTheme();
+  const username = useRef("");
+  const password = useRef("");
+  const [tooLong, setTooLong] = useState(false);
+  const pass = useRef<ComponentRef<typeof TextInput>>(null);
+  const nameInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const signIn = () => {
+    const name = username.current.trim();
+    const secret = password.current;
+    if (!secret || (asks === "account" && !name)) return;
+    const long = [name, secret].some((text) => utf8Bytes(text).length > MAX_SIGN_IN_BYTES);
+    setTooLong(long);
+    if (long) return;
+    nameInput.current?.clear();
+    pass.current?.clear();
+    username.current = "";
+    password.current = "";
+    Keyboard.dismiss();
+    submit(name, secret);
+  };
+  const field = [
+    styles.field,
+    { borderColor: c.border, color: c.text, backgroundColor: c["bg-inset"] },
+  ];
+  return (
+    <View style={styles.form}>
+      {asks === "account" && (
+        <TextInput
+          ref={nameInput}
+          testID="phone-computer-name"
+          accessibilityLabel="Name"
+          placeholder="Name"
+          placeholderTextColor={c["text-faint"]}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          keyboardAppearance={scheme}
+          returnKeyType="next"
+          onChangeText={(text) => {
+            username.current = text;
+          }}
+          onSubmitEditing={() => pass.current?.focus()}
+          style={field}
+        />
+      )}
+      <TextInput
+        ref={pass}
+        testID="phone-computer-password"
+        accessibilityLabel="Password"
+        placeholder="Password"
+        placeholderTextColor={c["text-faint"]}
+        autoCapitalize="none"
+        autoCorrect={false}
+        spellCheck={false}
+        keyboardAppearance={scheme}
+        secureTextEntry
+        returnKeyType="go"
+        onChangeText={(text) => {
+          password.current = text;
+        }}
+        onSubmitEditing={signIn}
+        style={field}
+      />
+      {refused && (
+        <Txt color="danger" testID="phone-computer-refused">
+          Sign-in refused
+        </Txt>
+      )}
+      {tooLong && <Txt color="danger">Name or password is too long</Txt>}
+      <Button label="Sign in" testID="phone-computer-sign-in" onPress={signIn} variant="primary" />
+    </View>
+  );
+}
+
+function ModePill({
+  control,
+  live,
+  reduce,
+  watch,
+  take,
+}: {
+  control: boolean;
+  live: boolean;
+  reduce: boolean;
+  watch: () => void;
+  take: () => void;
+}) {
+  const { c } = useTheme();
+  const [width, setWidth] = useState(0);
+  const [position] = useState(() => new Animated.Value(control ? 1 : 0));
+  useEffect(() => {
+    const next = control ? 1 : 0;
+    if (reduce) {
+      position.setValue(next);
+      return;
+    }
+    const slide = Animated.timing(position, {
+      toValue: next,
+      duration: 180,
+      easing: ease(),
+      useNativeDriver: true,
+    });
+    slide.start();
+    return () => slide.stop();
+  }, [control, position, reduce]);
+  const bounds = Math.max(0, width / 2 - 4);
+  return (
+    <View
+      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+      style={[styles.pill, { backgroundColor: c["bg-raised"], borderColor: c["border-strong"] }]}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.mark,
+          {
+            width: bounds,
+            backgroundColor: c["bg-bubble"],
+            transform: [
+              {
+                translateX: position.interpolate({ inputRange: [0, 1], outputRange: [0, bounds] }),
+              },
+            ],
+          },
+        ]}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: !control }}
+        onPress={watch}
+        testID="phone-computer-watching"
+        style={styles.segment}
+      >
+        <Txt size={S["text-sm"]} weight="medium">
+          Watching
+        </Txt>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: control, disabled: !live }}
+        accessibilityHint={control ? "Opens the keyboard" : undefined}
+        disabled={!live}
+        onPress={take}
+        testID="phone-computer-control"
+        style={styles.segment}
+      >
+        <Txt size={S["text-sm"]} weight="medium" color={live ? "text" : "text-faint"}>
+          Take control
+        </Txt>
+        {control && <KeyboardIcon color={c["text-muted"]} />}
+      </Pressable>
+    </View>
+  );
+}
+
+function drawBetween(from: LayoutRectangle, to: LayoutRectangle) {
+  return {
+    dx: from.x - to.x,
+    dy: from.y - to.y,
+    sx: from.width / to.width,
+    sy: from.height / to.height,
+  };
+}
+
+export function TaskComputer({
+  state,
+  opened,
+  taskKey,
+  onExpanded,
+  children,
+}: {
+  state: ClawtrateState;
+  opened: GatewayStamp;
+  taskKey: string;
+  onExpanded: (full: boolean) => void;
+  children: (row: ReactNode) => ReactNode;
+}) {
+  const { c, scheme } = useTheme();
+  const { send, session, client, redact } = useRuntime();
+  const safe = useSafeAreaInsets();
+  const reduce = useReduceMotion(true);
+  const inFront = useInFront(true);
+  const online = fileConnection(state, opened) !== null;
+  const current = () => fileConnection(client.store.get(), opened) !== null;
+  const advertised = state.computer?.desktop === true;
+  const viewer = session?.computerViewer?.();
+  const pane = viewer ? state.computer?.panes[viewer] : undefined;
+  const [expanded, setExpanded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [painted, setPainted] = useState(0);
+  const desktop = pane?.key === taskKey ? pane.desktop : noDesktop;
+  const { n, control } = desktop;
+  const status = failed ? "unreachable" : desktop.status;
+  const open = inFront && online && (status === "connecting" || status === "live") && n !== 0;
+  const live = open && status === "live" && painted === n;
+  const stage = useRef<ComponentRef<typeof View>>(null);
+  const anchor = useRef<ComponentRef<typeof View>>(null);
+  const keys = useRef<DesktopKeys>(null);
+  const keyboard = useRef<ComponentRef<typeof TextInput>>(null);
+  const typed = useRef("");
+  const [frame, setFrame] = useState<LayoutRectangle | null>(null);
+  const [thumb, setThumb] = useState<LayoutRectangle | null>(null);
+  const [transition, setTransition] = useState<ReturnType<typeof drawBetween> | null>(null);
+  const [progress] = useState(() => new Animated.Value(1));
+  const full = expanded && open;
+  if (expanded && !open) {
+    setExpanded(false);
+    setTransition(null);
+  }
+
+  const command = (value: Parameters<Runtime["send"]>[0]) => {
+    if (current()) void send(value).catch(() => {});
+  };
+
+  useLayoutEffect(() => {
+    if (!inFront || !online || !advertised || fileConnection(client.store.get(), opened) === null)
+      return;
+    let active = true;
+    // The chat's hold can arrive after its details, in the same render.
+    void Promise.resolve().then(() => {
+      if (active && fileConnection(client.store.get(), opened) !== null)
+        void send({ type: "computerShow", key: taskKey }).catch(() => {});
+    });
+    return () => {
+      active = false;
+      void send({ type: "computerLeave" }).catch(() => {});
+    };
+  }, [advertised, client, inFront, online, opened, send, session, taskKey]);
+
+  const measureThumb = useCallback(() => {
+    if (stage.current)
+      anchor.current?.measureLayout(stage.current, (x, y, width, height) => {
+        setThumb({ x, y, width, height });
+      });
+  }, []);
+
+  const changeSize = (next: boolean) => {
+    if (frame && thumb && !reduce) {
+      progress.setValue(0);
+      setTransition(drawBetween(next ? thumb : frame, next ? frame : thumb));
+    }
+    setExpanded(next);
+  };
+  useLayoutEffect(() => {
+    if (!transition) return;
+    if (reduce) {
+      progress.setValue(1);
+      return;
+    }
+    const grow = Animated.timing(progress, {
+      toValue: 1,
+      duration: 220,
+      easing: ease(),
+      useNativeDriver: true,
+    });
+    grow.start();
+    return () => grow.stop();
+  }, [progress, reduce, transition]);
+
+  useLayoutEffect(() => {
+    onExpanded(full);
+    if (full) return () => Keyboard.dismiss();
+  }, [full, onExpanded]);
+
+  const watch = () => {
+    keyboard.current?.blur();
+    if (control) command({ type: "desktopControl", control: false });
+  };
+  const back = () => {
+    watch();
+    changeSize(false);
+  };
+  const failedPicture = useCallback(() => {
+    // An older read ends when its observer is replaced. Only a failure of the current decoder
+    // closes the current observer.
+    const active = client.store.get().computer?.panes[viewer ?? ""]?.desktop;
+    if (active?.n !== n || (active.status !== "connecting" && active.status !== "live")) return;
+    setFailed(true);
+    void send({ type: "computerLeave" }).catch(() => {});
+  }, [client, n, send, viewer]);
+
+  const word =
+    computerWorking(state.transcripts) && (live || status === "same-computer")
+      ? "Working"
+      : status === "live" && !live
+        ? words.connecting
+        : words[status];
+  const expandable = status === "off" || (live && !control);
+  const name = redact(gatewayTitle(state.connection));
+  const box = full ? frame : thumb;
+  const transform = transition
+    ? [
+        {
+          translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.dx, 0] }),
+        },
+        {
+          translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.dy, 0] }),
+        },
+        { scaleX: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.sx, 1] }) },
+        { scaleY: progress.interpolate({ inputRange: [0, 1], outputRange: [transition.sy, 1] }) },
+      ]
+    : [];
+
+  const row = online && advertised && (
+    <View testID="phone-computer-row" onLayout={measureThumb} style={styles.row}>
+      <Pressable
+        testID="phone-computer-open"
+        accessible={expandable}
+        accessibilityRole={expandable ? "button" : undefined}
+        accessibilityLabel={word ? `${name}, ${word}` : name}
+        disabled={!expandable}
+        onPress={() => {
+          if (status === "off") command({ type: "desktopSetUp" });
+          else changeSize(true);
+        }}
+        style={({ pressed }) => [
+          styles.summary,
+          {
+            backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+            borderColor: c.border,
+          },
+        ]}
+      >
+        <View style={{ flex: 1 }}>
+          <Txt weight="medium">{name}</Txt>
+          {!!word && <StateWord key={word} word={word} reduce={reduce} />}
+        </View>
+        {open && (
+          <View
+            ref={anchor}
+            collapsable={false}
+            onLayout={measureThumb}
+            style={[styles.thumb, { backgroundColor: c["bg-inset"] }]}
+          />
+        )}
+      </Pressable>
+      {status === "unreachable" && (
+        <Button
+          label="Retry"
+          testID="phone-computer-retry"
+          onPress={() => {
+            if (failed) {
+              setFailed(false);
+              command({ type: "computerShow", key: taskKey });
+            } else command({ type: "desktopRetry" });
+          }}
+        />
+      )}
+      {status === "needs-admin" && (
+        <Access connection={state.connection} testID="phone-computer-access" need="admin" compact />
+      )}
+      {status === "sign-in" && (
+        <SignIn
+          asks={desktop.asks}
+          refused={desktop.refused}
+          submit={(username, password) => command({ type: "desktopSignIn", username, password })}
+        />
+      )}
+    </View>
+  );
+
+  return (
+    <View
+      ref={stage}
+      collapsable={false}
+      style={{ flex: 1 }}
+      onLayout={({ nativeEvent }) => {
+        const { width, height } = nativeEvent.layout;
+        setFrame({ x: 0, y: 0, width, height });
+        measureThumb();
+      }}
+    >
+      <View
+        style={{ flex: 1 }}
+        accessibilityElementsHidden={full}
+        pointerEvents={full ? "none" : "auto"}
+      >
+        {children(row)}
+      </View>
+      {full && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
+      {open && box && (
+        <Animated.View
+          testID={full ? "phone-computer-picture" : "phone-computer-thumbnail"}
+          pointerEvents={full ? "auto" : "none"}
+          accessibilityElementsHidden={!full}
+          style={[
+            styles.picture,
+            {
+              left: box.x,
+              top: box.y,
+              width: box.width,
+              height: box.height,
+              backgroundColor: c["bg-inset"],
+              borderRadius: full ? 0 : S["radius-sm"],
+              transform,
+            },
+          ]}
+        >
+          <Suspense fallback={null}>
+            <DesktopPicture
+              n={n}
+              watching={full && !control}
+              control={full && control && live}
+              keys={keys}
+              onFrame={setPainted}
+              onEnd={failedPicture}
+            />
+          </Suspense>
+        </Animated.View>
+      )}
+      {full && (
+        <View
+          testID="phone-computer-full"
+          accessibilityViewIsModal
+          onAccessibilityEscape={back}
+          pointerEvents="box-none"
+          style={StyleSheet.absoluteFill}
+        >
+          <Button
+            label="Back"
+            testID="phone-computer-back"
+            onPress={back}
+            style={{ position: "absolute", right: Math.max(16, safe.right), top: safe.top + 8 }}
+          />
+          <View pointerEvents="box-none" style={[styles.controls, { bottom: safe.bottom + 12 }]}>
+            <ModePill
+              control={control}
+              live={live}
+              reduce={reduce}
+              watch={watch}
+              take={() => {
+                if (control) keyboard.current?.focus();
+                else command({ type: "desktopControl", control: true });
+              }}
+            />
+          </View>
+          {control && live && (
+            <TextInput
+              ref={keyboard}
+              testID="phone-computer-typing"
+              accessibilityElementsHidden
+              style={styles.keyboard}
+              keyboardAppearance={scheme}
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              submitBehavior="submit"
+              onFocus={() => {
+                typed.current = "";
+                keyboard.current?.clear();
+              }}
+              onSubmitEditing={() => keys.current?.key(0xff0d)}
+              onKeyPress={({ nativeEvent }) => {
+                if (nativeEvent.key === "Backspace") keys.current?.key(0xff08);
+              }}
+              onChangeText={(text) => {
+                const added = text.startsWith(typed.current)
+                  ? text.slice(typed.current.length)
+                  : "";
+                typed.current = text;
+                for (const char of added) {
+                  const code = char.codePointAt(0)!;
+                  keys.current?.key(code <= 0xff ? code : 0x01000000 + code);
+                }
+              }}
+            />
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = {
+  row: { marginHorizontal: S["space-4"], marginBottom: S["space-3"], gap: S["space-2"] },
+  summary: {
+    minHeight: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: S["space-3"],
+    padding: S["space-3"],
+    borderWidth: 1,
+    borderRadius: S["radius-md"],
+  },
+  thumb: { width: 80, height: 50, borderRadius: S["radius-sm"] },
+  picture: { position: "absolute", overflow: "hidden", transformOrigin: "top left" },
+  form: { gap: S["space-2"] },
+  field: {
+    fontFamily: FONTS.regular,
+    fontSize: S["text-base"],
+    minHeight: TOUCH.taskRow,
+    borderWidth: 1,
+    borderRadius: S["radius-md"],
+    paddingHorizontal: S["space-3"],
+    paddingVertical: S["space-2"],
+  },
+  controls: { position: "absolute", left: 16, right: 16, alignItems: "center" },
+  pill: {
+    padding: 3,
+    borderRadius: 24,
+    borderWidth: 1,
+    flexDirection: "row",
+    width: "100%",
+    maxWidth: 360,
+  },
+  mark: { position: "absolute", left: 3, top: 3, bottom: 3, borderRadius: 21 },
+  segment: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: TOUCH.taskRow,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  keyboard: { position: "absolute", top: 0, left: 0, width: 1, height: 1, opacity: 0 },
+} as const;

@@ -4,3 +4,8 @@ declare module "*.png" {
   const asset: number;
   export default asset;
 }
+
+declare module "*/desktop-view.js" {
+  const html: string;
+  export default html;
+}
