@@ -53,7 +53,7 @@ import {
   MAX_NAMED_TASKS,
   MAX_REPAIR_GATEWAYS,
   MAX_TEXTLESS_SENDS,
-  MAX_UNNAMED_PER_CONNECTION,
+  MAX_NAMING_TRIED,
   MAX_FIRST_MESSAGE_TITLES,
   MAX_FOLLOW_UPS,
   MAX_OUTCOME_LOOKUPS,
@@ -67,7 +67,6 @@ import {
 import { MAX_VIEWER_OPEN_TASKS } from "./bridge.ts";
 import { MAX_COLLIDED, MAX_DEVICE_REQUESTS } from "./device-approval.ts";
 import { MAX_INBOUND_REF_CHARS, MAX_SENT_SOURCES } from "./mapping.ts";
-import { MAX_NAMING_SOURCE_CHARS, PLAIN_NAME_CHARS } from "./task-names.ts";
 import { ADMIN_SCOPES } from "./scopes.ts";
 import {
   MAX_FILE_TRANSFERS,
@@ -447,16 +446,9 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: null,
     opaque: "counted in `taskNames`",
   },
-  // Tasks this client named with no model, by key: the session, bot and gateway, the first
-  // message it was named from (cut as a title call takes it) and the name.
-  plainNames: {
-    max: MAX_NAMED_TASKS,
-    each: 4 * ID + MAX_NAMING_SOURCE_CHARS + PLAIN_NAME_CHARS + 2 * N,
-    row: "bookkeeping",
-  },
-  // The current connection's old tasks with no name it has looked at, by key and session.
-  unnamedSeen: { max: MAX_UNNAMED_PER_CONNECTION, each: 2 * ID + 1, row: "bookkeeping" },
-  // The gateways step 2 of naming was looked at on in this run.
+  // The tasks this device asked a model to name, by gateway, key and session, with when.
+  namingTried: { max: MAX_NAMING_TRIED, each: 3 * ID + 2 + N, row: "bookkeeping" },
+  // The gateways step 2 of naming was written on in this run.
   repairsTried: { max: MAX_REPAIR_GATEWAYS, each: ID, row: "bookkeeping" },
   // The title each task's first message makes, by task key, with the outgoing message it was
   // made from until history holds it, the session it was made in and the connection's count: two

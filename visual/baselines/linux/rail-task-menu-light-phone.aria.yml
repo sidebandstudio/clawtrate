@@ -84,7 +84,6 @@
   - button "Settings"
   - menu "Certificate renewal warning":
     - menuitem "Rename"
-    - menuitem "Regenerate name"
     - menuitem "Pin"
     - menuitem "Mark as unread"
     - menuitem "Copy conversation ID"

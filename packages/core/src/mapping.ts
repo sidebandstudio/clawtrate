@@ -287,7 +287,7 @@ export function titledByGateway(key: string): boolean {
 export type TaskTitleNames = {
   /** A name a model wrote for the task, when the client has one the row doesn't carry. */
   generated?: string | null;
-  /** The title the client made from the task's first message (`firstMessageTitles`). */
+  /** The floor: the name made from the task's first message (`firstMessageTitles`, `plainTaskName`). */
   firstMessage?: string | null;
 };
 
@@ -301,7 +301,8 @@ export type TaskTitleNames = {
  * 3. A real title the gateway supplied: its derived title, else its display name, each without
  *    the marker on a message from Clawtrate; never its placeholder (`isPlaceholderName`), which
  *    its derived title then repeats.
- * 4. The name made from the task's first message, on a task the gateway titles itself.
+ * 4. The floor: the name the task's first message makes with no model (`plainTaskName`), when
+ *    the client knows that message. It is made when the row is drawn and stored nowhere.
  * 5. The key's own: Main, New task.
  */
 export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {}): string {
@@ -314,7 +315,8 @@ export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {
     generatedName(row, key) ??
     supplied(row.derivedTitle) ??
     supplied(row.displayName) ??
-    (titledByGateway(key) ? str(names.firstMessage) : null) ??
+    // A bot's main conversation is "Main" whatever it holds.
+    (/^agent:[^:]+:main$/u.test(key) ? null : str(names.firstMessage)) ??
     fallbackTitle(key)
   );
 }

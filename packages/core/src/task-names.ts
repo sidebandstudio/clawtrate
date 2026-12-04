@@ -14,17 +14,19 @@
 //    `agents.defaults.models["openai/gpt-6-luna"].agentRuntime.id = "openclaw"` once
 //    (`repairNaming`), then the title call is asked again. The write is skipped when the person
 //    set a naming model of their own.
-// 3. Last, a name made here from the first message's opening words, with no model
-//    (`plainTaskName`). A model's name replaces it once one comes.
-// The name is kept in the task's `autoLabel`, so every device running Clawtrate shows it. A name
-// the person or the bot gave (`label`) always comes first, and nothing automatic replaces it.
+// 3. Last, the floor: a name made from the first message's opening words with no model
+//    (`plainTaskName`), when the row is drawn. It is stored nowhere, so a model's name, kept in
+//    the task's `autoLabel`, is still wanted for it, after a restart too.
+// Only a name a model wrote is kept, in `autoLabel`, so every device running Clawtrate shows it. A
+// name the person or the bot gave (`label`) always comes first, and nothing automatic replaces it.
 //
-// "Regenerate name" (`regenerateTaskName`) runs steps 1 and 2 on the conversation so far. Its rule
+// "Regenerate name" (`regenerateTaskName`) runs steps 1 and 2 on the conversation so far, on a
+// task Clawtrate made. Its rule
 // for a name that already fits, its single try per route, its bounds on the source, and its one
 // short reason on failure follow T3 Code's thread titles (`ThreadTitleRegenerationService.ts`,
 // `threadTitleContext.ts`; MIT, Copyright (c) 2025 T3 Tools Inc.).
 
-import { readBotView, readCatalog, type CatalogModel } from "./accounts.ts";
+import { readBotView, readCatalog, usableDefaultsAccount, type CatalogModel } from "./accounts.ts";
 import { asRecord, namedInAutoLabel, plainPreview, type RawRecord } from "./mapping.ts";
 import { contentText } from "./runs.ts";
 
@@ -188,16 +190,23 @@ function secretLooking(word: string): boolean {
 }
 
 /**
- * A task's name made from its first message with no model (step 3): the opening words of its
- * first line with words in it, up to its first sentence's end, at most `PLAIN_NAME_WORDS` words
- * and `PLAIN_NAME_CHARS` characters. It never ends in half a word or on a joining word. Markup,
- * code blocks, addresses and secret-looking strings are left out, and the first letter is a
- * capital. Null when nothing is left. The phone and the desktop make the same name from the same
- * words.
+ * The floor (step 3), for display only, never written: a task's name made from its first message
+ * with no model, the opening words of its first line with words in it, up to its first sentence's
+ * end, at most `PLAIN_NAME_WORDS` words and `PLAIN_NAME_CHARS` characters. It never ends in half a
+ * word or on a joining word. Markup, addresses and secret-looking strings are left out, and so are
+ * code blocks, unless the message is nothing else: then the block's first line of words names it.
+ * The first letter is a capital. Null only when no usable word is left. The phone and the desktop
+ * make the same name from the same words.
  */
 export function plainTaskName(text: string): string | null {
-  const withoutCode = text.replace(/```[\s\S]*?(?:```|$)/gu, "\n");
-  for (const raw of withoutCode.split(/\r?\n/u)) {
+  // The fences' content is read before the fences go: an unclosed one ends at the message's end.
+  const outside = text.replace(/```[\s\S]*?(?:```|$)/gu, "\n");
+  const inside = text.replace(/^[ \t]*```.*$/gmu, "\n");
+  return firstWords(outside) ?? firstWords(inside);
+}
+
+function firstWords(text: string): string | null {
+  for (const raw of text.split(/\r?\n/u)) {
     const line = plainPreview(raw.replace(/!\[[^\]]*\]\([^)]*\)/gu, " "));
     if (!line) continue;
     const sentence = line.split(/(?<=[.!?。！？])\s/u)[0]!;
@@ -284,6 +293,8 @@ export type NamingContext = {
    * just now, so the title call is worth asking again. Absent below admin.
    */
   repair?: (botId: string) => Promise<boolean>;
+  /** False when the gateway's hello doesn't list `sessions.title.prepare`: no retries then. */
+  titleListed?: boolean;
   /** Waits between tries; a timer by default. */
   sleep?: (ms: number) => Promise<void>;
 };
@@ -351,7 +362,8 @@ async function modelTitle(
   attempts: number,
   stop: () => boolean,
 ): Promise<string | null> {
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
+  const tries = ctx.titleListed === false ? 1 : attempts;
+  for (let attempt = 0; attempt < tries; attempt += 1) {
     if (stop()) return null;
     if (attempt > 0) await waitFor(ctx, TITLE_RETRY_MS * 2 ** (attempt - 1));
     const sentFor = ctx.botModel();
@@ -390,36 +402,46 @@ async function modelTitle(
   return repaired && !stop() ? titleCall(ctx, botId, message, null) : null;
 }
 
-/** A name kept by `nameTask`, and whether a model wrote it or it was made here with none. */
-export type KeptName = { name: string; plain: boolean };
+/**
+ * Whether the gateway's row for the task, read fresh (`sessions.describe`), still wants a model's
+ * name in `session`: no `label`, no `autoLabel`, the same session. A read that fails says no.
+ */
+async function stillUnnamed(ctx: NamingContext, key: string, session: string): Promise<boolean> {
+  try {
+    const row = asRecord(
+      asRecord(await bounded(ctx.request("sessions.describe", { key }), TITLE_CALL_MS))?.session,
+    );
+    return row !== null && !hasName(row) && row.sessionId === session;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Make a task's name and keep it on the gateway (the chain above). Answers the name kept, or null:
- * when the task has a name already (checked before each step and before the name is kept), when
- * the message isn't known to be the task's first, or when the task's session changed. Nothing it
- * meets is shown to anyone.
+ * Make a model's name for a task Clawtrate made and keep it in its `autoLabel` (steps 1 and 2).
+ * Answers the name kept, or null: when the task has a name already (checked before each step,
+ * and on the gateway's row read again just before it is kept), when the message isn't known to
+ * be the task's first, when the task's session changed, or when no model wrote one. Nothing is
+ * written then: the row shows the floor. Nothing it meets is shown to anyone.
  */
 export async function nameTask(
   ctx: NamingContext,
   task: {
     key: string;
-    /** The session the task was created as, from the creation's answer. */
+    /** The session the task was created as, from the creation's answer or its listed row. */
     sessionId: string | null;
     botId: string;
     text: string;
     /** This client's sends in the task, checked against its history first (`onlyOwnRows`). */
     ownSends?: readonly string[];
-    /** False goes straight to the name made with no model (step 3). */
-    withModels?: boolean;
   },
-): Promise<KeptName | null> {
+): Promise<string | null> {
   const message = namingSource(task.text);
   // Elsewhere `autoLabel` is the gateway's own field, a device's name: never written there.
   if (!message || !namedInAutoLabel(task.key) || hasName(ctx.row())) return null;
   // Bound to the session the task was created as: a reset or a delete and recreate since gives
-  // the key another session, which this name is not for, and the row read now could already be
-  // that one. The gateway refuses the patch for a task deleted meanwhile, which a patch by key
-  // alone would make again.
+  // the key another session, which this name is not for. The gateway refuses the patch for a
+  // task deleted meanwhile, which a patch by key alone would make again.
   const sessionId = task.sessionId;
   if (!sessionId) return null;
   if (task.ownSends) {
@@ -438,59 +460,15 @@ export async function nameTask(
     const row = ctx.row();
     return typeof row?.sessionId === "string" && row.sessionId !== sessionId;
   };
-  const title =
-    task.withModels === false
-      ? null
-      : await modelTitle(
-          ctx,
-          task.botId,
-          message,
-          TITLE_ATTEMPTS,
-          () => hasName(ctx.row()) || moved(),
-        );
-  const name = title ?? plainTaskName(task.text);
-  if (!name || hasName(ctx.row()) || moved()) return null;
-  try {
-    await ctx.request("sessions.patch", {
-      key: task.key,
-      autoLabel: name,
-      expectedSessionId: sessionId,
-    });
-    return { name, plain: title === null };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Replace a name made with no model (`plain`) by a model's, once a model writes one: the same
- * steps on the same first message, one try each. Answers the model's name kept, or null. The
- * name is kept only while the task still has that plain name and no label.
- */
-export async function replacePlainName(
-  ctx: NamingContext,
-  task: { key: string; sessionId: string; botId: string; text: string; plain: string },
-): Promise<string | null> {
-  const still = () => {
-    const row = ctx.row();
-    return (
-      row !== null &&
-      namedInAutoLabel(task.key) &&
-      !(typeof row.label === "string" && row.label.trim() !== "") &&
-      row.autoLabel === task.plain &&
-      (typeof row.sessionId !== "string" || row.sessionId === task.sessionId)
-    );
-  };
-  const message = namingSource(task.text);
-  if (!message || !still()) return null;
-  const title = await modelTitle(ctx, task.botId, message, 1, () => !still());
-  if (!title || !still()) return null;
-  if (title === task.plain) return title;
+  const stop = () => hasName(ctx.row()) || moved();
+  const title = await modelTitle(ctx, task.botId, message, TITLE_ATTEMPTS, stop);
+  // Another device may have kept a name meanwhile: its row is read once more first.
+  if (!title || stop() || !(await stillUnnamed(ctx, task.key, sessionId))) return null;
   try {
     await ctx.request("sessions.patch", {
       key: task.key,
       autoLabel: title,
-      expectedSessionId: task.sessionId,
+      expectedSessionId: sessionId,
     });
     return title;
   } catch {
@@ -517,19 +495,15 @@ const sameName = (a: string, b: string | null) =>
   b !== null && a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
 
 /**
- * "Regenerate name": a model's name for the task from its conversation so far (steps 1 and 2, one
- * try each). The press replaces any name, a typed one too. On a task Clawtrate made it writes the
- * task's `autoLabel`. On any other task it writes `label`, as Rename does: the press is the
- * person's own choice of a name. When no model writes one and a task Clawtrate made has no name,
- * that task still gets the name made with no model, and the answer says why the model's didn't
- * come. `current` is the task's title as shown, for "already fits".
+ * "Regenerate name" on a task Clawtrate made (`dashboard:` keys; the client holds its row and
+ * session): a model's name from its conversation so far (steps 1 and 2, one try each), kept in
+ * its `autoLabel`. The press replaces any name, a typed one too, as the person's own choice.
+ * `current` is the task's title as shown, for "already fits". Every write carries the session.
  */
 export async function regenerateTaskName(
   ctx: NamingContext,
-  task: { key: string; botId: string; current: string | null },
+  task: { key: string; botId: string; sessionId: string; current: string | null },
 ): Promise<TaskNameOutcome> {
-  const sessionId =
-    typeof ctx.row()?.sessionId === "string" ? (ctx.row()!.sessionId as string) : null;
   let history: unknown;
   try {
     history = await bounded(
@@ -543,28 +517,21 @@ export async function regenerateTaskName(
   if (!source) return { status: "failed", reason: REGENERATE_FAILED.empty };
   const moved = () => {
     const now = ctx.row()?.sessionId;
-    return sessionId !== null && typeof now === "string" && now !== sessionId;
+    return typeof now === "string" && now !== task.sessionId;
   };
   const title = await modelTitle(ctx, task.botId, source, 1, moved);
   if (moved()) return { status: "failed", reason: REGENERATE_FAILED.reset };
-  const patch = (fields: Record<string, unknown>) =>
-    ctx.request("sessions.patch", {
-      key: task.key,
-      ...fields,
-      ...(sessionId ? { expectedSessionId: sessionId } : {}),
-    });
-  const ours = namedInAutoLabel(task.key);
-  if (!title) {
-    const plain =
-      !ours || hasName(ctx.row()) ? null : plainTaskName(historyFirstText(history) ?? "");
-    if (plain) await patch({ autoLabel: plain }).catch(() => null);
-    return { status: "failed", reason: REGENERATE_FAILED.noModel };
-  }
+  if (!title) return { status: "failed", reason: REGENERATE_FAILED.noModel };
   if (sameName(title, task.current)) return { status: "unchanged", name: task.current! };
   const row = ctx.row();
   const typed = typeof row?.label === "string" && row.label.trim() !== "";
   try {
-    await patch(ours ? { autoLabel: title, ...(typed ? { label: null } : {}) } : { label: title });
+    await ctx.request("sessions.patch", {
+      key: task.key,
+      autoLabel: title,
+      ...(typed ? { label: null } : {}),
+      expectedSessionId: task.sessionId,
+    });
   } catch (error) {
     const said = error instanceof Error ? error.message.split("\n").at(-1)!.trim() : "";
     return { status: "failed", reason: said ? cutChars(said, 200) : REGENERATE_FAILED.noModel };
@@ -590,19 +557,24 @@ function entryFor(config: RawRecord | null, botId: string): RawRecord | null {
   return key === undefined ? null : asRecord(entries[key]);
 }
 
-/** The runtime a config sets for the small model in a `models` map, if any. */
-function repairRuntimeIn(models: unknown): unknown {
-  return asRecord(asRecord(asRecord(models)?.[REPAIR_MODEL])?.agentRuntime)?.id;
-}
+/** The small model's id within its provider, as `models.providers.openai.models` lists it. */
+const REPAIR_MODEL_ID = REPAIR_MODEL.slice(REPAIR_MODEL.indexOf("/") + 1);
+
+/** The settings path the repair writes, whose `reloadKind` must not restart the gateway. */
+export const REPAIR_PATH = "agents.defaults.models";
 
 /**
  * Whether the gateway shows the case step 2 repairs, from its answers for one bot:
  * - `agents.list`: the bot runs on Codex (`agentRuntime.id`) with an OpenAI model;
- * - `models.authStatus`: its OpenAI sign-in is an account (OAuth or token), not a key;
- * - `config.get`: no naming model of the person's own. That means no `utilityModel` for the bot
- *   or by default (an empty one turns naming off, and is theirs too), and no runtime set for the
- *   small model, by default or for the bot. A runtime set there is also this repair's own receipt
- *   on the gateway: once written, it is never written again, whoever wrote it.
+ * - `models.authStatus`: its OpenAI sign-in is an account (OAuth or token), not a key, and it is
+ *   active: its status usable and, when the provider has an order, first in it. A saved profile
+ *   that isn't in use is no evidence.
+ * - `config.get`, the one read: no naming model of the person's own, which means no `utilityModel`
+ *   for the bot or by default (an empty one turns naming off, and is theirs too), and nothing for
+ *   the small model anywhere the gateway reads it from: by default, for the bot, or in
+ *   `models.providers.openai.models` (ours would shadow theirs). An entry there is also this
+ *   repair's own record once written. And the gateway applies settings without a restart
+ *   (`gateway.reload.mode` not "off"); a read without settings can't tell, and says no.
  */
 export function needsRepair(bots: unknown, auth: unknown, config: unknown, botId: string): boolean {
   const agents = asRecord(bots)?.agents;
@@ -620,29 +592,39 @@ export function needsRepair(bots: unknown, auth: unknown, config: unknown, botId
     return false;
   }
   if (view.unavailable !== null || view.keyed.includes("openai")) return false;
-  const signedIn = view.profiles.some(
-    (each) =>
-      (each.provider === "openai" || each.provider === "openai-codex") &&
-      (each.type === "oauth" || each.type === "token"),
-  );
-  if (!signedIn) return false;
+  const active = view.profiles.some((each) => {
+    if (each.provider !== "openai" && each.provider !== "openai-codex") return false;
+    if (each.type !== "oauth" && each.type !== "token") return false;
+    if (!usableDefaultsAccount(each.status)) return false;
+    const order = view.orders[each.provider]?.ids ?? [];
+    return order.length === 0 || order[0] === each.id;
+  });
+  if (!active) return false;
   const settings = asRecord(asRecord(config)?.config);
-  const defaults = asRecord(asRecord(settings?.agents)?.defaults);
+  if (!settings) return false;
+  if (asRecord(asRecord(settings.gateway)?.reload)?.mode === "off") return false;
+  const defaults = asRecord(asRecord(settings.agents)?.defaults);
   const entry = entryFor(settings, botId);
+  const listed = asRecord(asRecord(asRecord(settings.models)?.providers)?.openai)?.models;
+  const theirs = (Array.isArray(listed) ? listed : []).some(
+    (each) => asRecord(each)?.id === REPAIR_MODEL_ID,
+  );
   return (
     defaults?.utilityModel === undefined &&
     entry?.utilityModel === undefined &&
-    repairRuntimeIn(defaults?.models) === undefined &&
-    repairRuntimeIn(entry?.models) === undefined
+    asRecord(defaults?.models)?.[REPAIR_MODEL] === undefined &&
+    asRecord(entry?.models)?.[REPAIR_MODEL] === undefined &&
+    !theirs
   );
 }
 
 /**
- * Step 2 for one bot, on an admin connection: when the gateway shows the case (`needsRepair`),
- * one `config.patch` of `REPAIR_PATCH` with the hash it was read with, then a fresh read that
- * shows it. True only when the write was made and read back. A changed hash means another write
- * came first: nothing is sent again. The bot's account status is read through `readStatus`
- * (`AccountsEngine.readStatus`), which numbers it as it goes out.
+ * Step 2 for one bot, on an admin connection: when the gateway shows the case (`needsRepair`) and
+ * says the path takes effect without a restart (`config.schema.lookup`'s `reloadKind` "hot" or
+ * "none"; one it can't say is a restart), one `config.patch` of `REPAIR_PATCH` with the hash it
+ * was read with, then a fresh read that shows it. True only when the write was made and read back.
+ * A changed hash means another write came first: nothing is sent again. The bot's account status
+ * is read through `readStatus` (`AccountsEngine.readStatus`), which numbers it as it goes out.
  */
 export async function repairNaming(
   request: (method: string, params: unknown) => Promise<unknown>,
@@ -660,7 +642,10 @@ export async function repairNaming(
   if (!needsRepair(bots, auth, read, botId)) return false;
   const hash = asRecord(read)?.hash;
   if (typeof hash !== "string" || hash === "") return false;
+  const kind = asRecord(await call("config.schema.lookup", { path: REPAIR_PATH }))?.reloadKind;
+  if (kind !== "hot" && kind !== "none") return false;
   await call("config.patch", { raw: JSON.stringify(REPAIR_PATCH), baseHash: hash });
   const after = asRecord(asRecord(await call("config.get", {}))?.config);
-  return repairRuntimeIn(asRecord(asRecord(after?.agents)?.defaults)?.models) === REPAIR_RUNTIME;
+  const set = asRecord(asRecord(asRecord(after?.agents)?.defaults)?.models)?.[REPAIR_MODEL];
+  return asRecord(asRecord(set)?.agentRuntime)?.id === REPAIR_RUNTIME;
 }

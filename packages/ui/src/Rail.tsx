@@ -14,6 +14,7 @@ import {
   gatewayAddress,
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
+  namedInAutoLabel,
   tasksUnderBot,
 } from "@clawtrate/core";
 import {
@@ -2011,7 +2012,8 @@ export function Rail({
             },
           ]
         : []),
-      ...(items.includes("rename")
+      // Only on a task Clawtrate made: nothing of ours writes to another tool's.
+      ...(items.includes("rename") && namedInAutoLabel(task.key)
         ? [
             {
               kind: "item" as const,

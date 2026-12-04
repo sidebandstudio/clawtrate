@@ -25,7 +25,7 @@ import {
   REGENERATE_FAILED,
   repairNaming,
   REPAIR_PATCH,
-  replacePlainName,
+  REPAIR_PATH,
   sameProviderModel,
   TITLE_ATTEMPTS,
 } from "../src/task-names.ts";
@@ -73,7 +73,7 @@ const CATALOGUE = [
   model("google", "gemini-3-pro"),
 ];
 
-describe("a name made with no model", () => {
+describe("the floor: a name made with no model, never written", () => {
   it("is the first message's opening words, a few, never a fragment", () => {
     expect(plainTaskName(MESSAGE)).toBe(PLAIN);
     expect(plainTaskName("fix the login bug. Then deploy it")).toBe("Fix the login bug");
@@ -111,8 +111,17 @@ describe("a name made with no model", () => {
     expect(plainTaskName("Hash 9f86d081884c7d659a2feaa0c55ad015 please")).toBe("Hash please");
   });
 
-  it("is none when nothing is left, and the first line with words otherwise", () => {
-    for (const text of ["", "   ", "```\ncode only\n```", "https://example.com", "the and of"])
+  it("names a message that is only code from the code's first line of words", () => {
+    expect(plainTaskName("```\ncode only\n```")).toBe("Code only");
+    // An unclosed fence: its content is read before the fence goes.
+    expect(plainTaskName("```ts\nrefactor the parser\nconst a = 1")).toBe("Refactor the parser");
+    expect(plainTaskName("```\nfix it\n```\nClean up the build folder")).toBe(
+      "Clean up the build folder",
+    );
+  });
+
+  it("is none only when no usable word is left, and the first line with words otherwise", () => {
+    for (const text of ["", "   ", "```\n```", "https://example.com", "the and of"])
       expect(plainTaskName(text)).toBeNull();
     expect(plainTaskName("\n\n> quoted plan for May\nmore")).toBe("Quoted plan for May");
   });
@@ -172,12 +181,16 @@ describe("which model writes a name", () => {
   });
 });
 
-/** A gateway for `nameTask`: answers each title call in turn, records every request. */
+/**
+ * A gateway for `nameTask`: answers each title call in turn, records every request. `fresh` is the
+ * task's row as `sessions.describe` answers it, read just before a name is kept.
+ */
 function namingGateway(answers: Array<unknown | Error>, row: Record<string, unknown> = {}) {
   const asked: Array<{ method: string; params: Record<string, unknown> }> = [];
   const state = {
     row: { key: KEY, ...row } as Record<string, unknown>,
     botModel: "anthropic/claude-sonnet-5-5" as string | null,
+    fresh: { key: KEY, sessionId: NAMED_1006.sessionId } as Record<string, unknown> | null,
   };
   let call = 0;
   const ctx = {
@@ -189,6 +202,7 @@ function namingGateway(answers: Array<unknown | Error>, row: Record<string, unkn
       if (method === "models.list")
         return { models: CATALOGUE.map(({ provider, id }) => ({ provider, id })) };
       if (method === "sessions.patch") return { ok: true };
+      if (method === "sessions.describe") return { session: state.fresh };
       const answer = answers[call++];
       if (answer instanceof Error) throw answer;
       return answer;
@@ -212,7 +226,7 @@ const TASK = {
 describe("making a name", () => {
   it("keeps the first title in the task's autoLabel, with the gateway's exact request", async () => {
     const g = namingGateway([{ title: "Lisbon trip on a budget" }]);
-    expect(await nameTask(g.ctx, TASK)).toEqual({ name: "Lisbon trip on a budget", plain: false });
+    expect(await nameTask(g.ctx, TASK)).toBe("Lisbon trip on a budget");
     expect(g.titleCalls()).toEqual([{ agentId: "main", message: MESSAGE }]);
     expect(g.patches()).toEqual([
       { key: KEY, autoLabel: "Lisbon trip on a budget", expectedSessionId: SESSION },
@@ -239,11 +253,18 @@ describe("making a name", () => {
       new Error("request timed out"),
     ]) {
       const g = namingGateway([first, { title: null }, { title: "Lisbon on a budget" }]);
-      expect(await nameTask(g.ctx, TASK)).toEqual({ name: "Lisbon on a budget", plain: false });
+      expect(await nameTask(g.ctx, TASK)).toBe("Lisbon on a budget");
       expect(g.titleCalls()).toEqual(
         Array.from({ length: TITLE_ATTEMPTS }, () => ({ agentId: "main", message: MESSAGE })),
       );
     }
+  });
+
+  it("doesn't ask again when the gateway's hello doesn't list the title call", async () => {
+    const g = namingGateway([{ title: null }, { title: "Lisbon on a budget" }]);
+    g.state.botModel = "ollama/llama-4";
+    expect(await nameTask({ ...g.ctx, titleListed: false }, TASK)).toBeNull();
+    expect(g.titleCalls()).toHaveLength(1);
   });
 
   it("then names another model of the bot's own provider, then the other provider namingCalls allows", async () => {
@@ -252,7 +273,7 @@ describe("making a name", () => {
     // person's own account.
     const g = namingGateway([]);
     g.state.botModel = "openai/gpt-6-luna";
-    expect(await nameTask(g.ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(await nameTask(g.ctx, TASK)).toBeNull();
     expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([
       null,
       null,
@@ -282,7 +303,7 @@ describe("making a name", () => {
         return answer;
       },
     };
-    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(await nameTask(ctx, TASK)).toBeNull();
     for (const call of g.titleCalls()) expect(call.model).toBeUndefined();
   });
 
@@ -296,14 +317,50 @@ describe("making a name", () => {
         return answer;
       },
     };
-    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(await nameTask(ctx, TASK)).toBeNull();
+    expect(g.patches()).toEqual([]);
   });
 
-  it("always ends with a name: the one made with no model when every call gives none", async () => {
+  it("writes nothing when no model writes a name: the row shows the floor", async () => {
     for (const answers of [[], [new Error("closed"), { title: null }, { title: "" }]]) {
       const g = namingGateway(answers);
-      expect(await nameTask(g.ctx, TASK)).toEqual({ name: PLAIN, plain: true });
-      expect(g.patches()).toEqual([{ key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION }]);
+      expect(await nameTask(g.ctx, TASK)).toBeNull();
+      expect(g.patches()).toEqual([]);
+    }
+    const row = { key: KEY, sessionId: SESSION, label: null, autoLabel: null };
+    expect(mapSessionRow(row, { firstMessage: plainTaskName(MESSAGE) })?.title).toBe(PLAIN);
+  });
+
+  it("never hides a real title the gateway supplied, nor a model's name or a typed one", () => {
+    const floor = { firstMessage: plainTaskName(MESSAGE) };
+    const row = { key: KEY, sessionId: SESSION, label: null, autoLabel: null };
+    expect(mapSessionRow({ ...row, derivedTitle: "Four-day Lisbon trip" }, floor)?.title).toBe(
+      "Four-day Lisbon trip",
+    );
+    expect(mapSessionRow({ ...row, displayName: "Four-day Lisbon trip" }, floor)?.title).toBe(
+      "Four-day Lisbon trip",
+    );
+    expect(mapSessionRow({ ...row, autoLabel: "Lisbon on a budget" }, floor)?.title).toBe(
+      "Lisbon on a budget",
+    );
+    expect(mapSessionRow({ ...row, label: "Our May trip" }, floor)?.title).toBe("Our May trip");
+    // Another tool's task with no title of its own shows the floor too, not its key.
+    const other = { ...row, key: "agent:main:node-7c1d" };
+    expect(mapSessionRow(other, floor)?.title).toBe(PLAIN);
+  });
+
+  it("keeps no name another device kept meanwhile, by the row read once more", async () => {
+    for (const fresh of [
+      { key: KEY, sessionId: SESSION, autoLabel: "Lisbon trip" },
+      { key: KEY, sessionId: SESSION, label: "Our May trip" },
+      { key: KEY, sessionId: "s2" },
+      null,
+    ]) {
+      const g = namingGateway([{ title: "Lisbon" }]);
+      g.state.fresh = fresh;
+      expect(await nameTask(g.ctx, TASK)).toBeNull();
+      expect(g.asked.map((each) => each.method)).toContain("sessions.describe");
+      expect(g.patches()).toEqual([]);
     }
   });
 
@@ -326,26 +383,7 @@ describe("making a name", () => {
 
   it("cuts a name to the gateway's title length", async () => {
     const g = namingGateway([{ title: "A".repeat(80) }]);
-    expect((await nameTask(g.ctx, TASK))?.name).toBe("A".repeat(MAX_TASK_NAME_CHARS));
-  });
-
-  it("replaces a name made with no model once a model writes one, and only that name", async () => {
-    const noted = { ...TASK, plain: PLAIN };
-    const g = namingGateway([{ title: "Lisbon on a budget" }], {
-      sessionId: SESSION,
-      autoLabel: PLAIN,
-    });
-    expect(await replacePlainName(g.ctx, noted)).toBe("Lisbon on a budget");
-    expect(g.patches()).toEqual([
-      { key: KEY, autoLabel: "Lisbon on a budget", expectedSessionId: SESSION },
-    ]);
-    // Renamed by the person, or named otherwise meanwhile: left as it is, and not asked.
-    for (const row of [{ label: "Our May trip", autoLabel: PLAIN }, { autoLabel: "Other" }]) {
-      const kept = namingGateway([{ title: "Lisbon" }], { sessionId: SESSION, ...row });
-      expect(await replacePlainName(kept.ctx, noted)).toBeNull();
-      expect(kept.titleCalls()).toEqual([]);
-      expect(kept.patches()).toEqual([]);
-    }
+    expect(await nameTask(g.ctx, TASK)).toBe("A".repeat(MAX_TASK_NAME_CHARS));
   });
 });
 
@@ -382,7 +420,7 @@ const PLAIN_CONFIG = {
 };
 
 describe("the gateway's repair (step 2)", () => {
-  it("is for a bot on Codex with a ChatGPT sign-in and no naming model of the person's own", () => {
+  it("is for a bot on Codex with an active ChatGPT sign-in and no naming model of the person's own", () => {
     expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, PLAIN_CONFIG, "main")).toBe(true);
     // Not Codex, an OpenAI key instead of an account, or another provider: nothing to repair.
     const onOpenClaw = { agents: [{ ...CODEX_BOTS.agents[0], agentRuntime: { id: "openclaw" } }] };
@@ -395,22 +433,52 @@ describe("the gateway's repair (step 2)", () => {
     expect(needsRepair(claude, CHATGPT_AUTH, PLAIN_CONFIG, "main")).toBe(false);
   });
 
-  it("never writes over a naming model the person set, nor a runtime already set for it", () => {
-    const set = (agents: Record<string, unknown>) => ({ hash: "h1", config: { agents } });
+  it("is not for a sign-in that is saved but not in use", () => {
+    const provider = CHATGPT_AUTH.providers[0]!;
+    const profile = provider.profiles[0]!;
+    for (const auth of [
+      // Expired, or not usable.
+      { providers: [{ ...provider, profiles: [{ ...profile, status: "expired" }] }] },
+      { providers: [{ ...provider, profiles: [{ ...profile, status: "missing" }] }] },
+      // Saved, but another profile is first in the provider's order.
+      { providers: [{ ...provider, profileOrder: ["openai:work", "openai:default"] }] },
+    ])
+      expect(needsRepair(CODEX_BOTS, auth, PLAIN_CONFIG, "main")).toBe(false);
+  });
+
+  it("never writes over the person's own naming model or entry for the small model, in either place", () => {
+    const set = (settings: Record<string, unknown>) => ({ hash: "h1", config: settings });
     for (const config of [
-      set({ defaults: { utilityModel: "anthropic/claude-haiku-5-5" } }),
-      set({ defaults: { utilityModel: "" } }),
-      set({ entries: { MAIN: { utilityModel: { primary: "openai/gpt-6-terra" } } } }),
-      set({ defaults: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "codex" } } } } }),
-      set({ defaults: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "openclaw" } } } } }),
+      set({ agents: { defaults: { utilityModel: "anthropic/claude-haiku-5-5" } } }),
+      set({ agents: { defaults: { utilityModel: "" } } }),
+      set({ agents: { entries: { MAIN: { utilityModel: { primary: "openai/gpt-6-terra" } } } } }),
+      set({ agents: { defaults: { models: { "openai/gpt-6-luna": { alias: "luna" } } } } }),
       set({
-        entries: { main: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "pi" } } } } },
+        agents: {
+          defaults: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "codex" } } } },
+        },
       }),
+      set({
+        agents: {
+          entries: { main: { models: { "openai/gpt-6-luna": { agentRuntime: { id: "pi" } } } } },
+        },
+      }),
+      set({ models: { providers: { openai: { models: [{ id: "gpt-6-luna", name: "Luna" }] } } } }),
     ])
       expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, config, "main")).toBe(false);
   });
 
-  it("is one config.patch with the hash it read, read back, and nothing else", async () => {
+  it("is not written where it would restart the gateway, or when the read can't tell", () => {
+    const off = {
+      hash: "h1",
+      config: { ...PLAIN_CONFIG.config, gateway: { reload: { mode: "off" } } },
+    };
+    expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, off, "main")).toBe(false);
+    expect(needsRepair(CODEX_BOTS, CHATGPT_AUTH, { hash: "h1" }, "main")).toBe(false);
+  });
+
+  /** A gateway for `repairNaming`, recording each request; `kind` is the path's `reloadKind`. */
+  const repairing = (kind: unknown = "hot") => {
     const asked: Array<{ method: string; params: unknown }> = [];
     let config: Record<string, unknown> = PLAIN_CONFIG;
     const request = async (method: string, params: unknown) => {
@@ -418,6 +486,7 @@ describe("the gateway's repair (step 2)", () => {
       if (method === "agents.list") return CODEX_BOTS;
       if (method === "models.authStatus") return CHATGPT_AUTH;
       if (method === "config.get") return config;
+      if (method === "config.schema.lookup") return { path: REPAIR_PATH, reloadKind: kind };
       if (method === "config.patch") {
         config = {
           hash: "h2",
@@ -432,6 +501,11 @@ describe("the gateway's repair (step 2)", () => {
       }
       throw new Error(`unexpected ${method}`);
     };
+    return { asked, request };
+  };
+
+  it("is one config.patch with the hash it read, read back, and nothing else", async () => {
+    const { asked, request } = repairing();
     expect(await repairNaming(request, (_id, send) => send(), "main")).toBe(true);
     expect(asked.filter((each) => each.method === "config.patch")).toEqual([
       {
@@ -442,18 +516,26 @@ describe("the gateway's repair (step 2)", () => {
         },
       },
     ]);
-    // Read back once after, then never again: the setting it wrote is its receipt on the gateway.
+    // Read back once after, then never again: the setting it wrote is its record on the gateway.
     asked.length = 0;
     expect(await repairNaming(request, (_id, send) => send(), "main")).toBe(false);
     expect(asked.some((each) => each.method === "config.patch")).toBe(false);
   });
 
-  it("goes on to the name made with no model when the repair didn't help, and asks once more", async () => {
+  it("is not written when the gateway says the path restarts it, or can't say", async () => {
+    for (const kind of ["restart", null]) {
+      const { asked, request } = repairing(kind);
+      expect(await repairNaming(request, (_id, send) => send(), "main")).toBe(false);
+      expect(asked.some((each) => each.method === "config.patch")).toBe(false);
+    }
+  });
+
+  it("asks once more after a repair, and writes nothing when that gives no name either", async () => {
     let repairs = 0;
     const g = namingGateway([]);
     g.state.botModel = "openai/gpt-6-sol";
     const ctx = { ...g.ctx, repair: async () => (repairs += 1) === 1 };
-    expect(await nameTask(ctx, TASK)).toEqual({ name: PLAIN, plain: true });
+    expect(await nameTask(ctx, TASK)).toBeNull();
     expect(repairs).toBe(1);
     // The gateway's own call three times (Sol is the bot's own, so no other OpenAI model), then
     // Anthropic's, then once more after the repair.
@@ -462,6 +544,7 @@ describe("the gateway's repair (step 2)", () => {
       "anthropic/claude-sonnet-5-5",
       null,
     ]);
+    expect(g.patches()).toEqual([]);
   });
 
   it("names the task with the title the repaired gateway writes", async () => {
@@ -474,7 +557,7 @@ describe("the gateway's repair (step 2)", () => {
     ]);
     g.state.botModel = "openai/gpt-6-sol";
     const ctx = { ...g.ctx, repair: async () => true };
-    expect(await nameTask(ctx, TASK)).toEqual({ name: "Lisbon", plain: false });
+    expect(await nameTask(ctx, TASK)).toBe("Lisbon");
   });
 });
 
@@ -508,9 +591,9 @@ describe("Regenerate name", () => {
     return g;
   };
   const press = (g: ReturnType<typeof regenerating>, current: string | null = "Lisbon") =>
-    regenerateTaskName(g.ctx, { key: KEY, botId: "main", current });
+    regenerateTaskName(g.ctx, { key: KEY, botId: "main", sessionId: SESSION, current });
 
-  it("reads the conversation so far, and keeps the new name", async () => {
+  it("reads the conversation so far, and keeps the new name with the task's session", async () => {
     const g = regenerating([{ title: "Lisbon and Sintra" }]);
     expect(await press(g)).toEqual({ status: "renamed", name: "Lisbon and Sintra" });
     expect(g.titleCalls()).toEqual([{ agentId: "main", message: conversationSource(HISTORY) }]);
@@ -528,27 +611,25 @@ describe("Regenerate name", () => {
     expect(g.patches()).toEqual([]);
   });
 
-  it("reports a failure once, as one short sentence, after one try per route", async () => {
-    const g = regenerating([]);
-    const outcome = await press(g);
-    expect(outcome).toEqual({ status: "failed", reason: REGENERATE_FAILED.noModel });
-    // The bot's own once, then OpenAI's once, as `namingCalls` allows for a bot on Anthropic.
-    expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([null, "openai/gpt-6-sol"]);
-    expect(g.patches()).toEqual([]);
+  it("reports a failure once, as one short sentence, after one try per route, writing nothing", async () => {
+    for (const row of [{}, { autoLabel: null }]) {
+      const g = regenerating([], row);
+      const outcome = await press(g, null);
+      expect(outcome).toEqual({ status: "failed", reason: REGENERATE_FAILED.noModel });
+      // The bot's own once, then OpenAI's once, as `namingCalls` allows for a bot on Anthropic.
+      expect(g.titleCalls().map((each) => each.model ?? null)).toEqual([null, "openai/gpt-6-sol"]);
+      expect(g.patches()).toEqual([]);
+    }
     const empty = namingGateway([]);
     empty.ctx.request = async () => ({ messages: [], hasMore: false });
-    expect(await regenerateTaskName(empty.ctx, { key: KEY, botId: "main", current: null })).toEqual(
-      {
-        status: "failed",
-        reason: REGENERATE_FAILED.empty,
-      },
-    );
-  });
-
-  it("still leaves a task with no name named, with the name made with no model", async () => {
-    const g = regenerating([], { autoLabel: null });
-    expect((await press(g, null)).status).toBe("failed");
-    expect(g.patches()).toEqual([{ key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION }]);
+    expect(
+      await regenerateTaskName(empty.ctx, {
+        key: KEY,
+        botId: "main",
+        sessionId: SESSION,
+        current: null,
+      }),
+    ).toEqual({ status: "failed", reason: REGENERATE_FAILED.empty });
   });
 
   it("replaces a name the person typed only because the person pressed it", async () => {
@@ -562,24 +643,7 @@ describe("Regenerate name", () => {
     ]);
   });
 
-  it("on a task Clawtrate didn't make, writes the name as Rename does, so its title follows", async () => {
-    const other = "agent:main:main";
-    const g = regenerating([{ title: "Lisbon and Sintra" }], { key: other, autoLabel: "Pixel" });
-    expect(await regenerateTaskName(g.ctx, { key: other, botId: "main", current: "Main" })).toEqual(
-      {
-        status: "renamed",
-        name: "Lisbon and Sintra",
-      },
-    );
-    expect(g.patches()).toEqual([
-      { key: other, label: "Lisbon and Sintra", expectedSessionId: SESSION },
-    ]);
-    expect(
-      mapSessionRow({ key: other, autoLabel: "Pixel", label: "Lisbon and Sintra" })?.title,
-    ).toBe("Lisbon and Sintra");
-  });
-
-  it("writes no autoLabel outside a task Clawtrate made, from any route", async () => {
+  it("writes no autoLabel or label outside a task Clawtrate made, from any route", async () => {
     // There `autoLabel` is the gateway's own field (a device's name), never a task's name.
     for (const other of [
       "agent:main:main",
@@ -588,17 +652,7 @@ describe("Regenerate name", () => {
     ]) {
       const named = namingGateway([{ title: "Lisbon" }]);
       expect(await nameTask(named.ctx, { ...TASK, key: other })).toBeNull();
-      const replaced = namingGateway([{ title: "Lisbon" }], {
-        sessionId: SESSION,
-        autoLabel: PLAIN,
-      });
-      expect(
-        await replacePlainName(replaced.ctx, { ...TASK, key: other, plain: PLAIN }),
-      ).toBeNull();
-      const pressed = regenerating([], { key: other, autoLabel: null });
-      await regenerateTaskName(pressed.ctx, { key: other, botId: "main", current: null });
-      for (const g of [named, replaced, pressed])
-        for (const patch of g.patches()) expect(patch).not.toHaveProperty("autoLabel");
+      expect(named.asked).toEqual([]);
     }
   });
 
@@ -656,9 +710,24 @@ describe("a name someone chose", () => {
   });
 });
 
+/** A gateway whose hello lists the title call, as both versions' hellos do. */
+function titlingGateway(): FakeGateway {
+  const gateway = grantingGateway();
+  const connect = gateway.connectReply;
+  gateway.connectReply = (params, url) => {
+    const reply = connect(params, url);
+    if (reply.ok)
+      (reply.payload as { features: { methods: string[] } }).features.methods = [
+        "sessions.title.prepare",
+      ];
+    return reply;
+  };
+  return gateway;
+}
+
 /** A gateway whose `sessions.create` makes the task and whose title calls answer from `titles`. */
 function creatingGateway(titles: Array<string | null> = ["Lisbon trip on a budget"]) {
-  const gateway = grantingGateway();
+  const gateway = titlingGateway();
   let created = false;
   // The task's row as the gateway keeps it: its label from the creation, a patch's fields.
   let stored: Record<string, unknown> = {};
@@ -670,6 +739,7 @@ function creatingGateway(titles: Array<string | null> = ["Lisbon trip on a budge
   };
   const row = () => ({ key: KEY, sessionId: NAMED_1006.sessionId, updatedAt: 1, ...stored });
   gateway.handlers["sessions.list"] = () => ({ sessions: created ? [row()] : [], hasMore: false });
+  gateway.handlers["sessions.describe"] = () => ({ session: created ? row() : null });
   gateway.handlers["models.list"] = () => ({ models: [] });
   let asked = 0;
   gateway.handlers["sessions.title.prepare"] = () => ({ title: titles[asked++] ?? null });
@@ -1208,7 +1278,7 @@ describe("the device that sends the first message", () => {
     }
   });
 
-  it("names nothing it was given a name for, and with no model when every call fails", async () => {
+  it("names nothing it was given a name for, and writes nothing when every call fails", async () => {
     const named = creatingGateway();
     const first = await openTask({ gateway: named.gateway });
     try {
@@ -1226,11 +1296,20 @@ describe("the device that sends the first message", () => {
     const second = await openTask({ gateway: failing.gateway });
     try {
       await second.client.createTask("main", MESSAGE);
-      await until(() => patches(failing.gateway).length === 1);
-      expect(titleCalls(failing.gateway)).toHaveLength(TITLE_ATTEMPTS);
-      expect(patches(failing.gateway)).toEqual([
-        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
-      ]);
+      await until(() => titleCalls(failing.gateway).length === TITLE_ATTEMPTS);
+      await sleep(50);
+      expect(patches(failing.gateway)).toEqual([]);
+      // The row shows the floor, made from the message this device sent.
+      failing.gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "patch",
+        ...failing.row(),
+        session: failing.row(),
+      });
+      await until(
+        () =>
+          second.client.state.tasksByBot.main?.find((task) => task.key === KEY)?.title === PLAIN,
+      );
       const outbox = second.client.state.transcripts[KEY]?.outbox ?? [];
       expect(outbox.map((each) => each.text)).toEqual([MESSAGE]);
       expect(outbox.some((each) => each.status === "failed")).toBe(false);
@@ -1581,9 +1660,14 @@ describe("a gateway whose title call answers nothing", () => {
     const { gateway } = made;
     let config: Record<string, unknown> = PLAIN_CONFIG;
     let repaired = false;
-    gateway.handlers["agents.list"] = () => CODEX_BOTS;
+    const state = { runtime: "codex" };
+    gateway.handlers["agents.list"] = () => ({
+      ...CODEX_BOTS,
+      agents: [{ ...CODEX_BOTS.agents[0], agentRuntime: { id: state.runtime } }],
+    });
     gateway.handlers["models.authStatus"] = () => CHATGPT_AUTH;
     gateway.handlers["config.get"] = () => config;
+    gateway.handlers["config.schema.lookup"] = () => ({ path: REPAIR_PATH, reloadKind: "hot" });
     gateway.handlers["config.patch"] = () => {
       repaired = true;
       config = {
@@ -1597,7 +1681,15 @@ describe("a gateway whose title call answers nothing", () => {
     gateway.handlers["sessions.title.prepare"] = () => ({
       title: repaired && helps ? "Lisbon trip on a budget" : null,
     });
-    return made;
+    return { ...made, state };
+  }
+
+  /** A second task of the bot, made empty and then sent `text`. */
+  async function another(client: Awaited<ReturnType<typeof openTask>>["client"], text: string) {
+    const key = await client.newTask("main");
+    client.openSession(key);
+    await until(() => client.state.transcripts[key]?.status === "ready");
+    client.sendMessage(key, text);
   }
 
   it("is repaired once on an admin connection, and then names the task", async () => {
@@ -1616,39 +1708,57 @@ describe("a gateway whose title call answers nothing", () => {
     }
   });
 
-  it("is never repaired again when the repair didn't help: the task gets the name made with no model", async () => {
+  it("is never repaired again once written, though it didn't help, and nothing is written for a name", async () => {
     const { gateway } = codexGateway(false);
     const { client } = await openTask({ gateway, storage: adminStorage() });
     try {
       await until(() => client.state.connection.canAdmin && client.state.bots.length > 0);
       await client.createTask("main", MESSAGE);
+      // Its own three, then once more after the repair.
+      await until(() => titleCalls(gateway).length === TITLE_ATTEMPTS + 1, 6000);
+      await another(client, "Book a table for Friday");
+      await until(() => titleCalls(gateway).length === 2 * TITLE_ATTEMPTS + 1, 6000);
+      await sleep(50);
+      expect(gateway.calls("config.patch")).toHaveLength(1);
+      expect(patches(gateway)).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("is not spent by a bot it doesn't fit: the Codex bot after it still gets it", async () => {
+    const { gateway, state } = codexGateway(true);
+    state.runtime = "openclaw";
+    const { client } = await openTask({ gateway, storage: adminStorage() });
+    try {
+      await until(() => client.state.connection.canAdmin && client.state.bots.length > 0);
+      const reads = gateway.calls("agents.list").length;
+      await client.createTask("main", MESSAGE);
+      // Its own three calls, then the repair's reads, which find a bot it doesn't fit.
+      await until(() => titleCalls(gateway).length === TITLE_ATTEMPTS, 6000);
+      await until(() => gateway.calls("agents.list").length > reads, 6000);
+      await sleep(100);
+      expect(gateway.calls("config.patch")).toEqual([]);
+      state.runtime = "codex";
+      await another(client, "Book a table for Friday");
       await until(() => patches(gateway).length === 1, 6000);
-      expect(patches(gateway)).toEqual([
-        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
-      ]);
-      const key = await client.newTask("main");
-      client.openSession(key);
-      await until(() => client.state.transcripts[key]?.status === "ready");
-      client.sendMessage(key, "Book a table for Friday");
-      await until(() => patches(gateway).length === 2, 6000);
       expect(gateway.calls("config.patch")).toHaveLength(1);
     } finally {
       client.stop();
     }
   });
 
-  it("is not repaired below admin: the chain goes straight on to the name made with no model", async () => {
+  it("is not repaired below admin: the chain ends with nothing written", async () => {
     const { gateway } = codexGateway(true);
     const { client } = await openTask({ gateway });
     try {
       await until(() => client.state.bots.length > 0);
       await client.createTask("main", MESSAGE);
-      await until(() => patches(gateway).length === 1, 6000);
+      await until(() => titleCalls(gateway).length === TITLE_ATTEMPTS, 6000);
+      await sleep(50);
       expect(gateway.calls("config.get")).toEqual([]);
       expect(gateway.calls("config.patch")).toEqual([]);
-      expect(patches(gateway)).toEqual([
-        { key: KEY, autoLabel: PLAIN, expectedSessionId: SESSION },
-      ]);
+      expect(patches(gateway)).toEqual([]);
     } finally {
       client.stop();
     }
@@ -1656,24 +1766,38 @@ describe("a gateway whose title call answers nothing", () => {
 });
 
 describe("a listed task with no name", () => {
-  const OLD = { key: KEY, sessionId: SESSION, updatedAt: 1, label: null, autoLabel: null };
-  function listing(rows: Record<string, unknown>[]) {
-    const gateway = grantingGateway();
+  const UNNAMED = {
+    key: KEY,
+    sessionId: SESSION,
+    updatedAt: 1,
+    label: null,
+    autoLabel: null,
+    lastMessagePreview: MESSAGE,
+  };
+  /** A gateway listing `rows`, whose title calls answer `title` and whose rows stay unnamed. */
+  function listing(
+    rows: Record<string, unknown>[],
+    title: string | null = "Lisbon trip on a budget",
+  ) {
+    const gateway = titlingGateway();
     gateway.handlers["sessions.list"] = () => ({ sessions: rows, hasMore: false });
     gateway.handlers["sessions.subscribe"] = () => ({
       subscribed: true,
       list: { sessions: rows, hasMore: false },
     });
+    gateway.handlers["sessions.describe"] = (params) => ({
+      session: rows.find((row) => row.key === (params as { key: string }).key) ?? null,
+    });
     gateway.handlers["chat.history"] = () => HISTORY;
     gateway.handlers["models.list"] = () => ({ models: [] });
-    gateway.handlers["sessions.title.prepare"] = () => ({ title: "Lisbon trip on a budget" });
+    gateway.handlers["sessions.title.prepare"] = () => ({ title });
     gateway.handlers["sessions.patch"] = () => ({ ok: true, key: KEY });
     return gateway;
   }
 
-  it("gets a name without a press, from its first message, once the list is read", async () => {
-    const gateway = listing([OLD]);
-    const { client } = await openTask({ gateway, client: { unnamedWaitMs: 0 } });
+  it("is asked of a model from the list read, from its first message, and keeps a model's name", async () => {
+    const gateway = listing([UNNAMED]);
+    const { client } = await openTask({ gateway });
     try {
       await until(() => patches(gateway).length === 1);
       expect(titleCalls(gateway)).toEqual([{ agentId: "main", message: MESSAGE }]);
@@ -1685,17 +1809,201 @@ describe("a listed task with no name", () => {
     }
   });
 
-  it("is left to the device naming it while it is new, and a name someone gave is never touched", async () => {
-    const gateway = listing([
-      { ...OLD, updatedAt: Date.now() },
-      { ...OLD, key: `${KEY}0`, label: "Our May trip" },
-      { ...OLD, key: `${KEY}1`, autoLabel: "Lisbon" },
-    ]);
-    const { client } = await openTask({ gateway, client: { unnamedWaitMs: 0 } });
+  it("shows the floor and writes nothing when no model names it, and isn't asked again that day after a restart", async () => {
+    const gateway = listing([UNNAMED], null);
+    const first = await openTask({ gateway });
     try {
-      await until(() => client.state.tasksByBot.main?.length === 3);
+      await until(() => titleCalls(gateway).length === TITLE_ATTEMPTS);
+      await until(
+        () => first.client.state.tasksByBot.main?.find((task) => task.key === KEY)?.title === PLAIN,
+      );
+      expect(patches(gateway)).toEqual([]);
+    } finally {
+      first.client.stop();
+    }
+    // The same device again, with what it keeps: the task isn't asked again today.
+    const again = await openTask({ gateway, storage: first.storage });
+    try {
+      await until(() => again.client.state.tasksByBot.main?.length === 1);
       await sleep(100);
+      expect(titleCalls(gateway)).toHaveLength(TITLE_ATTEMPTS);
+    } finally {
+      again.client.stop();
+    }
+    // A day later it is, and a model's name then replaces the floor.
+    gateway.handlers["sessions.title.prepare"] = () => ({ title: "Lisbon trip on a budget" });
+    const stored = JSON.parse(first.storage.data.get("task-names-tried")!) as [string, number][];
+    first.storage.data.set(
+      "task-names-tried",
+      JSON.stringify(stored.map(([id, at]) => [id, at - 25 * 60 * 60_000])),
+    );
+    const later = await openTask({ gateway, storage: first.storage });
+    try {
+      await until(() => patches(gateway).length === 1);
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: "Lisbon trip on a budget", expectedSessionId: SESSION },
+      ]);
+    } finally {
+      later.client.stop();
+    }
+  });
+
+  it("shows the floor on a device that only reads, and asks no model there", async () => {
+    const gateway = listing([UNNAMED]);
+    const { client } = await openTask({ gateway, client: { readOnly: true } });
+    try {
+      await until(
+        () => client.state.tasksByBot.main?.find((task) => task.key === KEY)?.title === PLAIN,
+      );
+      await sleep(50);
       expect(titleCalls(gateway)).toEqual([]);
+      expect(patches(gateway)).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("takes no task with no message, nor one with a name, nor another tool's", async () => {
+    const gateway = listing([
+      { ...UNNAMED, lastMessagePreview: null },
+      { ...UNNAMED, key: `${KEY}0`, label: "Our May trip" },
+      { ...UNNAMED, key: `${KEY}1`, autoLabel: "Lisbon" },
+      { ...UNNAMED, key: "agent:main:telegram:direct:42" },
+    ]);
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => (client.state.tasksByBot.main?.length ?? 0) >= 3);
+      await sleep(100);
+      // The harness's own open task is read; none of these is.
+      const listed = [KEY, `${KEY}0`, `${KEY}1`, "agent:main:telegram:direct:42"];
+      expect(
+        gateway
+          .calls("chat.history")
+          .filter((each) => listed.includes((each as { sessionKey: string }).sessionKey)),
+      ).toEqual([]);
+      expect(titleCalls(gateway)).toEqual([]);
+      expect(patches(gateway)).toEqual([]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("runs one pass at a time, and never asks twice for one task", async () => {
+    const answer = deferred<{ title: string }>();
+    const gateway = listing([UNNAMED]);
+    gateway.handlers["sessions.title.prepare"] = () => answer.promise;
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => titleCalls(gateway).length === 1);
+      // Another list read's pass while the first waits on its call.
+      const inside = client as unknown as {
+        epoch: number;
+        nameUnnamed(epoch: number): Promise<void>;
+      };
+      await inside.nameUnnamed(inside.epoch);
+      await sleep(100);
+      const read = () =>
+        gateway
+          .calls("chat.history")
+          .filter((each) => (each as { sessionKey: string }).sessionKey === KEY);
+      expect(read()).toHaveLength(1);
+      expect(titleCalls(gateway)).toHaveLength(1);
+      answer.resolve({ title: "Lisbon trip on a budget" });
+      await until(() => patches(gateway).length === 1);
+      await sleep(50);
+      expect(titleCalls(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+});
+
+describe("the press", () => {
+  /** A gateway listing one task Clawtrate made, renamed by the person, that sends no event. */
+  function renamed() {
+    const gateway = titlingGateway();
+    const row = {
+      key: KEY,
+      sessionId: SESSION,
+      updatedAt: 1,
+      label: "Our May trip",
+      autoLabel: "Lisbon",
+      lastMessagePreview: MESSAGE,
+    };
+    gateway.handlers["sessions.list"] = () => ({ sessions: [row], hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [row], hasMore: false },
+    });
+    gateway.handlers["chat.history"] = () => HISTORY;
+    gateway.handlers["models.list"] = () => ({ models: [] });
+    gateway.handlers["sessions.title.prepare"] = () => ({ title: "Lisbon and Sintra" });
+    gateway.handlers["sessions.patch"] = () => ({ ok: true, key: KEY });
+    return { gateway, row };
+  }
+  const title = (client: Awaited<ReturnType<typeof openTask>>["client"]) =>
+    client.state.tasksByBot.main?.find((task) => task.key === KEY)?.title;
+
+  it("shows the new name at once, the typed one gone, before any event", async () => {
+    const { gateway } = renamed();
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => title(client) === "Our May trip");
+      expect(await client.regenerateTaskName(KEY)).toEqual({
+        status: "renamed",
+        name: "Lisbon and Sintra",
+      });
+      expect(title(client)).toBe("Lisbon and Sintra");
+      expect(patches(gateway)).toEqual([
+        { key: KEY, autoLabel: "Lisbon and Sintra", label: null, expectedSessionId: SESSION },
+      ]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("follows an event whose full row no longer has the typed name", async () => {
+    const { gateway, row } = renamed();
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => title(client) === "Our May trip");
+      // The gateway deletes a name patched to null, so its full row leaves it out.
+      const { label: _cleared, ...after } = { ...row, autoLabel: "Lisbon and Sintra" };
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "patch",
+        ...after,
+        session: after,
+      });
+      await until(() => title(client) === "Lisbon and Sintra");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("refuses a task the client doesn't hold from the list, and one Clawtrate didn't make", async () => {
+    const other = "agent:main:telegram:direct:42";
+    const gateway = titlingGateway();
+    const rows = [{ key: other, sessionId: "s-other", updatedAt: 1, lastMessagePreview: "hi" }];
+    gateway.handlers["sessions.list"] = () => ({ sessions: rows, hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: rows, hasMore: false },
+    });
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => client.state.discovery.tasksRead !== null);
+      await sleep(50);
+      await expect(client.regenerateTaskName(KEY)).rejects.toThrow("This task isn't listed.");
+      await expect(client.regenerateTaskName(other)).rejects.toThrow(
+        "Only a task Clawtrate made can be named again.",
+      );
+      const pressed = [KEY, other];
+      expect(
+        gateway
+          .calls("chat.history")
+          .filter((each) => pressed.includes((each as { sessionKey: string }).sessionKey)),
+      ).toEqual([]);
       expect(patches(gateway)).toEqual([]);
     } finally {
       client.stop();
