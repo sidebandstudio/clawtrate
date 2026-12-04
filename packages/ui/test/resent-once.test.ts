@@ -112,7 +112,7 @@ describe("a message sent again is drawn once", () => {
       });
   });
 
-  it("live: a send again recorded speaks for the message, failed or not", () => {
+  it("live: a send again speaks for the message only once its own message is here to draw", () => {
     const recorded = {
       ...newRun(retry, { state: "running", origin: "local", bound: true }, T0 + 1),
       state: "failed" as const,
@@ -120,7 +120,21 @@ describe("a message sent again is drawn once", () => {
       messageId: retry,
       error: { message: MISSING, kind: null },
     };
-    expect(drawn(live(MISSING, [], [recorded]))).toEqual({ messages: [], cards: [retry] });
+    // Another device learns of its run first: the message and its card stay until its row comes.
+    const runOnly = live(MISSING, [], [recorded]);
+    expect(drawn(runOnly)).toEqual({ messages: ["run-1"], cards: ["run-1", retry] });
+    const row = {
+      id: "u-again:0",
+      role: "user",
+      timestamp: T0 + 1,
+      blocks: [{ kind: "text", text: "Check the disk." }],
+      model: null,
+      idempotencyKey: `${retry}:user`,
+    } as Transcript["items"][number];
+    expect(drawn({ ...runOnly, items: [row] })).toEqual({
+      messages: [row.id],
+      cards: [retry],
+    });
   });
 
   const userRow = (key: string, seq: number) => ({

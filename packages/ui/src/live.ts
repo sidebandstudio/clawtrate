@@ -938,8 +938,10 @@ export function turnErrorOf(
 
 /**
  * The send again of a message the gateway couldn't run, under its key (`notRunRetryKey`): its
- * copy here, whether history or a run of it is recorded, and whether it is on its way or recorded
- * (`away`). Null for a run whose message ran.
+ * copy here, whether history or a run of it is recorded, and whether its own message is here to
+ * be drawn (`away`): on its way from this device, or in history. A run of it alone, as another
+ * device first learns of it, is not: the message would be left with nothing in its place.
+ * Null for a run whose message ran.
  */
 function resendOf(run: Run, transcript: Transcript, taskKey: string) {
   const ending = endingOf(run);
@@ -950,7 +952,10 @@ function resendOf(run: Run, transcript: Transcript, taskKey: string) {
   // A copy that left and has not settled as a failure.
   const sending =
     copy !== undefined && !["failed", "unknown", "not-sent", "cancelled"].includes(copy.status);
-  return { id, copy, recorded, sending, away: sending || recorded };
+  const inHistory = transcript.items.some(
+    (item) => item.idempotencyKey === id || item.idempotencyKey === `${id}:user`,
+  );
+  return { id, copy, recorded, sending, away: sending || inHistory };
 }
 
 /**
