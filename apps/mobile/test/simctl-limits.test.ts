@@ -14,6 +14,7 @@ import {
   simctlOnce,
   simctlRead,
   timedAppLog,
+  withSetupCode,
   type SimctlResult,
   type SimctlRunner,
 } from "../simulator/harness.ts";
@@ -169,6 +170,54 @@ describe("setPasteboard", () => {
     );
     expect(simctl.runs).toHaveLength(6);
     expect(simctl.pauses).toEqual([1_000, 1_000]);
+  });
+});
+
+describe("withSetupCode", () => {
+  it("clears after a failed verification and keeps that error if the clear also fails", async () => {
+    const first = new Error("could not verify the setup code");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw first;
+      })
+      .mockImplementationOnce(() => {
+        throw new Error("could not clear the pasteboard");
+      });
+    const use = vi.fn().mockResolvedValue(undefined);
+    await expect(withSetupCode("paste-code", "fixture", use, write)).rejects.toBe(first);
+    expect(use).not.toHaveBeenCalled();
+    expect(write.mock.calls).toEqual([
+      ["paste-code", "fixture"],
+      ["clear paste-code", ""],
+    ]);
+  });
+
+  it("keeps the paste failure if the clear also fails", async () => {
+    const first = new Error("the paste failed");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error("could not clear the pasteboard");
+      });
+    await expect(
+      withSetupCode("paste-code", "fixture", () => Promise.reject(first), write),
+    ).rejects.toBe(first);
+    expect(write).toHaveBeenLastCalledWith("clear paste-code", "");
+  });
+
+  it("reports a clear failure after a successful paste", async () => {
+    const clearFailed = new Error("could not clear the pasteboard");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw clearFailed;
+      });
+    const use = vi.fn().mockResolvedValue(undefined);
+    await expect(withSetupCode("paste-code", "fixture", use, write)).rejects.toBe(clearFailed);
+    expect(use).toHaveBeenCalledOnce();
   });
 });
 

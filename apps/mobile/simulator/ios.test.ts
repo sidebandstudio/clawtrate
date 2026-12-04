@@ -78,6 +78,7 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
+import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
   IMAGE_PROMPT,
@@ -89,6 +90,7 @@ import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
+import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-accounts.ts";
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
@@ -181,6 +183,7 @@ import {
   waitFor,
   waitGone,
   whereAre,
+  withSetupCode,
   workspaceFor,
   type FrontRequest,
   type RelayFrame,
@@ -2055,9 +2058,8 @@ describe("the iOS app", () => {
           expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
-      setPasteboard(`code-${label}`, raw);
-      try {
-        await steps(`code-${label}`, [
+      await withSetupCode(`code-${label}`, raw, () =>
+        steps(`code-${label}`, [
           waitFor({ id: "paste-setup-code" }),
           tap({ id: "paste-setup-code" }),
           { longPressOn: { id: "setup-code-field" } },
@@ -2072,10 +2074,8 @@ describe("the iOS app", () => {
             90_000,
           ),
           tap({ id: "setup-back" }),
-        ]);
-      } finally {
-        setPasteboard(`clear code-${label}`, "");
-      }
+        ]),
+      );
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
@@ -2103,9 +2103,8 @@ describe("the iOS app", () => {
       throw new Error("The development gateway returned no setup code");
     const before = new Set((await devices()).pending.map((entry) => entry.requestId));
     launch({ fresh: true, devGateway: front.url });
-    setPasteboard("paste-code", issued.setupCode);
-    try {
-      await steps("paste-code", [
+    await withSetupCode("paste-code", issued.setupCode, () =>
+      steps("paste-code", [
         waitFor({ id: "paste-setup-code" }),
         tap({ id: "paste-setup-code" }),
         { longPressOn: { id: "setup-code-field" } },
@@ -2118,10 +2117,8 @@ describe("the iOS app", () => {
           text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
         }),
         see({ id: "setup-code-expiry" }),
-      ]);
-    } finally {
-      setPasteboard("clear paste-code", "");
-    }
+      ]),
+    );
     expect(
       (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
     ).toEqual([]);
@@ -3074,9 +3071,8 @@ describe("the iOS app", () => {
         expiresAtMs: Date.now() + 540_000,
       }),
     ).toString("base64url");
-    setPasteboard("add-gateway-code", raw);
-    try {
-      await steps("add-gateway-code", [
+    await withSetupCode("add-gateway-code", raw, () =>
+      steps("add-gateway-code", [
         tap({ id: "settings-button" }),
         waitFor({ id: "settings" }, 20_000),
         scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
@@ -3097,10 +3093,8 @@ describe("the iOS app", () => {
         notSee({ id: "saved-gateway-1" }),
         tap({ id: "gateways-back" }),
         waitFor({ id: "home" }),
-      ]);
-    } finally {
-      setPasteboard("clear add-gateway-code", "");
-    }
+      ]),
+    );
   });
 
   it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
@@ -4676,33 +4670,80 @@ describe("the iOS app", () => {
     annotate,
   }) => {
     const name = "Laurel";
-    const modelRef = "scripted/dev-1";
+    const provider = "effortcheck";
+    const modelRef = `${provider}/dev-1`;
+    const { providerPort } = instancePorts(openInstance(env.instance));
     const admin = await operator("Clawtrate effort check", ["operator.admin"]);
     onTestFinished(() => admin.close());
     const config = () =>
       admin.request<{
+        hash: string;
         config: {
           agents: { entries: Record<string, { model: unknown; thinkingDefault?: string }> };
-          models: { providers: { scripted: { apiKey?: string } } };
+          models: { providers: Record<string, unknown> };
         };
       }>("config.get", {});
-    // Other checks use the seeded provider. Verify its key after cleanup without printing it.
-    const providerKey = (await config()).config.models.providers.scripted.apiKey;
-    expect(typeof providerKey).toBe("string");
+    // Hooks run in reverse order. Verify the seeded provider once Laurel's account is gone.
     onTestFinished(async () => {
-      const after = (await config()).config.models.providers.scripted.apiKey;
-      expect(after === providerKey, "F-043 changed the shared scripted provider's key").toBe(true);
+      const key = `agent:${MAIN_BOT}:ios-effort-provider-${randomBytes(4).toString("hex")}`;
+      try {
+        const { runId } = await admin.send(key, "#text");
+        if (typeof runId !== "string")
+          throw new Error("The shared provider probe returned no run ID.");
+        const end = await admin.terminal(runId, 120_000);
+        const response = await fetch(`http://127.0.0.1:${providerPort}/scripted/requests`, {
+          signal: AbortSignal.timeout(10_000),
+        });
+        expect(response.ok).toBe(true);
+        const { requests } = (await response.json()) as { requests: RequestRecord[] };
+        expect(requests.findLast((row) => row.session === key)).toMatchObject({
+          status: 200,
+          credential: "other",
+        });
+        expect(end.state).toBe("final");
+        await annotate("The shared scripted provider returned HTTP 200 after cleanup.", "notice");
+      } finally {
+        await admin.request("sessions.delete", { key, deleteTranscript: true });
+      }
     });
+    // Signing out can remove a provider's configured key. Give Laurel a provider of its own.
+    const initial = await config();
+    expect(initial.config.models.providers[provider] === undefined).toBe(true);
+    const patchProvider = (baseHash: string, entry: unknown) =>
+      admin.request("config.patch", {
+        baseHash,
+        raw: JSON.stringify({ models: { providers: { [provider]: entry } } }),
+        ...(entry === null ? { replacePaths: [`models.providers.${provider}.models`] } : {}),
+      });
+    onTestFinished(async () => {
+      const current = await config();
+      if (current.config.models.providers[provider]) await patchProvider(current.hash, null);
+    });
+    await patchProvider(initial.hash, accountProviders(providerPort).globex!);
+    onTestFinished(async () => {
+      await admin.request("models.authLogout", {
+        provider,
+        credentialType: "api_key",
+        agentId: "main",
+      });
+    });
+    const { profileId } = await admin.request<{ profileId: string }>("models.authSetApiKey", {
+      provider,
+      apiKey: credentialFor("api_key", provider, "laurel"),
+      agentId: "main",
+    });
+    expect(profileId).toMatch(/^effortcheck:.+/);
+    const boundModel = `${modelRef}@${profileId}`;
     const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
       name,
       workspace: workspaceFor("profile-laurel"),
-      model: modelRef,
+      model: boundModel,
     });
     onTestFinished(() =>
       admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
     );
     const before = (await config()).config.agents.entries[agentId]!;
-    expect(readModelConfig(before.model).primary).toBe(modelRef);
+    expect(readModelConfig(before.model).primary).toBe(boundModel);
     const catalog = await admin.request<{
       models: {
         provider: string;
@@ -4710,8 +4751,8 @@ describe("the iOS app", () => {
         available?: boolean;
         thinkingLevels?: (string | { id: string })[];
       }[];
-    }>("models.list", { agentId, provider: "scripted", includeDetails: true });
-    const model = catalog.models.find((row) => row.provider === "scripted" && row.id === "dev-1");
+    }>("models.list", { agentId, provider, includeDetails: true });
+    const model = catalog.models.find((row) => `${row.provider}/${row.id}` === modelRef);
     await annotate(
       `Configured model catalogue availability: ${String(model?.available)}.`,
       "notice",
@@ -4786,9 +4827,9 @@ describe("the iOS app", () => {
         await annotate("The first effort read failed. One tap on Try again read High.", "notice");
       const after = (await config()).config.agents.entries[agentId];
       expect(after).toEqual({ ...before, thinkingDefault: "high" });
-      expect(readModelConfig(after?.model).primary).toBe(modelRef);
+      expect(readModelConfig(after?.model).primary).toBe(boundModel);
       await annotate(
-        `Gateway model before and after: ${modelRef}. Confirmed effort: high.`,
+        `Gateway model before and after: ${boundModel}. Confirmed effort: high.`,
         "notice",
       );
       await steps("effort-reopened", [

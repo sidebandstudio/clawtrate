@@ -1533,6 +1533,27 @@ export function setPasteboard(
   );
 }
 
+/** Clear setup codes even if the write landed but its read-back failed. */
+export async function withSetupCode(
+  step: string,
+  code: string,
+  use: () => Promise<unknown>,
+  write: (step: string, text: string) => void = setPasteboard,
+): Promise<void> {
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    write(step, code);
+    await use();
+  } finally {
+    try {
+      write(`clear ${step}`, "");
+    } catch (error) {
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
+}
+
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
 export function textSize(size: "large" | "accessibility-extra-extra-extra-large") {
   simctl("ui", env.device, "content_size", size);
