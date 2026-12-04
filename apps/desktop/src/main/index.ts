@@ -621,6 +621,8 @@ async function main(): Promise<void> {
       devGateway: STARTUP.devGateway,
       recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance: devInstance }),
       autoConnectDev: STARTUP.autoConnectDev,
+      // A development build never uses T3 Code's own port here, whoever typed it.
+      devBuild: !app.isPackaged,
       // T3 Code's usual address only in the packaged app; a development build, only its instance's stand-in.
       t3CodeAddress: app.isPackaged
         ? T3_USUAL_ADDRESS

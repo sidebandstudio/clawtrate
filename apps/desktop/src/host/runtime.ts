@@ -152,6 +152,8 @@ export async function startHostRuntime(options: {
   readOnly?: boolean;
   /** `HostInfo.t3CodeAddress`: where Connect first tries T3 Code. */
   t3CodeAddress?: string | undefined;
+  /** A build run from the checkout: T3 Code's own port on this machine is never used, whoever typed it. */
+  devBuild?: boolean;
   /**
    * The system's secure storage for this device's credentials. Without it they stay
    * in the data folder's files, as before, and the host has no full access.
@@ -206,6 +208,7 @@ export async function startHostRuntime(options: {
       return !options.devOnly;
     },
     ...(options.readOnly ? { readOnly: true } : {}),
+    ...(options.devBuild ? { devBuild: true } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.
