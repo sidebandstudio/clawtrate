@@ -79,6 +79,22 @@ struct Failure: Error { let words: String }
 
 let stoppedUses = StoppedUses()
 
+/// The process each key or character that went down was posted to, by the key or the character:
+/// its release goes there too. Posts and releases run one at a time on the work queue.
+final class KeyTargets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pids: [String: pid_t] = [:]
+    func set(_ key: String, _ pid: pid_t) { lock.lock(); pids[key] = pid; lock.unlock() }
+    func take(_ key: String) -> pid_t? { lock.lock(); defer { lock.unlock() }; return pids.removeValue(forKey: key) }
+}
+
+let keyTargets = KeyTargets()
+
+/// A key or a character by what it is, for `keyTargets`: a key by its code, a character by itself.
+func keyName(_ event: [String: Any]) -> String {
+    event["type"] as? String == "text" ? "text:\((event["text"] as? String) ?? "")" : "key:\((event["key"] as? Int) ?? -1)"
+}
+
 /// The app this helper serves: packaging/config.ts signs it into this bundle id's Contents/Helpers.
 let appIdentifier = "dev.clawtrate.desktop"
 
@@ -364,17 +380,13 @@ func keyTarget() -> Int? {
     return Int(pid)
 }
 
-/// What refuses this event now, or nil: checked just before it is posted.
+/// What refuses this event now, or nil: checked just before it is posted. A key or a character
+/// is checked, and sent, by `post`: to the one process it was checked for.
 func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? {
     if stoppedUses.contains(use) { return "stopped" }
     let desktop = desktopState()
     if desktop != "unlocked" { return desktop }
     let type = event["type"] as? String
-    let goingDown = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
-    if goingDown {
-        guard let target = keyTarget() else { return "unchecked" }
-        if exclude.contains(target) { return "own-focus" }
-    }
     switch type {
     case "move", "drag", "down", "up":
         let point = CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
@@ -390,10 +402,37 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
 func post(_ request: [String: Any]) throws -> [String: Any] {
     guard let use = request["use"] as? String, !use.isEmpty, let event = request["event"] as? [String: Any]
     else { throw Failure(words: "invalid post") }
+    let exclude = Set((request["exclude"] as? [Int]) ?? [])
     let made = try build(event)
-    if let refused = refusal(event, use: use, exclude: Set((request["exclude"] as? [Int]) ?? [])) {
+    if let refused = refusal(event, use: use, exclude: exclude) {
         return ["refused": refused]
     }
+    let type = event["type"] as? String
+    if type == "keydown" || type == "keyup" || type == "text" {
+        // A key or a character goes to the process that was checked, never to whichever is in
+        // front by the time it is posted: a press to the one Accessibility has focused, when that
+        // is not one of the app's; its release to the one its press went to, or nowhere.
+        let key = keyName(event)
+        let down = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
+        let pid: pid_t
+        if down {
+            guard let target = keyTarget() else { return ["refused": "unchecked"] }
+            if exclude.contains(target) { return ["refused": "own-focus"] }
+            pid = pid_t(target)
+        } else {
+            guard let pressed = keyTargets.take(key) else { return ["refused": NSNull()] }
+            pid = pressed
+        }
+        // Stop wins over a read in flight: looked at again once the process is known.
+        if stoppedUses.contains(use) {
+            if !down { keyTargets.set(key, pid) }
+            return ["refused": "stopped"]
+        }
+        made.postToPid(pid)
+        if down { keyTargets.set(key, pid) }
+        return ["refused": NSNull()]
+    }
+    if stoppedUses.contains(use) { return ["refused": "stopped"] }
     made.post(tap: .cghidEventTap)
     return ["refused": NSNull()]
 }
@@ -406,7 +445,16 @@ func release(_ request: [String: Any]) throws -> [String: Any] {
         guard type == "up" || type == "keyup" || (type == "text" && (event["up"] as? Bool) == true)
         else { throw Failure(words: "a release only lets go") }
     }
-    for made in try events.map(build) { made.post(tap: .cghidEventTap) }
+    for event in events {
+        let made = try build(event)
+        // A key or a character is let go in the process its press went to.
+        let type = event["type"] as? String
+        if (type == "keyup" || type == "text"), let pid = keyTargets.take(keyName(event)) {
+            made.postToPid(pid)
+        } else {
+            made.post(tap: .cghidEventTap)
+        }
+    }
     return [:]
 }
 
