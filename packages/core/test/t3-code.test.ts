@@ -818,11 +818,7 @@ describe("signing in to T3 Code", () => {
   it("a development build never uses T3 Code's own port, typed or saved", async () => {
     const gw = signingGateway();
     const { engine } = engineOn(gw, { devBuild: true });
-    for (const address of [
-      T3_USUAL_ADDRESS,
-      "http://localhost:3773/mcp",
-      "http://127.0.0.2:3773/x",
-    ])
+    for (const address of [T3_USUAL_ADDRESS, "http://localhost:3773/mcp", "http://[::1]:3773/x"])
       expect(await engine.start(address, STAMP)).toEqual({
         status: "stopped",
         outcome: { status: "refused", reason: "address", problem: "own-port" },
