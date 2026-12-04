@@ -42,6 +42,8 @@ export function archivedMenuItems(writes: boolean): ArchivedMenuItem[] {
 
 export const TASK_MENU_WORDS = {
   rename: "Rename",
+  /** Asks the bot's model for a new name from the conversation so far (`regenerateTaskName`). */
+  regenerate: "Regenerate name",
   pin: "Pin",
   unpin: "Unpin",
   markRead: "Mark as read",
@@ -97,6 +99,8 @@ export const TASK_SAID = {
   deleted: (title: string) => `Deleted ${title}.`,
   restored: (title: string) => `Restored ${title}.`,
   renamed: (label: string) => `Renamed to ${label}.`,
+  /** A Regenerate whose model wrote the name the task already has. */
+  nameFits: "The name already fits this task.",
   /** The gateway's archive stopped a run that started while the archive was on its way. */
   stoppedByArchive: "Archived. A run that had just started was stopped.",
 } as const;
@@ -106,6 +110,7 @@ export const TASK_FAILED = {
   archive: (title: string) => `archive ${title}`,
   restore: (title: string) => `restore ${title}`,
   mark: (unread: boolean) => (unread ? "mark it unread" : "mark it read"),
+  regenerate: "regenerate the name",
 } as const;
 
 /** How long the line after an action stays, with its Restore: then it goes. */
