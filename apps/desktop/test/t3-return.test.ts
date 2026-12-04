@@ -4,7 +4,7 @@
 // after it, Cancel or a port in use. Every port here is one the system picked.
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { catchT3Return } from "../src/main/t3-return.ts";
+import { catchT3Return, readT3Return } from "../src/main/t3-return.ts";
 
 const held: Server[] = [];
 afterEach(() => {
@@ -133,6 +133,20 @@ describe("the browser's return for a gateway on another computer", () => {
     const answers = await Promise.all([answer(one), answer(two)]);
     expect(answers.filter((got) => got.startsWith("HTTP/1.1 200"))).toHaveLength(1);
     expect(answers.filter((got) => got === "")).toHaveLength(1);
+  });
+
+  it("a request target that can't be read is turned away, never thrown", () => {
+    const target = new URL(returnTo(4321));
+    for (const path of ["//", "//:/oauth/mcp/callback", "/%", "//[/x"])
+      expect(readT3Return(target, STATE, "GET", path)).toBeNull();
+    // Another host by a scheme-relative target, or no target at all.
+    expect(
+      readT3Return(target, STATE, "GET", `//gateway.example.net/oauth/mcp/callback?state=${STATE}`),
+    ).toBeNull();
+    expect(readT3Return(target, STATE, "GET", undefined)).toBeNull();
+    expect(readT3Return(target, STATE, "GET", `/oauth/mcp/callback?state=${STATE}`)).toBe(
+      `${returnTo(4321)}?state=${STATE}`,
+    );
   });
 
   it("says the port is taken when something here already listens on it", async () => {

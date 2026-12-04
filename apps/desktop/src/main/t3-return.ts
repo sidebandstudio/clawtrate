@@ -13,7 +13,8 @@ const PAGE =
 
 /**
  * The whole address when a request is this attempt's return: a GET on the callback's own path
- * carrying exactly one `state`, the attempt's. Null for anything else.
+ * carrying exactly one `state`, the attempt's. Null for anything else, a target that can't be
+ * read included: nothing a request carries can throw in the app's main process.
  */
 export function readT3Return(
   target: URL,
@@ -22,7 +23,12 @@ export function readT3Return(
   path: string | undefined,
 ): string | null {
   if (method !== "GET" || !path?.startsWith("/")) return null;
-  const url = new URL(path, target.origin);
+  let url: URL;
+  try {
+    url = new URL(path, target.origin);
+  } catch {
+    return null;
+  }
   if (url.origin !== target.origin || url.pathname !== target.pathname) return null;
   const states = url.searchParams.getAll("state");
   return states.length === 1 && states[0] === state ? `${target.origin}${path}` : null;
