@@ -4955,7 +4955,8 @@ export class AccountsEngine {
   // The connection -------------------------------------------------------------------------
 
   /** After a hello: a sign-in from the last connection has ended with it; read again. */
-  onHello(): void {
+  /** `reload: false`: a reconnect made only to check again (Get help's repair) reads nothing. */
+  onHello({ reload = true }: { reload?: boolean } = {}): void {
     const signIn = this.ctx.get().signIn;
     if (signIn?.flow === "token" && !this.setupTokenEnabled()) {
       this.modelBefore = null;
@@ -4985,7 +4986,7 @@ export class AccountsEngine {
               .catch(() => undefined)
           : Promise.resolve();
       void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
-    } else if (this.ctx.get().status !== "idle") {
+    } else if (reload && this.ctx.get().status !== "idle") {
       // Only once a screen has asked: the accounts are read for the screens that show them.
       void this.load();
     }

@@ -73,8 +73,13 @@ export type HelpRead =
   /** Not connected: nothing was sent. */
   | { kind: "not-sent" };
 
-/** Where a repair ended: the read worked again on the gateway asked about, or not. */
-export type HelpRepair = "restored" | "not-restored" | "other-gateway";
+/**
+ * Where a repair ended: the read worked again on the gateway asked about, or not; a gateway
+ * answered but Clawtrate can't tell which (`unconfirmed`); or nothing was reconnected because the
+ * person disconnected in Settings (`disconnected`, #1738).
+ */
+export type HelpRepair =
+  "restored" | "not-restored" | "other-gateway" | "unconfirmed" | "disconnected";
 
 /** Get help's panel as the host publishes it (`ClawtrateState.help`). */
 export type HelpState = {
@@ -504,18 +509,14 @@ export function helpChecks(input: HelpInput): HelpCheck[] {
 
 /**
  * Whether a repair restored what Help was opened about: the connection is up, the check's read
- * worked again, and it was the same gateway (an unknown identity on either side isn't refused,
- * but a different one is).
+ * worked again, and it named the same gateway. Restored only when both ids are known and match: a
+ * gateway that answers without a usable id, or one asked about before any named itself, is
+ * `unconfirmed` (#1738); a different id is another gateway.
  */
 export function repairOutcome(input: HelpInput): HelpRepair {
   if (input.connection.target !== input.origin.target) return "other-gateway";
   if (input.read.kind !== "answered" || input.connection.status !== "connected")
     return "not-restored";
-  if (
-    input.origin.gatewayId !== null &&
-    input.read.gatewayId !== null &&
-    input.read.gatewayId !== input.origin.gatewayId
-  )
-    return "other-gateway";
-  return "restored";
+  if (input.origin.gatewayId === null || input.read.gatewayId === null) return "unconfirmed";
+  return input.read.gatewayId === input.origin.gatewayId ? "restored" : "other-gateway";
 }

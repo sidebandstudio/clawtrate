@@ -111,6 +111,23 @@ describe("F-653: the Get help panel", () => {
     );
   });
 
+  it("#1738: a gateway that answers without saying which isn't said to answer again, and a connection disconnected in Settings is pointed to Reconnect there", () => {
+    const says = (help: HelpState) =>
+      /data-testid="help-status">(.*?)<\/p>/.exec(
+        render(createElement(HelpSheet, { onClose: () => {} }), help),
+      )?.[1];
+    const unconfirmed = says({ ...helpFor(up, true), repair: "unconfirmed" });
+    expect(unconfirmed).toBe(
+      "A gateway answers, but Clawtrate couldn&#x27;t tell whether it&#x27;s the one you asked about.",
+    );
+    expect(unconfirmed).not.toContain("answers again");
+    expect(
+      says({ ...helpFor({ ...down, status: "disconnected" }, false), repair: "disconnected" }),
+    ).toBe(
+      "You disconnected from this gateway, so Help didn&#x27;t reconnect. Choose Reconnect in Settings to connect again.",
+    );
+  });
+
   it("F-653: a connection failure offers Get help beside Try again, where the app offers Help", () => {
     const screen = createElement(ConnectScreen, {
       info,
