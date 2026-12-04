@@ -202,7 +202,8 @@ export { helperHands, type HelperHands } from "./computer-hands.ts";
 /**
  * A device key kept as a credential in `storage`, made on first use; `reset` makes a new one. The
  * computer node's own key (this-mac.ts), apart from the operator's: under a `deviceToken:` key, so
- * the host's secure store seals it with the device tokens.
+ * the host's secure store seals it with the device tokens. That store holds only a record with a
+ * string `token` under such a key (secure.ts), so the key is kept as one: `{"token": <PEM>}`.
  */
 export function storedKeySigner(
   storage: KeyValueStore,
@@ -210,9 +211,17 @@ export function storedKeySigner(
 ): DeviceSigner & { reset(): Promise<void> } {
   const load = async () => {
     const saved = await storage.get(key);
-    if (saved) return saved;
+    if (saved) {
+      try {
+        const { token } = JSON.parse(saved) as { token?: unknown };
+        if (typeof token === "string") return token;
+      } catch {
+        // A key saved bare, as before it was kept as a record.
+        return saved;
+      }
+    }
     const made = newDeviceKeyPem();
-    await storage.set(key, made);
+    await storage.set(key, JSON.stringify({ token: made }));
     return made;
   };
   let signer = createPemSigner(load);
