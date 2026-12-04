@@ -226,9 +226,15 @@ async function heading(page: Page): Promise<string> {
 }
 
 async function main(): Promise<number> {
-  if (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") {
+  // Linux as well as the runner's own variables: a shell on a developer's Mac can set those two,
+  // and this must never start T3 Code there.
+  if (
+    process.platform !== "linux" ||
+    process.env.GITHUB_ACTIONS !== "true" ||
+    process.env.RUNNER_ENVIRONMENT !== "github-hosted"
+  ) {
     console.error(
-      "The hosted T3 Code check runs only on a GitHub-hosted runner: it starts T3 Code.",
+      "The hosted T3 Code check runs only on a GitHub-hosted Linux runner: it starts T3 Code.",
     );
     return 2;
   }
@@ -484,7 +490,7 @@ async function main(): Promise<number> {
       answers.link = {
         status: answer.status,
         authorizationAt: clean(authorizationUrl.split("?")[0] ?? ""),
-        redirectUrl,
+        redirectUrl: clean(redirectUrl.split("?")[0] ?? ""),
         usesPublicOrigin: answer.usesPublicOrigin,
         fields: Object.keys(answer).sort(),
       };
