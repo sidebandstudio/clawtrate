@@ -199,9 +199,24 @@ async function readApprovalPage(page: Page) {
   };
 }
 
-/** T3 Code's authorize page, opened again once when the first navigation fails. */
+/**
+ * T3 Code's authorize page. A navigation interrupted by another, or timed out, is looked at where
+ * the page is now: once it has settled, it is gone to again, once, if it isn't this link's page.
+ */
 async function openAuthorize(page: Page, url: string): Promise<void> {
-  await page.goto(url).catch(() => page.goto(url));
+  try {
+    await page.goto(url);
+    return;
+  } catch {
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+  }
+  const now = new URL(page.url());
+  const wanted = new URL(url);
+  const there =
+    now.origin === wanted.origin &&
+    now.pathname === wanted.pathname &&
+    now.searchParams.get("state") === wanted.searchParams.get("state");
+  if (!there) await page.goto(url);
 }
 
 /** Choose a level on the approval page, press Approve, and land on the gateway's own page. */
