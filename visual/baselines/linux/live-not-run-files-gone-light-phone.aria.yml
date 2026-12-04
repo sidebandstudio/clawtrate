@@ -67,9 +67,8 @@
     - alert:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
-      - paragraph: Choose another model for this bot.
+      - paragraph: The gateway's reason is under Details.
       - paragraph: This device can no longer resend the files. To try again, attach them to a new message.
-      - button "Change model"
       - button "Get help"
       - button "Details"
     - status
