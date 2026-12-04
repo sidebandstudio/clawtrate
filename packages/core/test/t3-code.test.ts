@@ -1309,7 +1309,7 @@ async function signingClient(
   } = {},
 ) {
   const home = options.url ?? URL_A;
-  const signing = signingGateway({ linkFor: options.linkFor });
+  const signing = signingGateway(options.linkFor ? { linkFor: options.linkFor } : {});
   const first = identifiedGateway("first");
   first.connectReply = (params) => {
     const { scopes } = params as { scopes: string[] };
