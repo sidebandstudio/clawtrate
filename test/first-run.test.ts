@@ -1284,6 +1284,16 @@ describe("The this-Mac phase's account of the app's windows", () => {
   const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
   const ids = { app: 10, testWindow: 20, frontmost: 10, settings: false };
 
+  it("takes the app in front from the system, never from the order of the window list", () => {
+    const app = { pid: 10, layer: 0, bounds: box(0, 25, 900, 560) };
+    const test = { pid: 20, layer: 0, bounds: box(16, 601, 328, 200) };
+    // The test window first in the list while Clawtrate is the active app, and the reverse.
+    expect(windowFacts([test, app], ids, screen, true).frontmost).toBe("Clawtrate");
+    expect(windowFacts([app, test], { ...ids, frontmost: 20 }, screen, true).frontmost).toBe(
+      "the test window",
+    );
+  });
+
   it("names the main window, the app's windows, what is in front and what covers it", () => {
     // The window server lists windows front to back; the menu bar is a layer of its own.
     const list = [

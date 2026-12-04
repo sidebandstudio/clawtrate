@@ -119,6 +119,11 @@ export type ThisMacResult = {
   checks: ThisMacFinding[];
   /** Where "place the windows" left both windows, and the points the bot was given. */
   geometry?: Geometry | null;
+  /**
+   * How Clawtrate came to the front each time the phase sent keys: it already was, System
+   * Events brought it, or LaunchServices did.
+   */
+  broughtForward?: ("already in front" | "System Events" | "LaunchServices")[];
 };
 
 /**
@@ -252,9 +257,14 @@ async function registeredBundle(pid: number): Promise<string | null> {
 
 /** The frontmost process's pid, and whether it is System Settings. */
 async function frontmost(): Promise<{ pid: number | null; settings: boolean }> {
+  // The workspace's frontmost application, as the system defines the app in front. System
+  // Events' process list named the test window while Clawtrate's window was key and its
+  // composer focused; the window server's list only gives frames and their order.
   const { stdout } = await run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
     "-e",
-    'tell application "System Events" to tell (first process whose frontmost is true) to return (unix id as text) & " " & bundle identifier',
+    'ObjC.import("AppKit"); const a = $.NSWorkspace.sharedWorkspace.frontmostApplication; a.isNil() ? "" : `${a.processIdentifier} ${a.bundleIdentifier.isNil() ? "" : ObjC.unwrap(a.bundleIdentifier)}`',
   ]);
   const [pid, bundle] = stdout.trim().split(" ");
   return { pid: Number(pid) || null, settings: bundle === "com.apple.systempreferences" };
@@ -555,10 +565,12 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
    */
   const inFront = async (seconds: number) =>
     until(async () => (await frontmost().catch(() => null))?.pid === d.appPid, seconds);
+  const broughtForward: NonNullable<ThisMacResult["broughtForward"]> = [];
   const toFront = async () => {
+    if (await inFront(0.1)) return void broughtForward.push("already in front");
     // System Events first; macOS may not let it take the front from the app a bot clicked.
     await act("bringing Clawtrate to the front", () => d.focus());
-    if (await inFront(1)) return;
+    if (await inFront(1)) return void broughtForward.push("System Events");
     // LaunchServices, as the Dock does: `open` on the bundle this very process is registered as
     // brings it forward and starts nothing, since that bundle is running. Never on a bundle it
     // has this process under another name, or none: that would start a second app.
@@ -569,7 +581,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       await act("bringing Clawtrate to the front through LaunchServices", () =>
         run("/usr/bin/open", [d.appPath]),
       );
-      if (await inFront(2)) return;
+      if (await inFront(2)) return void broughtForward.push("LaunchServices");
     }
     need("Clawtrate is in front before keys are sent", false, "Clawtrate in front");
   };
@@ -1000,5 +1012,5 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     if (!(error instanceof Missed)) throw error;
   }
   console.log(`this-mac: geometry ${JSON.stringify(geometry)}`);
-  return { steps, checks, geometry };
+  return { steps, checks, geometry, broughtForward };
 }

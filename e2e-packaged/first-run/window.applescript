@@ -1,4 +1,13 @@
 -- System Events reads and presses both Chromium's accessible controls and macOS sheets.
+use framework "AppKit"
+use scripting additions
+
+-- The app in front as the system defines it (the workspace's frontmost application), not as
+-- System Events' process list has it: that list was seen to name another app while this one was
+-- active, its window key.
+on frontPid()
+  return (current application's NSWorkspace's sharedWorkspace()'s frontmostApplication()'s processIdentifier()) as integer
+end frontPid
 on flat(valueText)
   set saved to AppleScript's text item delimiters
   set AppleScript's text item delimiters to " "
@@ -120,7 +129,7 @@ on run argv
       return "ok"
     end if
     if mode is "type" or mode is "enter" then
-      if frontmost of appProcess is false then error "Clawtrate lost focus"
+      if my frontPid() is not pid then error "Clawtrate lost focus"
       if mode is "type" then
         keystroke target
       else
