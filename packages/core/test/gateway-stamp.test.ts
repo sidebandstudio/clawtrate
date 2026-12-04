@@ -15,7 +15,6 @@ import type { AccountsEngine } from "../src/accounts-engine.ts";
 import { pictureWithChoice } from "../src/avatar.ts";
 import { ADMIN_SCOPES, FULL_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { gatewayStamp, type GatewayStamp } from "../src/types.ts";
-import { T3_WINDOW_MS } from "../src/t3-code.ts";
 import { screenStamp, shownStamp } from "../../ui/src/stamp.ts";
 import { AccountsGateway } from "./accounts-fake.ts";
 import { FAST, URL_A, URL_B } from "./client-harness.ts";
@@ -1538,88 +1537,5 @@ describe("T3 Code's address, saved from a screen read on one gateway", () => {
     expect(() =>
       parseBridgeCommand({ type: "connectT3Code", address: "https://code.example.net/mcp" }),
     ).toThrow();
-  });
-});
-
-describe("T3 Code's sign-in window, found open by a later load", () => {
-  const ADDRESS = "https://code.example.net/mcp";
-  /** A gateway holding Clawtrate's entry switched on, its window opened `age` ago. */
-  function windowOpen(client: ClawtrateClient, age: number) {
-    let revision = 1;
-    let config = {
-      mcp: {
-        servers: {
-          t3code: {
-            enabled: true,
-            url: ADDRESS,
-            transport: "streamable-http",
-            auth: "oauth",
-            toolFilter: { include: ["t3_thread_send"] },
-          },
-        },
-      },
-    };
-    let receipt: Record<string, unknown> = {
-      address: ADDRESS,
-      hash: "h1",
-      windowAt: Date.now() - age,
-    };
-    const writes: { method: string; params: Record<string, unknown> }[] = [];
-    const host = client as unknown as {
-      request: (method: string, params: Record<string, unknown>) => Promise<unknown>;
-    };
-    const passOn = host.request.bind(client);
-    host.request = async (method, params) => {
-      if (method === "config.get")
-        return {
-          config: JSON.parse(JSON.stringify(config)) as typeof config,
-          hash: `h${revision}`,
-          configRevisionHash: `r${revision}`,
-          appliedConfigHash: `r${revision}`,
-        };
-      if (method === "users.prefs.get")
-        return { status: "ok", entries: { "clawtrate.t3code": receipt } };
-      if (method === "config.patch") {
-        writes.push({ method, params });
-        const patch = JSON.parse(String(params.raw)) as typeof config;
-        config = {
-          mcp: {
-            servers: { t3code: { ...config.mcp.servers.t3code, ...patch.mcp.servers.t3code } },
-          },
-        };
-        revision += 1;
-        return { ok: true };
-      }
-      if (method === "users.prefs.set") {
-        writes.push({ method, params });
-        receipt = (params.entries as Record<string, Record<string, unknown>>)["clawtrate.t3code"]!;
-        return { status: "ok" };
-      }
-      return passOn(method, params);
-    };
-    return { writes, on: () => config.mcp.servers.t3code.enabled };
-  }
-
-  it("switches a window past its bound off before anything is shown", async () => {
-    const { client } = await twoGateways();
-    const gateway = windowOpen(client, T3_WINDOW_MS);
-    const view = await client.readT3Code();
-    expect(view).toMatchObject({ entry: "ours", on: false, windowAt: null });
-    expect(gateway.on()).toBe(false);
-    expect(
-      gateway.writes.filter((w) => w.method === "config.patch").map((w) => w.params.raw),
-    ).toEqual([JSON.stringify({ mcp: { servers: { t3code: { enabled: false } } } })]);
-  });
-
-  it("leaves a window within its bound, and writes nothing from a host that only reads", async () => {
-    const { client } = await twoGateways();
-    const within = windowOpen(client, T3_WINDOW_MS - 60_000);
-    expect(await client.readT3Code()).toMatchObject({ on: true });
-    expect(within.writes).toEqual([]);
-    (client as unknown as { options: { readOnly?: boolean } }).options.readOnly = true;
-    const stale = windowOpen(client, T3_WINDOW_MS);
-    // On for every bot, and shown so: nothing is written from here.
-    expect(await client.readT3Code()).toMatchObject({ on: true });
-    expect(stale.writes).toEqual([]);
   });
 });

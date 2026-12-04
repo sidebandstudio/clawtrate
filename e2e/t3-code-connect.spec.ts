@@ -194,10 +194,12 @@ test("F-482: one press connects T3 Code; the server is switched off again and th
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   await part.getByRole("button", { name: "Connect T3 Code" }).click();
-  await expect(part.getByTestId("t3-state")).toHaveText("Approve in your browser", {
+  await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve", {
     timeout: 30_000,
   });
-  await expect(part.getByTestId("t3-window")).toHaveText("On for every bot until then.");
+  await expect(part.getByTestId("t3-window")).toHaveText(
+    "Choose Full access in T3 Code, then approve.",
+  );
   expect(await t3Entry()).toMatchObject({ enabled: true, url: standIn });
   const [link] = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
   expect(link, "the link the page asked to open").toBeTruthy();
@@ -222,9 +224,9 @@ test("F-482: one press connects T3 Code; the server is switched off again and th
   await page.reload();
   const again = await t3Part();
   await expect(again.getByTestId("t3-state")).toHaveText("Connected");
-  // The proof's hidden task is gone.
+  // The proof ran no turn: no session of it anywhere.
   const { sessions } = await gatewayCall<{ sessions: Json[] }>("sessions.list", { limit: 500 });
-  expect(sessions.filter((row) => String(row.key).includes("clawtrate-t3-check"))).toEqual([]);
+  expect(sessions.filter((row) => String(row.key).includes("subagent:"))).toEqual([]);
 });
 
 test("F-482: on an earlier gateway, T3 Code needs OpenClaw updated", async () => {

@@ -1419,7 +1419,7 @@ export function createFixtureBridge(
       sent.push(command);
       return machine;
     }
-    const t3 = t3Command(command, () => state, deferred);
+    const t3 = t3Command(command, () => state, set, deferred);
     if (t3) {
       sent.push(command);
       return t3;

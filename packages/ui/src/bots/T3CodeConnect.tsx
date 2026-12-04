@@ -1,28 +1,34 @@
 // T3 Code in Settings › Gateway (docs/design/bots.md section 16): one press connects it. Connect
 // saves T3 Code's address on the gateway, switches its server on for every bot of the gateway while
 // the person approves in their browser, and switches it off again at the first of: the sign-in
-// proved, Cancel, the bound (`T3_WINDOW_MS`). The gateway runs the sign-in and keeps the token;
-// Clawtrate itself never connects to T3 Code. Every press is bound to the gateway and connection
-// the part was read on.
+// proved, Cancel, the bound (`T3_WINDOW_MS`). The engine runs that window (`t3-sign-in.ts`); this
+// part shows its state (`ClawtrateState.t3Code`), which is what the gateway holds now. The gateway
+// runs the sign-in and keeps the token; Clawtrate itself never connects to T3 Code. Every press is
+// bound to the gateway and connection the part was read on.
 
 import {
   CONNECTION_CHANGED,
+  initialT3Code,
   signedIn,
   t3Address,
   type ConnectionState,
+  type GatewayStamp,
   type HostInfo,
   type T3AddressProblem,
+  type T3CodeState,
   type T3CodeView,
   type T3Outcome,
 } from "@clawtrate/core";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useNow } from "../StatusLine.tsx";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { AdminBar } from "./parts.tsx";
 import { OpenOpenClawUpdates, useUpdateLinkLine } from "./UpdateOpenClaw.tsx";
 
 export const T3_ADDRESS_WORDS: Record<T3AddressProblem, string> = {
   empty: "Enter T3 Code's MCP URL.",
+  "own-port": "A development build never uses T3 Code's own port.",
   "too-long": "That address is too long.",
   "not-an-address": "That isn't an address the gateway can use.",
   "not-secure": "Use an https address, or http on the gateway's own machine.",
@@ -47,8 +53,8 @@ export function t3Refusal(outcome: Extract<T3Outcome, { status: "refused" }>): s
   }
 }
 
-/** How a sign-in this screen ran ended, when it didn't end connected. */
-export type T3Ended = "not-completed" | "unreachable";
+/** How this run's last attempt ended, when it ended without a sign-in. */
+export type T3Ended = T3CodeState["ended"];
 
 export type T3Shown =
   | "not-connected"
@@ -70,7 +76,7 @@ export function t3Shown(
   view: T3CodeView,
   now: number,
   approving: boolean,
-  ended: T3Ended | null,
+  ended: T3Ended,
 ): T3Shown {
   if (view.on) return approving && view.entry === "ours" ? "approving" : "on";
   if (view.entry === "theirs") return "theirs";
@@ -83,7 +89,7 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "Approve in your browser",
+  approving: "On for every bot until you approve",
   on: "On for every bot",
   connected: "Connected",
   expired: "Sign-in expired",
@@ -93,15 +99,6 @@ export const T3_STATE_WORDS: Record<T3Shown, string> = {
   unapplied: "Saved, not applied yet",
   theirs: "Added outside Clawtrate",
 };
-
-/** How often an open window asks whether its link was used. */
-export const T3_CHECK_MS = 3_000;
-
-/**
- * The window this app opened and is waiting on: its link and the read it was opened on. Kept
- * outside the part, so leaving Settings and coming back goes on asking.
- */
-let waiting: { link: string; readOn: ShownStamp } | null = null;
 
 export function T3CodeConnect({
   connection,
@@ -115,20 +112,16 @@ export function T3CodeConnect({
   const bridge = useBridge();
   const openUpdates = useContext(OpenOpenClawUpdates);
   const updateLine = useUpdateLinkLine();
-  const [view, setView] = useState<T3CodeView | null>(null);
+  const t3 = useClawtrateState().t3Code ?? initialT3Code;
+  const { view, readFailed, waiting, ended, tried } = t3;
   // Where the view shown was read: a press goes only to that gateway, on that connection.
   const [readOn, setReadOn] = useState<ShownStamp | null>(null);
-  const [readFailed, setReadFailed] = useState<string | null>(null);
-  // The address field shows only after a press that couldn't reach T3 Code, holding what was tried.
-  const [address, setAddress] = useState<string | null>(null);
+  // The field shows only after a press that couldn't reach T3 Code, holding what was tried.
+  const [typed, setTyped] = useState<string | null>(null);
+  const address = typed ?? (ended === "unreachable" ? tried : null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [approving, setApproving] = useState(waiting !== null);
-  const [ended, setEnded] = useState<T3Ended | null>(null);
-  // When the part was opened: a sign-in's 30 days are counted to it.
-  const [openedAt] = useState(Date.now);
   const field = useRef<HTMLInputElement>(null);
-  const checking = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -138,192 +131,116 @@ export function T3CodeConnect({
   }, []);
   const connected = connection.status === "connected";
   const admin = connected && connection.canAdmin && !info.readOnly;
+  // A sign-in's 30 days are counted on a running clock.
+  const now = useNow(view?.signedInAt != null);
 
-  // Its answer, or why there is none, replaces what was shown; nothing is set before it comes.
   const read = useCallback(() => {
     const stamp = shownStamp(bridge.getState().connection);
     bridge.invoke({ type: "readT3Code" }).then(
-      (next) => {
-        if (!mounted.current) return;
-        setReadFailed(null);
-        setView(next);
-        setReadOn(stamp);
-        if (!next.on && waiting) {
-          waiting = null;
-          setApproving(false);
-        }
-      },
-      (error: unknown) =>
-        mounted.current && setReadFailed(error instanceof Error ? error.message : String(error)),
+      () => mounted.current && setReadOn(stamp),
+      () => {},
     );
   }, [bridge]);
   useEffect(() => {
     if (connected) read();
   }, [connected, read, connection.gatewayUrl, connection.connectedAt, connection.target]);
 
-  const stop = useCallback(() => {
-    waiting = null;
-    if (mounted.current) setApproving(false);
-  }, []);
-
-  /** Whether the window's link was used yet: asked on a timer and when the app comes back. */
-  const check = useCallback(async () => {
-    const open = waiting;
-    if (!open || checking.current) return;
-    checking.current = true;
-    try {
-      const out = await bridge.invoke({
-        type: "checkT3SignIn",
-        link: open.link,
-        stamp: await screenStamp(bridge, open.readOn),
-      });
-      if (out.status === "waiting") return;
-      stop();
-      if (!mounted.current) return;
-      if (out.view) setView(out.view);
-      else read();
-      if (out.status === "connected") {
-        setEnded(null);
-        announce("T3 Code is connected.");
-      } else setEnded(out.status === "ended" ? null : "not-completed");
-    } catch (error) {
-      stop();
-      if (!mounted.current) return;
-      setProblem(error instanceof Error ? error.message : String(error));
-      read();
-    } finally {
-      checking.current = false;
-    }
-  }, [bridge, read, stop, announce]);
+  // The app comes back to the front: an open window asks at once whether its link was used.
   useEffect(() => {
-    if (!approving) return;
-    const timer = setInterval(() => void check(), T3_CHECK_MS);
+    if (!waiting || !readOn) return;
     const back = () => {
-      if (document.visibilityState === "visible") void check();
+      if (document.visibilityState !== "visible") return;
+      void screenStamp(bridge, readOn)
+        .then((stamp) => bridge.invoke({ type: "checkT3SignIn", stamp }))
+        .catch(() => {});
     };
     window.addEventListener("focus", back);
     document.addEventListener("visibilitychange", back);
     return () => {
-      clearInterval(timer);
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
     };
-  }, [approving, check]);
+  }, [waiting, readOn, bridge]);
+
+  const shown = view ? t3Shown(view, now, waiting, ended) : null;
+  const before = useRef(shown);
+  useEffect(() => {
+    if (before.current !== "connected" && before.current !== null && shown === "connected")
+      announce("T3 Code is connected.");
+    before.current = shown;
+  }, [shown, announce]);
 
   if (!connected) return null;
 
   /** A press: only on the connection the part was read on, and only to that gateway. */
   const pressStamp = async () => {
     setProblem(null);
-    const now = shownStamp(bridge.getState().connection);
-    if (!readOn || !sameShown(readOn, now)) {
+    const current = shownStamp(bridge.getState().connection);
+    if (!readOn || !sameShown(readOn, current)) {
       setProblem(CONNECTION_CHANGED);
       read();
       return null;
     }
-    return { stamp: await screenStamp(bridge, readOn), shown: readOn };
+    return screenStamp(bridge, readOn);
+  };
+
+  /** One press, its refusal said in a person's words; what is shown comes from the engine. */
+  const press = async (run: (stamp: GatewayStamp) => Promise<T3Outcome | null>) => {
+    setBusy(true);
+    try {
+      const stamp = await pressStamp();
+      if (!stamp) return;
+      const outcome = await run(stamp);
+      if (outcome?.status === "refused" && mounted.current) setProblem(t3Refusal(outcome));
+    } catch (error) {
+      if (mounted.current) setProblem(error instanceof Error ? error.message : String(error));
+      read();
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
   };
 
   const connect = async () => {
-    const typed = address ?? (view?.entry === "ours" ? view.url : null) ?? info.t3CodeAddress;
-    if (!typed) {
-      setAddress("");
+    const chosen = address ?? (view?.entry === "ours" ? view.url : null) ?? info.t3CodeAddress;
+    if (!chosen) {
+      setTyped("");
       setTimeout(() => field.current?.focus(), 0);
       return;
     }
-    const checked = t3Address(typed);
+    const checked = t3Address(chosen);
     if ("problem" in checked) {
-      setAddress(typed);
+      setTyped(chosen);
       setProblem(T3_ADDRESS_WORDS[checked.problem]);
       field.current?.focus();
       return;
     }
-    setBusy(true);
-    setEnded(null);
-    try {
-      const pressed = await pressStamp();
-      if (!pressed) return;
-      const out = await bridge.invoke({
-        type: "connectT3Code",
-        address: checked.url,
-        stamp: pressed.stamp,
-      });
-      if (!mounted.current) return;
-      if (out.status === "stopped") {
-        const outcome = out.outcome;
-        if (outcome.status === "refused") setProblem(t3Refusal(outcome));
-        read();
-        return;
-      }
-      if (out.view) setView(out.view);
-      if (out.status === "unreachable") {
-        setAddress(checked.url);
-        setEnded("unreachable");
-        return;
-      }
-      if (out.status === "link") {
-        setAddress(null);
-        waiting = { link: out.link, readOn: pressed.shown };
-        setApproving(true);
-        window.open(out.link, "_blank", "noopener,noreferrer");
-        return;
-      }
-      setEnded(out.status === "connected" ? null : "not-completed");
-      if (out.status === "connected") announce("T3 Code is connected.");
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-      read();
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+    setTyped(null);
+    await press(async (stamp) => {
+      const out = await bridge.invoke({ type: "connectT3Code", address: checked.url, stamp });
+      if (out.status === "link") window.open(out.link, "_blank", "noopener,noreferrer");
+      if (out.status !== "stopped") return null;
+      if (out.outcome.status === "refused" && out.outcome.reason === "address") setTyped(chosen);
+      return out.outcome;
+    });
   };
 
-  /** Cancel, or Turn off: the server switched off, read back. */
-  const switchOff = async () => {
-    setBusy(true);
-    try {
-      const pressed = await pressStamp();
-      if (!pressed) return;
-      stop();
-      const out = await bridge.invoke({ type: "endT3SignIn", stamp: pressed.stamp });
-      if (!mounted.current) return;
-      if (out.status === "refused") setProblem(t3Refusal(out));
-      if (out.view) setView(out.view);
-      else read();
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-      read();
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
+  const switchOff = () => press((stamp) => bridge.invoke({ type: "endT3SignIn", stamp }));
+  const disconnect = () =>
+    press(async (stamp) => {
+      const out = await bridge.invoke({ type: "disconnectT3Code", stamp });
+      if (out.status === "done") announce("T3 Code is disconnected.");
+      return out;
+    });
 
-  const disconnect = async () => {
-    setBusy(true);
-    try {
-      const pressed = await pressStamp();
-      if (!pressed) return;
-      const out = await bridge.invoke({ type: "disconnectT3Code", stamp: pressed.stamp });
-      if (!mounted.current) return;
-      if (out.status === "refused") setProblem(t3Refusal(out));
-      else if (out.status === "done") announce("T3 Code is disconnected.");
-      if (out.view) setView(out.view);
-      else read();
-    } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
-
-  const shown = view ? t3Shown(view, openedAt, approving, ended) : null;
   const noReceipts = view?.entry === "none" && !view.receipts;
   const canConnect =
-    shown === "not-connected" ||
-    shown === "expired" ||
-    shown === "not-completed" ||
-    shown === "unreachable";
+    !readFailed &&
+    (shown === "not-connected" ||
+      shown === "expired" ||
+      shown === "not-completed" ||
+      shown === "unreachable");
   const ours = view?.entry === "ours";
+  const actions = !readFailed;
 
   return (
     <section className="t3-connect" aria-labelledby="t3-connect-title" data-testid="t3-connect">
@@ -331,29 +248,28 @@ export function T3CodeConnect({
         T3 Code
       </h4>
       <p className="t3-connect-state" data-testid="t3-state" data-state={shown ?? undefined}>
-        <span key={shown ?? "reading"} className="t3-connect-words">
-          {shown ? T3_STATE_WORDS[shown] : readFailed ? "Couldn't read" : "Reading…"}
+        <span key={readFailed ? "failed" : (shown ?? "reading")} className="t3-connect-words">
+          {readFailed ? "Couldn't read" : shown ? T3_STATE_WORDS[shown] : "Reading…"}
         </span>
       </p>
-      {shown === "approving" && (
+      {shown === "approving" && actions && (
         <p className="settings-note" data-testid="t3-window">
-          On for every bot until then.
+          Choose Full access in T3 Code, then approve.
         </p>
       )}
       {readFailed && (
-        <p className="form-error" role="alert">
-          Couldn't read the gateway's settings: {readFailed}{" "}
+        <div className="settings-actions">
           <button type="button" className="button" data-size="sm" onClick={read}>
             Try again
           </button>
-        </p>
+        </div>
       )}
-      {view?.entry === "theirs" && view.url && (
+      {actions && view?.entry === "theirs" && view.url && (
         <p className="b-wrap-value mono" data-testid="t3-url">
           {view.url}
         </p>
       )}
-      {noReceipts && (
+      {actions && noReceipts && (
         <p className="settings-note" data-testid="t3-no-receipts">
           This connection keeps no preferences on the gateway, so Clawtrate can't connect T3 Code
           from here.
@@ -368,7 +284,7 @@ export function T3CodeConnect({
           }
         />
       )}
-      {shown === "needs-update" && openUpdates && updateLine !== null && (
+      {actions && shown === "needs-update" && openUpdates && updateLine !== null && (
         <div className="settings-actions">
           <button
             type="button"
@@ -401,7 +317,7 @@ export function T3CodeConnect({
               disabled={!admin || busy || noReceipts}
               aria-invalid={problem !== null}
               aria-describedby={problem ? "t3-address-error" : undefined}
-              onChange={(event) => setAddress(event.target.value)}
+              onChange={(event) => setTyped(event.target.value)}
             />
           )}
           <button
@@ -419,7 +335,7 @@ export function T3CodeConnect({
           </button>
         </form>
       )}
-      {(shown === "approving" || (shown === "on" && ours)) && admin && (
+      {actions && (shown === "approving" || (shown === "on" && ours)) && admin && (
         <div className="settings-actions">
           <button
             type="button"
@@ -432,14 +348,14 @@ export function T3CodeConnect({
           </button>
         </div>
       )}
-      {shown === "unapplied" && (
+      {actions && shown === "unapplied" && (
         <div className="settings-actions">
           <button type="button" className="button" data-size="sm" onClick={read}>
             Read again
           </button>
         </div>
       )}
-      {shown === "connected" && admin && (
+      {actions && shown === "connected" && admin && (
         <div className="settings-actions">
           <button
             type="button"

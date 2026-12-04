@@ -12,6 +12,7 @@ describe("T3 Code in Settings", () => {
   it("F-482: an address is refused in a person's words", () => {
     expect(T3_ADDRESS_WORDS).toEqual({
       empty: "Enter T3 Code's MCP URL.",
+      "own-port": "A development build never uses T3 Code's own port.",
       "too-long": "That address is too long.",
       "not-an-address": "That isn't an address the gateway can use.",
       "not-secure": "Use an https address, or http on the gateway's own machine.",
@@ -63,7 +64,7 @@ describe("T3 Code in Settings", () => {
             );
           }
     expect(T3_STATE_WORDS.on).toBe("On for every bot");
-    expect(T3_STATE_WORDS.approving).toBe("Approve in your browser");
+    expect(T3_STATE_WORDS.approving).toBe("On for every bot until you approve");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
@@ -82,7 +83,7 @@ describe("T3 Code in Settings", () => {
     expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
     expect(T3_STATE_WORDS).toEqual({
       "not-connected": "Not connected",
-      approving: "Approve in your browser",
+      approving: "On for every bot until you approve",
       on: "On for every bot",
       connected: "Connected",
       expired: "Sign-in expired",

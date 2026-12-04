@@ -9,8 +9,8 @@
 // for every bot of the gateway (only `enabled` changes) for at most `T3_WINDOW_MS`, and off again
 // at the first of: the sign-in seen done, Cancel, the bound. The gateway runs the sign-in and keeps
 // the token; Clawtrate opens its link in the person's browser and asks for it again until it
-// changes, which says only that the browser's return was used. One short hidden bot turn then
-// proves the gateway holds a working sign-in (`proveT3SignIn`) before anything says connected.
+// changes, which says only that the browser's return was used. One call that makes the gateway
+// connect to T3 Code and run nothing (`proveT3SignIn`) then decides whether it says connected.
 //
 // What is written is a short list of fixed things, never a filter of what was read:
 //   mcp.servers.t3code   {enabled: false, url, transport: "streamable-http", auth: "oauth",
@@ -21,7 +21,12 @@
 // Clawtrate's shape included, was added outside Clawtrate: it is shown and left alone. Nothing else
 // is ever touched. Disconnecting removes exactly the entry, then the receipt.
 
-import { MAX_ERROR_JSON_CHARS, MAX_T3_ADDRESS_CHARS, MAX_T3_HASH_CHARS } from "./state-bounds.ts";
+import {
+  MAX_ERROR_JSON_CHARS,
+  MAX_T3_ADDRESS_CHARS,
+  MAX_T3_HASH_CHARS,
+  MAX_T3_LINK_CHARS,
+} from "./state-bounds.ts";
 
 type RawRecord = Record<string, unknown>;
 const rec = (value: unknown): RawRecord =>
@@ -38,6 +43,18 @@ export const T3_RECEIPT_KEY = "clawtrate.t3code";
  * `/mcp` on it. Only the packaged app offers it (`HostInfo.t3CodeAddress`); it is never fetched.
  */
 export const T3_USUAL_ADDRESS = "http://127.0.0.1:3773/mcp";
+
+/** An address at T3 Code's own port on the machine it names: what a development build refuses. */
+export function atT3sOwnPort(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const port = parsed.port === "" ? (parsed.protocol === "https:" ? "443" : "80") : parsed.port;
+    const local = isLoopback(parsed.hostname) || parsed.hostname === "0.0.0.0";
+    return local && port === new URL(T3_USUAL_ADDRESS).port;
+  } catch {
+    return false;
+  }
+}
 /**
  * The longest the server stays on for a sign-in. The gateway holds a link ten minutes, and an
  * expired one also changes at the next ask, so Clawtrate stops asking, and switches the server off,
@@ -47,7 +64,14 @@ export const T3_WINDOW_MS = 9 * 60_000;
 /** T3 Code's sign-in lasts 30 days and is never refreshed: after it, Connect again. */
 export const T3_SIGN_IN_MS = 30 * 24 * 60 * 60_000;
 
-export type T3AddressProblem = "empty" | "too-long" | "not-an-address" | "not-secure" | "not-plain";
+export type T3AddressProblem =
+  | "empty"
+  | "too-long"
+  | "not-an-address"
+  | "not-secure"
+  | "not-plain"
+  /** A development build never uses T3 Code's own port on its own machine (`T3_USUAL_ADDRESS`). */
+  | "own-port";
 
 /**
  * The address as the gateway will use it, or why it can't be: `https`, or `http` only to a
@@ -379,26 +403,40 @@ export function disconnectT3Code(gateway: T3Gateway): Promise<T3Outcome> {
 }
 
 // Signing in ------------------------------------------------------------------------------------
+// The steps; the engine that runs a sign-in window and owns its link is `t3-sign-in.ts`.
 
 /** What the window keeps in the receipt besides the address: a time set, or taken out (null). */
 type Marks = { windowAt?: number | null; signedInAt?: number | null };
 
+/** The entry an attempt started on: its address, and the window it recorded. */
+export type T3Attempt = { url: string; windowAt: number };
+
+/** Whether the gateway still holds the entry this attempt started on. */
+export const sameAttempt = (view: T3CodeView, attempt: T3Attempt): boolean =>
+  view.entry === "ours" &&
+  view.url === shownAddress(attempt.url) &&
+  view.windowAt === attempt.windowAt;
+
 /**
  * Switch Clawtrate's entry on or off: one `config.patch` of `enabled` alone, held to the hash of
- * the read it was built from and read back, then the receipt's marks. Whatever the answer, what is
- * shown comes from a read: a refused or lost switch is read back, never guessed.
+ * the read it was built from and read back, then the receipt's marks. With `only`, nothing is
+ * written unless the entry read is still that one. Whatever the answer, what is shown comes from a
+ * read: a refused or lost switch is read back, never guessed.
  */
 export async function switchT3Code(
   gateway: T3Gateway,
   on: boolean,
   marks: Marks = {},
+  only?: (view: T3CodeView) => boolean,
 ): Promise<T3Outcome> {
   const outcome = await write(
     gateway,
     (view) =>
-      view.entry === "ours"
-        ? { patch: { mcp: { servers: { [T3_SERVER]: { enabled: on } } } }, replacePaths: [] }
-        : { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" },
+      only && !only(view)
+        ? { status: "changed", view }
+        : view.entry === "ours"
+          ? { patch: { mcp: { servers: { [T3_SERVER]: { enabled: on } } } }, replacePaths: [] }
+          : { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" },
     (view) => view.entry === "ours" && view.on === on,
     (after, held) => {
       const next: RawRecord = { ...(held ?? {}), hash: hashOf(after) ?? "unread" };
@@ -416,14 +454,36 @@ export async function switchT3Code(
   return { ...outcome, view };
 }
 
-/** A sign-in window Clawtrate opened that has passed its bound: a load switches it off first. */
-export function staleWindow(view: T3CodeView, now: number): boolean {
-  return (
-    view.entry === "ours" &&
-    view.on &&
-    view.windowAt !== null &&
-    now - view.windowAt >= T3_WINDOW_MS
-  );
+/**
+ * The window's start, written to the receipt and read back before the server is switched on: a
+ * switched-on entry of Clawtrate's then always has its window recorded, or someone else switched
+ * it on.
+ */
+export async function markT3Window(gateway: T3Gateway, windowAt: number): Promise<T3Outcome> {
+  const { request } = gateway;
+  const receipt = await readReceiptPref(request);
+  const view = readT3Code(await request("config.get", {}), receipt);
+  if (!receipt.kept) return { status: "refused", reason: "no-receipts" };
+  const held = readReceipt(receipt.raw);
+  if (view.entry !== "ours" || !held)
+    return { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" };
+  try {
+    await request("users.prefs.set", {
+      entries: { [T3_RECEIPT_KEY]: { ...held, windowAt } },
+      expectedEntries: { [T3_RECEIPT_KEY]: receipt.raw },
+    });
+  } catch (error) {
+    if (gateway.stopped?.(error)) throw error;
+  }
+  const after = await loadT3Code(request);
+  return after.windowAt === windowAt
+    ? { status: "done", view: after }
+    : { status: "unsure", view: after };
+}
+
+/** A sign-in window Clawtrate recorded, found on by a connect with no attempt of its own running. */
+export function strayWindow(view: T3CodeView): boolean {
+  return view.entry === "ours" && view.on && view.windowAt !== null;
 }
 
 /** Whether a proved sign-in still holds: T3 Code's lasts `T3_SIGN_IN_MS` and is never refreshed. */
@@ -431,22 +491,13 @@ export function signedIn(view: T3CodeView, now: number): boolean {
   return view.signedInAt !== null && now - view.signedInAt < T3_SIGN_IN_MS;
 }
 
-export type T3Start =
-  /** The link to open in the person's browser; the server is on until the window closes. */
-  | { status: "link"; link: string; view: T3CodeView }
-  /** Signed in at once: proved, or not (the window is closed either way). */
-  | { status: "connected" | "not-completed"; view: T3CodeView | null }
-  /** The gateway couldn't start a sign-in at this address: the window is closed again. */
-  | { status: "unreachable"; view: T3CodeView | null; message: string }
-  /** Saving the address or opening the window didn't go through: nothing more was sent. */
-  | { status: "stopped"; outcome: T3Outcome };
-
 /** A gateway's answer to `mcp.authLogin {serverName}`: done, or the link to open. */
-function readLogin(answer: unknown): { authorized: true } | { link: string } | null {
+export function readLogin(answer: unknown): { authorized: true } | { link: string } | null {
   const read = rec(answer);
   if (read.status === "authorized") return { authorized: true };
   const link = read.authorizationUrl;
-  if (read.status !== "redirect" || typeof link !== "string") return null;
+  if (read.status !== "redirect" || typeof link !== "string" || link.length > MAX_T3_LINK_CHARS)
+    return null;
   try {
     const url = new URL(link);
     return url.protocol === "https:" || url.protocol === "http:" ? { link } : null;
@@ -455,190 +506,28 @@ function readLogin(answer: unknown): { authorized: true } | { link: string } | n
   }
 }
 
-const loginMessage = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).slice(0, MAX_ERROR_JSON_CHARS);
+/**
+ * The proof's tool: a `t3code__` name no tool has (the entry lists only `t3_thread_send`), so
+ * asking for it makes the gateway connect to T3 Code with its sign-in and run nothing.
+ */
+export const T3_CHECK_TOOL = `${T3_SERVER}__clawtrate_sign_in_check`;
 
 /**
- * The person's press: T3 Code's address saved (a saved one of Clawtrate's is kept as it is; another
- * address replaces it), the window opened, and the gateway asked for its link. Only a press calls
- * this.
+ * The gateway's answer to `tools.invoke` of `T3_CHECK_TOOL`: connected only when it reached T3
+ * Code's tools and found no such tool (`not_found`). "Requires OAuth authorization", a refusal or
+ * anything else is no proof.
  */
-export async function startT3SignIn(
-  gateway: T3Gateway,
-  address: string,
-  prove: () => Promise<boolean>,
-): Promise<T3Start> {
-  const { request, now = Date.now } = gateway;
-  const checked = t3Address(address);
-  if ("problem" in checked)
-    return {
-      status: "stopped",
-      outcome: { status: "refused", reason: "address", problem: checked.problem },
-    };
-  let view = await loadT3Code(request);
-  if (view.entry === "theirs")
-    return { status: "stopped", outcome: { status: "refused", reason: "theirs" } };
-  // Another address than the one saved: the saved entry is taken out, switched off, first.
-  if (view.entry === "ours" && view.url !== shownAddress(checked.url)) {
-    const out = view.on ? await switchT3Code(gateway, false, { windowAt: null }) : null;
-    if (out && out.status !== "done") return { status: "stopped", outcome: out };
-    const removed = await disconnectT3Code(gateway);
-    if (removed.status !== "done") return { status: "stopped", outcome: removed };
-    view = removed.view;
-  }
-  if (view.entry === "none") {
-    const saved = await connectT3Code(gateway, checked.url);
-    if (saved.status !== "done") return { status: "stopped", outcome: saved };
-  }
-  const opened = await switchT3Code(gateway, true, { windowAt: now() });
-  if (opened.status !== "done") {
-    // Saved and not applied, or lost: whatever went on goes off again.
-    if (opened.status !== "refused") await switchT3Code(gateway, false, { windowAt: null });
-    return { status: "stopped", outcome: opened };
-  }
-  let login: ReturnType<typeof readLogin>;
-  try {
-    login = readLogin(await request("mcp.authLogin", { serverName: T3_SERVER }));
-  } catch (error) {
-    if (gateway.stopped?.(error)) throw error;
-    const closed = await switchT3Code(gateway, false, { windowAt: null });
-    return { status: "unreachable", view: closed.view ?? null, message: loginMessage(error) };
-  }
-  if (login === null) {
-    const closed = await switchT3Code(gateway, false, { windowAt: null });
-    return { status: "unreachable", view: closed.view ?? null, message: "no link" };
-  }
-  if ("authorized" in login) return finish(gateway, prove);
-  return { status: "link", link: login.link, view: opened.view };
+export function readProof(answer: unknown): boolean {
+  const read = rec(answer);
+  return read.ok === false && rec(read.error).code === "not_found";
 }
 
-export type T3Check =
-  /** The link is still waiting for the person's approval. */
-  | { status: "waiting" }
-  /** The sign-in was used and proved: the window is closed. */
-  | { status: "connected"; view: T3CodeView | null }
-  /** The browser's return was used and no working sign-in followed: the window is closed. */
-  | { status: "not-completed"; view: T3CodeView | null }
-  /** The window reached its bound: it is closed, and the gateway was not asked again. */
-  | { status: "timed-out"; view: T3CodeView | null }
-  /** The window isn't open any more (closed elsewhere): what the gateway holds. */
-  | { status: "ended"; view: T3CodeView };
-
-/** After the return was used: the proof, then the window closed with what it found. */
-async function finish(
-  gateway: T3Gateway,
-  prove: () => Promise<boolean>,
-): Promise<{ status: "connected" | "not-completed"; view: T3CodeView | null }> {
-  const { now = Date.now } = gateway;
-  // The server stays on for the proof: its turn reaches T3 Code through it.
-  const proved = await prove().catch((error: unknown) => {
+/** One real signed-in call, while the server is still on: no session, no turn, no tool run. */
+export async function proveT3SignIn(gateway: T3Gateway): Promise<boolean> {
+  try {
+    return readProof(await gateway.request("tools.invoke", { name: T3_CHECK_TOOL }));
+  } catch (error) {
     if (gateway.stopped?.(error)) throw error;
     return false;
-  });
-  const closed = await switchT3Code(
-    gateway,
-    false,
-    proved ? { windowAt: null, signedInAt: now() } : { windowAt: null },
-  );
-  const view = closed.view ?? null;
-  return { status: proved && closed.status === "done" ? "connected" : "not-completed", view };
-}
-
-/**
- * Asked every few seconds while the window is open, and when the app comes back to the front: the
- * same link is still waiting; another link, or authorized, says the browser's return was used.
- * Nothing is asked once the window has reached its bound: it is closed instead.
- */
-export async function checkT3SignIn(
-  gateway: T3Gateway,
-  link: string,
-  prove: () => Promise<boolean>,
-): Promise<T3Check> {
-  const { request, now = Date.now } = gateway;
-  const view = await loadT3Code(request);
-  if (view.entry !== "ours" || !view.on || view.windowAt === null) return { status: "ended", view };
-  if (now() - view.windowAt >= T3_WINDOW_MS) {
-    const closed = await switchT3Code(gateway, false, { windowAt: null });
-    return { status: "timed-out", view: closed.view ?? null };
   }
-  let login: ReturnType<typeof readLogin>;
-  try {
-    login = readLogin(await request("mcp.authLogin", { serverName: T3_SERVER }));
-  } catch (error) {
-    if (gateway.stopped?.(error)) throw error;
-    // Asked again at the next tick; the bound ends it.
-    return { status: "waiting" };
-  }
-  if (login !== null && "link" in login && login.link === link) return { status: "waiting" };
-  if (login === null) return { status: "waiting" };
-  // The extra link that last ask made is left to expire on the gateway.
-  return finish(gateway, prove);
-}
-
-/** Cancel, or the app's own bound: the window closed, read back. */
-export function endT3SignIn(gateway: T3Gateway): Promise<T3Outcome> {
-  return switchT3Code(gateway, false, { windowAt: null });
-}
-
-/** The longest the proof's turn and its clean-up may take together. */
-export const T3_PROOF_MS = 30_000;
-/** The session the proof leaves is deleted once its turn is done, asked again while it settles. */
-const PROOF_DELETE_TRIES = 8;
-const PROOF_DELETE_PAUSE_MS = 250;
-const PROOF_MESSAGE = "Reply with OK.";
-
-/** Whether the effective tools of a session (`tools.effective`) include T3 Code's one tool. */
-export function listsT3Tool(answer: unknown): boolean {
-  const id = `${T3_SERVER}__${T3_INCLUDED_TOOL}`;
-  const groups = rec(answer).groups;
-  if (!Array.isArray(groups)) return false;
-  return groups.some((group) => {
-    const tools = rec(group).tools;
-    return (
-      Array.isArray(tools) &&
-      tools.some((tool) => {
-        const read = rec(tool);
-        return read.id === id && read.source === "mcp" && read.mcpServer === T3_SERVER;
-      })
-    );
-  });
-}
-
-/**
- * One real signed-in call: a short hidden turn of `botId` that calls no tool, on a helper's key the
- * task list leaves out (`agent:<bot>:subagent:…`), then that session's effective tools, then the
- * session deleted. The gateway lists T3 Code's tool only when it holds a working sign-in. Bounded by
- * `T3_PROOF_MS`; anything that fails or runs out is no proof.
- */
-export async function proveT3SignIn(
-  gateway: T3Gateway,
-  botId: string,
-  id: string,
-): Promise<boolean> {
-  const { request, now = Date.now, sleep = realSleep } = gateway;
-  const deadline = now() + T3_PROOF_MS;
-  const left = () => Math.max(deadline - now(), 0);
-  const key = `agent:${botId}:subagent:clawtrate-t3-check-${id}`;
-  let proved = false;
-  try {
-    const sent = rec(
-      await request("chat.send", { sessionKey: key, message: PROOF_MESSAGE, idempotencyKey: id }),
-    );
-    if (typeof sent.runId === "string" && left() > 0)
-      await request("agent.wait", { runId: sent.runId, timeoutMs: left() });
-    if (left() > 0) proved = listsT3Tool(await request("tools.effective", { sessionKey: key }));
-  } catch (error) {
-    if (gateway.stopped?.(error)) throw error;
-    proved = false;
-  }
-  for (let tries = 1; tries <= PROOF_DELETE_TRIES; tries += 1) {
-    try {
-      await request("sessions.delete", { key, deleteTranscript: true });
-      break;
-    } catch (error) {
-      if (gateway.stopped?.(error)) throw error;
-      if (tries < PROOF_DELETE_TRIES) await sleep(PROOF_DELETE_PAUSE_MS);
-    }
-  }
-  return proved && now() <= deadline;
 }

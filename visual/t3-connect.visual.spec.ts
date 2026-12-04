@@ -51,7 +51,7 @@ const PICTURES = [
   {
     name: "approving",
     query: `${ADMIN}&t3=pending`,
-    state: "Approve in your browser",
+    state: "On for every bot until you approve",
     press: true,
   },
   { name: "connected", query: `${ADMIN}&t3=saved`, state: "Connected", press: false },
@@ -122,17 +122,16 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code", "checkT3SignIn", "endT3SignIn"])).toEqual([]);
     expect(await opened(page)).toEqual([]);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Approve in your browser");
-    await expect(part.getByTestId("t3-window")).toHaveText("On for every bot until then.");
+    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await expect(part.getByTestId("t3-window")).toHaveText(
+      "Choose Full access in T3 Code, then approve.",
+    );
     expect(await opened(page)).toEqual([LINK]);
     const [connected] = await sent(page, ["connectT3Code"]);
     expect(connected).toMatchObject({ type: "connectT3Code", address: ADDRESS });
-    // The fixture finds the sign-in proved at its second check.
+    // The engine asks on its own: the screen sends nothing more while it waits.
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
-    expect(await sent(page, ["checkT3SignIn"])).toEqual([
-      expect.objectContaining({ link: LINK }),
-      expect.objectContaining({ link: LINK }),
-    ]);
+    expect(await sent(page, ["checkT3SignIn"])).toEqual([]);
     await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   });
@@ -141,7 +140,7 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=pending`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Approve in your browser");
+    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
     await part.getByRole("button", { name: "Cancel" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     expect(await sent(page, ["endT3SignIn"])).toHaveLength(1);
@@ -207,6 +206,28 @@ test.describe("behaviour", () => {
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
     expect(outbound.filter((url) => url.includes("code.example.net"))).toEqual([]);
+  });
+
+  test("F-482: the window goes on while Settings is closed, and is shown again when it opens", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await page.waitForTimeout(7_000);
+    const again = await t3Part(page);
+    await expect(again.getByTestId("t3-state")).toHaveText("Connected");
+  });
+
+  test("F-482: a read that fails says so once, with Try again alone", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&t3=readfails`, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const part = page.getByRole("dialog", { name: "Settings" }).getByTestId("t3-connect");
+    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't read");
+    await expect(part.getByRole("button")).toHaveText(["Try again"]);
   });
 
   test("F-482: a connection that keeps no preferences on the gateway can't connect, and says so", async ({
