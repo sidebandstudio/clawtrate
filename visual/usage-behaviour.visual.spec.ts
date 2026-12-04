@@ -834,6 +834,27 @@ test("F-234: a budget saved in another time zone names that zone on its meter; o
   );
 });
 
+test("F-234: in Settings › Usage a budget saved in another time zone names it in its row's value, read-only or not, in the words a screen reader hears (fixture)", async ({
+  page,
+}) => {
+  for (const scene of [`scene=main&${OTTO_DISK}`, "scene=access-pinned"]) {
+    await openFixture(page, `${scene}&budget=elsewhere`, "light");
+    const zone = await page.evaluate(() =>
+      Intl.DateTimeFormat().resolvedOptions().timeZone === "Asia/Tokyo"
+        ? "America/New_York"
+        : "Asia/Tokyo",
+    );
+    const settings = await settingsUsageWaiting(page);
+    const row = settings.locator("[data-budget]").first();
+    await expect(row.locator(".b-open-value")).toContainText(`tokens this week · ${zone}`);
+    // A row that opens its form says it whole; a read-only row is heard as it reads.
+    const opens = row.getByRole("button");
+    if (await opens.count())
+      await expect(opens).toHaveAccessibleName(new RegExp(`tokens this week · ${zone}`));
+    else await expect(row).not.toHaveAttribute("aria-label");
+  }
+});
+
 test("F-234: a budget whose recount failed says when the count it kept is from (fixture)", async ({
   page,
 }) => {

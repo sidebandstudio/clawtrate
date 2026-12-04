@@ -45,6 +45,7 @@ import {
   usageError,
   USAGE_WAITING,
   zoneWords,
+  deviceTimeZone,
 } from "./words.ts";
 import "./usage.css";
 
@@ -259,8 +260,12 @@ function Budgets({
               : percent !== null && percent >= 80
                 ? ` · ${percent}%`
                 : "";
-          // Said whole to a screen reader and on its form; the row shows who, and the count.
-          const line = `${who(budget)} · ${kindWord(budget.period)} · ${budgetLine(budget, count)} · ${zoneWords(budget.timeZone)}${reached}`;
+          // The row's value: the count, and the budget's time zone when it isn't this device's.
+          const zone =
+            budget.timeZone === deviceTimeZone() ? "" : ` · ${zoneWords(budget.timeZone)}`;
+          const value = `${budgetLine(budget, count)}${zone}${reached}`;
+          // Said to a screen reader in the same words, with its kind.
+          const line = `${who(budget)} · ${kindWord(budget.period)} · ${value}`;
           const main = (
             <>
               <span className="b-row-main">
@@ -268,10 +273,7 @@ function Budgets({
                 {count?.partial && <small title={PARTIAL_COUNT}>Partial count</small>}
               </span>
               <span className="b-open-value">
-                <span>
-                  {budgetLine(budget, count)}
-                  {reached}
-                </span>
+                <span>{value}</span>
               </span>
             </>
           );
@@ -292,7 +294,7 @@ function Budgets({
               </button>
             </div>
           ) : (
-            <div className="b-row" key={budget.id} data-budget={budget.id} aria-label={line}>
+            <div className="b-row" key={budget.id} data-budget={budget.id}>
               {main}
             </div>
           );
