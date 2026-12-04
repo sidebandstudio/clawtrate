@@ -39,9 +39,11 @@ SOFTWARE.
 
 Source: https://github.com/openclaw/openclaw, version 2026.10.6. Licence: MIT.
 
-| File in this repository        | Ported from                                   |
-| ------------------------------ | --------------------------------------------- |
-| `packages/core/src/desktop.ts` | `src/gateway/desktop/rfb-view-only-filter.ts` |
+| File in this repository                     | Ported from                                                                                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/src/desktop.ts`              | `src/gateway/desktop/rfb-view-only-filter.ts`                                                                                               |
+| `packages/core/src/computer-node.ts`        | `src/plugins/computer-use-registration.ts`, `apps/macos/Sources/OpenClaw/ComputerScreenActionExecutor.swift`, `ScreenSnapshotService.swift` |
+| `apps/desktop/packaging/mac/computer.swift` | `apps/macos/Sources/OpenClaw/ScreenSnapshotService.swift`, `MacDesktopAvailabilityPlatform.swift`, `ComputerScreenActionExecutor.swift`     |
 
 ```
 MIT License

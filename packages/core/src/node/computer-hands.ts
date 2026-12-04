@@ -16,7 +16,8 @@ export type HelperHands = Hands & {
   close(): void;
 };
 
-export function helperHands(path: string): HelperHands {
+/** `args` go to `path`: the hosted proof starts the helper through a launcher of its own. */
+export function helperHands(path: string, args: string[] = []): HelperHands {
   let child: ChildProcess | null = null;
   let next = 1;
   const pending = new Map<
@@ -30,7 +31,7 @@ export function helperHands(path: string): HelperHands {
   };
   const started = () => {
     if (child) return child;
-    const made = spawn(path, [], { stdio: ["pipe", "pipe", "ignore"] });
+    const made = spawn(path, args, { stdio: ["pipe", "pipe", "ignore"] });
     made.on("exit", () => {
       if (child === made) child = null;
       failAll("the computer helper ended");

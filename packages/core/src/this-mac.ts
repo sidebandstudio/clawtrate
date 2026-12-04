@@ -276,3 +276,11 @@ export class ThisMac {
     this.ctx.host.hands()?.close();
   }
 }
+
+/**
+ * The one read for "a bot is using this computer through Clawtrate right now": the node stops
+ * with the app, so a screen that says bots keep working while Clawtrate updates leaves that out.
+ */
+export function thisComputerInUse(state: { computer?: { thisMac: ThisMacPane } }): boolean {
+  return state.computer?.thisMac.status === "working";
+}

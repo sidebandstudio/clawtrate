@@ -16196,14 +16196,6 @@ export class ClawtrateClient {
     return this.thisMac?.stop() ?? Promise.resolve(null);
   }
 
-  /**
-   * A bot is using this computer through Clawtrate right now. The node stops with the app, so an
-   * update screen's line that bots keep working while Clawtrate updates isn't true then.
-   */
-  get thisComputerInUse(): boolean {
-    return this.thisMac?.inUse ?? false;
-  }
-
   /** The app quits: this Mac's node stops with it, and what a bot held is let go. */
   thisMacClose(): Promise<void> {
     return this.thisMac?.close() ?? Promise.resolve();

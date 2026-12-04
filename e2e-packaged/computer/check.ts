@@ -1,34 +1,29 @@
-// A bot's computer tool on a development gateway, end to end through this computer's node
-// (packages/core/src/computer-node.ts): an admin connection asks the gateway for a node-only setup
-// code, the node pairs on a key of its own and declares the Computer Use pair, and a seeded bot's
-// scripted `#computer` run takes a screenshot, clicks, types, scrolls and drags through OpenClaw's
-// own `computer` tool. A second run is stopped in the middle of its drag, as the pill's Stop does,
-// and with `--own-pid` a third finds the test window counted as Clawtrate's own and is refused.
+// A bot's computer tool on a development gateway, end to end through the app's own set-up of this
+// Mac (packages/core/src/this-mac.ts): the row says Not set up; its press gets a node-only setup
+// code from an admin connection, the node pairs on a key of its own and declares the Computer Use
+// pair, and the row says Awake. A seeded bot's scripted `#computer` run then takes a screenshot,
+// clicks, types, scrolls and drags through OpenClaw's own `computer` tool, the pill is shown with
+// its name, and the row says Working. A second run is stopped in the middle of its drag by the
+// pill's Stop, which ends the use and the task; and with `--own-pid` a third finds the test window
+// counted as Clawtrate's own, as the pill is, and is refused.
 //
 //   node e2e-packaged/computer/check.ts --instance <name> --hands double
-//   node e2e-packaged/computer/check.ts --instance <name> --hands <helper> --window-log <file> --own-pid <pid>
+//   node e2e-packaged/computer/check.ts --instance <name> --hands <launcher> --helper <proof build>
+//     --shipping <shipping build> --window-log <file> --own-pid <pid>
 //
 // The instance is started first with `--with-computer`. `double` captures, clicks and types
-// nothing: its screenshot is a blank JPEG of the asked size and its posts are recorded. A helper
-// path drives this computer for real, and the test window (test-window.swift) records what reached
-// it: only on a GitHub-hosted Mac, never on a person's own.
+// nothing: its screenshot is a blank JPEG of the asked size and its posts are recorded. A launcher
+// (launcher.c, signed ad hoc with the app's identifier) starts the helper's proof build as the app
+// does, which drives this computer for real; the test window (test-window.swift) records what
+// reached it. The shipping build, and the proof build started by anything but the launcher, are
+// checked to refuse. Only on a GitHub-hosted Mac, never on a person's own.
 
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import {
-  startComputerNode,
-  ThisComputer,
-  type Display,
-  type HandEvent,
-  type Hands,
-} from "../../packages/core/src/computer-node.ts";
+import type { Display, HandEvent, Hands } from "../../packages/core/src/computer-node.ts";
 import type { KeyValueStore, WebSocketLike } from "../../packages/core/src/host.ts";
-import {
-  createPemSigner,
-  helperHands,
-  newDeviceKeyPem,
-} from "../../packages/core/src/node/index.ts";
+import { helperHands, storedKeySigner } from "../../packages/core/src/node/index.ts";
+import { noThisMac, ThisMac, type ThisMacPane } from "../../packages/core/src/this-mac.ts";
 import { openInstance, openOperator, readDevConnection } from "../../tools/dev-gateway/src/cli.ts";
 import { COMPUTER_TEXT } from "../../tools/dev-gateway/src/scenarios.ts";
 
@@ -36,6 +31,8 @@ const { values } = parseArgs({
   options: {
     instance: { type: "string" },
     hands: { type: "string" },
+    helper: { type: "string" },
+    shipping: { type: "string" },
     "window-log": { type: "string" },
     // The test window's process, counted as Clawtrate's own for the last run.
     "own-pid": { type: "string" },
@@ -141,7 +138,7 @@ const admin = await openOperator(
 );
 
 const double = values.hands === "double" ? doubleHands() : null;
-const helper = double ? null : helperHands(values.hands);
+const helper = double ? null : helperHands(values.hands, [values.helper ?? ""]);
 const base: Hands = double ?? helper!;
 /** Every post, release and stop, in order, with whether a post went through. */
 const trace: {
@@ -161,7 +158,8 @@ const hands: Hands = {
     if (event.type === "drag" && !done.refused && stopAtDrag !== null && ++drags === stopAtDrag) {
       stopAtDrag = null;
       trace.push({ kind: "stop" });
-      void computer.stop();
+      // The pill's Stop.
+      stopping = mac.stop();
     }
     return done;
   },
@@ -171,7 +169,57 @@ const hands: Hands = {
   },
 };
 const own = [process.pid];
-const computer = new ThisComputer({ hands, ownPids: () => own });
+/** The task the check's bot is running now: the app's own list of tasks running a computer step. */
+let running: { key: string; bot: string } | null = null;
+let stopping: Promise<string | null> | null = null;
+let pane: ThisMacPane = noThisMac;
+const panes: string[] = [];
+const pills: (string | null)[] = [];
+const storage = memoryStore();
+const signer = storedKeySigner(storage, "deviceToken:this-mac:node:key");
+const mac = new ThisMac({
+  host: {
+    hands: () => ({
+      ...hands,
+      ask: async () => ({ screen: true }),
+      close: () => {},
+    }),
+    ownPids: () => own,
+    accessibility: () => true,
+    openSettings: () => {},
+    signer,
+    onUse: (use) => pills.push(use ? (use.bot ?? "a bot") : null),
+    version: "0.0.0",
+  },
+  storage,
+  gatewayHere: () => connection.url,
+  createSocket: () => (url) => new WebSocket(url) as unknown as WebSocketLike,
+  canAdmin: () => true,
+  pairingWaits: () => false,
+  // As the client asks it, on the app's own admin connection.
+  nodeCode: async (url) => {
+    const answer = rec(
+      await admin.request("device.pair.setupCode", {
+        bootstrapProfile: "node",
+        includeQr: false,
+        publicUrl: url,
+      }),
+    );
+    return typeof answer.setupCode === "string" ? answer.setupCode : null;
+  },
+  computerTasks: () => (running ? [running] : []),
+  stopTask: async (key) => void (await admin.request("chat.abort", { sessionKey: key })),
+  get: () => pane,
+  set: (next) => {
+    pane = next;
+    if (panes.at(-1) !== next.status) panes.push(next.status);
+  },
+});
+const settled = async (status: string, ms = 30_000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200)))
+    if (pane.status === status) return true;
+  return false;
+};
 const posted = (from: number) =>
   trace.slice(from).flatMap((t) => (t.kind === "post" && !t.refused ? [t.event!] : []));
 const windowLog = () =>
@@ -183,42 +231,34 @@ const windowLog = () =>
         .map((l) => rec(JSON.parse(l)))
     : [];
 
-let node: { stop(): void } | null = null;
 try {
-  const code = rec(
-    await admin.request("device.pair.setupCode", {
-      bootstrapProfile: "node",
-      includeQr: false,
-      publicUrl: connection.url,
-    }),
-  );
-  note("an admin connection gets a node-only setup code", typeof code.setupCode === "string", {
-    access: code.access,
-  });
-  const pem = newDeviceKeyPem();
-  const signer = createPemSigner(async () => pem);
-  const connected = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("the node did not connect in 30 s")), 30_000);
-    node = startComputerNode({
-      url: connection.url,
-      createSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
-      signer,
-      storage: memoryStore(),
-      displayName: "Clawtrate computer check",
-      version: "0.0.0",
-      computer,
-      generation: randomUUID(),
-      setupCode: String(code.setupCode),
-      onState: (state) => {
-        if (state === "connected") {
-          clearTimeout(timer);
-          resolve();
-        }
-        if (state === "pairing-refused") reject(new Error("the gateway refused the node"));
-      },
-    });
-  });
-  await connected;
+  if (!double) {
+    // The helper serves only the app that started it: never the shipping build for an ad-hoc
+    // stand-in, and never the proof build for anything but that stand-in.
+    const refused = async (path: string, args: string[]) => {
+      const other = helperHands(path, args);
+      try {
+        await other.status();
+        return false;
+      } catch (error) {
+        return error instanceof Error && error.message === "caller-refused";
+      } finally {
+        other.close();
+      }
+    };
+    note(
+      "the shipping helper refuses a caller that is not the signed app",
+      await refused(values.hands, [values.shipping ?? ""]),
+    );
+    note(
+      "the proof helper refuses a caller that is not the app's stand-in",
+      await refused(values.helper ?? "", []),
+    );
+  }
+  await mac.refresh();
+  note("the row says Not set up before its press", pane.status === "off", pane);
+  await mac.press();
+  note("the row's press pairs the node and the row says Awake", await settled("awake"), panes);
   const { deviceId } = await signer.loadIdentity();
   const listed = (rec(await admin.request("node.list", {})).nodes as unknown[])
     .map(rec)
@@ -236,8 +276,9 @@ try {
 
   const run = async (label: string) => {
     const key = `agent:marlow:computer-check-${label}-${Date.now()}`;
+    running = { key, bot: "Marlow" };
     const sent = rec(await admin.send(key, `#computer ${values.points}`));
-    const end = await admin.terminal(String(sent.runId), 180_000);
+    const end = await admin.terminal(String(sent.runId), 180_000).finally(() => (running = null));
     const text = JSON.stringify(end.message ?? end).slice(0, 400);
     return { state: end.state, text };
   };
@@ -247,6 +288,11 @@ try {
     "the bot's run ends with every computer call answered",
     /Used the computer: \d+ calls/.test(first.text),
     first,
+  );
+  note(
+    "while it used the computer, the row said Working and the pill named the bot",
+    panes.includes("working") && pills.includes("Marlow"),
+    { panes, pills },
   );
   const all = posted(0);
   note(
@@ -290,10 +336,11 @@ try {
   stopAtDrag = 5;
   drags = 0;
   const second = await run("stop");
+  const stoppedTask = await stopping;
   note(
-    "Stop ends the use: the run's later calls are refused as stopped",
-    /COMPUTER_EXECUTION_CLOSED/.test(second.text),
-    second,
+    "the pill's Stop ends the use and stops the task",
+    second.state === "aborted" && String(stoppedTask).includes("computer-check-stop"),
+    { ...second, stoppedTask },
   );
   const stopAt = trace.findIndex((t, i) => i >= from && t.kind === "stop");
   const afterStop = trace.slice(stopAt + 1);
@@ -334,7 +381,7 @@ try {
     );
   }
 } finally {
-  (node as { stop(): void } | null)?.stop();
+  await mac.close();
   helper?.close();
   await admin.close();
 }
