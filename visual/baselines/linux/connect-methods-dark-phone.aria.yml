@@ -73,7 +73,6 @@
     - button "Back to accounts"
     - heading "Connect an account" [level=2]
     - button "Close"
-  - paragraph: Sign in with a subscription you already pay for. Your gateway does the sign-in and keeps it; Clawtrate never sees your password and never keeps the sign-in.
   - list "Providers":
     - listitem:
       - button "OpenAI Connected"

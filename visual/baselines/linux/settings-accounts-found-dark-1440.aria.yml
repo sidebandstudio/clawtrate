@@ -36,12 +36,12 @@
     - list:
       - listitem:
         - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key API key · Only Pip can use it
-    - heading "Found on your gateway" [level=4]
-    - list "Found on your gateway":
+    - heading "Found on 127.0.0.1:18789" [level=4]
+    - list "Found on 127.0.0.1:18789":
       - listitem:
-        - button "Anthropic API key on this gateway"
+        - button "Anthropic API key"
       - listitem:
-        - button "OpenAI ChatGPT sign-in on this gateway"
+        - button "OpenAI Codex"
   - status
 - navigation "Bots":
   - button "Routines"
