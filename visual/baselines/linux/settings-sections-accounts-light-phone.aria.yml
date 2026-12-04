@@ -4,7 +4,7 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
+    - button "Default model gpt-5.5, OpenAI"
     - heading "Subscriptions About Accounts" [level=4]:
       - text: Subscriptions
       - button "About Accounts"

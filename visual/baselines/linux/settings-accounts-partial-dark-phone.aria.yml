@@ -4,7 +4,7 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
+    - button "Default model gpt-5.5, OpenAI"
     - paragraph: Couldn't load the gateway's accounts for Marlow and Pip. The accounts below may not be all of them.
     - button "Try again"
     - heading "Subscriptions About Accounts" [level=4]:

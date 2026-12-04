@@ -13,7 +13,7 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
+    - button "Default model gpt-5.5, OpenAI"
     - heading "No accounts yet" [level=4]
     - paragraph: Connect a subscription you already have, and choose it when you create a bot.
     - button "Connect an account"
