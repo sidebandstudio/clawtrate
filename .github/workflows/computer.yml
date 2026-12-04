@@ -1,0 +1,91 @@
+name: Computer on a Mac
+
+# A bot's computer tool on a clean GitHub-hosted Mac, through this computer's node: a development
+# gateway offers the `computer` tool to its scripted bot, the node pairs with a node-only setup
+# code on a key of its own, and the bot takes a screenshot of the runner's desktop, then clicks,
+# types, scrolls and drags in a test window that records what reached it. A second run is stopped
+# part way. The runner's image grants its job processes Screen Recording and Accessibility, which
+# the native helper inherits; nothing on a person's computer is driven. Only the check's lines,
+# the test window's record and a picture of the runner's desktop afterwards are uploaded.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/computer.yml"
+      - "e2e-packaged/computer/**"
+      - "apps/desktop/packaging/mac/computer.swift"
+      - "packages/core/src/computer-node.ts"
+      - "packages/core/src/node/computer-hands.ts"
+      - "tools/dev-gateway/src/cli.ts"
+      - "tools/dev-gateway/src/scenarios.ts"
+      - "tools/dev-gateway/src/scripts.ts"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/computer.yml"
+      - "e2e-packaged/computer/**"
+      - "apps/desktop/packaging/mac/computer.swift"
+      - "packages/core/src/computer-node.ts"
+      - "packages/core/src/node/computer-hands.ts"
+      - "tools/dev-gateway/src/cli.ts"
+      - "tools/dev-gateway/src/scenarios.ts"
+      - "tools/dev-gateway/src/scripts.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: computer-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  computer:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The gateway version the project tests against, which the development gateway runs.
+      - run: npm install --global openclaw@2026.10.6
+      - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
+      - name: Build the native helper and the test window
+        run: |
+          xcrun swiftc -O -warnings-as-errors apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputer"
+          xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
+      - name: Open the test window
+        run: |
+          "$RUNNER_TEMP/test-window" "$RUNNER_TEMP/window.log" > /dev/null 2>&1 &
+          for _ in $(seq 1 50); do grep -q ready "$RUNNER_TEMP/window.log" 2> /dev/null && break; sleep 0.2; done
+          grep -q ready "$RUNNER_TEMP/window.log"
+      - run: pnpm dev-gateway start --instance computer --with-computer --no-seed
+      - name: A scripted bot uses this Mac through the node
+        run: >-
+          node e2e-packaged/computer/check.ts --instance computer
+          --hands "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
+          | tee "$RUNNER_TEMP/computer-check.txt"
+      - name: A picture of the runner's desktop afterwards
+        if: always()
+        run: /usr/sbin/screencapture -x "$RUNNER_TEMP/after.png" || true
+      - if: always()
+        run: pnpm dev-gateway stop --instance computer || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: computer-on-a-mac
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/computer-check.txt
+            ${{ runner.temp }}/window.log
+            ${{ runner.temp }}/after.png
