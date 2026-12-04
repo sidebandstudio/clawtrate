@@ -264,7 +264,7 @@ describe("the computer helper", () => {
     expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
   });
 
-  it("refuses typing by where keys go now, asked of Accessibility for each event", () => {
+  it("sends a key only to the process it checked, asked of Accessibility for each event", () => {
     const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
     const code = source
       .split("\n")
@@ -273,9 +273,21 @@ describe("the computer helper", () => {
     // The helper runs no main run loop, so NSWorkspace's frontmost app keeps its first reading: a
     // bot typed into Clawtrate's own window while it named another app (the packaged walk).
     expect(code).not.toContain("frontmostApplication");
-    const guard = /func refusal\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
-    expect(guard).toMatch(
-      /if goingDown \{\s*guard let target = keyTarget\(\) else \{ return "unchecked" \}\s*if exclude\.contains\(target\) \{ return "own-focus" \}/,
+    const post = /func post\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+    // A press goes to the process it was checked for, and only that one: posted to its pid.
+    expect(post).toMatch(
+      /guard let target = keyTarget\(\) else \{ return \["refused": "unchecked"\] \}\s*if exclude\.contains\(target\) \{ return \["refused": "own-focus"\] \}\s*pid = pid_t\(target\)/,
+    );
+    // Stop wins over a read in flight: looked at again after the read, before the key is posted.
+    const keys = post.slice(post.indexOf("keyTarget()"));
+    expect(keys.indexOf("stoppedUses.contains(use)")).toBeGreaterThan(-1);
+    expect(keys.indexOf("stoppedUses.contains(use)")).toBeLessThan(
+      keys.indexOf("made.postToPid(pid)"),
+    );
+    // No key or character reaches the global stream from a post: only pointer events do.
+    expect(post.match(/\.post\(tap: \.cghidEventTap\)/g)).toHaveLength(1);
+    expect(post.lastIndexOf("made.post(tap: .cghidEventTap)")).toBeGreaterThan(
+      post.lastIndexOf("made.postToPid(pid)"),
     );
     const target = /func keyTarget\(\)[\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
     expect(target).toContain("AXUIElementCreateSystemWide()");
