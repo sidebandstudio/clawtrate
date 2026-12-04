@@ -572,7 +572,7 @@ export class DesktopUpdateService {
       result?.kind === "available"
         ? blank || result.version !== shown
         : result?.kind === "up-to-date" && (blank || shown !== null);
-    if (!changed) {
+    if (!changed || !result) {
       engine.cancel();
       if (checkedAt) this.republish();
       return;
