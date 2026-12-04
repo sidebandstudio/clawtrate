@@ -764,6 +764,23 @@ describe("signing in to T3 Code", () => {
     expect(state()).toMatchObject({ view: { on: false, signedInAt: 5 }, ended: null });
   });
 
+  it("an `authorized` answer while the window waits is no new sign-in either", async () => {
+    let authorized = false;
+    const gw = signingGateway({ signedIn: () => true });
+    await connectT3Code(gw.access, ADDRESS);
+    (gw.prefs()[T3_RECEIPT_KEY] as Json).signedInAt = 5;
+    const base = gw.access.request;
+    gw.access.request = async (method, params) =>
+      method === "mcp.authLogin" && authorized
+        ? { status: "authorized", serverName: "t3code" }
+        : base(method, params);
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    authorized = true;
+    await pass(T3_CHECK_MS);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, signedInAt: 5 } });
+  });
+
   it("a sign-in the gateway can't start closes the window again: unreachable, with the address tried", async () => {
     const gw = signingGateway({ loginFails: true });
     const { engine, state } = engineOn(gw);
