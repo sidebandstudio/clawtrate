@@ -228,10 +228,11 @@ export class T3SignInEngine {
       const asked = this.shut(live, { windowAt: null });
       await Promise.race([
         live.closing!.done,
-        // An ask that can't be sent (the connection already gone) has nothing to wait for.
+        // The connection already gone: nothing more can be asked on it.
         asked.then(
           () => new Promise<void>(() => {}),
-          () => {},
+          (error: unknown) =>
+            live.gateway.stopped?.(error) ? undefined : new Promise<void>(() => {}),
         ),
         new Promise<void>((resolve) => (timer = this.timers.after(resolve, T3_LEAVE_MS))),
       ]);
