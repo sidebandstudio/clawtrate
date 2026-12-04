@@ -87,7 +87,42 @@ export type ThisMacContext = {
   get(): ThisMacPane;
   /** Tests give a double; otherwise the node of computer-node.ts. */
   startNode?: typeof startComputerNode;
+  /** The set-up's own account of itself, in `THIS_MAC_NOTES`'s words only, for the app's log. */
+  note?(words: ThisMacNote): void;
 };
+
+/**
+ * Every note the set-up writes to the app's log: fixed words, never a code, key or address. The
+ * packaged walk (e2e-packaged/first-run/this-mac.ts) publishes those it finds, and nothing else.
+ */
+export const THIS_MAC_NOTES = [
+  "the row's press starts the set-up",
+  "the helper did not answer",
+  "the helper reads Screen Recording as granted",
+  "the helper reads Screen Recording as missing",
+  "the helper reads Accessibility as granted",
+  "the helper reads Accessibility as missing",
+  "the helper reads posting events as granted",
+  "the helper reads posting events as missing",
+  "the app reads Accessibility as granted",
+  "the app reads Accessibility as missing",
+  "the app's own pairing or a scope request waits",
+  "nothing of the app's own pairing waits",
+  "this connection doesn't hold admin",
+  "the node's setup code was made",
+  "the node's setup code was not made",
+  "the node starts with its setup code",
+  "the node starts on its saved pairing",
+  "the node has no proved socket",
+  "the node's socket opened",
+  "the gateway confirmed the node's pairing",
+  "the gateway waits for an approval of the node's pairing",
+  "the gateway refused the node's pairing",
+  "the node's socket closed before the gateway answered",
+  "the node's connection closed",
+  "the gateway did not confirm the node's pairing in 30 seconds",
+] as const;
+export type ThisMacNote = (typeof THIS_MAC_NOTES)[number];
 
 /** Saved once the node first paired: the node then starts with the app. Not a credential. */
 export const THIS_MAC_SET_UP_KEY = "thisMac:setUp";
@@ -113,6 +148,7 @@ export class ThisMac {
   private connected = false;
   /** This node's own id, read from its key when it starts. */
   private nodeId: string | null = null;
+  private lastNote: ThisMacNote | null = null;
 
   constructor(ctx: ThisMacContext) {
     this.ctx = ctx;
@@ -126,6 +162,13 @@ export class ThisMac {
   /** A bot is using this computer through Clawtrate right now: the node stops with the app. */
   get inUse(): boolean {
     return this.computer?.use != null;
+  }
+
+  /** A note for the app's log; one said just before is not said again. */
+  private note(words: ThisMacNote): void {
+    if (words === this.lastNote) return;
+    this.lastNote = words;
+    this.ctx.note?.(words);
   }
 
   private patch(pane: Partial<ThisMacPane>): void {
@@ -148,13 +191,25 @@ export class ThisMac {
     const status = await hands.status().catch(() => null);
     if (turn !== this.turn) return;
     // A helper that won't serve this app (not its signed build) leaves the row as it was.
-    if (!status) return this.patch({ status: "unavailable", bot: null });
+    if (!status) {
+      if (this.wanted) this.note("the helper did not answer");
+      return this.patch({ status: "unavailable", bot: null });
+    }
     this.wanted ||= (await this.ctx.storage.get(THIS_MAC_SET_UP_KEY)) === "1";
     if (turn !== this.turn) return;
     if (!this.wanted) return this.patch({ status: "off" });
+    const appAccessibility = this.ctx.host.accessibility(false);
+    if (!this.node) {
+      this.note(`the helper reads Screen Recording as ${status.screen ? "granted" : "missing"}`);
+      this.note(
+        `the helper reads Accessibility as ${status.accessibility ? "granted" : "missing"}`,
+      );
+      this.note(`the helper reads posting events as ${status.postEvent ? "granted" : "missing"}`);
+      this.note(`the app reads Accessibility as ${appAccessibility ? "granted" : "missing"}`);
+    }
     if (!status.screen) return this.patch({ status: "needs-screen" });
     // What the helper itself reports counts: Accessibility, and posting events, as it posts them.
-    if (!status.accessibility || !status.postEvent || !this.ctx.host.accessibility(false))
+    if (!status.accessibility || !status.postEvent || !appAccessibility)
       return this.patch({ status: "needs-accessibility" });
     if (this.node) return this.patch({ status: this.readyWord() });
     await this.pair(url);
@@ -169,6 +224,7 @@ export class ThisMac {
     switch (pane.status) {
       case "off":
       case "failed":
+        this.note("the row's press starts the set-up");
         this.wanted = true;
         this.patch({ status: "setting-up" });
         if (pane.status === "failed") await this.ctx.host.signer.reset();
@@ -204,13 +260,21 @@ export class ThisMac {
   private async pair(url: string): Promise<void> {
     // Never while this app's own pairing or a scope request of its own waits, on any start, a
     // saved set-up's included: the next refresh.
-    if (this.ctx.pairingWaits()) return this.patch({ status: "setting-up" });
+    if (this.ctx.pairingWaits()) {
+      this.note("the app's own pairing or a scope request waits");
+      return this.patch({ status: "setting-up" });
+    }
+    this.note("nothing of the app's own pairing waits");
     const setUp = (await this.ctx.storage.get(THIS_MAC_SET_UP_KEY)) === "1";
     let code: string | null = null;
     if (!setUp) {
-      if (!this.ctx.canAdmin()) return this.patch({ status: "needs-admin" });
+      if (!this.ctx.canAdmin()) {
+        this.note("this connection doesn't hold admin");
+        return this.patch({ status: "needs-admin" });
+      }
       this.patch({ status: "setting-up" });
       code = await this.ctx.nodeCode(url);
+      this.note(code ? "the node's setup code was made" : "the node's setup code was not made");
       if (!code) return this.patch({ status: "failed" });
     }
     this.startNode(url, code);
@@ -219,7 +283,11 @@ export class ThisMac {
   private startNode(url: string, setupCode: string | null): void {
     const createSocket = this.ctx.createSocket(url);
     const hands = this.ctx.host.hands();
+    if (!createSocket) this.note("the node has no proved socket");
     if (!createSocket || !hands) return this.patch({ status: "unavailable" });
+    this.note(
+      setupCode ? "the node starts with its setup code" : "the node starts on its saved pairing",
+    );
     this.computer = new ThisComputer({
       hands,
       ownPids: () => this.ctx.host.ownPids(),
@@ -236,12 +304,17 @@ export class ThisMac {
     // a fresh helper.
     this.unwatch = hands.onGone?.(() => void this.computer?.close()) ?? null;
     void this.ctx.host.signer.loadIdentity().then(({ deviceId }) => (this.nodeId = deviceId));
-    const turn = this.turn;
+    // Kept by this node, whatever reads the row meanwhile (the app brought to the front, a hello):
+    // a node the gateway never confirms ends, and the row says so.
     const timer = setTimeout(() => {
-      if (turn === this.turn && this.ctx.get().status === "setting-up")
-        this.patch({ status: "failed" });
+      if (this.node !== node || this.connected) return;
+      this.note("the gateway did not confirm the node's pairing in 30 seconds");
+      this.stopNode();
+      this.patch({ status: "failed", bot: null });
     }, NODE_START_MS);
-    this.node = (this.ctx.startNode ?? startComputerNode)({
+    /** The gateway answered this node's pairing on its connection now. */
+    let answered = false;
+    const node = (this.ctx.startNode ?? startComputerNode)({
       url,
       createSocket,
       signer: this.ctx.host.signer,
@@ -252,15 +325,31 @@ export class ThisMac {
       generation: `${Date.now()}`,
       ...(setupCode ? { setupCode } : {}),
       onState: (state) => {
-        if (state === "connected") {
+        if (state === "socket-open") {
+          answered = false;
+          this.note("the node's socket opened");
+        } else if (state === "connected") {
+          answered = true;
+          this.note("the gateway confirmed the node's pairing");
           clearTimeout(timer);
           this.connected = true;
           void this.ctx.storage.set(THIS_MAC_SET_UP_KEY, "1");
           this.patch({ status: this.readyWord() });
         } else if (state === "closed") {
+          this.note(
+            answered
+              ? "the node's connection closed"
+              : "the node's socket closed before the gateway answered",
+          );
           this.connected = false;
           if (this.node) this.patch({ status: "setting-up" });
-        } else if (state === "pairing-refused") {
+        } else {
+          answered = true;
+          this.note(
+            state === "pairing-waits"
+              ? "the gateway waits for an approval of the node's pairing"
+              : "the gateway refused the node's pairing",
+          );
           clearTimeout(timer);
           this.stopNode();
           void this.ctx.storage.delete(THIS_MAC_SET_UP_KEY);
@@ -268,6 +357,7 @@ export class ThisMac {
         }
       },
     });
+    this.node = node;
   }
 
   /** The task this use is tied to (`ThisMacContext.tiedTask`), or null. */

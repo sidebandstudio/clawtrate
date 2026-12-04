@@ -1060,8 +1060,21 @@ export type ComputerNodeOptions = {
   generation: string;
   /** A node-only setup code for a first pairing; never asked when a node token is saved. */
   setupCode?: string;
-  onState?: (state: "connected" | "pairing-refused" | "closed") => void;
+  /**
+   * The node's connection, as it goes: its socket open, the gateway's answer to its pairing (its
+   * hello, or a refusal that waits for an owner's approval or is final), and its close.
+   */
+  onState?: (
+    state: "socket-open" | "connected" | "pairing-waits" | "pairing-refused" | "closed",
+  ) => void;
 };
+
+/** The gateway's code for a refused connect: its details' own, else the frame's. */
+function refusalCode(error: unknown): unknown {
+  const { details, gatewayCode } = (error ?? {}) as { details?: unknown; gatewayCode?: unknown };
+  const code = details && typeof details === "object" ? (details as { code?: unknown }).code : null;
+  return typeof code === "string" ? code : gatewayCode;
+}
 
 const nodeTokenKey = (url: string, deviceId: string) =>
   `deviceToken:${encodeURIComponent(url)}:${deviceId}:node`;
@@ -1125,7 +1138,10 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
   const protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
     createSocket: (handlers: GatewayProtocolSocketHandlers) => {
       const socket = options.createSocket(options.url);
-      socket.onopen = () => handlers.open();
+      socket.onopen = () => {
+        options.onState?.("socket-open");
+        handlers.open();
+      };
       socket.onmessage = (event) => handlers.message(String(event.data));
       socket.onclose = (event) => handlers.close(event.code, event.reason);
       socket.onerror = () => handlers.error(new Error("socket error"));
@@ -1163,11 +1179,13 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
       bootstrapToken = null;
     },
     onHello: () => options.onState?.("connected"),
-    onConnectFailure: async (_error, { plan }) => {
+    onConnectFailure: async (error, { plan }) => {
       // A refused node is not retried: a new pairing is the person's to start.
       await lifecycle.clearStoredToken(plan).catch(() => {});
       bootstrapToken = null;
-      options.onState?.("pairing-refused");
+      options.onState?.(
+        refusalCode(error) === "PAIRING_REQUIRED" ? "pairing-waits" : "pairing-refused",
+      );
       return { closeCode: 1008, closeReason: "connect refused", stop: true };
     },
     resolveClose: () => ({ retry: true, notify: true }),
