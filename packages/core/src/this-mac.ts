@@ -9,8 +9,8 @@
 // permissions are granted, and "Working" while a bot is using the computer. A host that has no
 // helper (a development build, or not a Mac) leaves the row as it was: `unavailable`.
 
-import type { ComputerUse, Hands, InvokedCommand, NodeClose } from "./computer-node.ts";
-import { startComputerNode, ThisComputer } from "./computer-node.ts";
+import type { ComputerUse, Hands, InvokedCall, NodeClose, NodeRefusal } from "./computer-node.ts";
+import { REFUSAL_KINDS, startComputerNode, ThisComputer } from "./computer-node.ts";
 import type { DeviceSigner, KeyValueStore, WebSocketFactory } from "./host.ts";
 import type { ClawtrateState } from "./types.ts";
 
@@ -128,17 +128,26 @@ export const THIS_MAC_NOTES = [
 type CloseNote =
   `the node's socket closed before the gateway answered: by ${NodeClose["by"]}, code ${number}, its connect ${"sent" | "not sent"}`;
 type InvokeNote =
-  | `the gateway invoked ${InvokedCommand}`
-  | `the node answered ${InvokedCommand}`
-  | `the node refused ${InvokedCommand}: ${string}`;
+  | `the gateway invoked ${string}`
+  | `the node answered ${string}`
+  | `the node refused ${string}: ${string}, ${NodeRefusal["kind"]}`;
 export type ThisMacNote = (typeof THIS_MAC_NOTES)[number] | CloseNote | InvokeNote;
 
-const invokeNote = (command: InvokedCommand, answer: null | string): InvokeNote =>
-  answer === null
-    ? `the gateway invoked ${command}`
-    : answer === "answered"
-      ? `the node answered ${command}`
-      : `the node refused ${command}: ${answer}`;
+const invokeNote = ({ command, action }: InvokedCall, answer: null | "answered" | NodeRefusal) => {
+  const call = action === null ? command : `${command} ${action}`;
+  return (
+    answer === null
+      ? `the gateway invoked ${call}`
+      : answer === "answered"
+        ? `the node answered ${call}`
+        : `the node refused ${call}: ${answer.code}, ${answer.kind}`
+  ) as InvokeNote;
+};
+
+const CALL = "(screen\\.snapshot|another command|computer\\.act (?:[a-z_]{1,32}|another action))";
+const KIND = `(${REFUSAL_KINDS.map((kind) => kind.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`;
+const INVOKED = new RegExp(`^(the gateway invoked|the node answered) ${CALL}$`);
+const REFUSED = new RegExp(`^the node refused ${CALL}: [A-Z][A-Z_]{2,40}, ${KIND}$`);
 
 const closeNote = ({ by, code, connectSent }: NodeClose): CloseNote =>
   `the node's socket closed before the gateway answered: by ${by}, code ${Math.trunc(code)}, its connect ${connectSent ? "sent" : "not sent"}`;
@@ -150,12 +159,8 @@ export function isThisMacNote(words: string): boolean {
     /^the node's socket closed before the gateway answered: by the (node|gateway), code \d{1,4}, its connect (sent|not sent)$/.test(
       words,
     ) ||
-    /^(the gateway invoked|the node answered) (screen\.snapshot|computer\.act|another command)$/.test(
-      words,
-    ) ||
-    /^the node refused (screen\.snapshot|computer\.act|another command): [A-Z][A-Z_]{2,40}$/.test(
-      words,
-    )
+    INVOKED.test(words) ||
+    REFUSED.test(words)
   );
 }
 

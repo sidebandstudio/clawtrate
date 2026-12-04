@@ -22,9 +22,15 @@ import {
   readLogin,
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
+import { ClawtrateClient } from "../src/client.ts";
+import { ADMIN_SCOPES } from "../src/scopes.ts";
+import { gatewayStamp } from "../src/types.ts";
+import { FAST, identifiedGateway, URL_A, URL_B } from "./client-harness.ts";
+import { guidesOff, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 import {
   initialT3Code,
   T3_CHECK_MS,
+  T3_LEAVE_MS,
   T3SignInEngine,
   type T3CatchReturn,
   type T3CodeState,
@@ -449,6 +455,9 @@ function signingGateway(
     /** The next switch-off is refused, or its answer lost. */
     offRefused?: boolean;
     offLost?: boolean;
+    /** Another device writes this (or something else) just before each of the next switch-offs. */
+    offStale?: number;
+    staleBy?: Json;
     /** Runs as the proof is asked for: another device's change meanwhile. */
     duringProof?: () => void;
     /** The proof's answer waits for this (held in flight). */
@@ -467,6 +476,7 @@ function signingGateway(
   const links = [...(options.links ?? [LINK])];
   let offRefused = options.offRefused === true;
   let offLost = options.offLost === true;
+  let offStale = options.offStale ?? 0;
   const base = gw.access.request;
   const extra: { method: string; params: Json }[] = [];
   let clock = 1_000_000;
@@ -476,6 +486,14 @@ function signingGateway(
   const request = async (method: string, params: Json): Promise<unknown> => {
     if (method === "config.patch") {
       const off = String(params.raw) === JSON.stringify(OFF);
+      if (off && offStale > 0) {
+        offStale -= 1;
+        const { hash } = (await base("config.get", {})) as Json;
+        await base("config.patch", {
+          raw: JSON.stringify(options.staleBy ?? { tools: { profile: "full" } }),
+          baseHash: hash,
+        });
+      }
       if (off && offRefused) {
         offRefused = false;
         gw.calls.push({ method, params: clone(params) });
@@ -557,6 +575,11 @@ function signingGateway(
   };
 }
 
+/** Every step in flight settles (a few switch-offs in a row take more turns than `pass` gives). */
+const settled = async () => {
+  for (let turn = 0; turn < 500; turn += 1) await Promise.resolve();
+};
+
 const LINK = "https://code.example.net/oauth/mcp/authorize?state=a";
 const LINK_2 = "https://code.example.net/oauth/mcp/authorize?state=b";
 const ON = { mcp: { servers: { t3code: { enabled: true } } } };
@@ -574,6 +597,8 @@ function engineOn(
     catchReturn?: T3CatchReturn;
     /** The gateway refuses the call's stamp (another gateway or connection meanwhile). */
     refused?: () => boolean;
+    /** A subscriber of the state throws. */
+    setThrows?: () => boolean;
   } = {},
 ) {
   let state: T3CodeState = initialT3Code;
@@ -583,6 +608,7 @@ function engineOn(
     get: () => state,
     set: (value) => {
       state = value;
+      if (options.setThrows?.()) throw new Error("A subscriber failed.");
     },
     request: gw.access.request,
     gateway: async () => {
@@ -621,7 +647,24 @@ function engineOn(
     }
     gw.advance(end - gw.at());
   };
-  return { engine, state: () => state, pass, timers: () => due.length };
+  /** The computer sleeps for `ms`: the clock goes on, and its timers don't. */
+  const sleep = (ms: number) => {
+    gw.advance(ms);
+    for (const each of due) each.at += ms;
+  };
+  /** The clock is set back by `ms`; the timers go on as they were. */
+  const setBack = (ms: number) => {
+    gw.advance(-ms);
+    for (const each of due) each.at -= ms;
+  };
+  /** Each of the next `count` ticks, and what it set going, settles. */
+  const ticks = async (count: number) => {
+    for (let tick = 0; tick < count; tick += 1) {
+      await pass(T3_CHECK_MS);
+      await settled();
+    }
+  };
+  return { engine, state: () => state, pass, sleep, setBack, ticks, timers: () => due.length };
 }
 
 describe("signing in to T3 Code", () => {
@@ -816,10 +859,200 @@ describe("signing in to T3 Code", () => {
     const { engine, state } = engineOn(gw);
     await engine.start(ADDRESS, STAMP);
     expect(await engine.end(STAMP)).toMatchObject({ status: "refused", reason: "gateway" });
-    expect(state()).toMatchObject({ waiting: false, view: { on: true } });
+    expect(state()).toMatchObject({ view: { on: true } });
     expect(gw.on()).toBe(true);
     const next = engineOn(gw);
     await next.engine.connected();
+    expect(gw.on()).toBe(false);
+  });
+
+  it("a switch-off refused because the settings changed meanwhile is asked again at the watch's next tick, from a fresh read", async () => {
+    const gw = signingGateway({ offStale: 1 });
+    const { engine, state, ticks } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    expect(await engine.end(STAMP)).toMatchObject({ status: "changed" });
+    expect(state()).toMatchObject({ waiting: true, view: { on: true } });
+    await ticks(1);
+    expect(gw.on()).toBe(false);
+    expect(gw.switches()).toEqual([ON, OFF, OFF]);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+    // The bound's switch-off too.
+    const timed = signingGateway({ offStale: 2 });
+    const bound = engineOn(timed);
+    await bound.engine.start(ADDRESS, STAMP);
+    await bound.ticks(T3_WINDOW_MS / T3_CHECK_MS + 2);
+    expect(timed.on()).toBe(false);
+    expect(bound.state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+  });
+
+  it("asking for a switch-off stops after about a minute of ticks: what the gateway holds is shown, on, for Turn off", async () => {
+    const gw = signingGateway({ offStale: 1_000 });
+    const { engine, state, ticks, timers } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await engine.end(STAMP);
+    await ticks(25);
+    const asked = gw.switches().length;
+    expect(asked).toBeLessThanOrEqual(1 + 60_000 / T3_CHECK_MS);
+    await ticks(25);
+    expect(gw.switches()).toHaveLength(asked);
+    expect(timers()).toBe(0);
+    expect(state()).toMatchObject({ waiting: false, view: { on: true } });
+  });
+
+  it("a switch-off whose read times out is asked again at the next tick, and ends off", async () => {
+    const gw = signingGateway();
+    let fail = false;
+    const base = gw.access.request;
+    gw.access.request = async (method, params) => {
+      if (fail && method === "config.get") {
+        fail = false;
+        throw new Error("timed out");
+      }
+      return base(method, params);
+    };
+    const { engine, state, pass, ticks } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    fail = true;
+    await pass(T3_WINDOW_MS);
+    await settled();
+    expect(gw.on()).toBe(true);
+    expect(state()).toMatchObject({ waiting: true });
+    await ticks(1);
+    expect(gw.on()).toBe(false);
+    expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+  });
+
+  it("Cancel shuts only its own attempt's window: a newer one of another device stays open, with its time", async () => {
+    const gw = signingGateway();
+    const { engine, state, ticks } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    const newer = gw.at() + 60_000;
+    (gw.prefs()[T3_RECEIPT_KEY] as Json).windowAt = newer;
+    expect(await engine.end(STAMP)).toMatchObject({ status: "changed" });
+    await ticks(3);
+    expect(gw.switches()).toEqual([ON]);
+    expect((gw.prefs()[T3_RECEIPT_KEY] as Json).windowAt).toBe(newer);
+    expect(state()).toMatchObject({ waiting: false, view: { on: true, windowAt: newer } });
+  });
+
+  it("a clock set back an hour two minutes in still closes the window at nine minutes of ticks", async () => {
+    const gw = signingGateway();
+    const { engine, pass, setBack } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(2 * 60_000);
+    setBack(60 * 60_000);
+    await pass(T3_WINDOW_MS - 2 * 60_000 - 1);
+    expect(gw.on()).toBe(true);
+    await pass(1);
+    expect(gw.on()).toBe(false);
+  });
+
+  it("a switch away while the bound's switch-off is reading still shuts the window there", async () => {
+    const gw = signingGateway();
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    let gone = false;
+    const base = gw.access.request;
+    gw.access.request = async (method, params) => {
+      if (gone) throw new Stopped("stopped");
+      if (hold && method === "config.get") {
+        const held = hold;
+        hold = null;
+        await held;
+      }
+      const answer = await base(method, params);
+      // The switch went through: the answer comes back on a connection that is gone.
+      if (gone) throw new Stopped("stopped");
+      return answer;
+    };
+    const { engine, state, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    hold = new Promise((resolve) => (release = resolve));
+    await pass(T3_WINDOW_MS);
+    expect(state()).toMatchObject({ waiting: true });
+    const leaving = engine.leaving();
+    release();
+    await leaving;
+    gone = true;
+    await settled();
+    expect(gw.on()).toBe(false);
+  });
+
+  it("leaving waits five seconds at most for a gateway that never answers, and never fails", async () => {
+    const gw = signingGateway();
+    let hang = false;
+    const base = gw.access.request;
+    gw.access.request = (method, params) => (hang ? new Promise(() => {}) : base(method, params));
+    const { engine, state, pass, timers } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    hang = true;
+    let left = false;
+    void engine.leaving().then(() => (left = true));
+    await pass(T3_LEAVE_MS - 1);
+    expect(left).toBe(false);
+    await pass(1);
+    await settled();
+    expect(left).toBe(true);
+    expect(timers()).toBe(0);
+    expect(state()).toMatchObject({ waiting: false });
+    // A subscriber of the state that throws doesn't fail it either.
+    let throwing = false;
+    const other = engineOn(signingGateway(), { setThrows: () => throwing });
+    await other.engine.start(ADDRESS, STAMP);
+    throwing = true;
+    const leaving = other.engine.leaving();
+    await other.pass(T3_LEAVE_MS);
+    await expect(leaving).resolves.toBeUndefined();
+  });
+
+  it("a switch-off refused because the entry changed to another address is not sent again", async () => {
+    const other = "https://code.example.net/other/mcp";
+    const gw = signingGateway({
+      offStale: 1,
+      staleBy: { mcp: { servers: { t3code: { url: other } } } },
+    });
+    const { engine, pass } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    await pass(T3_WINDOW_MS);
+    await settled();
+    expect(gw.switches()).toEqual([ON, OFF]);
+    expect((gw.config().mcp as { servers: Json }).servers.t3code).toMatchObject({
+      url: other,
+      enabled: true,
+    });
+  });
+
+  it("a computer that sleeps through the bound closes the window as it wakes, by the window's own time", async () => {
+    const elsewhere = {
+      local: false,
+      catchReturn: (async () => ({
+        listening: true,
+        returned: new Promise<string | null>(() => {}),
+      })) as T3CatchReturn,
+    };
+    // An ask that hangs, or a return listened for: nothing but the bound is left to close it.
+    for (const [gw, options] of [
+      [signingGateway({ pollHangs: true }), {}],
+      [signingGateway(), elsewhere],
+    ] as const) {
+      const { engine, state, pass, sleep } = engineOn(gw, options);
+      await engine.start(ADDRESS, STAMP);
+      await pass(T3_CHECK_MS);
+      sleep(60 * 60_000);
+      await pass(T3_CHECK_MS);
+      expect(gw.on()).toBe(false);
+      expect(state()).toMatchObject({ waiting: false, view: { on: false, windowAt: null } });
+    }
+    // A shorter sleep: nine minutes from the time in the receipt, not from the wake.
+    const gw = signingGateway({ pollHangs: true });
+    const { engine, pass, sleep } = engineOn(gw);
+    await engine.start(ADDRESS, STAMP);
+    const windowAt = (gw.prefs()[T3_RECEIPT_KEY] as Json).windowAt as number;
+    await pass(60_000);
+    sleep(5 * 60_000);
+    await pass(windowAt + T3_WINDOW_MS - gw.at() - 1);
+    expect(gw.on()).toBe(true);
+    await pass(1);
     expect(gw.on()).toBe(false);
   });
 
@@ -1050,5 +1283,85 @@ describe("signing in to T3 Code", () => {
     expect(signedIn(view, T3_SIGN_IN_MS - 1)).toBe(true);
     expect(signedIn(view, T3_SIGN_IN_MS)).toBe(false);
     expect(signedIn({ ...view, signedInAt: null }, 0)).toBe(false);
+  });
+});
+
+/** A client on a 2026.12.1 gateway (`first`, an admin connection) that signs in as `signing` does. */
+async function signingClient(options: { holdLogin?: Promise<void> } = {}) {
+  const signing = signingGateway();
+  const first = identifiedGateway("first");
+  first.connectReply = (params) => {
+    const { scopes } = params as { scopes: string[] };
+    const hello = helloOk(scopes, "device-token");
+    return { ok: true, payload: { ...hello, server: { ...hello.server, version: "2026.12.1" } } };
+  };
+  for (const method of ["config.get", "config.patch", "users.prefs.get", "users.prefs.set"])
+    first.handlers[method] = (params) => signing.access.request(method, params as Json);
+  first.handlers["mcp.authLogin"] = async (params) => {
+    await options.holdLogin;
+    return signing.access.request("mcp.authLogin", params as Json);
+  };
+  const second = identifiedGateway("second");
+  const storage = guidesOff(
+    memoryStorage({
+      connection: JSON.stringify({ url: URL_A, token: null }),
+      [tokenKey(URL_A)]: JSON.stringify({
+        token: "device-token",
+        grantedScopes: ADMIN_SCOPES,
+        heldScopes: ADMIN_SCOPES.filter((scope) => scope !== "operator.admin"),
+        adminHeld: true,
+      }),
+    }),
+  );
+  const client = new ClawtrateClient(
+    {
+      ...testHost(first, storage),
+      createWebSocket: (url) => (url === URL_B ? second : first).createWebSocket(url),
+    },
+    { ...FAST, keepGuides: false },
+  );
+  await client.start();
+  await until(() => client.state.connection.gatewayId === "first");
+  return { client, signing, first };
+}
+
+describe("leaving a gateway while its sign-in window is held", () => {
+  it("switching to another gateway closes the window on the first one before leaving it", async () => {
+    const { client, signing } = await signingClient();
+    expect(
+      await client.startT3SignIn(ADDRESS, gatewayStamp(client.state.connection)),
+    ).toMatchObject({ status: "link" });
+    expect(signing.on()).toBe(true);
+    await client.connect({ url: URL_B, token: "t" });
+    expect(signing.on()).toBe(false);
+    expect(signing.switches()).toEqual([ON, OFF]);
+    expect(signing.prefs()[T3_RECEIPT_KEY]).not.toHaveProperty("windowAt");
+    client.stop();
+  });
+
+  it("a switch between the window's record and its link shuts it on the first gateway", async () => {
+    const { client, signing } = await signingClient({ holdLogin: new Promise(() => {}) });
+    void client.startT3SignIn(ADDRESS, gatewayStamp(client.state.connection)).catch(() => {});
+    await until(() => signing.on());
+    await client.connect({ url: URL_B, token: "t" });
+    expect(signing.on()).toBe(false);
+    expect(signing.prefs()[T3_RECEIPT_KEY]).not.toHaveProperty("windowAt");
+    client.stop();
+  });
+
+  it("setting up again at the same address shuts the window before the socket goes", async () => {
+    const { client, signing, first } = await signingClient();
+    await client.startT3SignIn(ADDRESS, gatewayStamp(client.state.connection));
+    const hellos = first.connects.length;
+    let offBefore: boolean | null = null;
+    const patch = first.handlers["config.patch"]!;
+    first.handlers["config.patch"] = (params) => {
+      offBefore ??= first.connects.length === hellos;
+      return patch(params);
+    };
+    await client.connectForSetup(URL_A);
+    expect(signing.on()).toBe(false);
+    expect(offBefore).toBe(true);
+    client.stop();
   });
 });

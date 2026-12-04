@@ -44,7 +44,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
           `scene=main&updates=${after ? "not-checked&after=" + state : state === "confirmation" ? "ready" : state}`,
           "light",
         );
-        await showList(page);
+        // Restarting, one pane is all the bots going on: Settings opens over it.
+        if (size.phone && (state === "preparing" || state === "handing-off"))
+          await expect(page.getByTestId("restarting")).toBeVisible();
+        else await showList(page);
         // Ready restarts from the title bar and Restarting can't be pressed, so Settings opens Updates.
         await page.keyboard.press("ControlOrMeta+,");
         await page.getByRole("button", { name: "Updates", exact: true }).click();
@@ -110,15 +113,48 @@ for (const [scene, warning] of [
 ] as const) {
   test(`F-231: confirmation describes the outbox in ${scene}`, async ({ page }) => {
     await openFixture(page, `scene=${scene}&${OTTO_DISK}&updates=ready`, "light");
-    // The title bar's Restart to Update asks with the same confirmation.
+    // Restart in the title bar's panel asks first while a message waits.
     await page.getByRole("button", { name: /^Restart to Update/ }).click();
+    await page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
     await expect(page.getByRole("alertdialog")).toContainText(warning);
   });
 }
 
+test("F-231: Restart asks first while a file waits in the composer, and not once it is gone", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&updates=ready`, "dark");
+  await page
+    .locator('.composer input[type="file"]')
+    .setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") }]);
+  await expect(page.locator(".attachments .chip")).toHaveCount(1);
+  const restart = async () => {
+    await page.getByRole("button", { name: /^Restart to Update/ }).click();
+    await page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
+  };
+  await restart();
+  const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
+  await expect(ask).toContainText(
+    "1 file added to a message hasn't been sent yet. Restarting discards it.",
+  );
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await page.locator(".attachments .chip").getByRole("button").last().click();
+  await expect(page.locator(".attachments .chip")).toHaveCount(0);
+  await restart();
+  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Restarting…/ })).toBeVisible();
+});
+
 test("F-231: downloading an offered update enables restart for that version", async ({ page }) => {
   await openFixture(page, "scene=main&updates=offered", "light");
-  await page.getByRole("button", { name: "Open Updates" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const restart = page.getByRole("button", { name: "Restart to Update", exact: true });
   await expect(restart).toBeVisible();
@@ -195,6 +231,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
           { tasks: MAX_TRACKED_TASKS, messages: MAX_OUTBOX_PER_TASK },
         );
         await page.getByRole("button", { name: /^Restart to Update/ }).click();
+        await page
+          .locator(":popover-open")
+          .getByRole("button", { name: "Restart", exact: true })
+          .click();
         const dialog = page.getByRole("alertdialog");
         const count = (MAX_TRACKED_TASKS * MAX_OUTBOX_PER_TASK) / 2;
         const description = dialog.locator("#b-confirm-details");

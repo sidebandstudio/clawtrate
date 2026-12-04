@@ -59,9 +59,10 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
-    Animated: { View: "AnimatedView", Value: class {} },
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -83,6 +84,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: () => {},
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
@@ -362,28 +364,22 @@ const LONG_BOT = {
 };
 
 describe("a bot conversation's bounds on iPhone", () => {
-  it("F-427: reserves room for Back and Tasks and keeps the whole accessible title", async () => {
+  it("F-427: reserves room for Back and More and keeps the whole accessible title", async () => {
     const { client, renderer } = await opened([], { bot: LONG_BOT, onTasks: vi.fn() });
     try {
       const title = one(renderer, "title-pill");
       const row = title.parent!.parent!;
       const back = one(renderer, "back", row);
-      const tasks = one(renderer, "conversation-tasks", row);
+      const more = one(renderer, "chat-more", row);
       expect(back.props.onPress).toBeTypeOf("function");
       expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
-      expect(title.props.style).toMatchObject({ flexShrink: 1 });
+      expect(title.props.style({ pressed: false })).toMatchObject({ flexShrink: 1 });
       expect(title.find((node) => String(node.type) === "Text").props).toMatchObject({
         numberOfLines: 1,
         maxFontSizeMultiplier: 2,
       });
-      expect(tasks.props.accessibilityLabel).toContain(`${LONG_BOT.name}'s tasks, `);
-      expect(tasks.props.style({ pressed: false })).toContainEqual(
-        expect.objectContaining({ flexShrink: 0, maxWidth: "55%" }),
-      );
-      expect(tasks.find((node) => String(node.type) === "Text").props).toMatchObject({
-        numberOfLines: 1,
-        maxFontSizeMultiplier: 2,
-      });
+      expect(more.props.accessibilityLabel).toBe("More chat actions");
+      expect(more.props.onPress).toBeTypeOf("function");
     } finally {
       await act(async () => renderer.unmount());
       client.stop();

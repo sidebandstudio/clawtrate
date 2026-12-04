@@ -30,6 +30,8 @@
       - definition: Clawtrate 0.2.0-beta.20261116.1 is offered by the update source.
       - button "Download"
       - paragraph: Downloads Clawtrate 0.2.0-beta.20261116.1, only when you choose to.
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - group:
       - text: What's new in 0.2.0-beta.20261116.1
       - list:

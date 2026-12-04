@@ -135,6 +135,8 @@ export type DesktopUpdateState =
       expected: number;
       /** After the last byte: moving the file into place, then reading it back to check it. */
       step?: "moving" | "verifying";
+      /** Started by the app itself, with background downloads on: not shown until it is ready. */
+      background?: true;
     }
   /** After writing, this file matched the feed’s size and SHA-512. Installing must check the exact bytes again. */
   | { kind: "verified"; offerId: string; version: string; size: number }
@@ -178,7 +180,7 @@ export interface DesktopUpdateSnapshot {
   build?: { readonly releaseDate: string | null; readonly commit: string | null };
   /**
    * What the builds add (F-554), from the lists the site serves beside the feed,
-   * read only inside a check the person started. Absent before a check, when the
+   * read only inside a check. Absent before a check, when the
    * check read no lists, and when they name nothing to show.
    */
   /**
@@ -187,6 +189,8 @@ export interface DesktopUpdateSnapshot {
    * lists arriving never makes a command stale. Absent until the lists first arrive.
    */
   listsRevision?: number;
+  /** Set when the person chose to have updates downloaded in the background. */
+  backgroundDownload?: true;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;
@@ -201,7 +205,10 @@ export interface DesktopUpdateReply {
   snapshot: DesktopUpdateSnapshot;
 }
 
-/** Exposed as bridge.desktopUpdates. Check and Download contact the release source. Confirmed Restart may serve a local handoff. */
+/**
+ * Exposed as bridge.desktopUpdates. The host also checks by itself, at launch and every hour.
+ * Check and Download contact the release source. Confirmed Restart may serve a local handoff.
+ */
 export interface DesktopUpdates {
   get(): Promise<DesktopUpdateSnapshot>;
   subscribe(listener: (snapshot: DesktopUpdateSnapshot) => void): () => void;
@@ -209,6 +216,8 @@ export interface DesktopUpdates {
   chooseTrack(track: UpdateTrack): Promise<DesktopUpdateReply>;
   /** A stale or unknown identity leaves the current snapshot alone. */
   download(offerId: string): Promise<DesktopUpdateReply>;
+  /** Whether a newer build the app finds by itself is downloaded without asking. */
+  setBackgroundDownload(on: boolean): Promise<DesktopUpdateReply>;
   /** Accepted means preparation began. Only lastAttempt observes the running version after relaunch. */
   restart(offerId: string): Promise<DesktopUpdateReply>;
 }
