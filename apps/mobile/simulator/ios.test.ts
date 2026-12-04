@@ -31,6 +31,9 @@ import {
   INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
+  neverRan,
+  RawTable,
+  runsFromHistory,
   READ_AGAIN_TRIES,
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
@@ -7877,6 +7880,118 @@ describe("the iOS app", () => {
     } finally {
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
+  });
+
+  it("F-647: on iPhone, Try again shows the message once while its reply is on the way and once in history", async () => {
+    const admin = await operator("Clawtrate resend check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    type Revision = { hash: string; configRevisionHash?: string; appliedConfigHash?: string };
+    const config = () => admin.request<Revision>("config.get", {});
+    const patch = async (value: unknown, replacePaths?: string[]) => {
+      const before = await config();
+      await admin.request("config.patch", {
+        raw: JSON.stringify(value),
+        baseHash: before.hash,
+        replacePaths,
+      });
+      await until("the gateway to apply the configuration", async () => {
+        const now = await config();
+        return (
+          now.configRevisionHash !== before.configRevisionHash &&
+          now.appliedConfigHash === now.configRevisionHash
+        );
+      });
+    };
+    // As in e2e/not-run.spec.ts, a model bound to a missing account fails before it can run.
+    const { providerPort } = instancePorts(openInstance(env.instance));
+    await patch({ models: { providers: { acme: accountProviders(providerPort).acme } } });
+    onTestFinished(() =>
+      patch({ models: { providers: { acme: null } } }, ["models.providers.acme.models"]),
+    );
+    const missing = "acme/dev-1@acme:missing";
+    const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
+      name: "Wren",
+      workspace: workspaceFor("resend-wren"),
+      model: missing,
+    });
+    onTestFinished(() =>
+      admin.request("agents.delete", { agentId, deleteFiles: true }).then(() => {}),
+    );
+    const setModel = (primary: string) =>
+      patch({ agents: { entries: { [agentId]: { model: { primary, fallbacks: [] } } } } });
+    await setModel(missing);
+    const { key } = await gatewayTask(agentId, "Resend check");
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    // Open the recorded failure so a slow initial chat.send answer cannot change the phone's
+    // view of the fixture. The phone still sends Try again and follows its reply live.
+    const message = "#text";
+    const { runId } = await admin.request<{ runId: string }>(
+      "chat.send",
+      { sessionKey: key, message, idempotencyKey: randomBytes(16).toString("hex") },
+      180_000,
+    );
+    const raw = new RawTable();
+    await until(
+      "the gateway's pre-run failure in history",
+      async () => {
+        const { messages } = await admin.request<{ messages: unknown[] }>("chat.history", {
+          sessionKey: key,
+          limit: 20,
+        });
+        return runsFromHistory(messages, null, { raw, sessionKey: key, now: Date.now() }).some(
+          (run) => run.id === runId && neverRan(run),
+        );
+      },
+      180_000,
+    );
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+
+    // This task has just one prompt. Count both kinds of bubble in the same screen snapshot.
+    const oneBubble = async () => {
+      const screen = await layout();
+      const bubbles = ["turn-user", "outgoing-accepted", "outgoing-waiting"].flatMap(
+        (id) => screen.get(id) ?? [],
+      );
+      expect(bubbles).toHaveLength(1);
+    };
+    const prompt = { text: `${lit(message)}(?:, .*)?` };
+    const failed = { id: "turn-error-title", text: lit("The gateway couldn't run this message") };
+    await steps("resend-failed", [
+      waitFor({ id: `bot-${agentId}` }, 120_000),
+      ...openBotTasks(agentId),
+      waitFor({ id: `task-${lit(key)}` }, 60_000),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor(failed, 120_000),
+      waitFor({ id: "turn-error-retry" }),
+      see(prompt),
+    ]);
+    await oneBubble();
+    await shoot("resend-before");
+
+    await setModel("scripted/dev-1");
+    const release = holdStreamCompletion(key);
+    onTestFinished(release);
+    const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+    await steps("resend-going", [
+      tap({ id: "turn-error-retry" }),
+      waitGone(failed, 60_000),
+      waitFor({ id: "stop" }, 120_000),
+      see(prompt),
+    ]);
+    await oneBubble();
+    release();
+    await steps("resend-replied", [
+      waitFor({ text: lit(answer) }, 120_000),
+      waitGone({ id: "running" }, 60_000),
+      waitGone({ id: "outgoing" }, 60_000),
+      see({ id: "turn-user" }),
+      see(prompt),
+      notSee({ id: "turn-error" }),
+    ]);
+    await oneBubble();
+    await shoot("resend-after");
   });
 
   it("F-119 F-121 F-122 F-123 F-124 F-125 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
