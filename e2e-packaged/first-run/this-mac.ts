@@ -23,7 +23,7 @@
 // runner grants its job's processes both permissions itself.
 
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -38,6 +38,8 @@ const run = promisify(execFile);
 /** What the walk lends this phase. */
 export type ThisMacDriver = {
   appPid: number;
+  /** The packaged app's bundle, the one the walk started. */
+  appPath: string;
   /** The scripted provider's address, whose last-image route says what the model was sent. */
   providerUrl: string;
   testWindowLog: string;
@@ -232,6 +234,20 @@ export function windowFacts(
       ),
     ],
   };
+}
+
+/**
+ * The bundle LaunchServices has this process registered as, or null: `open` on that bundle then
+ * brings this very process forward. A process it doesn't know would be started again.
+ */
+async function registeredBundle(pid: number): Promise<string | null> {
+  const { stdout } = await run("/usr/bin/osascript", [
+    "-l",
+    "JavaScript",
+    "-e",
+    `ObjC.import("AppKit"); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${Math.trunc(pid)}); a.isNil() || a.bundleURL.isNil() ? "" : ObjC.unwrap(a.bundleURL.path)`,
+  ]);
+  return stdout.trim() || null;
 }
 
 /** The frontmost process's pid, and whether it is System Settings. */
@@ -537,11 +553,23 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
    * Clawtrate in front, as the window server says, before any key goes: macOS brings an app to the
    * front after it is asked, not as it is asked, and a bot's click leaves the test window in front.
    */
+  const inFront = async (seconds: number) =>
+    until(async () => (await frontmost().catch(() => null))?.pid === d.appPid, seconds);
   const toFront = async () => {
-    for (let tries = 0; tries < 10; tries++) {
-      await act("bringing Clawtrate to the front", () => d.focus());
-      if (await until(async () => (await frontmost().catch(() => null))?.pid === d.appPid, 1))
-        return;
+    // System Events first; macOS may not let it take the front from the app a bot clicked.
+    await act("bringing Clawtrate to the front", () => d.focus());
+    if (await inFront(1)) return;
+    // LaunchServices, as the Dock does: `open` on the bundle this very process is registered as
+    // brings it forward and starts nothing, since that bundle is running. Never on a bundle it
+    // has this process under another name, or none: that would start a second app.
+    const bundle = await registeredBundle(d.appPid).catch(() => null);
+    const ours = bundle !== null && realpathSync(bundle) === realpathSync(d.appPath) && d.alive();
+    need("Clawtrate is running as its own bundle", ours, "Clawtrate as its own bundle");
+    for (let tries = 0; tries < 5; tries++) {
+      await act("bringing Clawtrate to the front through LaunchServices", () =>
+        run("/usr/bin/open", [d.appPath]),
+      );
+      if (await inFront(2)) return;
     }
     need("Clawtrate is in front before keys are sent", false, "Clawtrate in front");
   };

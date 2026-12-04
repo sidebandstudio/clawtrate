@@ -922,6 +922,7 @@ try {
     if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1") {
       const phase = await thisMacPhase({
         appPid: child!.pid!,
+        appPath: app,
         providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
         testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
         testWindowPid: Number(process.env.TEST_WINDOW_PID),
