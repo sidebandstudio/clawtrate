@@ -83,7 +83,7 @@ test.describe("F-613: the explanation behind an i", () => {
   test("each moved explanation is its control's description, in its exact words, while closed", async ({
     page,
   }) => {
-    let settings = await section(page, "Advanced");
+    let settings = await section(page, "General");
     for (const [id, words] of [
       ["show-commands", WORDS.commands],
       ["show-thinking", WORDS.thinking],
@@ -95,7 +95,7 @@ test.describe("F-613: the explanation behind an i", () => {
     }
     // Nothing of it shows until the "i" is opened.
     await expect(settings.getByText(WORDS.channels)).toBeHidden();
-    settings = await section(page, "Conversation");
+    settings = await section(page, "General");
     await expect(
       settings.getByRole("spinbutton", { name: "Turn time limit" }),
     ).toHaveAccessibleDescription(WORDS.turnLimit);
@@ -108,7 +108,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("hover opens it, and leaving puts it away", async ({ page }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     const i = info(settings, "Turn time limit");
     await i.hover();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
@@ -118,7 +118,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("a card opened by hover stays open while the pointer is on it", async ({ page }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     await info(settings, "Turn time limit").hover();
     const note = card(settings, "turn-limit-note");
     await expect(note).toBeVisible();
@@ -133,7 +133,7 @@ test.describe("F-613: the explanation behind an i", () => {
   test("keyboard focus opens it; Escape puts it away and Settings stays; focus leaving puts it away", async ({
     page,
   }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     const i = info(settings, "Turn time limit");
     await i.focus();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
@@ -150,7 +150,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("its field's unit is part of the field's name", async ({ page }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     await expect(settings.getByTestId("turn-limit")).toHaveAccessibleName(
       "Turn time limit minutes",
     );
@@ -177,7 +177,7 @@ test.describe("F-613: the explanation behind an i", () => {
     await expect(page.getByTestId("budget-form")).toBeVisible();
     await expect(field).toHaveValue("250000");
     // And in Settings: the dialog stays.
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     await settings.getByRole("spinbutton", { name: "Turn time limit" }).focus();
     await info(settings, "Turn time limit").hover();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
@@ -189,7 +189,7 @@ test.describe("F-613: the explanation behind an i", () => {
   test("a card put away with Escape after a press stays away when the pointer leaves", async ({
     page,
   }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     const i = info(settings, "Turn time limit");
     await i.click();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
@@ -201,7 +201,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("one card is open at a time", async ({ page }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     await info(settings, "Turn time limit").focus();
     await expect(card(settings, "turn-limit-note")).toBeVisible();
     await info(settings, "Bot voice").hover();
@@ -211,7 +211,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("an open card covers no control and no line that stays in view", async ({ page }) => {
-    let settings = await section(page, "Conversation");
+    let settings = await section(page, "General");
     for (const [about, id] of [
       ["Turn time limit", "turn-limit-note"],
       ["Bot voice", "bot-voice-note"],
@@ -221,7 +221,7 @@ test.describe("F-613: the explanation behind an i", () => {
       expect(await covered(settings, card(settings, id)), about).toEqual([]);
       await page.keyboard.press("Escape");
     }
-    settings = await section(page, "Advanced");
+    settings = await section(page, "General");
     for (const about of [
       "Show commands",
       "Show external channel chats",
@@ -250,7 +250,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("it never covers the control it explains", async ({ page }) => {
-    let settings = await section(page, "Conversation");
+    let settings = await section(page, "General");
     for (const [about, id, control] of [
       [
         "Turn time limit",
@@ -265,7 +265,7 @@ test.describe("F-613: the explanation behind an i", () => {
       expect(await overlap(card(settings, id), info(settings, about)), about).toBe(false);
       await page.keyboard.press("Escape");
     }
-    settings = await section(page, "Advanced");
+    settings = await section(page, "General");
     await info(settings, "Show external channel chats").click();
     expect(
       await overlap(card(settings, "channel-chats-note"), settings.getByTestId("channel-chats")),
@@ -315,7 +315,7 @@ test.describe("F-613: at phone width", () => {
   test("a tap opens it, fitting the screen; a second tap or a tap elsewhere puts it away", async ({
     page,
   }) => {
-    const settings = await section(page, "Conversation");
+    const settings = await section(page, "General");
     const i = info(settings, "Turn time limit");
     await i.tap();
     const shown = card(settings, "turn-limit-note");
@@ -333,7 +333,7 @@ test.describe("F-613: at phone width", () => {
     await expect(shown).toBeHidden();
     await i.tap();
     await expect(shown).toBeVisible();
-    await settings.getByRole("heading", { name: "Conversation", level: 3 }).tap();
+    await settings.getByRole("heading", { name: "General", level: 3 }).tap();
     await expect(shown).toBeHidden();
   });
 });
@@ -342,10 +342,10 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`settings info ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
     for (const [name, sectionName, about] of [
-      ["conversation", "Conversation", "Turn time limit"],
-      ["advanced", "Advanced", "Show external channel chats"],
+      ["conversation", "General", "Turn time limit"],
+      ["advanced", "General", "Show external channel chats"],
     ] as const) {
-      test(`F-613: ${sectionName} with one "i" open`, async ({ page }) => {
+      test(`F-613: ${sectionName} with ${about}'s "i" open`, async ({ page }) => {
         const settings = await section(page, sectionName);
         await info(settings, about).click();
         await settle(page);

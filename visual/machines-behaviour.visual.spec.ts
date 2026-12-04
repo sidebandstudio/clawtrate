@@ -51,7 +51,7 @@ async function copiedFolder(page: Page): Promise<string> {
 async function openMachines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
   await expect(page.getByTestId("machine-list")).toBeVisible();
 }
 

@@ -103,6 +103,7 @@ const block = (bot: string) => page.locator(`[data-testid="check-in"][data-bot="
 async function openCheckIns(): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+  await settingsDialog.getByRole("button", { name: "General", exact: true }).click();
   await settingsDialog.getByRole("button", { name: "Check-ins", exact: true }).click();
   await expect(block("main")).toBeVisible({ timeout: 15_000 });
 }
@@ -498,6 +499,7 @@ if (!HEARTBEATS) {
     await expect(page.getByTestId("admin-bar")).toContainText("Admin access granted.", {
       timeout: 30_000,
     });
+    await settingsDialog.getByRole("button", { name: "General", exact: true }).click();
     await settingsDialog.getByRole("button", { name: "Check-ins", exact: true }).click();
     await expect(block("marlow").getByTestId("check-in-text")).toContainText(
       "This OpenClaw keeps check-ins as routines.",

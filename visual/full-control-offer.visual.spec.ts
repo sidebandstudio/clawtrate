@@ -34,10 +34,12 @@ const patchConnection = (page: Page, patch: Record<string, unknown>) =>
     patch,
   );
 
-async function openGatewaySettings(page: Page, phone: boolean) {
+async function openGatewaySettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  if (phone) await dialog.getByRole("button", { name: /^Gateway/ }).click();
+  // The offer is on the Gateway's Details page.
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
   await expect(dialog.getByTestId("full-control-ask")).toBeVisible();
   return dialog;
 }
@@ -55,7 +57,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page).toHaveScreenshot(`full-control-offer-${theme}-${size.name}.png`);
         await offer.getByRole("button", { name: "Keep current access" }).click();
         await expect(offer).toHaveCount(0);
-        await openGatewaySettings(page, size.phone === true);
+        await openGatewaySettings(page);
         await settle(page);
         await expect(page).toHaveScreenshot(
           `full-control-offer-settings-${theme}-${size.name}.png`,
@@ -159,7 +161,7 @@ test("F-549: once answered, Settings keeps the offer under the consent line, and
     .getByRole("dialog", { name: "Give this device full control" })
     .getByRole("button", { name: "Keep current access" })
     .click();
-  const settings = await openGatewaySettings(page, false);
+  const settings = await openGatewaySettings(page);
   await expect(settings.getByTestId("gateway-access")).toHaveText("Less than full control");
   const ask = settings.getByTestId("full-control-ask");
   await expect(ask.locator(".consent-line")).toHaveText(`${CONSENT} What this means`);
@@ -203,6 +205,8 @@ test("F-549: a device without the offer sees neither the dialog nor its place in
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "Details", exact: true }).click();
   await expect(settings.getByTestId("gateway-access")).toBeVisible();
   await expect(settings.getByTestId("full-control-ask")).toHaveCount(0);
 });
@@ -262,7 +266,7 @@ test("F-549: Settings says the owner refused full control, even for a device tha
       error: null,
     },
   });
-  const settings = await openGatewaySettings(page, false);
+  const settings = await openGatewaySettings(page);
   await expect(settings.getByTestId("repair-problem")).toHaveText(
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
   );
@@ -278,6 +282,8 @@ test("F-549: the offer waits for the gateway to name itself, in the dialog and i
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "Details", exact: true }).click();
   await expect(settings.getByTestId("gateway-access")).toBeVisible();
   await expect(settings.getByTestId("full-control-ask")).toHaveCount(0);
   // Once it has, Settings offers it.

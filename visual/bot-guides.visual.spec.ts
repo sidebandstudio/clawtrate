@@ -13,7 +13,7 @@ async function openPane(page: Page, query: string, theme: "light" | "dark" = "li
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByTestId("turn-limit")).toBeVisible();
   await expect.poll(() => reads(page)).toBeGreaterThan(0);
   return settings;

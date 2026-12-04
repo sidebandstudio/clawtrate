@@ -174,7 +174,7 @@ describe("F-623: All OpenClaw settings: a row", () => {
       path: "agents.defaults.model",
       label: "Default model",
       kind: "text" as const,
-      owner: "Models",
+      owner: "Default model",
       offered: false,
     };
     const html = render(
@@ -186,7 +186,7 @@ describe("F-623: All OpenClaw settings: a row", () => {
         onChange: () => {},
       }),
     );
-    expect(html).toContain("Changed in Models");
+    expect(html).toContain("Changed in Default model");
     expect(html).toContain(">Set</span>");
   });
 

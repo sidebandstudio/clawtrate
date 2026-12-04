@@ -292,7 +292,7 @@ test.describe("the default conversation (7.11)", () => {
     await expect(transcript(page).locator("details.thought")).toHaveCount(0);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const commands = settings.getByRole("switch", { name: "Show commands" });
     const thinking = settings.getByRole("switch", { name: "Show thinking" });
     await expect(commands).toHaveAttribute("aria-checked", "false");
@@ -398,7 +398,7 @@ for (const size of SIZES) {
       await open(page, "actions-failed", "&gatewaybot=off");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
-      await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+      await settings.getByRole("button", { name: "General", exact: true }).click();
       await expect(settings.getByRole("switch", { name: "Show thinking" })).toBeVisible();
       await expect(
         settings.getByRole("switch", { name: "Show external channel chats" }),

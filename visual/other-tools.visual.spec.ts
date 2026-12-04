@@ -46,7 +46,7 @@ test("F-563: a routine's runs are not rows under its bot until Show sessions fro
   // The switch lists them at once, with nothing read again.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   const others = settings.getByRole("switch", { name: "Show sessions from other tools" });
   await expect(others).toHaveAttribute("aria-checked", "false");
   await others.click();
@@ -66,7 +66,7 @@ test("F-563: the Archived group lists another tool's archived session once the s
   const toggle = async (to: "true" | "false") => {
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const others = settings.getByRole("switch", { name: "Show sessions from other tools" });
     await others.click();
     await expect(others).toHaveAttribute("aria-checked", to);

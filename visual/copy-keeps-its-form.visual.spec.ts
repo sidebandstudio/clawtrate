@@ -444,8 +444,8 @@ test.describe("the clean copy does nothing anywhere else", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-    await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
     const field = settings.getByRole("textbox").first();
     await expect(field).toBeVisible();
     await field.fill("Otto, home server");

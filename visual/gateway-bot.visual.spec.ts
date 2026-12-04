@@ -60,7 +60,7 @@ async function palette(page: Page, query: string) {
 async function advanced(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   return settings;
 }
 

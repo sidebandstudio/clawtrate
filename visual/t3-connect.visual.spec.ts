@@ -24,12 +24,12 @@ async function keepOpened(page: Page) {
 const opened = (page: Page) =>
   page.evaluate(() => (window as unknown as { opened: string[] }).opened);
 
-/** Settings, on Gateway, with the T3 Code part in view. */
+/** Settings › Gateway › T3 Code. */
 async function t3Part(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  if ((page.viewportSize()?.width ?? 1440) < 688)
-    await settings.getByRole("button", { name: /^Gateway/ }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: /^T3 Code/ }).click();
   const part = settings.getByTestId("t3-connect");
   await expect(part.getByTestId("t3-state")).not.toHaveText("Reading…");
   await part.scrollIntoViewIfNeeded();
@@ -240,8 +240,7 @@ test.describe("behaviour", () => {
 
   test("F-482: a read that fails says so once, with Try again alone", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=readfails`, "dark");
-    await page.keyboard.press("ControlOrMeta+,");
-    const part = page.getByRole("dialog", { name: "Settings" }).getByTestId("t3-connect");
+    const part = await t3Part(page);
     await expect(part.getByTestId("t3-state")).toHaveText("Couldn't read");
     await expect(part.getByRole("button")).toHaveText(["Try again"]);
   });

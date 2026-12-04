@@ -1082,15 +1082,21 @@ test("F-456: Re-pair in Settings: pending, then refused, the old authorization s
   const host = hosts[1]!;
   const settings = second.getByRole("dialog", { name: "Settings" });
   await second.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "Details", exact: true }).click();
+  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
+  const stateIs = async (words: string) => {
+    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(settings.getByTestId("gateway-state")).toHaveText(words, { timeout: 20_000 });
+    await settings.getByRole("button", { name: "Details", exact: true }).click();
+  };
   await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
   const oldToken = storedToken(host);
   expect(await admitsDeviceToken(host, oldToken)).toBe(true);
 
   // Refused on the gateway's machine: the error shows and the old authorization stays.
   await settings.getByRole("button", { name: "Re-pair" }).click();
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Pairing pending", {
-    timeout: 20_000,
-  });
+  await stateIs("Pairing pending");
   const pending =
     parseJsonOutput<{ pending?: Array<{ requestId: string }> }>(
       await openclaw(["devices", "list", "--json"]),
@@ -1101,23 +1107,21 @@ test("F-456: Re-pair in Settings: pending, then refused, the old authorization s
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
     { timeout: 20_000 },
   );
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
   expect(storedToken(host)).toBe(oldToken);
   expect(await admitsDeviceToken(host, oldToken)).toBe(true);
 
   // Approved: the new authorization is stored and works; the old one no longer does.
   await settings.getByRole("button", { name: "Re-pair" }).click();
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Pairing pending", {
-    timeout: 20_000,
-  });
+  await stateIs("Pairing pending");
   await expect
     .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
     .toMatch(/^Approved /m);
   await expect(settings.getByTestId("granted-scopes")).toContainText("operator.write", {
     timeout: 30_000,
   });
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(settings.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
   const newToken = storedToken(host);
   expect(newToken).not.toBe(oldToken);

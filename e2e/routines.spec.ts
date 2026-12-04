@@ -119,7 +119,7 @@ test.beforeAll(async ({ browser }) => {
   // lists (F-563): turned on as a person turns it on.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   const others = settings.getByRole("switch", { name: "Show sessions from other tools" });
   await others.click();
   await expect(others).toHaveAttribute("aria-checked", "true");

@@ -1160,9 +1160,7 @@ export function Settings({
     <div className="settings-rows">
       <dl className="facts">
         <div className="b-row settings-gateway-row">
-          <dt title={gatewayTitle(connection)}>
-            {gatewayTitle(connection)}
-          </dt>
+          <dt title={gatewayTitle(connection)}>{gatewayTitle(connection)}</dt>
           <dd className="settings-state" data-testid="gateway-state">
             <span className="status-dot" data-status={dot} aria-hidden="true" />
             {state}
@@ -1171,7 +1169,9 @@ export function Settings({
             <dd className="settings-actions">
               <GatewayConnectionButton
                 action={canReconnect ? "retry" : "suspend"}
-                onFailed={(text) => setConnectionFailure(text === null ? null : { url: gatewayUrl, text })}
+                onFailed={(text) =>
+                  setConnectionFailure(text === null ? null : { url: gatewayUrl, text })
+                }
               />
             </dd>
           )}
@@ -1409,7 +1409,8 @@ export function Settings({
   const depth = connecting || view?.back !== toNav ? 1 : 0;
   const viewKey = `${section}:${page ?? ""}:${depth}`;
   const [move, setMove] = useState({ key: viewKey, section, depth, dir: "none" });
-  if (move.key !== viewKey) setMove({ key: viewKey, section, depth, dir: viewMove(move, { section, depth }) });
+  if (move.key !== viewKey)
+    setMove({ key: viewKey, section, depth, dir: viewMove(move, { section, depth }) });
   const content = (
     <div className="b-view" key={viewKey} data-move={move.key === viewKey ? move.dir : "none"}>
       {view === null ? (

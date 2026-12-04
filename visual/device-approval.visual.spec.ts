@@ -66,10 +66,10 @@ const setRequests = (
 const sheetOf = (page: Page) =>
   page.getByRole("dialog", { name: "A device is asking to use this gateway" });
 
-async function openGatewaySettings(page: Page, phone: boolean) {
+async function openGatewaySettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  if (phone) await dialog.getByRole("button", { name: /^Gateway/ }).click();
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Devices asking" })).toBeVisible();
   return dialog;
 }
@@ -96,7 +96,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
       test("F-550: requests waiting in Settings, Gateway", async ({ page }) => {
         await openFixture(page, "scene=devices-asking", theme);
-        const dialog = await openGatewaySettings(page, size.phone === true);
+        const dialog = await openGatewaySettings(page);
         await settle(page);
         await expect(dialog).toHaveScreenshot(`devices-asking-settings-${theme}-${size.name}.png`);
       });
@@ -246,7 +246,7 @@ test("F-550: a sheet closed during a decision and opened again from Settings, Ga
   await sheet.getByRole("button", { name: "Code K 7 Q F, 2 M X A", exact: true }).click();
   await sheet.getByRole("button", { name: "Not now" }).click();
   await expect(sheet).toHaveCount(0);
-  const settings = await openGatewaySettings(page, false);
+  const settings = await openGatewaySettings(page);
   await settings.getByRole("button", { name: /^Clawtrate Desktop \(reported\)/ }).click();
   await expect(sheet.getByTestId("device-deciding")).toHaveText(
     "Deciding this request. Nothing else can be picked for it until it ends.",

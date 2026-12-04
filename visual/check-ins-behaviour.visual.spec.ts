@@ -553,6 +553,10 @@ test("F-201: check-ins read while disconnected are read again when the connectio
   await page.keyboard.press("ControlOrMeta+,");
   await page
     .getByRole("dialog", { name: "Settings" })
+    .getByRole("button", { name: "General", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Settings" })
     .getByRole("button", { name: "Check-ins", exact: true })
     .click();
   await expect(page.getByText("Reading check-ins…")).toBeVisible();

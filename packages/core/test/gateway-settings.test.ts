@@ -711,7 +711,7 @@ describe("#794: what a change and its save may write, and what the foot may say"
     expect(ownedElsewhere("agents.defaults.timeoutSeconds")).toBeNull();
     expect(ownedElsewhere("plugins.entries.web-search.enabled")).toBeNull();
     expect(ownedElsewhere("gateway.port")).toBeNull();
-    expect(ownedElsewhere("agents.defaults.model")).toBe("Models");
+    expect(ownedElsewhere("agents.defaults.model")).toBe("Default model");
   });
 });
 

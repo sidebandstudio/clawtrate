@@ -94,15 +94,16 @@ test.beforeAll(async ({ browser }) => {
   await approveHost();
   await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
   // Full control, asked for by the person as anywhere else in the app: device access first, in
-  // Settings, Machines, which a request for admin then keeps (F-621 approves only with all six).
+  // Settings, Computer, which a request for admin then keeps (F-621 approves only with all six).
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
   const devices = settings.getByTestId("device-bar");
   await devices.getByRole("button", { name: "Request access" }).click();
   await expect(devices).toContainText("Waiting for the gateway's owner.", { timeout: 15_000 });
   await approveHost();
   await expect(settings.getByTestId("device-list")).toBeVisible({ timeout: 30_000 });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await settings.getByRole("button", { name: "Check-ins", exact: true }).click();
   const bar = settings.getByTestId("admin-bar");
   await bar.getByRole("button", { name: "Request admin access" }).click();

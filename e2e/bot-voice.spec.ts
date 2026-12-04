@@ -265,7 +265,7 @@ async function promptOf(key: string): Promise<string> {
 async function openVoice() {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   return settings.getByRole("switch", { name: "Bot voice" });
 }
 

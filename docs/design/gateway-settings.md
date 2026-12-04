@@ -171,9 +171,9 @@ Read everything above that is `operator.read`: the redacted config, the schema, 
 | -------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------- |
 | `agents.entries.<bot>`, `agents.entries.<bot>.model`, `agents.entries.<bot>.thinkingDefault` | `accounts-engine.ts`, `bot-names.ts`  | the bot's settings    |
 | `auth.*`                                                                                     | `accounts-engine.ts`                  | Accounts              |
-| `agents.defaults.model`, `agents.defaults.thinkingDefault`                                   | `accounts-engine.ts`, extended (§4.1) | Models                |
+| `agents.defaults.model`, `agents.defaults.thinkingDefault`                                   | `accounts-engine.ts`, extended (§4.1) | Default model         |
 | `agents.entries.<bot>.heartbeat`                                                             | `check-ins.ts`                        | Check-ins             |
-| `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Machines              |
+| `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Computer              |
 | `plugins.entries.clawtrate-*`                                                                | that plugin's own method              | Plugins               |
 | `plugins.entries.codex.config.computerUse.enabled`                                           | `client.ts`, the Computer Use card    | the Computer Use card |
 | `channels.*`, `bindings`, `commands.ownerAllowFrom`                                          | `gateway-settings.ts`, Chat apps      | Chat apps             |
@@ -579,7 +579,7 @@ No ids are held for this design; they are proposed here and numbered by the pull
 
 | area     | platform | behavior                                                                                                                                                          | target                                                 | gateway dependency                                      |
 | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
-| Settings | both     | Settings › OpenClaw › Models changes the default model, its backups and thinking for every bot, shows the account behind each, with Put back.                     | same                                                   | `config.patch`, `models.list`                           |
+| Settings | both     | Settings › Accounts › Default model changes the default model, its backups and thinking for every bot, shows the account behind each, with Put back.              | same                                                   | `config.patch`, `models.list`                           |
 | Settings | both     | A change that restarts OpenClaw says so first, several share one restart, and Clawtrate comes back and confirms it applied.                                       | better: running tasks' fate said by version            | `config.patch`, `config.get` revisions                  |
 | Settings | both     | Settings › OpenClaw › All OpenClaw settings finds and changes any setting with its own control; secrets are write-only; a bad value is refused before it is sent. | better: no file, no key unless asked                   | `config.schema`, `config.schema.lookup`                 |
 | Settings | desktop  | Settings › OpenClaw › Chat apps connects a chat app inside Clawtrate and makes the person its only sender.                                                        | better: no outside instructions                        | `wizard.start {flow: "channels"}`, `channels.pairing.*` |

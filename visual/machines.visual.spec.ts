@@ -40,8 +40,8 @@ async function saveGatewayMachine(page: Page) {
 async function machines(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "Machines", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "Computer", level: 3 })).toBeVisible();
 }
 const machinesReady = (page: Page) =>
   machines(page).then(() => expect(page.getByTestId("machine-list")).toBeVisible());

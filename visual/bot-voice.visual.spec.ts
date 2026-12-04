@@ -18,8 +18,8 @@ async function openPane(page: Page, query = "", theme: "light" | "dark" = "light
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "Conversation", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
   return settings;
 }
 
@@ -482,11 +482,11 @@ test.describe("bot voice", () => {
   }) => {
     const settings = await openPane(page, "&voicesave=slow");
     await settings.getByRole("switch", { name: "Bot voice" }).click();
-    // Leave Conversation while the save is on its way; another device turns it back on.
+    // Leave General while the save is on its way; another device turns it back on.
     await settings.getByRole("button", { name: "Gateway", exact: true }).click();
     await expect(settings.getByTestId("bot-voice")).toHaveCount(0);
     await page.evaluate(() => (window as unknown as FixtureWindow).voiceServerSet!(true));
-    await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const voice = settings.getByRole("switch", { name: "Bot voice" });
     await expect(settings.getByTestId("bot-voice-state")).toHaveText(
       "On, as the gateway reads it.",

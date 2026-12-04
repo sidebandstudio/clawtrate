@@ -147,6 +147,8 @@ async function requestAccess(on: Page): Promise<void> {
     .toMatch(/^Approved /m);
   await on.keyboard.press("ControlOrMeta+,");
   const dialog = on.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
   await expect(dialog.getByTestId("granted-scopes")).toContainText("operator.approvals", {
     timeout: 30_000,
   });
