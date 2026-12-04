@@ -592,3 +592,15 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("1440 dark", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+  test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    await accounts(page);
+    const found = page.getByTestId("found");
+    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await settle(page);
+    await expect(page).toHaveScreenshot("settings-accounts-found-dark-1440.png");
+  });
+});
