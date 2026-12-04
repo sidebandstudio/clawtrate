@@ -1048,7 +1048,7 @@ describe("a passing fault of the gateway's own is never blamed on the model", ()
       items: [],
       error: null,
       hasMore: false,
-    }) as Transcript;
+    }) as unknown as Transcript;
   const card = (transcript: Transcript) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
