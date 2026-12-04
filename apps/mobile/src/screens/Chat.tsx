@@ -122,7 +122,7 @@ import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCa
 import { StatusStrip, useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { HEADER_FONT_SCALE_LIMIT, STRIP_BAND } from "../components/Top.tsx";
+import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -1206,7 +1206,7 @@ export function Chat({
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
-        { scrollY: scrollY.current, view, content, band: STRIP_BAND, gap: S["space-2"] },
+        { scrollY: scrollY.current, view, content, band: 0, gap: S["space-2"] },
       );
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
@@ -1238,7 +1238,7 @@ export function Chat({
       if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
       const top = bodyTop.current + box.y;
-      const y = Math.max(0, Math.min(content - view, top - STRIP_BAND - S["space-2"]));
+      const y = Math.max(0, Math.min(content - view, top - S["space-2"]));
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
@@ -1273,8 +1273,8 @@ export function Chat({
       line !== undefined &&
         rowsOnScreen(
           [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
-          scrollY.current + STRIP_BAND,
-          view - STRIP_BAND,
+          scrollY.current,
+          view,
         ).length > 0,
     );
     const withFiles = new Set(
@@ -1316,13 +1316,13 @@ export function Chat({
     opened.positioned = true;
     const box = boxes.current.get(opened.key);
     const { view, content } = extent.current;
-    if (!box || opened.toggleY === null || view <= STRIP_BAND) return;
+    if (!box || opened.toggleY === null || view <= 0) return;
     const top = bodyTop.current + box.y + opened.toggleY;
     const bottom = bodyTop.current + box.y + box.height;
-    // At the end, the button and attribution stay below the floating header.
-    const fits = content - view <= top - STRIP_BAND;
-    // Otherwise show as much as fits without moving the button behind the header.
-    const maxY = Math.min(content - view, top - STRIP_BAND);
+    // At the end, the button and attribution stay in the viewport.
+    const fits = content - view <= top;
+    // Otherwise show as much as fits while keeping the button in the viewport.
+    const maxY = Math.min(content - view, top);
     const y =
       opened.following && fits
         ? Math.max(0, content - view)
@@ -1702,6 +1702,11 @@ export function Chat({
         moreRef={moreButton}
       />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
+        {!covered && (
+          <View style={{ paddingHorizontal: S["space-3"] }}>
+            <StatusStrip state={state} taskKey={task.key} retry={retry} />
+          </View>
+        )}
         <ScrollView
           ref={scroller}
           testID="transcript"
@@ -1710,7 +1715,7 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: STRIP_BAND,
+            paddingTop: S["space-2"],
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
@@ -1857,12 +1862,6 @@ export function Chat({
             onPress={toEnd}
           />
         )}
-        <View
-          pointerEvents="box-none"
-          style={{ position: "absolute", top: 2, left: S["space-3"], right: S["space-3"] }}
-        >
-          <StatusStrip state={state} taskKey={task.key} retry={retry} />
-        </View>
       </View>
       <KeyboardAvoidingView behavior="padding">
         {actions.copying && (

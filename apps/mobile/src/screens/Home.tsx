@@ -232,6 +232,7 @@ type Entry =
 
 export function Home({
   state,
+  showStatus = true,
   seen,
   now,
   kept,
@@ -244,6 +245,7 @@ export function Home({
   onSearch,
 }: {
   state: ClawtrateState;
+  showStatus?: boolean;
   seen: SeenMap;
   now: number;
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
@@ -432,7 +434,7 @@ export function Home({
       <Top
         vertical={vertical}
         state={state}
-        taskKey={null}
+        showStatus={showStatus}
         left={!vertical && <SettingsButton state={state} onPress={onSettings} />}
         right={
           !vertical && (

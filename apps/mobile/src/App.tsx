@@ -57,6 +57,7 @@ import {
   newTask,
   opened,
   panesFor,
+  statusPane,
   routeTask,
   settled,
   settledUnder,
@@ -390,6 +391,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   if (listMain && (shown.name === "home" || !mainUnder)) setListMain(null);
   const layout = panes(shape);
   const show = panesFor(shown, layout.kind === "split", searching);
+  const statusInList = statusPane(show) === "list";
   // Each pane keeps its key whichever way the window is split, so folding or
   // unfolding keeps the chat that is open, scrolled where it was.
   const place = (pane: "list" | "chat"): ViewStyle =>
@@ -432,6 +434,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       seen={seen}
       now={now}
       openKey={openKey}
+      showStatus={statusInList}
       onBack={backFromList}
       backLabel={
         listBack.name === "task"
@@ -486,6 +489,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       seen={seen}
       now={now}
       kept={keptBot}
+      showStatus={statusInList}
       active={show.list === "home" && !newBotOpen && !settingsOpen}
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}

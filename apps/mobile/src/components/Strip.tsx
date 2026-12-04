@@ -25,18 +25,25 @@ import {
   stripDetail,
   stripFor,
   stripText,
-  SYNCED_FOR_MS,
   taskInSync,
   type SyncPhase,
 } from "../presentation/strip.ts";
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import {
+  AccessibilityInfo,
+  Animated,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
+import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
 
-/** Dropped from the moment the connection is lost until everything has loaded again, then synced for four seconds. */
+/** Keep track of a drop until the lists and the open task have loaded again. */
 export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
   const connected = state.connection.status === "connected";
   const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
@@ -47,19 +54,13 @@ export function useSyncPhase(state: ClawtrateState, taskKey: string | null): Syn
     state.discovery.status === "ready" &&
     taskInSync(state, taskKey)
   )
-    setPhase("synced");
-  useEffect(() => {
-    if (phase !== "synced") return;
-    const timer = setTimeout(() => setPhase("none"), SYNCED_FOR_MS);
-    return () => clearTimeout(timer);
-  }, [phase]);
+    setPhase("none");
   return phase;
 }
 
-const TONE: Record<"warn" | "danger" | "ok" | "off", DotTone> = {
+const TONE: Record<"warn" | "danger" | "off", DotTone> = {
   warn: "connecting",
   danger: "error",
-  ok: "connected",
   off: "off",
 };
 
@@ -137,6 +138,19 @@ export function StatusStrip({
   const strip = stripFor(shown, phase, taskKey);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
+  const [opacity] = useState(() => new Animated.Value(1));
+  const reduceMotion = useReduceMotion(true);
+  const visible = strip !== null;
+  useEffect(() => {
+    if (!visible || reduceMotion) {
+      opacity.setValue(1);
+      return;
+    }
+    opacity.setValue(0.75);
+    const fade = Animated.timing(opacity, { toValue: 1, duration: 120, useNativeDriver: true });
+    fade.start();
+    return () => fade.stop();
+  }, [visible, reduceMotion, opacity]);
   const countdown = strip?.countdown ?? false;
   useEffect(() => {
     if (!countdown) return;
@@ -220,7 +234,7 @@ export function StatusStrip({
   // One frame whether or not the message is open, so opening it keeps the chevron where it was,
   // focus included.
   return (
-    <View pointerEvents="box-none" style={{ gap: 6 }}>
+    <Animated.View pointerEvents="box-none" style={{ gap: 6, opacity }}>
       <View
         testID="status-strip"
         style={[
@@ -317,6 +331,6 @@ export function StatusStrip({
           </Txt>
         </ScrollView>
       )}
-    </View>
+    </Animated.View>
   );
 }

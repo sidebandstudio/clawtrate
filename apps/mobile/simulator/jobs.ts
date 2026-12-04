@@ -39,6 +39,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
     "F-562:", // 2, on one run
     "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
+    "F-665:",
     "F-243:", // the long-message case split from F-063 F-065
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)

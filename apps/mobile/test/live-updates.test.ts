@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
+import { panesFor, statusPane } from "../src/navigation.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
@@ -148,8 +149,9 @@ const Strip = await vi.importActual<{
   }): Element | null;
   useTaskRetry(key: string, transcript: Transcript | undefined, connected: boolean): Retry;
 }>("../src/components/Strip.tsx");
-const { SettingsButton } = await vi.importActual<{
+const { SettingsButton, Top } = await vi.importActual<{
   SettingsButton(props: { state: ClawtrateState; onPress: () => void }): Element;
+  Top(props: { state: ClawtrateState; showStatus: boolean }): Element;
 }>("../src/components/Top.tsx");
 
 beforeEach(() => {
@@ -354,6 +356,35 @@ const restStyle = (element: Element) => {
   >;
 };
 
+describe("F-665: iPhone connection notices keep the conversation readable", () => {
+  it("shows no strip on a healthy connection, including after reconnecting", () => {
+    const loaded = withTask(connected(), transcript());
+    expect(draw(strip(loaded, KEY))).toBeNull();
+    expect(byId(draw(strip(reconnecting(), KEY)), "status-strip")).toBeDefined();
+    expect(draw(strip(loaded, KEY))).toBeNull();
+    expect(draw(strip(loaded, KEY))).toBeNull();
+  });
+
+  it("shows one strip above the transcript when the task list and chat are side by side", () => {
+    const show = panesFor({ name: "new", botId: BOT.id, key: KEY }, true);
+    expect(show).toEqual({ list: "bot", chat: "task" });
+    const shown = reconnecting();
+    const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(show) === "list" }));
+    const conversation = draw(chat(shown));
+    const isStrip = (element: Element) => element.type === "StatusStrip";
+    expect(all(listHeader, isStrip)).toHaveLength(0);
+    expect(all(conversation, isStrip)).toHaveLength(1);
+    const [container] = all(conversation, (element) =>
+      Children.toArray(element.props.children).some(
+        (child) => isValidElement<Props>(child) && child.props.testID === "transcript",
+      ),
+    );
+    const children = Children.toArray(container?.props.children);
+    expect(all(children[0] as Element, isStrip)).toHaveLength(1);
+    expect((children[1] as Element).props.testID).toBe("transcript");
+  });
+});
+
 describe("#652: a task whose live updates couldn't be started, on iPhone", () => {
   it("says the desktop's words above what was loaded, with Try again, the request core offers the desktop", () => {
     const screen = draw(chat(withTask(connected(), unsubscribed())));
@@ -425,10 +456,9 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
       false,
     );
     expect(refreshNoteShown(both, "dropped", unsubscribed())).toBe(true);
-    for (const phase of ["none", "synced"] as SyncPhase[])
-      expect(refreshNoteShown(withTask(connected(), unsubscribed()), phase, unsubscribed())).toBe(
-        true,
-      );
+    expect(refreshNoteShown(withTask(connected(), unsubscribed()), "none", unsubscribed())).toBe(
+      true,
+    );
   });
 
   it("in the strip after a drop, says the task couldn't sync and why, and Try again asks as the chat does", () => {
@@ -653,13 +683,13 @@ describe("#652: on iPhone, only the connection says offline", () => {
     let checked = 0;
     for (const [, load] of loads)
       for (const [, task] of tasks)
-        for (const phase of ["none", "dropped", "synced"] as SyncPhase[]) {
+        for (const phase of ["none", "dropped"] as SyncPhase[]) {
           const shown = stripFor(withTask(load, task), phase, task ? KEY : null);
           for (const words of [shown?.text, shown?.short, shown?.more])
             expect(words ?? "").not.toMatch(OFFLINE);
           checked += 1;
         }
-    expect(checked).toBe(48);
+    expect(checked).toBe(32);
   });
 
   it("on the Settings button, on Home's rows and in a running task's line", () => {
@@ -822,12 +852,9 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
     expect(action.props.accessibilityState).toEqual({ busy: true });
     press(action);
     expect(send).toHaveBeenCalledTimes(1);
-    // Read again since the connection came back: the strip says the task is synced. React draws
-    // again at once when a draw sets the phase; so does this.
     const loadedEmpty = withTask(connected(), transcript({ items: [] }));
-    draw(stripWithRetry(loadedEmpty));
-    const synced = draw(stripWithRetry(loadedEmpty));
-    expect(strings(stripRow(synced))).toEqual(["Synced"]);
+    expect(draw(stripWithRetry(loadedEmpty))).toBeNull();
+    expect(draw(stripWithRetry(loadedEmpty))).toBeNull();
   });
 });
 
