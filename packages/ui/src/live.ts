@@ -560,7 +560,8 @@ export function notRunWords(
     case "process-permission":
       return {
         title,
-        reason: "The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
+        reason:
+          "The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
         ways: [],
       };
     case "other":

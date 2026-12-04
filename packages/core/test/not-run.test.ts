@@ -3517,7 +3517,10 @@ describe("F-480: #1314: a task's first message the gateway failed while the task
 describe("a passing fault of the gateway's own: sent again once, by itself", () => {
   // `ProcessInspectionError` in the Codex plugin's stdio transport, word for word: 2026.11.10 and
   // later say native process inspection where 2026.10.6 says `ps`.
-  const said = (reason: "unavailable" | "deadline" | "permission", macOS = "native process inspection") =>
+  const said = (
+    reason: "unavailable" | "deadline" | "permission",
+    macOS = "native process inspection",
+  ) =>
     `Cannot inspect Codex processes. ${
       {
         deadline: "Process inspection exceeded its deadline. Retry when the host is responsive.",
@@ -3532,7 +3535,8 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
       for (const around of [
         (words: string) => words,
         (words: string) => `Embedded agent failed before reply: ${words}`,
-        (words: string) => `⚠️ Agent failed before reply: ${words} Please try again, or use /new to start a fresh session.`,
+        (words: string) =>
+          `⚠️ Agent failed before reply: ${words} Please try again, or use /new to start a fresh session.`,
         (words: string) => `Your request couldn't be completed: Error: ${words}`,
       ]) {
         expect(notRunCause(around(said("unavailable", macOS)))?.kind).toBe("passing-fault");
