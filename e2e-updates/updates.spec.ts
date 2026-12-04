@@ -768,12 +768,16 @@ function run(argv) {
   }
 }`;
 async function pressOnScreen(pid: number, page: Page, target: Locator) {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The element to press is not on screen");
+  await pressAt(pid, page, box.x + box.width / 2, box.y + box.height / 2);
+}
+/** The same press at a point of the page, in its own coordinates. */
+async function pressAt(pid: number, page: Page, x: number, y: number) {
   execFileSync("/usr/bin/osascript", [
     "-e",
     `tell application "System Events" to set frontmost of (first application process whose unix id is ${pid}) to true`,
   ]);
-  const box = await target.boundingBox();
-  if (!box) throw new Error("The element to press is not on screen");
   const origin = await page.evaluate(() => ({
     x: window.screenX,
     y: window.screenY + window.outerHeight - window.innerHeight,
@@ -783,8 +787,8 @@ async function pressOnScreen(pid: number, page: Page, target: Locator) {
     "JavaScript",
     "-e",
     MOUSE_CLICK,
-    String(origin.x + box.x + box.width / 2),
-    String(origin.y + box.y + box.height / 2),
+    String(origin.x + x),
+    String(origin.y + y),
   ]);
 }
 
@@ -818,6 +822,51 @@ if (process.platform === "darwin")
         await pressOnScreen(pid(), page, dialog.getByRole("button", { name: "Cancel" }));
         await expect(dialog).toHaveCount(0);
         await expect(button).toBeFocused();
+      } finally {
+        await gateway.close();
+      }
+    });
+
+    // Electron adds the conversation header's drag rectangle after the menu's own no-drag one,
+    // so only a press by the system's mouse shows which of the two takes it.
+    test("F-524: a bot's menu takes a click where it lies over the conversation header", async ({
+      desktopApp,
+    }) => {
+      const { page, pid } = desktopApp;
+      const gateway = await sidebarGateway();
+      try {
+        await page.getByRole("button", { name: "Advanced" }).click();
+        await page.getByPlaceholder("Gateway address").fill(gateway.url);
+        await page.getByRole("button", { name: "Connect a gateway", exact: true }).click();
+        await expect(page.locator(".rail")).toBeVisible();
+        // The window's smallest size, Work closed: the menu is moved up over the header.
+        execFileSync("/usr/bin/osascript", [
+          "-e",
+          `tell application "System Events" to tell (first application process whose unix id is ${pid()}) to set size of front window to {900, 560}`,
+        ]);
+        await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(560);
+        if (await page.getByRole("button", { name: "Hide work panel" }).isVisible())
+          await page.getByRole("button", { name: "Hide work panel" }).click();
+        const row = page.getByTestId("bot").first();
+        const rowBox = (await row.boundingBox())!;
+        await page.mouse.click(rowBox.x + rowBox.width - 8, rowBox.y + rowBox.height / 2, {
+          button: "right",
+        });
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        const item = (await menu.getByRole("menuitem").first().boundingBox())!;
+        const header = (await page.locator(".conversation-header").boundingBox())!;
+        const left = Math.max(item.x, header.x);
+        const right = Math.min(item.x + item.width, header.x + header.width);
+        const top = Math.max(item.y, header.y);
+        const bottom = Math.min(item.y + item.height, header.y + header.height);
+        expect(right - left, "the menu's first item reaches across the header").toBeGreaterThan(8);
+        expect(bottom - top, "the menu's first item reaches down over the header").toBeGreaterThan(
+          4,
+        );
+        // Chosen, the item closes the menu; a press taken as window dragging never reaches it.
+        await pressAt(pid(), page, (left + right) / 2, (top + bottom) / 2);
+        await expect(menu).toHaveCount(0);
       } finally {
         await gateway.close();
       }
