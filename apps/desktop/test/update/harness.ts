@@ -100,9 +100,7 @@ export function feedFor(
 
 export function tempDir(): { path: string; remove(): void } {
   const path = mkdtempSync(join(tmpdir(), "clawtrate-update-"));
-  // A service's last write can land while the folder goes: the removal tries again, not fails.
-  const remove = () => rmSync(path, { recursive: true, force: true, maxRetries: 10 });
-  return { path, remove };
+  return { path, remove: () => rmSync(path, { recursive: true, force: true }) };
 }
 
 /** An engine for the loopback server, on a Mac with Apple silicon, recording every state. */
