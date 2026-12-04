@@ -7884,9 +7884,13 @@ describe("the iOS app", () => {
     onTestFinished(() => admin.close());
     type Revision = { hash: string; configRevisionHash?: string; appliedConfigHash?: string };
     const config = () => admin.request<Revision>("config.get", {});
-    const patch = async (value: unknown) => {
+    const patch = async (value: unknown, replacePaths?: string[]) => {
       const before = await config();
-      await admin.request("config.patch", { raw: JSON.stringify(value), baseHash: before.hash });
+      await admin.request("config.patch", {
+        raw: JSON.stringify(value),
+        baseHash: before.hash,
+        replacePaths,
+      });
       await until("the gateway to apply the configuration", async () => {
         const now = await config();
         return (
@@ -7898,7 +7902,9 @@ describe("the iOS app", () => {
     // As in e2e/not-run.spec.ts, a model bound to a missing account fails before it can run.
     const { providerPort } = instancePorts(openInstance(env.instance));
     await patch({ models: { providers: { acme: accountProviders(providerPort).acme } } });
-    onTestFinished(() => patch({ models: { providers: { acme: null } } }));
+    onTestFinished(() =>
+      patch({ models: { providers: { acme: null } } }, ["models.providers.acme.models"]),
+    );
     const missing = "acme/dev-1@acme:missing";
     const { agentId } = await admin.request<{ agentId: string }>("agents.create", {
       name: "Wren",
