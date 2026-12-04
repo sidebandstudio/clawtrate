@@ -113,7 +113,18 @@ import {
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
-import { FIND_MS, readFound, SETUP_DETECT } from "./found-accounts.ts";
+import {
+  ACTIVATE_MS,
+  activatedModel,
+  activationFor,
+  connectsInOnePress,
+  FIND_MS,
+  foundOn,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+  type FoundAccount,
+} from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
@@ -354,6 +365,11 @@ export type CreateBotInput = {
   verifyAccountModel?: boolean;
   /** What the person said the bot is for (New bot): written into its instructions (`bot-job.ts`). */
   job?: string;
+  /**
+   * The kind of a found key on this connection (`found-accounts.ts`): the bot is made on its
+   * model, and the gateway's activation then connects it for this bot alone.
+   */
+  found?: string;
 };
 
 /** Why a Refresh's answer is not given: it would be another gateway's, or another connection's. */
@@ -425,6 +441,8 @@ export class AccountsEngine {
     picture: boolean;
     /** The job New bot was given, cleaned: written into the bot's instructions. */
     job?: string;
+    /** The found key this bot is made on: its activation is the account check. */
+    found?: FoundAccount;
   } | null = null;
   private readonly ctx: AccountsContext;
   /**
@@ -3216,6 +3234,22 @@ export class AccountsEngine {
     };
     if (input.account && accountProvider(input.account) !== input.provider)
       throw new Error("That account belongs to another provider.");
+    // A found key counts only while this connection's finder still lists it, for this model: one
+    // from another gateway or connection, or one since gone, makes nothing.
+    let found: FoundAccount | undefined;
+    if (input.found !== undefined && !retryPlan) {
+      const gatewayId = ctx.gatewayNow();
+      found = foundOn(ctx.get().found, { ...ctx.readStamp(), gatewayId }).find(
+        (row) => row.kind === input.found,
+      );
+      if (
+        !found ||
+        !connectsInOnePress(found) ||
+        input.account ||
+        found.model !== formatModelRef(ref)
+      )
+        throw new Error("That account is no longer found on this gateway.");
+    }
     // An explicit picture must be one the gateway can keep and Clawtrate can read back;
     // null leaves the bot to the Clawling its id gives.
     if (input.avatar !== null && !isKeepablePicture(input.avatar))
@@ -3230,10 +3264,11 @@ export class AccountsEngine {
       botId: null,
       ref,
       effort: input.effort,
-      ...(input.verifyAccountModel ? { verifyAccountModel: true } : {}),
+      ...(input.verifyAccountModel && !found ? { verifyAccountModel: true } : {}),
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
       ...(job ? { job } : {}),
+      ...(found ? { found } : {}),
     };
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
@@ -3287,7 +3322,7 @@ export class AccountsEngine {
         accountCheck,
       );
     };
-    if (input.verifyAccountModel && !retrying) {
+    if (input.verifyAccountModel && !retrying && !found) {
       const check = await this.checkFirstBotAccount(ctx, ref);
       assertCreating();
       if (check.status === "unusable")
@@ -3343,7 +3378,9 @@ export class AccountsEngine {
         "fallbacks",
         "listed",
         "task",
-        ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
+        ...(this.planned.verifyAccountModel || this.planned.found
+          ? ["account-model" as const]
+          : []),
       ],
       mark,
     );
@@ -3601,7 +3638,8 @@ export class AccountsEngine {
       try {
         if (!plan || missing.includes("task"))
           throw new Error("The first conversation is not ready.");
-        await this.confirmFirstBotModel(ctx, botId, plan.ref, plan.effort, owns);
+        if (plan.found) await this.activateFound(ctx, botId, plan.found, owns);
+        else await this.confirmFirstBotModel(ctx, botId, plan.ref, plan.effort, owns);
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "account-model");
         refused = error instanceof AccountModelRefused;
@@ -3609,6 +3647,31 @@ export class AccountsEngine {
       }
     }
     return this.settleCreation(ctx, name, botId, missing, errors, mark, refused);
+  }
+
+  /**
+   * Connect a found key for this bot alone (`found-accounts.ts`): the gateway's own activation,
+   * named by the bot's id, whose live model request is the account check; then the bot's own
+   * model read back from the gateway's config. An activation that fails, or a route that doesn't
+   * read back as the model that answered, leaves the bot needing another account.
+   */
+  private async activateFound(
+    ctx: AccountsContext,
+    botId: string,
+    found: FoundAccount,
+    owns: () => boolean,
+  ): Promise<void> {
+    const answer = await ctx.request(SETUP_ACTIVATE, activationFor(botId, found), {
+      timeoutMs: ACTIVATE_MS,
+    });
+    const model = activatedModel(answer);
+    if (!model) throw new AccountModelRefused("Choose another account.");
+    const config = asRecord(await ctx.request("config.get", {}));
+    const ref = parseModelRef(readModelConfig(entryOf(config, botId)?.model).primary);
+    const answered = parseModelRef(model);
+    if (!ref || ref.provider !== answered?.provider || ref.model !== answered.model)
+      throw new AccountModelRefused("The gateway didn't show this bot on the account it connected.");
+    if (owns() && this.planned?.botId === botId) this.planned.ref = ref;
   }
 
   /** Project the selected account into the new empty conversation for one catalogue read. */
@@ -3730,7 +3793,8 @@ export class AccountsEngine {
       mark.resets === this.resets &&
       mark.gatewayId !== null &&
       this.ctx.gatewayNow() === null;
-    const account = this.planned?.ref.account;
+    // A found key has no account id: its kind names what was refused.
+    const account = this.planned?.ref.account ?? this.planned?.found?.kind;
     (unidentified ? this.ctx : ctx).update((a) => ({
       ...a,
       creation: {
@@ -3835,8 +3899,9 @@ export class AccountsEngine {
       const candidate = ctx.get().firstBotModels?.find((row) => row.provider === shared?.provider);
       if (!account || account === creation.accountChecked || !candidate || !this.planned)
         throw new Error("Choose another account to finish this bot.");
+      const { found: _replaced, ...plan } = this.planned;
       this.planned = {
-        ...this.planned,
+        ...plan,
         ref: { ...candidate, account },
         effort: null,
         clearEffort: true,

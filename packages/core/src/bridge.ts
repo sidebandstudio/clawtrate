@@ -520,6 +520,8 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      /** A found key's kind: the bot is made on it and it is connected for this bot alone. */
+      found?: string;
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
@@ -2234,6 +2236,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.found === undefined ? {} : { found: shortText(command.found, 128, "found") }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "sendSetupMessage":
@@ -3439,6 +3442,7 @@ class ViewerSession implements BridgeSession {
             effort: command.effort,
             ...(command.verifyAccountModel ? { verifyAccountModel: true } : {}),
             ...(command.job === undefined ? {} : { job: command.job }),
+            ...(command.found === undefined ? {} : { found: command.found }),
           },
           command.stamp,
         );

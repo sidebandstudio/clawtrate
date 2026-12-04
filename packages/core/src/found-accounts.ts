@@ -100,3 +100,46 @@ export function foundOn(
     ? found.rows
     : [];
 }
+
+/**
+ * The gateway's activation for one found account (OpenClaw's `openclaw.setup.activate`): admin,
+ * single-flight on the gateway, and a real model request before anything is kept.
+ */
+export const SETUP_ACTIVATE = "openclaw.setup.activate";
+
+/** How long an activation may take: its live model request is bounded by the gateway's own check. */
+export const ACTIVATE_MS = 90_000;
+
+/**
+ * Whether one press connects a found account: only a key in the gateway's environment, which
+ * activation for one bot reuses where it is, without saving, installing or switching on anything.
+ * Codex's activation switches on OpenClaw's Codex plugin and may install its runtime, and a local
+ * model's can configure a provider for the whole gateway: both connect the way they do today.
+ */
+export function connectsInOnePress(row: FoundAccount): boolean {
+  return row.where === "key";
+}
+
+/**
+ * The activation sent for a found key and the bot it is for: always named by the bot's id, so
+ * OpenClaw writes only that bot's own model (and adds the model to `agents.defaults.models` where
+ * that list exists, without which the bot couldn't run it), never the gateway's default route.
+ * Never anything that saves a credential (`apiKey`, `authChoice`) or the automatic ladder.
+ */
+export function activationFor(
+  botId: string,
+  row: FoundAccount,
+): { agentId: string; kind: string; modelRef: string } {
+  if (!botId.trim()) throw new Error("A found account is connected for one bot only.");
+  if (!connectsInOnePress(row)) throw new Error("That account connects the usual way.");
+  return { agentId: botId, kind: row.kind, modelRef: row.model };
+}
+
+/**
+ * The model an activation's answer says answered its live request, or null for a failure or an
+ * answer that doesn't say (`SystemAgentSetupActivateResult`).
+ */
+export function activatedModel(answer: unknown): string | null {
+  const record = asRecord(answer);
+  return record?.ok === true ? str(record.modelRef) : null;
+}
