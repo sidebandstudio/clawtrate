@@ -157,7 +157,6 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   const { focus, rescale } = useRfb(bridge, desktop, open ? screen : null);
   const from = useGrow(picture, full, rescale);
   const rowRef = useRef<HTMLButtonElement | null>(null);
-  const backRef = useRef<HTMLButtonElement | null>(null);
   const word = desktopWord(desktop, working);
   const send = (command: Parameters<ClawtrateBridge["send"]>[0]) =>
     void bridge.send(command).catch(() => {});
@@ -172,10 +171,12 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     setFull(false);
     requestAnimationFrame(() => rowRef.current?.focus());
   };
+  // Focus belongs to the picture: the way back is reached by the pointer, Tab and Escape, never
+  // by a stray Enter.
   useEffect(() => {
     if (!full) return;
-    backRef.current?.focus();
-  }, [full]);
+    picture?.focus();
+  }, [full, picture]);
   useEffect(() => {
     if (full && control) focus();
   }, [full, control, focus]);
@@ -233,7 +234,13 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
             data-full={full}
             data-live={status === "live"}
             {...(full
-              ? { role: "dialog", "aria-modal": true, "aria-label": name, onKeyDown: keepFocus }
+              ? {
+                  role: "dialog",
+                  "aria-modal": true,
+                  "aria-label": name,
+                  tabIndex: -1,
+                  onKeyDown: keepFocus,
+                }
               : {})}
           >
             <div
@@ -241,11 +248,14 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
               className="desktop-screen"
               role="img"
               aria-label={`${name}'s screen`}
+              // Watching, a press on the picture keeps focus on it (in control, the computer's).
+              onPointerDown={() => {
+                if (full && !control) picture?.focus();
+              }}
             />
             {full && (
               <>
                 <button
-                  ref={backRef}
                   type="button"
                   className="icon-button desktop-back"
                   aria-label="Back"
@@ -331,6 +341,18 @@ function SignIn({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [tooLong, setTooLong] = useState<"Account name" | "Password" | null>(null);
+  const passwordRef = useRef<HTMLInputElement | null>(null);
+  // Asked again after a refusal: the person is where the password goes.
+  useEffect(() => {
+    if (refused) passwordRef.current?.focus();
+  }, [refused]);
+  const note = tooLong
+    ? `${tooLong} is too long.`
+    : refused
+      ? passwordOnly
+        ? "That password didn't work."
+        : "That account name or password didn't work."
+      : null;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if ((!passwordOnly && !username.trim()) || !password) return;
@@ -361,6 +383,7 @@ function SignIn({
       <label className="field">
         <span className="visually-hidden">Password</span>
         <input
+          ref={passwordRef}
           className="input"
           name="desktop-password"
           type="password"
@@ -369,14 +392,15 @@ function SignIn({
           placeholder="Password"
           autoComplete="off"
           aria-invalid={refused || tooLong === "Password" || undefined}
+          aria-describedby={note ? "desktop-sign-in-note" : undefined}
         />
       </label>
       <button type="submit" className="button" data-size="sm" data-variant="primary">
         Sign in
       </button>
-      {tooLong && (
-        <p className="desktop-sign-in-note" role="alert">
-          {tooLong} is too long.
+      {note && (
+        <p className="desktop-sign-in-note" id="desktop-sign-in-note" role="alert">
+          {note}
         </p>
       )}
     </form>

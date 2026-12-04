@@ -30,7 +30,7 @@
 //   &desktop=off|signin|password|live|working|unreachable|needsadmin|same
 //                     the gateway's own computer (its hello lists `desktop.observe`): Host Desktop
 //                     off, on and asking for the computer's Apple account or its VNC password
-//                     (the fixture takes any), on and watched (a `computer`
+//                     (the fixture takes any but "wrong"), on and watched (a `computer`
 //                     call running, for working), unreachable, this device without admin, or this
 //                     app on the gateway's own computer. The picture is the scripted desktop's.
 //   &takerace=grant   a grant that arrives after the take was cancelled
@@ -47,6 +47,7 @@ import {
   newRun,
   readCommandPlace,
   settleQuestionsOfEndedRuns,
+  utf8Bytes,
   type ClawtrateState,
   type ComputerState,
   type DesktopSignIn,
@@ -56,6 +57,7 @@ import {
   type Transcript,
   type WebSocketLike,
 } from "@clawtrate/core";
+import { vncResponse } from "../../../../packages/core/src/des.ts";
 import { OPEN_TASK } from "./data.ts";
 import {
   desktopSession,
@@ -891,8 +893,13 @@ export function computerFixture(
             ? {
                 password: {
                   challenge: new Uint8Array(16),
-                  check: () => true,
-                  close: () => this.close(),
+                  // Every password but "wrong".
+                  check: (answer: Uint8Array) =>
+                    !vncResponse(utf8Bytes("wrong"), new Uint8Array(16)).every(
+                      (byte, i) => byte === answer[i],
+                    ),
+                  // After the refusal it sent: bytes go on the next turn too.
+                  close: () => setTimeout(() => this.close(), 0),
                 },
               }
             : {}),

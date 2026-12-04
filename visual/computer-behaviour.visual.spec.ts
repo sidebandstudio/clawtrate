@@ -1469,7 +1469,12 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await expect(row.locator(".desktop-screen canvas")).toBeVisible();
     await row.getByRole("button", { name: /awake/ }).click();
     const full = page.getByRole("dialog");
-    await expect(full.getByRole("button", { name: "Back" })).toBeFocused();
+    // Focus is on the picture, never on the way back: a stray Enter closes nothing.
+    await expect(full).toBeFocused();
+    await full.locator(".desktop-screen canvas").click({ position: { x: 40, y: 40 } });
+    await page.keyboard.press("Enter");
+    await expect(full).toBeVisible();
+    await expect(full).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(full).toHaveCount(0);
     await expect(row.getByRole("button", { name: /awake/ })).toBeFocused();
@@ -1518,6 +1523,22 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
     await expect(row.locator(".desktop-screen canvas")).toBeVisible();
     expect((await sentOf(page, "desktopSignIn"))[0]).toMatchObject({ username: "" });
+  });
+
+  test("F-141: a wrong password is said where the person is looking, and the field keeps the focus", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    const form = row.getByRole("form", { name: /^Sign in to/ });
+    await form.getByPlaceholder("Password").fill("wrong");
+    await form.getByRole("button", { name: "Sign in" }).click();
+    await expect(form.getByRole("alert")).toHaveText("That password didn't work.");
+    await expect(form.getByPlaceholder("Password")).toBeFocused();
+    await expect(form.getByPlaceholder("Password")).toHaveAttribute("aria-invalid", "true");
+    await page.keyboard.type("right");
+    await page.keyboard.press("Enter");
+    await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
   });
 
   test("F-141: an account name or password too long to send is said, and kept", async ({

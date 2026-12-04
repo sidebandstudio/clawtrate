@@ -116,6 +116,11 @@
   pointer-events: auto;
 }
 
+/* The picture holds focus in the full view; a ring around the whole window says nothing. */
+.desktop-picture[data-full="true"]:focus {
+  outline: none;
+}
+
 .desktop-back {
   position: absolute;
   top: var(--space-3);
