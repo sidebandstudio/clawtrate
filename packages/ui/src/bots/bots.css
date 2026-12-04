@@ -2327,8 +2327,7 @@ button.b-open > .icon {
   max-width: 420px;
 }
 
-.b-models-backups,
-.b-models-bots {
+.b-models-backups {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2337,8 +2336,7 @@ button.b-open > .icon {
   list-style: none;
 }
 
-.b-models-backups li,
-.b-models-bots li {
+.b-models-backups li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2347,8 +2345,28 @@ button.b-open > .icon {
   min-height: 32px;
 }
 
+/* Each bot's model: a card of rows, the bot's name and its model on one line. */
+.b-models-bots {
+  list-style: none;
+}
+
+.b-models-bots > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  font-size: var(--text-md);
+}
+
+.b-models-bots > li + li {
+  border-top: 1px solid var(--border);
+}
+
 .b-models-bot {
-  font-weight: var(--weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .b-models-line {

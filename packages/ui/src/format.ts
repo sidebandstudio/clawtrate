@@ -1,3 +1,5 @@
+import { loopbackHost } from "@clawtrate/core";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -70,6 +72,24 @@ export function gatewayTitle(connection: {
   gatewayName: string | null;
 }) {
   return connection.gatewayName ?? gatewayLabel(connection.gatewayUrl);
+}
+
+/**
+ * The Gateway's first row names the gateway, never its address: the name it was given, else
+ * "This computer" when it runs here, else its host alone. The address is on Details.
+ */
+export function gatewayRowName(connection: {
+  gatewayUrl: string | null;
+  gatewayName: string | null;
+}): string {
+  if (connection.gatewayName) return connection.gatewayName;
+  if (!connection.gatewayUrl) return gatewayTitle(connection);
+  try {
+    const { hostname } = new URL(connection.gatewayUrl);
+    return loopbackHost(hostname) ? "This computer" : hostname;
+  } catch {
+    return gatewayTitle(connection);
+  }
 }
 
 /**

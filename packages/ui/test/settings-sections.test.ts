@@ -2,6 +2,7 @@
 // with the section whose row opens them, what search finds, and how the pane moves between them.
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
+import { gatewayRowName } from "../src/format.ts";
 import { SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
@@ -49,5 +50,15 @@ describe("Settings' sections", () => {
     expect(viewMove({ section: "gateway", depth: 1 }, { section: "accounts", depth: 0 })).toBe(
       "cross",
     );
+  });
+
+  it("name the gateway on its first row, never by its address", () => {
+    const row = (gatewayUrl: string | null, gatewayName: string | null = null) =>
+      gatewayRowName({ gatewayUrl, gatewayName });
+    expect(row("ws://127.0.0.1:18789", "Studio")).toBe("Studio");
+    expect(row("ws://127.0.0.1:18789")).toBe("This computer");
+    expect(row("ws://localhost:18789")).toBe("This computer");
+    expect(row("ws://[::1]:18789")).toBe("This computer");
+    expect(row("wss://studio.example.ts.net:18789")).toBe("studio.example.ts.net");
   });
 });

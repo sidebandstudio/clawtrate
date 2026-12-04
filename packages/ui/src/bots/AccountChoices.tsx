@@ -200,6 +200,7 @@ export function AccountRow({
 }) {
   const state = stateWord(account, now);
   const name = accountName(account, accounts);
+  const { label } = accountParts(account, accounts);
   return (
     <li>
       <button
@@ -209,9 +210,13 @@ export function AccountRow({
         aria-label={`${name}, ${state.word}. Open.`}
         onClick={onOpen}
       >
+        {/* Its provider and label: the id is on its page, never on the list (no machine words). */}
         <span className="b-choice-text">
           <span className="b-choice-title" title={name}>
-            <AccountTitle account={account} accounts={accounts} />
+            <span className="b-choice-name">
+              {providerName(account.provider)}
+              {label && <span> · {label}</span>}
+            </span>
           </span>
         </span>
         <span className="b-open-value">

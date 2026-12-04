@@ -477,7 +477,7 @@ export function useAccountsSection({
                       " Labels are shown to admin connections only, so accounts are named by provider and id here."}
                   </InfoCard>
                 )}
-                <ul className="b-choices">
+                <ul className="b-choices settings-account-rows">
                   {group.accounts.map((each) => (
                     <AccountRow
                       key={each.id}

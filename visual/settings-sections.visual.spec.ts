@@ -7,7 +7,8 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+// As the desktop app offers them: notifications and Connect a phone.
+const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed&notify=on&phone=made`;
 
 async function open(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
@@ -50,8 +51,9 @@ for (const size of [WIDE, PHONE]) {
         test(`${open_.join(" › ")}`, async ({ page }) => {
           await openFixture(page, ADMIN, theme);
           const settings = await open(page);
+          // A row with a value is named by its name and its value.
           for (const each of open_)
-            await settings.getByRole("button", { name: each, exact: true }).click();
+            await settings.getByRole("button", { name: new RegExp(`^${each}`) }).first().click();
           await expect(heading(page)).toHaveText(open_.at(-1)!);
           await settle(page);
           await expect(page).toHaveScreenshot(
@@ -136,6 +138,53 @@ test.describe("settings sections, how they move and where they open", () => {
       await page.getByRole("option", { name: new RegExp(`^Setting ${section}`) }).click();
       await expect(heading(page)).toHaveText(section);
       await page.keyboard.press("Escape");
+    }
+  });
+
+  // The row rule: a row is a name and at most one short grey line or value; an explanation is
+  // behind its "i"; no address, id, scope, protocol or hook on the first level. Computer and Usage
+  // come under it next.
+  test("Accounts, General and Gateway keep the row rule on their first level", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    for (const section of ["Accounts", "General", "Gateway"]) {
+      await settings.getByRole("button", { name: section, exact: true }).click();
+      await expect(heading(page)).toHaveText(section);
+      await settle(page);
+      const found = await settings.locator(".b-view").evaluate((view) => {
+        const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
+        const rows = [
+          ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
+        ].filter((row) => shown(row) && !row.closest(".info-tip-card"));
+        const grey = rows
+          .filter((row) => row.querySelectorAll("small, .b-choice-sub, .b-hint").length > 1)
+          .map((row) => (row as HTMLElement).innerText);
+        // Sentences outside an "i", other than what failed or is asking: an explanation.
+        const prose = [...view.querySelectorAll("p")]
+          .filter(
+            (each) =>
+              shown(each) &&
+              !each.closest(".info-tip-card, [role=alert], [role=status], .form-error"),
+          )
+          .map((each) => (each as HTMLElement).innerText);
+        const mono = [...view.querySelectorAll(".mono, code")].filter(shown).length;
+        return { grey, prose, mono, text: (view as HTMLElement).innerText };
+      });
+      expect(found.grey, section).toEqual([]);
+      expect(found.prose, section).toEqual([]);
+      expect(found.mono, section).toBe(0);
+      for (const word of [
+        /\b\d{1,3}(\.\d{1,3}){3}\b/,
+        /:\d{4,5}\b/,
+        /wss?:\/\//,
+        /\boperator\./,
+        /protocol \d/i,
+        /\bhook\b/i,
+        /scopes?\b/i,
+        /\b[0-9a-f]{8}\b/,
+        /github-copilot:/,
+      ])
+        expect(found.text, `${section}: ${word}`).not.toMatch(word);
     }
   });
 

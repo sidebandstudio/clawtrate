@@ -54,7 +54,7 @@ import {
 } from "./bots/UpdateOpenClaw.tsx";
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
 import { CommandLine, failureTitle } from "./ConnectScreen.tsx";
-import { gatewayTitle } from "./format.ts";
+import { gatewayRowName, gatewayTitle } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
@@ -1168,7 +1168,7 @@ export function Settings({
     <div className="settings-rows">
       <dl className="facts">
         <div className="b-row settings-gateway-row">
-          <dt title={gatewayTitle(connection)}>{gatewayTitle(connection)}</dt>
+          <dt title={gatewayRowName(connection)}>{gatewayRowName(connection)}</dt>
           <dd className="settings-state" data-testid="gateway-state">
             <span className="status-dot" data-status={dot} aria-hidden="true" />
             {state}
