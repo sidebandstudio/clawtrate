@@ -435,19 +435,6 @@ export function Updates({
           ))}
         </fieldset>
       )}
-      {source && (
-        <div className="b-field background-download">
-          <span id="background-download-label">Download updates in the background</span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={s.backgroundDownload === true}
-            aria-labelledby="background-download-label"
-            onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
-          />
-        </div>
-      )}
       {saving && <p className="b-hint">{saving}</p>}
       {!pending &&
         source &&
@@ -516,6 +503,19 @@ export function Updates({
           </>
         )}
       </div>
+      {source && (
+        <div className="b-field background-download">
+          <span id="background-download-label">Download updates in the background</span>
+          <button
+            type="button"
+            className="b-switch"
+            role="switch"
+            aria-checked={s.backgroundDownload === true}
+            aria-labelledby="background-download-label"
+            onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
+          />
+        </div>
+      )}
       {/* Notes from the site, not the app's own status: outside the status group, under their build. */}
       {s.whatsNew?.coming.map((build, index) => (
         <WhatsNew

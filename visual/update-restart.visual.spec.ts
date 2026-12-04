@@ -44,7 +44,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
           `scene=main&updates=${after ? "not-checked&after=" + state : state === "confirmation" ? "ready" : state}`,
           "light",
         );
-        await showList(page);
+        // Restarting, one pane is all the bots going on: Settings opens over it.
+        if (size.phone && (state === "preparing" || state === "handing-off"))
+          await expect(page.getByTestId("restarting")).toBeVisible();
+        else await showList(page);
         // Ready restarts from the title bar and Restarting can't be pressed, so Settings opens Updates.
         await page.keyboard.press("ControlOrMeta+,");
         await page.getByRole("button", { name: "Updates", exact: true }).click();
@@ -110,15 +113,20 @@ for (const [scene, warning] of [
 ] as const) {
   test(`F-231: confirmation describes the outbox in ${scene}`, async ({ page }) => {
     await openFixture(page, `scene=${scene}&${OTTO_DISK}&updates=ready`, "light");
-    // The title bar's Restart to Update asks with the same confirmation.
+    // Restart in the title bar's panel asks first while a message waits.
     await page.getByRole("button", { name: /^Restart to Update/ }).click();
+    await page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true })
+      .click();
     await expect(page.getByRole("alertdialog")).toContainText(warning);
   });
 }
 
 test("F-231: downloading an offered update enables restart for that version", async ({ page }) => {
   await openFixture(page, "scene=main&updates=offered", "light");
-  await page.getByRole("button", { name: "Open Updates" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const restart = page.getByRole("button", { name: "Restart to Update", exact: true });
   await expect(restart).toBeVisible();
@@ -195,6 +203,10 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
           { tasks: MAX_TRACKED_TASKS, messages: MAX_OUTBOX_PER_TASK },
         );
         await page.getByRole("button", { name: /^Restart to Update/ }).click();
+        await page
+          .locator(":popover-open")
+          .getByRole("button", { name: "Restart", exact: true })
+          .click();
         const dialog = page.getByRole("alertdialog");
         const count = (MAX_TRACKED_TASKS * MAX_OUTBOX_PER_TASK) / 2;
         const description = dialog.locator("#b-confirm-details");

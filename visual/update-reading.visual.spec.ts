@@ -137,7 +137,8 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     "Clawtrate 2.0.0 is offered by the update source.",
   );
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Open Updates" }).click();
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   expect(await page.evaluate(() => window.updateProbe.active)).toBe(1);
   await page.getByRole("button", { name: "Download", exact: true }).click();
   expect(await page.evaluate(() => window.updateProbe.commands)).toEqual([
@@ -192,7 +193,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   const check = page.getByRole("button", { name: "Check for Updates" });
   await expect(check).toBeVisible();
   await expect(check).toHaveAccessibleDescription(
-    "Checks beta.example for a newer build, only when you choose to.",
+    "Checks beta.example for a newer build.",
   );
   await radio.click();
   await expect(status).toHaveText("Changing the update track…");
@@ -285,7 +286,8 @@ for (const reason of [
         });
       });
       await openFixture(page, "scene=main&updates=offered", "light");
-      await page.getByRole("button", { name: "Open Updates" }).click();
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
       const download = page.getByRole("button", { name: "Download", exact: true });
       await download.evaluate(async (button, reason) => {
         const w = window as unknown as OfferProbe;
