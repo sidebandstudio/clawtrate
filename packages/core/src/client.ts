@@ -408,6 +408,7 @@ import {
   computerUseHash,
   type ComputerUseChange,
   type ComputerUseUndo,
+  isNotRunRetry,
   neverRan,
   neverStarted,
   notRunCause,
@@ -6967,6 +6968,26 @@ export class ClawtrateClient {
       }
       return next;
     });
+    this.giveBackRefusedResends(key);
+  }
+
+  /**
+   * A send again of a message the gateway couldn't run (`notRunRetryKey`) that didn't go out
+   * gives way to that message, whose card offers Try again under the same key: it goes as Delete
+   * takes a message, so nothing the conversation doesn't draw keeps a place in the outbox.
+   */
+  private giveBackRefusedResends(key: string): void {
+    const transcript = this.state.transcripts[key];
+    for (const message of transcript?.outbox ?? [])
+      if (
+        isNotRunRetry(message.id) &&
+        (message.status === "failed" || message.status === "unknown") &&
+        transcript!.runs.some(
+          (run) =>
+            (neverRan(run) || neverStarted(run)) && notRunRetryKey(key, run.id) === message.id,
+        )
+      )
+        this.deleteMessage(key, message.id);
   }
 
   // Stopping --------------------------------------------------------------------
@@ -15658,6 +15679,7 @@ export class ClawtrateClient {
       else delete rebuilt.listedAs;
       this.retainTaskRaw(key, rebuilt);
       this.setTranscript(key, () => withLive(rebuilt));
+      this.giveBackRefusedResends(key);
       for (const each of evicted) this.markRetryFilesGone(each.task, each.runId);
       const left = quietToRead(rebuilt.runs.filter((run) => quietBefore.has(run.id)));
       if (left.size > 0) void this.settleQuietLater(key, left, generation);

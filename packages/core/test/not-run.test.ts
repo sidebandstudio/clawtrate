@@ -3625,7 +3625,7 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
     const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
     const { client, transcript } = await openTask({ gateway });
     try {
-      // The automatic send is refused at the call, and the person deletes it.
+      // The automatic send is refused at the call, and gives way to the message's card.
       const id = client.sendMessage(KEY, "Check the disk.");
       await until(() => transcript().runs[0]?.bound === true);
       const again = notRunRetryKey(KEY, id);
@@ -3637,10 +3637,10 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
       };
       fail(gateway, id, UNAVAILABLE);
       await until(
-        () => transcript().outbox.find((message) => message.id === again)?.status === "failed",
+        () =>
+          gateway.calls("chat.send").length === 2 &&
+          !transcript().outbox.some((message) => message.id === again),
       );
-      client.deleteMessage(KEY, again);
-      expect(transcript().outbox.some((message) => message.id === again)).toBe(false);
       // A change of the turn limit revisits every task.
       await client.setTurnLimit(30);
       // A message whose failure this device learns only from history.
@@ -3669,6 +3669,39 @@ describe("a passing fault of the gateway's own: sent again once, by itself", () 
       ]);
     } finally {
       client.stop();
+    }
+  });
+
+  it("a send again the gateway refuses gives its place in the outbox back, and Try again sends it under the same key", async () => {
+    for (const reason of [UNAVAILABLE, "Error: The session is locked by another device."]) {
+      const gateway = gatewayWith([{ key: KEY, agentId: "otto", updatedAt: T0 }]);
+      const { client, transcript } = await openTask({ gateway });
+      try {
+        const id = client.sendMessage(KEY, "Check the disk.");
+        await until(() => transcript().runs[0]?.bound === true);
+        const again = notRunRetryKey(KEY, id);
+        const send = gateway.handlers["chat.send"]!;
+        let refuse = true;
+        gateway.handlers["chat.send"] = (params) => {
+          if ((params as Row).idempotencyKey === again && refuse)
+            throw new GatewayError({ code: "INVALID_REQUEST", message: "Refused." });
+          return send(params);
+        };
+        fail(gateway, id, reason);
+        await until(() => transcript().runs[0]?.state === "failed");
+        // The automatic send for a passing fault, or the person's Try again for any other reason.
+        if (!sendsOf(gateway, again).length && reason !== UNAVAILABLE) client.retryNotRun(KEY, id);
+        await until(() => sendsOf(gateway, again).length === 1);
+        await until(() => !transcript().outbox.some((message) => message.id === again));
+        // No copy the conversation doesn't draw holds a place: only the original's, if any.
+        expect(transcript().outbox.every((message) => message.id === id)).toBe(true);
+        refuse = false;
+        expect(client.retryNotRun(KEY, id)).toBe(again);
+        await until(() => transcript().runs.some((run) => run.id === again && run.bound));
+        expect(sendsOf(gateway, again)).toHaveLength(2);
+      } finally {
+        client.stop();
+      }
     }
   });
 
