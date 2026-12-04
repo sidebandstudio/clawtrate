@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_ID, CLIENT_MODE } from "../packages/core/src/client.ts";
+import { plainTaskName } from "../packages/core/src/task-names.ts";
 import { admitsDeviceToken as admits } from "../tools/dev-gateway/src/device-token.ts";
 import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
 import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
@@ -475,8 +476,8 @@ test("F-054: a small model names a new task, the same name on every device (#750
   }
 });
 
-test("F-054: a new task's first message titles it, never the name the gateway gives a task it can't title (#741)", async () => {
-  test.setTimeout(180_000);
+test("F-054: a task the gateway's models can't name gets a name with no model, and Regenerate name renames it from its menu (#741, #1673)", async () => {
+  test.setTimeout(240_000);
   const before = new Set((await listed("pip")).map((row) => row.key));
   await botRow(page, "Pip").first().click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
@@ -484,8 +485,8 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
   // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
   await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
-  // The scripted model answers this only with reasoning, so the gateway's model makes the task no
-  // title and the gateway names it one of its own: an adjective and a crustacean.
+  // The scripted model answers this only with reasoning, and its provider has no small model: the
+  // gateway's title call answers nothing, and the gateway names the task one of its own names.
   const words = `Plan the spring garden beds ${STAMP} #think-only`;
   await page.getByTestId("composer-input").fill(words);
   await page.getByTestId("composer-input").press("Enter");
@@ -500,31 +501,78 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
     )
     .toMatch(/^agent:pip:dashboard:/);
   made.add(key);
-  let name = "";
+  // The chain's last step: the name made from the message's opening words, kept on the gateway.
+  const plain = plainTaskName(words)!;
   await gateway
-    .poll(
-      async () => {
-        const row = (await describe(key)) as (Row & { displayName?: string }) | null;
-        name = row?.displayName ?? "";
-        return row?.label === undefined && /^[a-z]+-[a-z]+$/.test(name);
-      },
-      { timeout: 120_000, intervals: [2_000] },
-    )
-    .toBe(true);
-  // The person who sent it sees its words, in the header and the sidebar, and never the name.
+    .poll(async () => (await listed("pip")).find((each) => each.key === key)?.autoLabel ?? "", {
+      timeout: 60_000,
+      intervals: [1_000],
+    })
+    .toBe(plain);
   const row = page.locator(`.task[data-key="${key}"]`);
-  await expect(page.locator(".title-pill-task")).toHaveText(words, { timeout: 20_000 });
-  await expect(row).toContainText(words);
-  await expect(row).not.toContainText(name);
-  await reload(page);
-  await unfold(page, "Pip");
-  await expect(page.locator(`.task[data-key="${key}"]`)).toContainText(words, { timeout: 20_000 });
-  // A device that hasn't read the message yet shows a task with no title, not the name.
+  await expect(page.locator(".title-pill-task")).toHaveText(plain, { timeout: 20_000 });
+  await expect(row).toContainText(plain);
+  // The other device shows the same name, never the gateway's own or "New task".
   await unfold(second, "Pip");
-  await expect(second.locator(`.task[data-key="${key}"]`)).toContainText("New task", {
+  await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(plain, {
     timeout: 20_000,
   });
-  await expect(second.locator(`.task[data-key="${key}"]`)).not.toContainText(name);
+  // Regenerate name with no model that names: the row works, then one line says why.
+  await taskMenu(page, plain);
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The bot's model didn't write a name.",
+    { timeout: 60_000 },
+  );
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(row).toContainText(plain);
+  // With a small model on the gateway (a second scripted model), the same press renames it.
+  type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
+  type Provider = { models: Record<string, unknown>[] };
+  const got = await gatewayCall<Config>("config.get", {});
+  const own = got.config.models.providers.scripted!.models;
+  const small = { ...own[0]!, id: "dev-2", name: "Scripted small model" };
+  await gatewayCall("config.patch", {
+    raw: JSON.stringify({
+      models: { providers: { scripted: { models: [...own, small] } } },
+      agents: { defaults: { utilityModel: "scripted/dev-2" } },
+    }),
+    baseHash: got.hash,
+  });
+  try {
+    await taskMenu(page, plain);
+    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+    let name = "";
+    await gateway
+      .poll(
+        async () => {
+          name = (await listed("pip")).find((each) => each.key === key)?.autoLabel ?? "";
+          return name !== "" && name !== plain;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    await expect(row).toContainText(name, { timeout: 20_000 });
+    await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(name, {
+      timeout: 20_000,
+    });
+  } finally {
+    const now = await gatewayCall<Config>("config.get", {});
+    await gatewayCall("config.patch", {
+      raw: JSON.stringify({
+        models: { providers: { scripted: { models: own } } },
+        agents: { defaults: { utilityModel: null } },
+      }),
+      baseHash: now.hash,
+      replacePaths: ["models.providers.scripted.models"],
+    });
+  }
+  // Nothing was written to the gateway's settings for naming: this bot isn't on Codex.
+  const after = await gatewayCall<{ config: { agents?: { defaults?: { models?: object } } } }>(
+    "config.get",
+    {},
+  );
+  expect(after.config.agents?.defaults?.models ?? {}).not.toHaveProperty(["openai/gpt-6-luna"]);
 });
 
 test("F-055: two tasks of one bot never show each other's messages", async () => {

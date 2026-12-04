@@ -550,6 +550,7 @@ import {
   hasName,
   historyFirstText,
   nameTask,
+  namingSource,
   regenerateTaskName,
   repairNaming,
   replacePlainName,
@@ -834,6 +835,8 @@ export const MAX_FIRST_MESSAGE_TITLES = 200;
 export const UNNAMED_AFTER_MS = 10 * 60_000;
 /** The tasks with no name one connection names, most recent first, one at a time. */
 export const MAX_UNNAMED_PER_CONNECTION = 12;
+/** The gateways step 2 of naming is remembered for in this run (`repairsTried`); the oldest goes. */
+export const MAX_REPAIR_GATEWAYS = 16;
 
 /**
  * A title made from a task's first message, and the outgoing message it was made from while that
@@ -2400,8 +2403,12 @@ export class ClawtrateClient {
     string,
     { sessionId: string; botId: string; text: string; plain: string; gatewayId: string }
   >();
-  /** Old tasks with no name this connection has looked at (`nameUnnamed`), by key and session. */
+  /**
+   * Old tasks with no name the current connection has looked at (`nameUnnamed`), by key and
+   * session, up to `MAX_UNNAMED_PER_CONNECTION`; `unnamedEpoch` is that connection.
+   */
   private readonly unnamedSeen = new Set<string>();
+  private unnamedEpoch: number | null = null;
   /** The connection `nameUnnamed` runs on, while it runs; and whether models named nothing on it. */
   private unnamedRun: { epoch: number; modelsDown: boolean } | null = null;
   /** The gateways step 2 of naming was looked at on in this run (`repairNaming`). */
@@ -16562,6 +16569,10 @@ export class ClawtrateClient {
         ? {
             repair: async (bot: string) => {
               if (this.repairsTried.has(gatewayId)) return false;
+              if (this.repairsTried.size >= MAX_REPAIR_GATEWAYS) {
+                const oldest = this.repairsTried.values().next();
+                if (!oldest.done) this.repairsTried.delete(oldest.value);
+              }
               this.repairsTried.add(gatewayId);
               return repairNaming(request, bot);
             },
@@ -16593,7 +16604,13 @@ export class ClawtrateClient {
       const oldest = this.plainNames.keys().next();
       if (!oldest.done) this.plainNames.delete(oldest.value);
     }
-    this.plainNames.set(key, { sessionId, botId, text, plain: kept.name, gatewayId });
+    this.plainNames.set(key, {
+      sessionId,
+      botId,
+      text: namingSource(text),
+      plain: kept.name,
+      gatewayId,
+    });
   }
 
   /** Ask a model again for each task named with no model on this gateway, one at a time. */
@@ -16622,6 +16639,10 @@ export class ClawtrateClient {
   private async nameUnnamed(epoch: number): Promise<void> {
     if (this.unnamedRun || this.options.readOnly || !this.state.connection.canWrite) return;
     if (this.state.connection.gatewayId === null) return;
+    if (this.unnamedEpoch !== epoch) {
+      this.unnamedSeen.clear();
+      this.unnamedEpoch = epoch;
+    }
     const now = this.now();
     const unnamed = [...this.rows.values()]
       .filter((row) => {
@@ -16639,7 +16660,7 @@ export class ClawtrateClient {
         );
       })
       .sort((a, b) => (b.updatedAt as number) - (a.updatedAt as number))
-      .slice(0, MAX_UNNAMED_PER_CONNECTION);
+      .slice(0, MAX_UNNAMED_PER_CONNECTION - this.unnamedSeen.size);
     if (unnamed.length === 0) return;
     const run = { epoch, modelsDown: false };
     this.unnamedRun = run;
