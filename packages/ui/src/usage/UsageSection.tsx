@@ -22,10 +22,12 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
 import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
+  asOf,
   botBars,
+  costShort,
+  figureAge,
   botsLeftOut,
   budgetLine,
-  figureLine,
   full,
   kindWord,
   LIMITS_ERROR,
@@ -37,6 +39,7 @@ import {
   sourceBars,
   sourcesNote,
   stillCounted,
+  tokensText,
   USAGE_COUNTING,
   USAGE_LOADING,
   usageError,
@@ -46,8 +49,8 @@ import {
 import "./usage.css";
 
 /**
- * One provider limit: the share used and the reset first, in larger type over a
- * thicker bar; which provider and window, and the gateway's time, quieter above.
+ * One provider limit as a row of the Provider limits card: which provider and window, its share
+ * and reset as the value, and its bar under them. The gateway's time is the heading's.
  */
 function Limit({
   provider,
@@ -61,11 +64,11 @@ function Limit({
   const words = limitWords(provider, window, updatedAt);
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <div className="c-limit-which">{words.heading}</div>
-      <div className="c-limit-figures">
+      <span className="c-limit-which">{words.heading}</span>
+      <span className="c-limit-figures">
         <span className="c-limit-share">{words.share}</span>
         {words.reset && <span className="c-limit-reset">{words.reset}</span>}
-      </div>
+      </span>
       <div
         className="c-meter-bar"
         role="meter"
@@ -80,54 +83,94 @@ function Limit({
   );
 }
 
-/** The limits providers report: each window with its percentage, its reset and the gateway's time. */
+/** A group's heading, with when its figures are from said once beside it, and its "i". */
+function GroupHeading({
+  name,
+  when,
+  info,
+}: {
+  name: string;
+  when?: string | null;
+  info?: { id: string; text: ReactNode } | null;
+}) {
+  return (
+    <>
+      <h4 className="b-group c-group">
+        <span>
+          {name}
+          {info && <InfoTip id={info.id} about={name} />}
+        </span>
+        {when && <span className="c-group-when">{when}</span>}
+      </h4>
+      {info && <InfoCard id={info.id}>{info.text}</InfoCard>}
+    </>
+  );
+}
+
+/** The limits providers report: one card, a row each window, and the gateway's time once. */
 function Limits() {
   const state = useClawtrateState();
   const limits = state.usage?.limits;
-  if (!limits || limits.status === "unknown")
+  const note = {
+    id: "limits-note",
+    text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
+  };
+  if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
-      <p className="b-hint" style={{ marginTop: 0 }}>
-        {LIMITS_LOADING}
-      </p>
-    );
-  if (limits.status === "error")
-    return (
-      <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-error">
-        {LIMITS_ERROR}
-      </p>
+      <>
+        <GroupHeading name="Provider limits" info={note} />
+        <p
+          className="b-hint"
+          role="status"
+          style={{ marginTop: 0 }}
+          data-testid={limits?.status === "error" ? "limits-error" : undefined}
+        >
+          {limits?.status === "error" ? LIMITS_ERROR : LIMITS_LOADING}
+        </p>
+      </>
     );
   const reporting = limits.providers.filter((each) => each.windows.length > 0);
-  const silent = limits.providers.filter((each) => each.windows.length === 0);
+  // With nothing reported, one line says so; a provider that failed to say keeps its row.
+  const silent = limits.providers.filter(
+    (each) => each.windows.length === 0 && (reporting.length > 0 || each.error),
+  );
   return (
-    <div data-testid="limits">
-      {reporting.length === 0 && (
-        <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-none">
-          {limitsNone(limits.updatedAt)}
-        </p>
-      )}
-      {reporting.flatMap((provider) =>
-        provider.windows.map((window) => (
-          <Limit
-            key={`${provider.provider}:${window.label}`}
-            provider={provider.displayName}
-            window={window}
-            updatedAt={limits.updatedAt}
-          />
-        )),
-      )}
-      {silent.length > 0 && (
-        <dl className="facts c-silent" data-testid="limits-silent">
-          {silent.map((each) => (
-            <div key={each.provider}>
-              <dt>{each.displayName}</dt>
-              <dd title={each.error ?? undefined}>
-                {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
+    <>
+      <GroupHeading
+        name="Provider limits"
+        when={limits.updatedAt === null || reporting.length === 0 ? null : asOf(limits.updatedAt)}
+        info={note}
+      />
+      <div data-testid="limits">
+        {reporting.length === 0 && (
+          <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="limits-none">
+            {limitsNone(limits.updatedAt)}
+          </p>
+        )}
+        {reporting.length + silent.length > 0 && (
+          <div className="facts c-limits">
+            {reporting.flatMap((provider) =>
+              provider.windows.map((window) => (
+                <Limit
+                  key={`${provider.provider}:${window.label}`}
+                  provider={provider.displayName}
+                  window={window}
+                  updatedAt={limits.updatedAt}
+                />
+              )),
+            )}
+            {silent.map((each) => (
+              <div className="c-limit" key={each.provider} data-testid="limit-silent">
+                <span className="c-limit-which">{each.displayName}</span>
+                <span className="c-limit-figures" title={each.error ?? undefined}>
+                  {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -371,17 +414,22 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const report = useUsageReport(null, period, true, shown);
   const r = report.report;
+  // When the figures are from, said once by the heading.
+  const when = r ? figureAge(r.figure) : null;
   return (
     <>
-      <h4 className="b-group">
-        By bot
-        {left > 0 && <InfoTip id="usage-bots-note" about="By bot" />}
-      </h4>
-      {left > 0 && (
-        <InfoCard id="usage-bots-note">
-          {`${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`}
-        </InfoCard>
-      )}
+      <GroupHeading
+        name="By bot"
+        when={when}
+        info={
+          left > 0
+            ? {
+                id: "usage-bots-note",
+                text: `${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`,
+              }
+            : null
+        }
+      />
       <PeriodChoice value={period} onChange={setPeriod} />
       {report.status === "loading" && report.waiting && (
         <p className="b-hint" role="status" data-testid="usage-waiting">
@@ -422,28 +470,31 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
             </p>
           )}
           <Bars
+            when={when}
             testId="usage-bots"
             rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
           />
           <dl className="facts c-total">
             <div>
               <dt>Every bot</dt>
-              <dd data-testid="usage-all-total">{figureLine(r.figure)}</dd>
+              <dd data-testid="usage-all-total">
+                {`${tokensText(r.figure)} · ${costShort(r.figure.cost, r.figure.counting)}`}
+              </dd>
             </div>
           </dl>
-          <h4 className="b-group">
-            By source
-            {r.sources && <InfoTip id="usage-sources-note" about="By source" />}
-          </h4>
+          <GroupHeading
+            name="By source"
+            info={
+              r.sources
+                ? {
+                    id: "usage-sources-note",
+                    text: `Messages from other bots counts only runs a send's result names. The rest is not attributed, never charged to one message.${sourcesNote(r.sources, stillCounted(r))}`,
+                  }
+                : null
+            }
+          />
           {r.sources ? (
-            <>
-              <InfoCard id="usage-sources-note">
-                Messages from other bots counts only runs a send&apos;s result names. The rest is
-                not attributed, never charged to one message.
-                {sourcesNote(r.sources, stillCounted(r))}
-              </InfoCard>
-              <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
-            </>
+            <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
           ) : (
             <p className="b-hint" role="status" style={{ marginTop: 0 }}>
               Unavailable{r.detailError ? `: ${r.detailError}` : "."}
@@ -476,14 +527,6 @@ export function useUsageSection({
 }): { title: string; back: ReactNode; body: ReactNode; foot: ReactNode } {
   const body = (
     <div className="c-usage" data-testid="usage-section">
-      <h4 className="b-group" style={{ marginTop: 0 }}>
-        Provider limits
-        <InfoTip id="limits-note" about="Provider limits" />
-      </h4>
-      <InfoCard id="limits-note">
-        The gateway doesn&apos;t say which of your accounts a limit is about, and a limit says
-        nothing about what a run will do.
-      </InfoCard>
       <Limits />
       <h4 className="b-group">
         Budgets

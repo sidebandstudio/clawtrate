@@ -91,8 +91,10 @@ test("F-232: a figure still being counted says so, with its total marked so far 
   await expect(page.getByTestId("budget-meter")).toContainText("tokens this week so far");
   const settings = await settingsUsage(page);
   await expect(settings.getByTestId("usage-all-total")).toContainText(
-    "tokens so far · about $11.05 so far, still being counted",
+    "tokens so far · about $11.05 so far",
   );
+  // That it is still being counted is said once, by By bot's heading.
+  await expect(settings.locator(".c-group-when").last()).toHaveText("still being counted");
 });
 
 test("F-233: the context of the open task is the gateway's figure, and what fills it reads as unavailable", async ({
@@ -413,12 +415,14 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
   const settings = await settingsUsage(page);
   const limit = settings.getByTestId("limit");
   await expect(limit).toHaveCount(1);
-  await expect(limit.locator(".c-limit-which")).toHaveText("OpenAI · Weekly · as of 5:38 PM");
+  await expect(limit.locator(".c-limit-which")).toHaveText("OpenAI · Weekly");
   await expect(limit.locator(".c-limit-share")).toHaveText("62% used");
   await expect(limit.locator(".c-limit-reset")).toHaveText("resets Nov 17");
-  const silent = settings.getByTestId("limits-silent");
-  await expect(silent.locator("dt")).toHaveText("xAI");
-  await expect(silent.locator("dd")).toHaveText("No limits reported");
+  // The gateway's time, once, by the group's heading.
+  await expect(settings.locator(".c-group-when").first()).toHaveText("as of 5:38 PM");
+  const silent = settings.getByTestId("limit-silent");
+  await expect(silent.locator(".c-limit-which")).toHaveText("xAI");
+  await expect(silent.locator(".c-limit-figures")).toHaveText("No limits reported");
   // Which account a limit is about is behind the heading's "i".
   await expect(
     settings.getByRole("button", { name: "About Provider limits" }),
@@ -432,7 +436,7 @@ for (const [name, size] of [
   ["desktop", { width: 1440, height: 900 }],
   ["phone", { width: 390, height: 844 }],
 ] as const)
-  test(`F-235: a provider limit's share used and reset read first, over a 10 px bar, at ${name} width (fixture)`, async ({
+  test(`F-235: a provider limit's share used and reset on its row, over its bar, at ${name} width (fixture)`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
@@ -443,14 +447,12 @@ for (const [name, size] of [
       limit
         .locator(selector)
         .evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
-    // The share in the type scale's largest size, strong; the reset a step above body text.
-    expect(await px(".c-limit-share", "font-size")).toBe("17px");
-    expect(await px(".c-limit-share", "font-weight")).toBe("600");
-    expect(await px(".c-limit-reset", "font-size")).toBe("14px");
-    // Which provider and window, and the gateway's time, are smaller and quieter.
-    expect(await px(".c-limit-which", "font-size")).toBe("13px");
+    // A row of the card: its name and its value in the rows' one size, the bar under them.
+    const rowSize = await px(".c-limit-which", "font-size");
+    expect(await px(".c-limit-share", "font-size")).toBe(rowSize);
+    expect(await px(".c-limit-reset", "font-size")).toBe(rowSize);
     const bar = await limit.getByRole("meter").boundingBox();
-    expect(bar!.height).toBe(10);
+    expect(bar!.height).toBe(6);
     // Everything fits the width: nothing is cut or scrolls sideways.
     const share = (await limit.locator(".c-limit-share").boundingBox())!;
     const reset = (await limit.locator(".c-limit-reset").boundingBox())!;
@@ -576,7 +578,7 @@ test.describe("on a phone", () => {
     ] as const;
     for (const [i, [label, share, reset]] of expected.entries()) {
       const row = rows.nth(i);
-      await expect(row.locator(".c-limit-which")).toHaveText(`${name} · ${label} · as of 5:38 PM`);
+      await expect(row.locator(".c-limit-which")).toHaveText(`${name} · ${label}`);
       await expect(row.locator(".c-limit-share")).toHaveText(share);
       if (reset) await expect(row.locator(".c-limit-reset")).toHaveText(reset);
       else await expect(row.locator(".c-limit-reset")).toHaveCount(0);

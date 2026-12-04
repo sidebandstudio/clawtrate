@@ -448,7 +448,7 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
   ).toHaveCount(0);
   await expect(settings.getByTestId("usage-all-total")).toHaveText(
     new RegExp(
-      `^${(await gatewayTotal(null, "week")).total.toLocaleString("en-US")} tokens · about \\$0\\.00, as of \\d{1,2}:\\d{2} [AP]M$`,
+      `^${(await gatewayTotal(null, "week")).total.toLocaleString("en-US")} tokens · about \\$0\\.00$`,
     ),
   );
   // By source, for every bot: the parts add up to the gateway's total, nothing charged twice.

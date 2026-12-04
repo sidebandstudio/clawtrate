@@ -4,20 +4,20 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Usage" [level=3]
-    - heading "Provider limits About Provider limits" [level=4]:
+    - heading "Provider limits About Provider limits as of 5:38 PM" [level=4]:
       - text: Provider limits
       - button "About Provider limits"
-    - text: OpenAI · Weekly · as of 5:38 PM 62% used resets Nov 17
+      - text: as of 5:38 PM
+    - text: OpenAI · Weekly 62% used · resets Nov 17
     - 'meter "OpenAI''s Weekly limit: 62% used, as of 5:38 PM"'
-    - term: xAI
-    - definition: No limits reported
+    - text: xAI No limits reported
     - heading "Budgets About Budgets" [level=4]:
       - text: Budgets
       - button "About Budgets"
     - button "Otto · weekly · 1,640,000 of 2,500,000 tokens this week · your time. Shown only. Change.": Otto 1,640,000 of 2,500,000 tokens this week
     - button "Routine Weekly cleanup (Otto) · daily · 41,000 of 200,000 tokens today · your time. Shown only. Change.": Routine Weekly cleanup (Otto) 41,000 of 200,000 tokens today
     - button "Add a budget"
-    - heading "By bot" [level=4]
+    - heading "By bot as of 5:39 PM" [level=4]
     - radiogroup "Period":
       - radio "Today"
       - radio "This week" [checked]
@@ -30,7 +30,7 @@
       - 'listitem "Pip: 379,000 tokens, as of 5:39 PM"': Pip
       - 'listitem "Quartermaster of the Family Calendar and Errands: 0 tokens, as of 5:39 PM"': Quartermaster of the Family Calendar and Errands
     - term: Every bot
-    - definition: 4,820,000 tokens · about $11.05, as of 5:39 PM
+    - definition: 4,820,000 tokens · about $11.05
     - heading "By source About By source" [level=4]:
       - text: By source
       - button "About By source"
