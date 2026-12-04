@@ -314,11 +314,35 @@ async function main(): Promise<number> {
       writeFileSync(join(repo, "README.md"), "Hosted check project.\n");
       const added = t3(home, ["project", "add", repo, "--title", "Hosted check"]);
       expect(added.status === 0, `t3 project add failed: ${clean(added.out)}`);
-      const started = t3(home, ["thread", "start", repo, "Hosted check thread.", "--json"]);
-      answers.threadStart = { status: started.status, output: clean(started.out) };
-      expect(started.status === 0, `t3 thread start failed: ${clean(started.out)}`);
-      const id = String(json(started.out).threadId ?? "");
-      expect(id !== "", "t3 thread start named no thread");
+      // No provider account here, so no project default model: an explicit one is tried after.
+      const attempts: Json[] = [];
+      let id = "";
+      for (const model of [
+        [],
+        ["--provider", "codex", "--model", "gpt-5.5"],
+        ["--provider", "claudeAgent", "--model", "claude-opus-5-5"],
+      ]) {
+        const started = t3(home, [
+          "thread",
+          "start",
+          "--project",
+          repo,
+          ...model,
+          "--json",
+          "Hosted check thread.",
+        ]);
+        attempts.push({
+          model: model.join(" "),
+          status: started.status,
+          output: clean(started.out),
+        });
+        if (started.status === 0) {
+          id = String(json(started.out).threadId ?? "");
+          break;
+        }
+      }
+      answers.threadStart = attempts;
+      expect(id !== "", `t3 thread start made no thread: ${clean(JSON.stringify(attempts))}`);
       const { thread } = threadTexts(home, id);
       answers.thread = Object.fromEntries(
         Object.entries(thread).filter(([, value]) => typeof value !== "object"),
