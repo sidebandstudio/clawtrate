@@ -1000,7 +1000,9 @@ describe("signing in to T3 Code", () => {
     const other = engineOn(signingGateway(), { setThrows: () => throwing });
     await other.engine.start(ADDRESS, STAMP);
     throwing = true;
-    await expect(other.engine.leaving()).resolves.toBeUndefined();
+    const leaving = other.engine.leaving();
+    await other.pass(T3_LEAVE_MS);
+    await expect(leaving).resolves.toBeUndefined();
   });
 
   it("a switch-off refused because the entry changed to another address is not sent again", async () => {
