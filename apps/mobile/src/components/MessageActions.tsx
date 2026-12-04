@@ -110,6 +110,7 @@ export type MessageEnv = {
    */
   quoted: ReadonlyMap<string, ReplyTarget>;
   copy: (messageId: string, text: string, bubbleKey?: string) => void;
+  canReadWhole: boolean;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
@@ -412,7 +413,8 @@ export function useMessageActions({
     else if (whole.current()) readSelection(selection, whole);
   };
   const [last] = useState(() => createLast<object>());
-  const drawn = last([botName, writes, transcript?.reactions, quoted], () => ({}));
+  const canReadWhole = sameGateway && connection.status === "connected";
+  const drawn = last([botName, writes, canReadWhole, transcript?.reactions, quoted], () => ({}));
   const env = useCurrent<MessageEnv>(
     transcript
       ? {
@@ -430,6 +432,7 @@ export function useMessageActions({
           },
           quoted,
           copy: (id, text, key) => void copy(id, text, key),
+          canReadWhole,
           select,
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),

@@ -803,6 +803,9 @@ async function draw(
     drawn.renderer = create(tree(screen), { createNodeMock });
   });
   drawn.update = (next) => act(async () => drawn.renderer.update(tree(next)));
+  if (!shown.isMain)
+    for (const line of all(drawn, "run-line"))
+      if (line.props.accessibilityState?.expanded === false) await press(line);
   return drawn;
 }
 
