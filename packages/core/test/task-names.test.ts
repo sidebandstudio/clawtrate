@@ -432,7 +432,7 @@ describe("the gateway's repair (step 2)", () => {
       }
       throw new Error(`unexpected ${method}`);
     };
-    expect(await repairNaming(request, "main")).toBe(true);
+    expect(await repairNaming(request, (_id, send) => send(), "main")).toBe(true);
     expect(asked.filter((each) => each.method === "config.patch")).toEqual([
       {
         method: "config.patch",
@@ -444,7 +444,7 @@ describe("the gateway's repair (step 2)", () => {
     ]);
     // Read back once after, then never again: the setting it wrote is its receipt on the gateway.
     asked.length = 0;
-    expect(await repairNaming(request, "main")).toBe(false);
+    expect(await repairNaming(request, (_id, send) => send(), "main")).toBe(false);
     expect(asked.some((each) => each.method === "config.patch")).toBe(false);
   });
 

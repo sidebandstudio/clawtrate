@@ -641,16 +641,21 @@ export function needsRepair(bots: unknown, auth: unknown, config: unknown, botId
  * Step 2 for one bot, on an admin connection: when the gateway shows the case (`needsRepair`),
  * one `config.patch` of `REPAIR_PATCH` with the hash it was read with, then a fresh read that
  * shows it. True only when the write was made and read back. A changed hash means another write
- * came first: nothing is sent again.
+ * came first: nothing is sent again. The bot's account status is read through `readStatus`
+ * (`AccountsEngine.readStatus`), which numbers it as it goes out.
  */
 export async function repairNaming(
   request: (method: string, params: unknown) => Promise<unknown>,
+  readStatus: (botId: string, send: () => Promise<unknown>) => Promise<unknown>,
   botId: string,
 ): Promise<boolean> {
   const call = (method: string, params: unknown) =>
     bounded(request(method, params), REPAIR_CALL_MS);
   const bots = await call("agents.list", {});
-  const auth = await call("models.authStatus", { agentId: botId });
+  const auth = await bounded(
+    readStatus(botId, () => request("models.authStatus", { agentId: botId })),
+    REPAIR_CALL_MS,
+  );
   const read = await call("config.get", {});
   if (!needsRepair(bots, auth, read, botId)) return false;
   const hash = asRecord(read)?.hash;

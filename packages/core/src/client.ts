@@ -16588,7 +16588,7 @@ export class ClawtrateClient {
                 if (!oldest.done) this.repairsTried.delete(oldest.value);
               }
               this.repairsTried.add(gatewayId);
-              return repairNaming(request, bot);
+              return repairNaming(request, (id, send) => this.accounts.readStatus(id, send), bot);
             },
           }
         : {}),
