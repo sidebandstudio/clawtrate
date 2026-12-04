@@ -478,7 +478,13 @@ export class ThisMac {
       this.useBegan = null;
       if (this.ctx.get().status === "working") this.note("the bot's use of the computer ended");
       this.ctx.host.onUse(null);
-      if (this.node) this.patch({ status: this.readyWord(), bot: null });
+      if (this.node) {
+        // Working ends; a permission found missing during the use stays said. Then the state is
+        // read again, so the row says what is true now.
+        const status = this.ctx.get().status;
+        this.patch(status === "working" ? { status: this.readyWord(), bot: null } : { bot: null });
+        void this.refresh();
+      }
       return;
     }
     // The pill names a bot only once the use is tied to its task; until then, "a bot".
