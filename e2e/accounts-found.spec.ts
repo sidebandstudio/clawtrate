@@ -5,6 +5,12 @@
 // Codex sign-in file. First setup's Connect an account then offers the key and Codex above the
 // providers, under the gateway's name, never Claude Code, and never as ready.
 //
+// One press then connects a found key for the bot being made, by the gateway's real activation
+// (`openclaw.setup.activate`): a made-up OpenAI key in the same environment, with the gateway's
+// `openai` provider pointed at the instance's own scripted model, so the activation's live request
+// reaches no real provider. The gateway's config read before and after may differ only in the new
+// bot's own entry and the model added to `agents.defaults.models` where that list exists.
+//
 // The finder runs every agent tool's version check it can find and, on macOS, the Codex inside
 // apps under /Applications: on a person's computer those are their own, signed-in tools. So this
 // spec runs only on a GitHub-hosted Linux runner, which GitHub discards after the job, and is
@@ -31,6 +37,27 @@ import { cleanUp, saveRecord, TEMP_PREFIX, type RunRecord } from "./run-record.t
 const RECORDS = join(import.meta.dirname, "../tools/dev-gateway/.run/e2e");
 /** A made-up key, of no provider's form. */
 const KEY = `made-up-anthropic-${randomBytes(6).toString("hex")}`;
+const OPENAI_KEY = `made-up-openai-${randomBytes(6).toString("hex")}`;
+/** The model OpenClaw's finder names for an OpenAI key in the environment. */
+const OPENAI_MODEL = "gpt-6-astra";
+
+type Config = Record<string, unknown>;
+
+/** Every leaf of a config, by its dotted path: arrays are leaves. */
+function leaves(value: unknown, path = "", out = new Map<string, string>()): Map<string, string> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    for (const [key, child] of Object.entries(value))
+      leaves(child, path ? `${path}.${key}` : key, out);
+  } else out.set(path, JSON.stringify(value));
+  return out;
+}
+
+/** The paths whose values differ between two configs. */
+function changed(before: Config, after: Config): string[] {
+  const a = leaves(before);
+  const b = leaves(after);
+  return [...new Set([...a.keys(), ...b.keys()])].filter((key) => a.get(key) !== b.get(key)).sort();
+}
 
 const hosted =
   process.env.GITHUB_ACTIONS === "true" &&
@@ -109,9 +136,52 @@ test("first setup offers the key and the Codex the gateway's finder found", asyn
         tokens: { access_token: "made-up-access", refresh_token: "made-up-refresh" },
       }),
     );
-    // The key, in the gateway's own environment.
-    const set = await dev.runner.run(["config", "set", "env.vars.ANTHROPIC_API_KEY", KEY]);
-    expect(set.status, set.stderr).toBe(0);
+    // The keys, in the gateway's own environment.
+    for (const [name, value] of [
+      ["ANTHROPIC_API_KEY", KEY],
+      ["OPENAI_API_KEY", OPENAI_KEY],
+    ]) {
+      const set = await dev.runner.run(["config", "set", `env.vars.${name}`, value!]);
+      expect(set.status, set.stderr).toBe(0);
+    }
+    // The gateway's OpenAI provider, on the instance's own scripted model: the activation's live
+    // request goes there and nowhere else.
+    await expect
+      .poll(
+        async () => {
+          const read = await callGateway<{ hash: string }>(dev, "config.get", {});
+          const patch = {
+            models: {
+              providers: {
+                openai: {
+                  baseUrl: `http://127.0.0.1:${running!.providerPort}/v1`,
+                  api: "openai-completions",
+                  models: [
+                    {
+                      id: OPENAI_MODEL,
+                      name: "Scripted stand-in",
+                      reasoning: true,
+                      input: ["text"],
+                      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                      contextWindow: 128000,
+                      maxTokens: 8192,
+                    },
+                  ],
+                },
+              },
+            },
+          };
+          return callGateway(dev, "config.patch", {
+            raw: JSON.stringify(patch),
+            baseHash: read.hash,
+          }).then(
+            () => true,
+            () => false,
+          );
+        },
+        { timeout: 60_000, intervals: [2000] },
+      )
+      .toBe(true);
 
     // The real finder sees all three; the app is checked against what it answered.
     let kinds: string[] = [];
@@ -124,7 +194,9 @@ test("first setup offers the key and the Codex the gateway's finder found", asyn
             {},
           ).catch(() => ({ candidates: [] }));
           kinds = found.candidates.map((each) => each.kind);
-          return ["anthropic-api-key", "codex-cli", "claude-cli"].every((k) => kinds.includes(k));
+          return ["anthropic-api-key", "openai-api-key", "codex-cli", "claude-cli"].every((k) =>
+            kinds.includes(k),
+          );
         },
         { timeout: 120_000, intervals: [2000] },
       )
@@ -178,7 +250,7 @@ test("first setup offers the key and the Codex the gateway's finder found", asyn
     await expect(dialog.getByRole("list", { name: "Providers" })).toBeVisible();
     const found = dialog.getByTestId("found");
     await expect(found).toBeVisible({ timeout: 60_000 });
-    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await expect(found.locator("[data-found]")).toHaveCount(3);
     await expect(found.locator('[data-found="anthropic-api-key"]')).toHaveText(
       /^\s*Anthropic\s*API key\s*$/,
     );
@@ -187,13 +259,43 @@ test("first setup offers the key and the Codex the gateway's finder found", asyn
     await expect(found.locator('[data-found="claude-cli"]')).toHaveCount(0);
     await expect(found).not.toContainText(/Claude Code|connected|ready|signed in/i);
     const rows = (latest as ClawtrateState | null)?.accounts.found?.rows ?? [];
-    expect(rows.map((row) => row.kind).sort()).toEqual(["anthropic-api-key", "codex-cli"]);
+    expect(rows.map((row) => row.kind).sort()).toEqual([
+      "anthropic-api-key",
+      "codex-cli",
+      "openai-api-key",
+    ]);
     // A found row is a hint: nothing about it is an account the gateway lists.
     expect((latest as ClawtrateState | null)?.accounts.accounts).toEqual([]);
 
-    // Pressed, the key goes on the way an Anthropic key connects today.
-    await found.locator('[data-found="anthropic-api-key"]').click();
-    await expect(dialog.getByTestId("api-key")).toBeVisible();
+    // Pressed, a found key is the bot's account; Create bot makes the bot and connects the key
+    // for it alone, by the gateway's own activation.
+    await found.locator('[data-found="openai-api-key"]').click();
+    await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+    await expect(dialog.getByText("Uses OpenAI API key.")).toBeVisible();
+    const before = (await callGateway<{ config: Config }>(dev, "config.get", {})).config;
+    await dialog.getByRole("button", { name: "Create bot" }).click();
+    await expect
+      .poll(() => (latest as ClawtrateState | null)?.accounts.creation?.status ?? null, {
+        timeout: 150_000,
+      })
+      .toBe("created");
+    const botId = (latest as ClawtrateState | null)!.accounts.creation!.botId!;
+    const after = (await callGateway<{ config: Config }>(dev, "config.get", {})).config;
+    const agents = (config: Config) => config.agents as Config;
+    const defaults = (config: Config) => agents(config).defaults as Config;
+    const listed = defaults(before).models !== undefined;
+    const outside = changed(before, after).filter(
+      (path) =>
+        !path.startsWith(`agents.entries.${botId}.`) &&
+        !path.startsWith("meta.") &&
+        !(listed && path.startsWith(`agents.defaults.models.openai/${OPENAI_MODEL}`)),
+    );
+    process.stdout.write(`config changed: ${changed(before, after).join(", ")}\n`);
+    expect(outside).toEqual([]);
+    // The bot runs on the key's model; the gateway's own default route is as it was.
+    const entry = (agents(after).entries as Record<string, Config>)[botId]!;
+    expect((entry.model as Config).primary).toBe(`openai/${OPENAI_MODEL}`);
+    expect(defaults(after).model).toEqual(defaults(before).model);
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }
