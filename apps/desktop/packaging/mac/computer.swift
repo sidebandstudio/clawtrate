@@ -272,18 +272,23 @@ func build(_ event: [String: Any]) throws -> CGEvent {
     }
 }
 
-/// The process owning the frontmost on-screen window under a global point, if any.
-func ownerAt(_ point: CGPoint) -> Int? {
+/// Whether a global point is on a window of an excluded process: the on-screen windows under it,
+/// front to back, up to the first ordinary window of another app. Another app's window above the
+/// ordinary level can be see-through where it is not drawn (the Dock's covers the whole screen), so
+/// it is passed over and an excluded window under it still counts.
+func onExcludedWindow(_ point: CGPoint, exclude: Set<Int>) -> Bool {
     let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
         as? [[String: Any]]) ?? []
     for info in list {
         guard let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
               let raw = info[kCGWindowBounds as String] as? NSDictionary,
-              let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point)
+              let bounds = CGRect(dictionaryRepresentation: raw), bounds.contains(point),
+              let owner = info[kCGWindowOwnerPID as String] as? Int
         else { continue }
-        return info[kCGWindowOwnerPID as String] as? Int
+        if exclude.contains(owner) { return true }
+        if ((info[kCGWindowLayer as String] as? Int) ?? 0) <= 0 { return false }
     }
-    return nil
+    return false
 }
 
 /// What refuses this event now, or nil: checked just before it is posted.
@@ -301,7 +306,7 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
     case "scroll": CGEvent(source: nil)?.location
     default: nil
     }
-    if let point, let owner = ownerAt(point), exclude.contains(owner) { return "own-window" }
+    if let point, onExcludedWindow(point, exclude: exclude) { return "own-window" }
     return nil
 }
 
