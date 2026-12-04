@@ -358,13 +358,9 @@ export function withRunActivity(
         }
       }
     }
-    if (
-      target.row.finished ||
-      target.details.length ||
-      needsApproval ||
-      replyPlace(run) !== undefined
-    )
-      target.at = start;
+    // Only a disclosure takes the prompt or reply as its anchor. A status without
+    // activity stays at the end, where someone following a long reply can see it.
+    if (target.row.finished || target.details.length || needsApproval) target.at = start;
     if (needsApproval) kept.push({ row: { kind: "approval", id: run.id }, at: target.at });
   }
 

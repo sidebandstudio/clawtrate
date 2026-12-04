@@ -1693,7 +1693,7 @@ describe("the iOS app", () => {
     await checkChat("accent", "bubbles-restored");
   });
 
-  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and each action as one line in the engine's words", async ({
+  it("F-063 F-065: on iPhone, a task's chat opens on its title under the header band, puts a stamp before the first message and after a pause, shows your messages and the bot's as bubbles with the bot's markdown and tables that scroll sideways, and opens the run's activity to show its action lines", async ({
     annotate,
   }) => {
     const DISK_ASK = "The media box says the disk is 94% full. What is eating the space?";
@@ -1738,12 +1738,14 @@ describe("the iOS app", () => {
     await shoot("transcript-strip");
     await proxy.restore();
     // The app reconnects on its own; nothing is tapped that reconnecting takes away.
+    const activity = { id: "run-line", text: "Worked.* · 2 actions.*" };
     await steps("strip-gone", [
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      // The card's line is a container; its words are its accessible name.
-      scrollTo({ text: "Read AGENTS\\.md.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+      scrollTo(activity, "UP", TRANSCRIPT_SCROLL_MS),
+      tap(activity),
+      scrollTo({ id: "action-line", text: "Read AGENTS\\.md.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }, 20_000),
       ...backToBots(),

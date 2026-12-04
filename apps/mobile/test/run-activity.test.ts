@@ -294,3 +294,18 @@ it("F-662: before the prompt loads, the disclosure is already above that run's r
   expect(relevant(t)).toEqual([run.id, `live:${run.id}`]);
   expect(relevant({ ...t, items: [items[0]!] })).toEqual([items[0]!.id, run.id, `live:${run.id}`]);
 });
+
+it("F-081: a reply streaming without steps leaves its status below the bubble", () => {
+  const writing = { ...run, anchorItemId: items[0]!.id, text: "Here it is." };
+  const projected = (loaded: Transcript["items"]) =>
+    project(transcript({ items: loaded, runs: [writing] })).filter((row) => row.kind !== "stamp");
+  for (const loaded of [[], [items[0]!]]) {
+    const rows = projected(loaded);
+    expect(rows.slice(-2).map(({ id }) => id)).toEqual([`live:${run.id}`, run.id]);
+    expect(rows.at(-1)).toMatchObject({
+      kind: "activity",
+      details: [],
+      running: { kind: "running" },
+    });
+  }
+});
