@@ -1,6 +1,6 @@
 // Accounts found for the person (bots.md section 5): the gateway's own finder,
 // `openclaw.setup.detect`, looks on the gateway's computer for model accounts that are already
-// there (a key in its environment, a ChatGPT sign-in Codex saved, a model running locally) and
+// there (a key in its environment, Codex with a credential saved, a model running locally) and
 // Clawtrate offers what it finds where an account is connected. It is asked only on a connection
 // with admin whose hello lists the method, once a connection; a finder that is slow, fails or
 // times out shows nothing and holds nothing. What it finds is a hint: nothing here says signed in
@@ -22,10 +22,11 @@ export const MAX_FOUND = 8;
 
 /**
  * Where it was found, in the words the row says it: `key`, a provider's key in the gateway's
- * environment; `chatgpt`, a ChatGPT sign-in Codex saved on the gateway's computer; `local`, a
+ * environment; `codex`, Codex with a credential saved on the gateway's computer (a ChatGPT
+ * sign-in or a key: the finder doesn't say which); `local`, a
  * model running on it.
  */
-export type FoundWhere = "key" | "chatgpt" | "local";
+export type FoundWhere = "key" | "codex" | "local";
 
 export type FoundAccount = {
   /** The finder's kind, as its activation takes it back: `anthropic-api-key`, `codex-cli`, `provider-auto:<choice>`. */
@@ -55,7 +56,7 @@ const str = (value: unknown): string | null =>
  * Gemini CLI, which the finder itself drops; `existing-model`, the gateway's default model, a
  * route already set rather than an account; `saved-auth:` sign-ins, which the gateway's account
  * read already lists with their owners; a utility model, which can't run a bot; and a Codex that
- * is only installed, with no sign-in saved.
+ * is only installed, with no credential saved.
  */
 export function readFound(answer: unknown): FoundAccount[] {
   const candidates = asRecord(answer)?.candidates;
@@ -72,15 +73,16 @@ export function readFound(answer: unknown): FoundAccount[] {
     let where: FoundWhere | null = null;
     if (kind === "openai-api-key" || kind === "anthropic-api-key") where = "key";
     else if (kind === "codex-cli") {
-      // 2026.11.13 and later say so in `credentials`; 2026.10.6 only in its detail.
-      const signedIn =
+      // A credential file is there: 2026.11.13 and later say so in `credentials`, for any
+      // non-empty `auth.json`; 2026.10.6 only in its detail. Not that it is a ChatGPT sign-in.
+      const saved =
         candidate.credentials === true ||
         (candidate.credentials === undefined &&
           (str(candidate.detail) ?? "").includes("stored credentials found"));
-      if (signedIn) where = "chatgpt";
+      if (saved) where = "codex";
     } else if (kind.startsWith("provider-auto:")) where = "local";
     if (!where || rows.some((row) => row.kind === kind)) continue;
-    rows.push({ kind, provider: where === "chatgpt" ? "openai" : provider, where, model, label });
+    rows.push({ kind, provider: where === "codex" ? "openai" : provider, where, model, label });
     if (rows.length >= MAX_FOUND) break;
   }
   return rows;

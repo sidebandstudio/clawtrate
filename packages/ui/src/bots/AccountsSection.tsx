@@ -512,15 +512,11 @@ export function useAccountsSection({
               )}
             </div>
           )}
-          {found.length > 0 && (
-            <div>
-              <h4 className="b-group">Found on your gateway</h4>
-              <FoundRows
-                choices={found}
-                onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
-              />
-            </div>
-          )}
+          <FoundRows
+            choices={found}
+            connection={connection}
+            onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+          />
         </>
       )}
       {!accounts.labels && accounts.accounts.length > 0 && (

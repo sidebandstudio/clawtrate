@@ -1,6 +1,6 @@
 // Accounts the gateway's finder found on its computer (`found-accounts.ts` in core), offered where
-// an account is connected: one row each, with the provider's logo and a few words for where it
-// was found. A row is a hint, never "signed in" or "ready": pressing it goes on the way that
+// an account is connected: under the gateway's name, one row each, with the provider's logo and
+// what it is. A row is a hint, never "signed in" or "ready": pressing it goes on the way that
 // account connects. The finder is asked when the screen opens, without asking the person; the
 // screen never waits for it, and a finder that fails says nothing.
 
@@ -12,6 +12,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect } from "react";
 import { useBridge } from "../bridge.tsx";
+import { gatewayLabel } from "../format.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { ProviderLogo, type LogoKey } from "./logos/ProviderLogo.tsx";
 import { KNOWN_PROVIDERS, providerTiles, type ProviderTile } from "./provider-tiles.ts";
@@ -20,9 +21,9 @@ import { providerName } from "./words.ts";
 /** Where a found account connects: its provider's tile, or the key path for its provider. */
 export type FoundPath = { tile: ProviderTile } | { key: string };
 
-const WHERE: Record<FoundAccount["where"], string> = {
-  key: "API key on this gateway",
-  chatgpt: "ChatGPT sign-in on this gateway",
+const WHAT: Record<FoundAccount["where"], string> = {
+  key: "API key",
+  codex: "Codex",
   local: "Local model",
 };
 
@@ -64,39 +65,46 @@ export function foundChoices(
   return out;
 }
 
+/** The rows, under the name of the gateway whose computer was looked at. */
 export function FoundRows({
   choices,
+  connection,
   onChoose,
 }: {
   choices: ReadonlyArray<{ row: FoundAccount; path: FoundPath }>;
+  connection: ConnectionState;
   onChoose: (path: FoundPath) => void;
 }) {
   if (choices.length === 0) return null;
+  const where = `Found on ${connection.gatewayName ?? gatewayLabel(connection.gatewayUrl)}`;
   return (
-    <ul className="b-choices b-found" aria-label="Found on your gateway" data-testid="found">
-      {choices.map(({ row, path }) => {
-        const known = KNOWN_PROVIDERS.find((entry) => entry.providers.includes(row.provider));
-        const name = row.where === "local" ? row.label : providerName(row.provider);
-        const logo =
-          row.where === "local" ? (LOCAL_LOGOS[row.provider] ?? null) : (known?.logo ?? null);
-        return (
-          <li key={row.kind}>
-            <button
-              type="button"
-              className="b-choice"
-              data-found={row.kind}
-              onClick={() => onChoose(path)}
-            >
-              <ProviderLogo logo={logo} name={name} />
-              <span className="b-choice-text">
-                <span className="b-choice-title">{name}</span>
-                <span className="b-choice-sub">{WHERE[row.where]}</span>
-              </span>
-              <ChevronIcon />
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="b-found">
+      <h4 className="b-group">{where}</h4>
+      <ul className="b-choices" aria-label={where} data-testid="found">
+        {choices.map(({ row, path }) => {
+          const known = KNOWN_PROVIDERS.find((entry) => entry.providers.includes(row.provider));
+          const name = row.where === "local" ? row.label : providerName(row.provider);
+          const logo =
+            row.where === "local" ? (LOCAL_LOGOS[row.provider] ?? null) : (known?.logo ?? null);
+          return (
+            <li key={row.kind}>
+              <button
+                type="button"
+                className="b-choice"
+                data-found={row.kind}
+                onClick={() => onChoose(path)}
+              >
+                <ProviderLogo logo={logo} name={name} />
+                <span className="b-choice-text">
+                  <span className="b-choice-title">{name}</span>
+                  <span className="b-choice-sub">{WHAT[row.where]}</span>
+                </span>
+                <ChevronIcon />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

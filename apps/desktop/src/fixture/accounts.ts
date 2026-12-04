@@ -62,7 +62,7 @@
 //                             too long to keep) or indirect (the backups come from a file the
 //                             config includes; indirectlong: one with an 80-character name)
 //   found=1                   the gateway's finder answers a moment after it is asked: an
-//                             Anthropic key in its environment, a ChatGPT sign-in Codex saved
+//                             Anthropic key in its environment, Codex with a credential saved
 //                             and Ollama running (made up); found=slow: it answers on
 //                             releaseFound() only
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
@@ -296,7 +296,7 @@ const FOUND_ROWS: FoundAccount[] = [
   {
     kind: "codex-cli",
     provider: "openai",
-    where: "chatgpt",
+    where: "codex",
     model: "openai/gpt-6-astra",
     label: "Codex",
   },

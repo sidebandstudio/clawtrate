@@ -565,6 +565,7 @@ export function useConnect({
         )}
         <FoundRows
           choices={found}
+          connection={connection}
           onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
         />
         <p className="b-lead">

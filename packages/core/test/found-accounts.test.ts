@@ -92,7 +92,7 @@ const detected = (candidates: Json[]) => ({
 });
 
 describe("what the finder found", () => {
-  it("offers a gateway's key, a saved ChatGPT sign-in and a local model, and nothing else", () => {
+  it("offers a gateway's key, Codex with a credential saved and a local model, and nothing else", () => {
     expect(readFound(detected(CANDIDATES_10_6))).toEqual([
       {
         kind: "anthropic-api-key",
@@ -104,7 +104,7 @@ describe("what the finder found", () => {
       {
         kind: "codex-cli",
         provider: "openai",
-        where: "chatgpt",
+        where: "codex",
         model: "openai/gpt-6-astra",
         label: "Codex",
       },
@@ -144,7 +144,7 @@ describe("what the finder found", () => {
           },
         ]),
       ).map((row) => row.where),
-    ).toEqual(["chatgpt"]);
+    ).toEqual(["codex"]);
   });
 
   it("reads nothing from an answer it can't read", () => {

@@ -2,8 +2,8 @@
 // fresh gateway whose own environment has a made-up Anthropic key (the config's `env.vars`, which
 // OpenClaw applies to its process on every config read), whose `PATH` starts with a stand-in
 // `codex` and a stand-in `claude` that both answer `--version`, and whose own home has a made-up
-// Codex sign-in file. First setup's Connect an account then offers the key and the ChatGPT sign-in
-// above the providers, never Claude Code, and never as ready.
+// Codex sign-in file. First setup's Connect an account then offers the key and Codex above the
+// providers, under the gateway's name, never Claude Code, and never as ready.
 //
 // The finder runs every agent tool's version check it can find and, on macOS, the Codex inside
 // apps under /Applications: on a person's computer those are their own, signed-in tools. So this
@@ -62,9 +62,7 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
   );
 }
 
-test("first setup offers the key and the ChatGPT sign-in the gateway's finder found", async ({
-  page,
-}) => {
+test("first setup offers the key and the Codex the gateway's finder found", async ({ page }) => {
   test.setTimeout(420_000);
   const run = randomBytes(4).toString("hex");
   const record: RunRecord = {
@@ -181,12 +179,11 @@ test("first setup offers the key and the ChatGPT sign-in the gateway's finder fo
     const found = dialog.getByTestId("found");
     await expect(found).toBeVisible({ timeout: 60_000 });
     await expect(found.locator("[data-found]")).toHaveCount(2);
-    await expect(found.locator('[data-found="anthropic-api-key"]')).toContainText(
-      "API key on this gateway",
+    await expect(found.locator('[data-found="anthropic-api-key"]')).toHaveText(
+      /^\s*Anthropic\s*API key\s*$/,
     );
-    await expect(found.locator('[data-found="codex-cli"]')).toContainText(
-      "ChatGPT sign-in on this gateway",
-    );
+    await expect(found.locator('[data-found="codex-cli"]')).toHaveText(/^\s*OpenAI\s*Codex\s*$/);
+    await expect(dialog.getByRole("heading", { name: /^Found on / })).toBeVisible();
     await expect(found.locator('[data-found="claude-cli"]')).toHaveCount(0);
     await expect(found).not.toContainText(/Claude Code|connected|ready|signed in/i);
     const rows = (latest as ClawtrateState | null)?.accounts.found?.rows ?? [];

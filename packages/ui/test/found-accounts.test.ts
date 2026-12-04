@@ -27,6 +27,7 @@ const admin: ConnectionState = {
   canWrite: true,
   canAdmin: true,
   gatewayId: "gateway-a",
+  gatewayName: "Studio",
   target: 7,
   connectedAt: 100,
   serverVersion: "2026.10.6",
@@ -49,7 +50,7 @@ const ROWS: FoundAccount[] = [
   {
     kind: "codex-cli",
     provider: "openai",
-    where: "chatgpt",
+    where: "codex",
     model: "openai/gpt-6-astra",
     label: "Codex",
   },
@@ -73,7 +74,6 @@ function state(
     readOn: { gatewayId: "gateway-a", target: 7, connectedAt: 100 },
     accounts: options.accounts ?? [],
     methods: [
-      {
       ...(options.noKeyForm
         ? [
             {
@@ -88,6 +88,7 @@ function state(
             },
           ]
         : []),
+      {
         id: "openai/openai",
         provider: "openai",
         providerLabel: "OpenAI",
@@ -174,12 +175,11 @@ const text = (html: string) =>
 const foundList = (html: string) => /<ul[^>]*data-testid="found"[^>]*>.*?<\/ul>/s.exec(html)?.[0];
 
 describe("found accounts in Connect an account", () => {
-  it("come first, each with where it was found, above the ways to sign in", () => {
+  it("come first, under the gateway's name, each saying only what it is", () => {
     const html = connect(state());
     const list = foundList(html)!;
-    expect(text(list)).toBe(
-      "Anthropic API key on this gateway OpenAI ChatGPT sign-in on this gateway",
-    );
+    expect(text(list)).toBe("Anthropic API key OpenAI Codex");
+    expect(html.indexOf("Found on Studio")).toBeLessThan(html.indexOf(list));
     expect(html.indexOf(list)).toBeLessThan(html.indexOf('aria-label="Providers"'));
     expect(list).toContain('data-found="anthropic-api-key"');
   });
@@ -230,7 +230,7 @@ describe("found accounts in Accounts", () => {
     const html = accountsList(state({ accounts: [held] }));
     const list = foundList(html)!;
     expect(html.indexOf("Work")).toBeLessThan(html.indexOf(list));
-    expect(text(html)).toContain("Found on your gateway");
+    expect(text(html)).toContain("Found on Studio");
   });
 
   it("show with no account held yet, and not to a connection without admin", () => {
