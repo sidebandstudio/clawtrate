@@ -75,15 +75,19 @@ vi.mock("react", async (load) => {
     },
     useRef: (initial: unknown) => state.slots[slot(() => ({ current: initial }))],
     useEffect: () => {},
+    useCallback: (callback: unknown) => callback,
+    useMemo: (factory: () => unknown) => factory(),
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });
 vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
-vi.mock("react-native", () => ({
+vi.mock("react-native", async () => ({
+  ...(await import("./animated-native.ts")).animatedNative(),
   AccessibilityInfo: { announceForAccessibility: announce },
   Pressable: "Pressable",
   Text: "Text",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   View: "View",
   ScrollView: "ScrollView",
   KeyboardAvoidingView: "KeyboardAvoidingView",
@@ -106,6 +110,7 @@ vi.mock("../src/components/icons.tsx", () => ({
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
   useSyncPhase: () => state.phase,
+  StatusStrip: "StatusStrip",
 }));
 // Its reads on the gateway are checked in access.test.ts.
 vi.mock("../src/gateway-read.ts", async () => ({
@@ -143,9 +148,8 @@ const Strip = await vi.importActual<{
   }): Element | null;
   useTaskRetry(key: string, transcript: Transcript | undefined, connected: boolean): Retry;
 }>("../src/components/Strip.tsx");
-const { SettingsButton, Top } = await vi.importActual<{
+const { SettingsButton } = await vi.importActual<{
   SettingsButton(props: { state: ClawtrateState; onPress: () => void }): Element;
-  Top: unknown;
 }>("../src/components/Top.tsx");
 
 beforeEach(() => {
@@ -163,11 +167,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** `node` with every component drawn but the top band, down to the native elements. */
+/** `node` with each component drawn down to the native elements. */
 function drawn(node: ReactNode): ReactNode {
   if (Array.isArray(node)) return node.map(drawn);
   if (!isValidElement<Props>(node)) return node;
-  if (typeof node.type === "function" && node.type !== Top) {
+  if (typeof node.type === "function") {
     return drawn((node.type as (props: Props) => ReactNode)(node.props));
   }
   return { ...node, props: { ...node.props, children: drawn(node.props.children) } } as Element;
@@ -787,8 +791,8 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
     // With messages, no note either.
     expect(byId(draw(chat(withTask(connected(), unsubscribed()))), "refresh-note")).toBeUndefined();
     // The strip, given the chat's Try again, offers it.
-    const top = all(screen, (e) => e.type === Top)[0];
-    expect(top?.props.retry).toMatchObject({ pending: false, retry: expect.any(Function) });
+    const strip = all(screen, (e) => e.type === "StatusStrip")[0];
+    expect(strip?.props.retry).toMatchObject({ pending: false, retry: expect.any(Function) });
     expect(failureInChat(withTask(connected(), failed), "dropped")).toBe(false);
     state.slots.length = 0;
     draw(stripWithRetry(reconnecting()));

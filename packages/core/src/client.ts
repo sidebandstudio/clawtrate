@@ -2865,7 +2865,7 @@ export class ClawtrateClient {
     },
     secure: () => this.secureCredentials(),
     gatewayId: () => this.state.connection.gatewayId,
-    deviceId: () => this.state.connection.deviceId,
+    deviceId: () => this.identity?.deviceId ?? this.state.connection.deviceId,
     gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
@@ -3407,7 +3407,11 @@ export class ClawtrateClient {
    * token remain. With `gatewayUrl`, only that gateway is forgotten: the address
    * the person saw, which another viewer may have changed since.
    */
-  async disconnect(gatewayUrl?: string, selection?: number): Promise<void> {
+  async disconnect(
+    gatewayUrl?: string,
+    selection?: number,
+    options: { deferDesktopSignInCleanup?: boolean } = {},
+  ): Promise<void> {
     const asked = ++this.selectionAsked;
     // Leaving a code attempt before its point of no return ends it now, before this waits its turn,
     // and nothing of it has been stored; past that point it is an ordinary pairing, and this a
@@ -3453,8 +3457,9 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
-        // The gateway computer's sign-in goes with the gateway.
-        await this.signIns.forget(forgotten).catch(() => undefined);
+        // A host with a saved gateway list checks its other addresses before erasing the sign-in.
+        if (!options.deferDesktopSignInCleanup)
+          await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }
@@ -3464,6 +3469,21 @@ export class ClawtrateClient {
         asked,
         replacing?.previous && saved?.url === replacing.previous.url ? saved : null,
       );
+    });
+  }
+
+  /** Erase a removed address's index and the sign-ins whose last saved address went with it. */
+  async eraseDesktopSignIn(
+    url: string,
+    gatewayIds: readonly string[],
+    retainedIds: readonly string[] | null,
+  ): Promise<void> {
+    await this.connectionCommand(async () => {
+      if (this.settings?.url === url) throw new GatewayChangedError();
+      await this.loadIdentity();
+      const active = this.state.connection.gatewayId;
+      const retained = active && retainedIds ? [...retainedIds, active] : retainedIds;
+      await this.signIns.forgetSaved(url, gatewayIds, retained);
     });
   }
 

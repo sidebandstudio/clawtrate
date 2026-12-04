@@ -8,6 +8,7 @@ type Client = Pick<
   | "start"
   | "connect"
   | "disconnect"
+  | "eraseDesktopSignIn"
   | "eraseDevicePairing"
   | "requireNoPendingGatewayMessages"
 >;
@@ -117,21 +118,23 @@ export function manageGateways(
       perform("remove", async () => {
         if (!store.writable()) throw new Error("The saved gateways could not be verified.");
         const { connection } = client.state;
+        if (connection.paired) await store.confirm(connection);
         if (connection.gatewayUrl === url) {
           if (!erasePairing) client.requireNoPendingGatewayMessages();
-          if (connection.paired) await store.confirm(connection);
-          await client.disconnect(url);
+          await client.disconnect(url, undefined, { deferDesktopSignInCleanup: true });
         }
+        const kept = store
+          .entries()
+          .filter((entry) => entry.url !== url)
+          .map((entry) => entry.url);
         if (erasePairing) {
-          const kept = store
-            .entries()
-            .filter((entry) => entry.url !== url)
-            .map((entry) => entry.url);
           await client.eraseDevicePairing(url, kept);
         }
-        for (const gatewayId of store.identitiesToErase(url)) {
-          if (client.state.connection.gatewayId !== gatewayId) await eraseLocal(gatewayId);
-        }
+        const identities = store
+          .identitiesToErase(url)
+          .filter((gatewayId) => client.state.connection.gatewayId !== gatewayId);
+        await client.eraseDesktopSignIn(url, identities, store.identitiesToKeep(url));
+        for (const gatewayId of identities) await eraseLocal(gatewayId);
         await store.remove(url);
         if (erasePairing && !client.state.connection.gatewayUrl) {
           const next = store.entries()[0];

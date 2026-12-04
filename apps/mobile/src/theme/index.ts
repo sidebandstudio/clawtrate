@@ -37,7 +37,7 @@ export function themeFor(
   scheme: string | null | undefined,
   bubbles: BubbleChoice = "accent",
 ): Theme {
-  const mode = scheme === "dark" ? "dark" : "light";
+  const mode = scheme === "light" ? "light" : "dark";
   const c = mode === "dark" ? DARK : LIGHT;
   return {
     scheme: mode,
@@ -48,7 +48,7 @@ export function themeFor(
   };
 }
 
-export const ThemeContext = createContext<Theme>(themeFor("light"));
+export const ThemeContext = createContext<Theme>(themeFor(null));
 
 export function useTheme(): Theme {
   return useContext(ThemeContext);

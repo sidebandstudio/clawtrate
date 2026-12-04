@@ -15,7 +15,7 @@ import {
 import { vncResponse } from "../src/des.ts";
 import type { WebSocketLike } from "../src/host.ts";
 import { FAST, openTask, URL_A } from "./client-harness.ts";
-import { FakeGateway, memoryStorage, testHost } from "./fake-gateway.ts";
+import { deferred, FakeGateway, memoryStorage, testHost } from "./fake-gateway.ts";
 import { ClawtrateClient } from "../src/client.ts";
 
 const KEY = "agent:pip:trip";
@@ -84,6 +84,7 @@ function harness(
     vnc?: boolean;
     /** The VNC password the gateway's own config gives, for such a computer. */
     gatewayPassword?: string;
+    saveSignIn?: Promise<void>;
   } = {},
 ) {
   let state: ComputerState = initialComputerState;
@@ -177,6 +178,7 @@ function harness(
       load: async () => kept,
       save: async (signIn) => {
         store.saves += 1;
+        if (options.saveSignIn) await options.saveSignIn;
         kept = signIn;
       },
       clear: async () => {
@@ -629,6 +631,55 @@ describe("the gateway's own computer", () => {
     expect(stream.closed).toBe(1000);
     expect(h.store.clears).toBe(1);
     expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password", refused: true });
+  });
+
+  it("F-660: has no observer to read while a VNC sign-in is being saved securely", async () => {
+    const saved = deferred<void>();
+    const { engine, viewer, desktop, calls, streams } = harness({
+      vnc: true,
+      saveSignIn: saved.promise,
+    });
+    engine.show(viewer, KEY);
+    await flush();
+    const previous = desktop().n;
+    expect(previous).toBeGreaterThan(0);
+    expect(desktop().status).toBe("sign-in");
+
+    const signingIn = engine.desktopSignIn(viewer, { ...SIGN_IN, username: "" });
+    expect(desktop()).toMatchObject({ status: "connecting", n: 0 });
+    await expect(engine.desktopRead(viewer, previous)).resolves.toEqual({ end: true });
+    expect(calls("desktop.observe")).toHaveLength(1);
+
+    saved.resolve();
+    await signingIn;
+    expect(desktop().n).toBeGreaterThan(previous);
+    expect(calls("desktop.observe")).toHaveLength(2);
+    expect(streams).toHaveLength(1);
+  });
+
+  it.each([false, true])("F-660: retries a VNC desktop with a kept password: %s", async (kept) => {
+    const h = harness({ vnc: true });
+    h.keep({ username: "", password: SIGN_IN.password });
+    h.show();
+    await flush();
+    h.streams[0]!.open();
+    h.streams[0]!.end(1006, "");
+    expect(h.desktop().status).toBe("unreachable");
+    if (!kept) h.keep(null);
+
+    await h.engine.desktopRetry(h.viewer);
+    if (!kept) {
+      expect(h.desktop()).toMatchObject({ status: "sign-in", asks: "password" });
+      expect(h.streams).toHaveLength(1);
+      return;
+    }
+    const observer = h.streams[1]!;
+    observer.open();
+    h.write(VERSION);
+    observer.server([...VERSION, 1, 2, ...Array(16).fill(1), 0, 0, 0, 0]);
+    h.write([1]);
+    observer.server([...SERVER_INIT, ...UPDATE]);
+    expect(h.desktop().status).toBe("live");
   });
 
   it("tries the password the person typed over the gateway's own, which may be out of date", async () => {

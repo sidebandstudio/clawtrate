@@ -101,6 +101,12 @@ export function createGatewayStore(keychain: KeyValueStore) {
     publish();
   };
   const find = (url: string) => catalog.entries.find((entry) => entry.settings.url === url);
+  const identitiesToKeep = (url: string) => {
+    const others = catalog.entries.filter((entry) => entry.settings.url !== url);
+    return others.some((entry) => entry.identities.length === 0)
+      ? null
+      : others.flatMap((entry) => entry.identities);
+  };
   const load = () =>
     ordered(async () => {
       if (loaded) return;
@@ -212,18 +218,11 @@ export function createGatewayStore(keychain: KeyValueStore) {
       return () => void listeners.delete(listener);
     },
     settings: (url: string) => find(url)?.settings,
+    identitiesToKeep,
     /** Identities still in use at another saved address keep their local data. */
     identitiesToErase(url: string) {
-      if (
-        catalog.entries.some((entry) => entry.settings.url !== url && entry.identities.length === 0)
-      )
-        return [];
-      const others = new Set(
-        catalog.entries
-          .filter((entry) => entry.settings.url !== url)
-          .flatMap((entry) => entry.identities),
-      );
-      return (find(url)?.identities ?? []).filter((id) => !others.has(id));
+      const others = identitiesToKeep(url);
+      return others ? (find(url)?.identities ?? []).filter((id) => !others.includes(id)) : [];
     },
     confirm(connection: Pick<ConnectionState, "gatewayUrl" | "gatewayId">) {
       return ordered(async () => {

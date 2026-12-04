@@ -69,6 +69,23 @@ describe("per-viewer bounds", () => {
     await expect(viewer.apply({ type: "retry" })).rejects.toThrow(/Too many requests/);
   });
 
+  it("F-661: gives back control and leaves even when all command slots are occupied", async () => {
+    const changes: Array<boolean | "leave"> = [];
+    const { client } = stubClient({
+      computerViewer: () => "viewer",
+      desktopControl: (_viewer: string, control: boolean) => changes.push(control),
+      computerLeave: () => changes.push("leave"),
+    });
+    const viewer = createBridgeSession(client);
+    for (let i = 0; i < MAX_VIEWER_PENDING_COMMANDS; i++) void viewer.apply({ type: "retry" });
+    await expect(viewer.apply({ type: "desktopControl", control: true })).rejects.toThrow(
+      /Too many requests/,
+    );
+    await viewer.apply({ type: "desktopControl", control: false });
+    await viewer.apply({ type: "computerLeave" });
+    expect(changes).toEqual([false, "leave"]);
+  });
+
   it("refuses every task command for a task this viewer has not opened, including another viewer's", async () => {
     const calls: string[] = [];
     const record = (name: string) => () => {

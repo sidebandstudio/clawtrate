@@ -29,6 +29,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
+    "F-646:",
     "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
@@ -64,7 +65,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
   [
     "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
-    "on iPhone, a long bot name", // 16 (11 to 24)
+    "on iPhone, long names:", // 16 (11 to 24)
     "F-017:", // 13 (10 to 21)
     "F-535:",
     "F-557:", // 12 (8 to 15)
@@ -76,6 +77,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
     "F-252: on iPhone, Next run",
     "F-034 F-035 F-472 F-520 F-627:",
+    "F-660 F-661:",
   ],
   [
     "F-520:", // pairs with write and checks both first runs
@@ -118,7 +120,7 @@ export const OWN_START: readonly string[] = [
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
-  "on iPhone, a long bot name",
+  "on iPhone, long names:",
   "F-017:",
   "F-557:", // pairs at a loopback address and at a protected one of its own
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
@@ -135,6 +137,7 @@ export const OWN_START: readonly string[] = [
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
   "F-043:", // pairs and requests admin from the profile
+  "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
   "F-095 F-433:", // pairs read-only through a relay that holds the first reply in place
