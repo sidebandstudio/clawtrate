@@ -1,5 +1,4 @@
 // The six colours a creature can only be chosen in: black, white, grey, teal, navy, magenta.
-import { crc32 } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   AVATAR_ALL_COLOR_NAMES,
@@ -33,16 +32,52 @@ const SIX = ["black", "white", "grey", "teal", "navy", "magenta"] as const;
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
 
-const bytesOf = (url: string) => Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function bytesOf(url: string): number[] {
+  const out: number[] = [];
+  let [bits, value] = [0, 0];
+  for (const char of url.slice(url.indexOf(",") + 1).replace(/=+$/, "")) {
+    value = ((value << 6) | B64.indexOf(char)) & 0xffffff;
+    bits += 6;
+    if (bits >= 8) out.push((value >> (bits -= 8)) & 255);
+  }
+  return out;
+}
+
+function urlOf(bytes: number[]): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 3) {
+    const n = (bytes[i]! << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+    out += B64[(n >> 18) & 63]! + B64[(n >> 12) & 63]!;
+    out += i + 1 < bytes.length ? B64[(n >> 6) & 63]! : "=";
+    out += i + 2 < bytes.length ? B64[n & 63]! : "=";
+  }
+  return `data:image/png;base64,${out}`;
+}
+
+const u32 = (bytes: number[], at: number) =>
+  ((bytes[at]! << 24) | (bytes[at + 1]! << 16) | (bytes[at + 2]! << 8) | bytes[at + 3]!) >>> 0;
+const be32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const ascii = (bytes: number[]) => String.fromCharCode(...bytes);
+
+function crc32(bytes: number[]): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let k = 0; k < 8; k++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
 
 /** The text of every tEXt chunk in a PNG data URL. */
 function texts(url: string): string[] {
   const bytes = bytesOf(url);
   const out: string[] = [];
   for (let at = 8; at < bytes.length;) {
-    const length = bytes.readUInt32BE(at);
-    if (bytes.toString("latin1", at + 4, at + 8) === "tEXt")
-      out.push(bytes.toString("latin1", at + 8, at + 8 + length));
+    const length = u32(bytes, at);
+    if (ascii(bytes.slice(at + 4, at + 8)) === "tEXt")
+      out.push(ascii(bytes.slice(at + 8, at + 8 + length)));
     at += 12 + length;
   }
   return out;
@@ -51,13 +86,9 @@ function texts(url: string): string[] {
 /** The PNG with one tEXt chunk, `keyword\0text`, right after its header. */
 function tagged(keyword: string, text: string): string {
   const bytes = bytesOf(PNG);
-  const body = Buffer.from(`tEXt${keyword}\0${text}`, "latin1");
-  const chunk = Buffer.alloc(body.length + 8);
-  chunk.writeUInt32BE(body.length - 4, 0);
-  body.copy(chunk, 4);
-  chunk.writeUInt32BE(crc32(body), body.length + 4);
-  const out = Buffer.concat([bytes.subarray(0, 33), chunk, bytes.subarray(33)]);
-  return `data:image/png;base64,${out.toString("base64")}`;
+  const body = [...`tEXt${keyword}\0${text}`].map((char) => char.charCodeAt(0));
+  const chunk = [...be32(body.length - 4), ...body, ...be32(crc32(body))];
+  return urlOf([...bytes.slice(0, 33), ...chunk, ...bytes.slice(33)]);
 }
 
 const clawling = (color: AvatarColor): AvatarChoice => ({

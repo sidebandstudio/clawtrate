@@ -1046,3 +1046,54 @@ test("F-034: a second Finish cannot take the first fixture answer", async ({ pag
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Viral/);
 });
+
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+
+for (const size of [WIDE, PHONE])
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("F-035: New bot offers fourteen colours, the first eight first, in two rows of seven", async ({
+        page,
+      }) => {
+        await openFixture(page, ADMIN, theme);
+        await page.keyboard.press("ControlOrMeta+n");
+        await page.getByRole("textbox", { name: "Name" }).fill("Ink");
+        const colours = page.getByRole("radiogroup", { name: "Colour" });
+        const words = ["Green", "Blue", "Orchid", "Violet", "Yellow", "Pink", "Sky", "Lime"];
+        const six = ["Black", "White", "Grey", "Teal", "Navy", "Magenta"];
+        const names = await colours
+          .getByRole("radio")
+          .evaluateAll((radios) => radios.map((radio) => radio.getAttribute("aria-label")));
+        expect(names).toEqual([...words, ...six]);
+        const tops = await colours
+          .getByRole("radio")
+          .evaluateAll((radios) => radios.map((radio) => radio.getBoundingClientRect().top));
+        expect(new Set(tops.slice(0, 7)).size).toBe(1);
+        expect(new Set(tops.slice(7)).size).toBe(1);
+        expect(tops[7]).toBeGreaterThan(tops[0]!);
+        await page.getByRole("radio", { name: "Black" }).click();
+        await expect(
+          page.getByRole("img", { name: "Ink's picture" }).locator('[data-part="body"]'),
+        ).toHaveAttribute("fill", AVATAR_COLORS.black);
+        await colours.scrollIntoViewIfNeeded();
+        await expect(page).toHaveScreenshot(`avatar-picker-colours-${theme}-${size.name}.png`);
+      });
+    });
+
+test("F-035: a bot made black is sent black, and drawn black in the bot list", async ({ page }) => {
+  await openFixture(page, ADMIN, "dark");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "Name" }).fill("Ink");
+  await page.getByRole("radio", { name: "Black" }).click();
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+  await page.getByTestId("create").click();
+  await expect(page.getByTestId("new-bot")).toHaveCount(0);
+  const create = (await sent(page)).find((each) => each.type === "createBot")!;
+  expect(choiceFromPicture(String(create.avatar))).toMatchObject({ color: "black" });
+  const creature = row(page, "Ink").locator("svg.creature");
+  await expect(creature.locator('[data-part="body"]')).toHaveAttribute("fill", AVATAR_COLORS.black);
+  await expect(creature.locator('[data-part="edge"]')).toHaveCount(1);
+});
