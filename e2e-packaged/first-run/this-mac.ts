@@ -112,7 +112,21 @@ export type WindowFacts = {
   /** The windows in front of it that overlap it, by whose. */
   coveredBy: ("the test window" | "another app")[];
 };
-export type ThisMacResult = { steps: ThisMacStep[]; checks: ThisMacFinding[] };
+export type ThisMacResult = {
+  steps: ThisMacStep[];
+  checks: ThisMacFinding[];
+  /** Where "place the windows" left both windows, and the points the bot was given. */
+  geometry?: Geometry | null;
+};
+
+/** In points, from the top left of the main screen, as the window server gives them. */
+export type Geometry = {
+  screen: Screen;
+  app: Box;
+  testWindow: Box;
+  /** The bot's two points in the test window, in thousandths of the screen. */
+  points: number[];
+};
 
 /** A step that did not see what it waited for; its words are fixed here. */
 class Missed extends Error {
@@ -222,8 +236,13 @@ async function frontmost(): Promise<{ pid: number | null; settings: boolean }> {
 export type ConversationFacts = {
   /** The step's own message is in the conversation. */
   messageShown: boolean;
-  /** The app's own step for the computer after it ("Using the computer", "Used the computer"). */
+  /**
+   * The app's own step for the computer after it ("Using the computer", "Used the computer"),
+   * while it is shown: once the run ends its cards fold under its run line (`runLine`).
+   */
   computerStep: "using" | "used" | null;
+  /** The run's line after it ("Worked for 3s · 5 actions · 4 failed"): its counts. */
+  runLine: { actions: number; failed: number } | null;
   /** How the scripted run ended after it, by its last words, or null while it hasn't. */
   runEnded: "used" | "refused" | "no screenshot size" | "asked for the points" | null;
 };
@@ -233,8 +252,15 @@ export function conversationFacts(text: string, message: string): ConversationFa
   const at = text.lastIndexOf(message);
   const after = at < 0 ? "" : text.slice(at + message.length);
   const ended = RUN_ENDED.exec(after)?.[0] ?? "";
+  const actions = /\bWorked for [^\n]*?(\d+) actions?\b/.exec(after);
   return {
     messageShown: at >= 0,
+    runLine: actions
+      ? {
+          actions: Number(actions[1]),
+          failed: Number(/^[^\n]*?(\d+) failed\b/.exec(after.slice(actions.index))?.[1] ?? 0),
+        }
+      : null,
     computerStep: /Using the computer/.test(after)
       ? "using"
       : /Used the computer(?!: \d+ calls)/.test(after)
@@ -284,9 +310,48 @@ export function modelSawOf(turn: unknown): ComputerTurn | null {
 
 const WINDOW_KINDS = ["ready", "click", "drag", "up", "text", "key-up", "scroll"];
 
-/** The test window's place, in thousandths of the screen, and where the bot works in it. */
+/** Where the workflow opens the test window, in thousandths of the screen: moved from there. */
 export const TEST_WINDOW = [620, 300, 940, 560] as const;
-const POINTS = [700, 400, 860, 480];
+
+/** Space kept between the two windows, and inside the test window's edges, in points. */
+const GAP = 16;
+
+/** Whether two boxes share any point. */
+export const overlaps = (a: Box, b: Box) =>
+  a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+
+/** Where the test window goes: to the right of Clawtrate's, apart from it, on the screen. */
+export function besideApp(app: Box, test: Box, screen: Screen): Box | null {
+  const X = app.X + app.Width + GAP;
+  const Width = Math.min(test.Width, screen.width - X - GAP);
+  const Height = Math.min(test.Height, screen.height - 2 * GAP - 25);
+  return Width >= 160 && Height >= 120 ? { X, Y: Math.max(test.Y, 25 + GAP), Width, Height } : null;
+}
+
+/**
+ * The bot's two points, in thousandths of the screen: inside the test window, away from its edges,
+ * and off every window of the app, once rounded as the scenario rounds them; null if there are none.
+ */
+export function pointsIn(test: Box, appWindows: Box[], screen: Screen): number[] | null {
+  const at = (fx: number, fy: number) => [
+    Math.round(((test.X + test.Width * fx) / screen.width) * 1000),
+    Math.round(((test.Y + test.Height * fy) / screen.height) * 1000),
+  ];
+  const points = [...at(0.3, 0.5), ...at(0.7, 0.6)];
+  const fits = (mx: number, my: number) => {
+    const x = (mx / 1000) * screen.width;
+    const y = (my / 1000) * screen.height;
+    const dot = { X: x - 2, Y: y - 2, Width: 4, Height: 4 };
+    return (
+      x >= test.X + 4 &&
+      x <= test.X + test.Width - 4 &&
+      y >= test.Y + 4 &&
+      y <= test.Y + test.Height - 4 &&
+      !appWindows.some((box) => overlaps(box, dot))
+    );
+  };
+  return fits(points[0]!, points[1]!) && fits(points[2]!, points[3]!) ? points : null;
+}
 
 /**
  * A message for the scripted `computer` scenarios, which read every number after their marker
@@ -517,8 +582,14 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       "the message as typed",
     );
   };
+  /** The conversation after the step's own message: an earlier run's words never count. */
+  const afterSent = async () => {
+    const text = await d.conversation().catch(() => "");
+    const at = sentNow === null ? -1 : text.lastIndexOf(sentNow);
+    return at < 0 ? "" : text.slice(at + sentNow!.length);
+  };
   const reply = async (pattern: RegExp, seconds: number) =>
-    until(async () => pattern.test(await d.conversation().catch(() => "")), seconds);
+    until(async () => pattern.test(await afterSent()), seconds);
   const pillOf = async () =>
     (await windows()).find(
       (w) => w.pid === d.appPid && w.bounds.Width === 300 && w.bounds.Height === 40,
@@ -526,7 +597,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   /** A drag held across turns: the pill is up during it, `act` runs, and the button is let go. */
   const held = async (label: string, act: (pill: Box) => Promise<void>) => {
     const from = windowLog(d.testWindowLog).length;
-    await send(computerMessage("#computer-hold", POINTS));
+    await send(computerMessage("#computer-hold", geometry!.points));
     need(
       `${label}: the bot's drag reached the test window`,
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"), 90),
@@ -545,18 +616,67 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
 
   let screen: Screen = { width: 0, height: 0 };
   let shown: Box | null = null;
+  let geometry: Geometry | null = null;
+  /** The app's own windows and the test window's, as the window server has them now. */
+  const frames = async () => {
+    const list = (await windows()).filter(({ layer }) => layer === 0);
+    return {
+      app: list.filter(({ pid }) => pid === d.appPid).map(({ bounds }) => bounds),
+      test: list.find(({ pid }) => pid === d.testWindowPid)?.bounds ?? null,
+    };
+  };
+  const largest = (boxes: Box[]) =>
+    boxes.reduce<Box | null>(
+      (big, b) => (!big || b.Width * b.Height > big.Width * big.Height ? b : big),
+      null,
+    );
   try {
-    // Clawtrate on the left half, the test window on the right: no input meant for the test
-    // window can land on Clawtrate's own window.
+    // Clawtrate on the left, the test window beside it with no overlap, both as the window server
+    // has them: the app keeps a width of its own (its window's minimum), so it is read, not assumed.
     await step("place the windows", async () => {
       screen = await screenSize();
       await run("/usr/bin/osascript", [
         "-e",
         `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
           set position of front window to {0, 25}
-          set size of front window to {${Math.round(screen.width * 0.58)}, ${Math.round(screen.height - 60)}}
+          set size of front window to {${Math.round(screen.width * 0.5)}, ${Math.round(screen.height - 60)}}
         end tell`,
       ]);
+      const before = await frames();
+      const app = largest(before.app);
+      need("Clawtrate's window is on the screen", app !== null, "Clawtrate's window");
+      need("the test window is on the screen", before.test !== null, "the test window");
+      const place = besideApp(app!, before.test!, screen);
+      need(
+        "there is room for the test window beside Clawtrate's",
+        place !== null,
+        "room beside Clawtrate's window",
+      );
+      await run("/usr/bin/osascript", [
+        "-e",
+        `tell application "System Events" to tell (first process whose unix id is ${d.testWindowPid})
+          set position of window 1 to {${Math.round(place!.X)}, ${Math.round(place!.Y)}}
+          set size of window 1 to {${Math.round(place!.Width)}, ${Math.round(place!.Height)}}
+        end tell`,
+      ]).catch((error: unknown) => d.privately("this-mac moving the test window", error));
+      const after = await frames();
+      const test = after.test;
+      need(
+        "the test window is beside Clawtrate's, apart from it",
+        test !== null &&
+          test.X >= 0 &&
+          test.X + test.Width <= screen.width &&
+          !after.app.some((box) => overlaps(box, test)),
+        "the test window apart from Clawtrate's",
+      );
+      const points = pointsIn(test!, after.app, screen);
+      geometry = { screen, app: largest(after.app)!, testWindow: test!, points: points ?? [] };
+      need(
+        "a point in the test window off Clawtrate's windows",
+        points !== null,
+        "points in the test window",
+      );
+      console.log(`this-mac: geometry ${JSON.stringify(geometry)}`);
     });
 
     // The Work pane's Computer tab, the pane opened first when it is closed.
@@ -600,7 +720,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // A click and typing land in the test window.
     await step("a bot clicks and types", async () => {
       const from = windowLog(d.testWindowLog).length;
-      await send(computerMessage("#computer", POINTS));
+      await send(computerMessage("#computer", geometry!.points));
       need("the bot's run ends", await reply(RUN_ENDED, 120), "the bot's reply");
       need(
         "the bot's run used the computer",
@@ -620,6 +740,32 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
           .map((e) => e.text)
           .join("") === "typed by the bot",
         "the typing in the test window",
+      );
+    });
+
+    // A press on Clawtrate's own window, on purpose: the helper's guard refuses it, a rule the walk
+    // holds. Its middle, in thousandths of the screen, as the bot is given points.
+    await step("a bot's press on Clawtrate's own window", async () => {
+      const { app } = geometry!;
+      const middle = [
+        Math.round(((app.X + app.Width / 2) / screen.width) * 1000),
+        Math.round(((app.Y + app.Height / 2) / screen.height) * 1000),
+      ];
+      const said = d.appOutput().length;
+      const from = windowLog(d.testWindowLog).length;
+      await send(computerMessage("#computer", [...middle, ...middle]));
+      need("the bot's run ends", await reply(RUN_ENDED, 120), "the bot's reply");
+      need(
+        "the click on Clawtrate's own window is refused by its window guard",
+        appNotes(d.appOutput(), said).includes(
+          "the node refused computer.act left_click: COMPUTER_REFUSED, the point is on Clawtrate's own window",
+        ),
+        "the window guard's refusal",
+      );
+      need(
+        "and nothing reached the test window",
+        windowLog(d.testWindowLog, from).every((e) => e.kind !== "click" && e.kind !== "text"),
+        "nothing in the test window",
       );
     });
 
@@ -717,5 +863,5 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   } catch (error) {
     if (!(error instanceof Missed)) throw error;
   }
-  return { steps, checks };
+  return { steps, checks, geometry };
 }

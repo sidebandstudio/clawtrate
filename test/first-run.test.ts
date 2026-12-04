@@ -50,7 +50,10 @@ import {
   appNotes,
   computerMessage,
   conversationFacts,
+  besideApp,
   modelSawOf,
+  overlaps,
+  pointsIn,
   rowWordOf,
   windowFacts,
 } from "../e2e-packaged/first-run/this-mac.ts";
@@ -1228,6 +1231,7 @@ describe("The this-Mac phase's account of a bot's use of the computer", () => {
     expect(conversationFacts("This is the scripted development model.", sent)).toEqual({
       messageShown: false,
       computerStep: null,
+      runLine: null,
       runEnded: null,
     });
     // An earlier run's words before the message don't count for this one.
@@ -1235,11 +1239,28 @@ describe("The this-Mac phase's account of a bot's use of the computer", () => {
     expect(conversationFacts(`${earlier} ${sent} Using the computer`, sent)).toEqual({
       messageShown: true,
       computerStep: "using",
+      runLine: null,
       runEnded: null,
     });
     expect(
       conversationFacts(`${sent} Used the computer The screenshot had no size.`, sent),
-    ).toEqual({ messageShown: true, computerStep: "used", runEnded: "no screenshot size" });
+    ).toEqual({
+      messageShown: true,
+      computerStep: "used",
+      runLine: null,
+      runEnded: "no screenshot size",
+    });
+    // An ended run's cards fold under its line, which keeps the counts.
+    expect(
+      conversationFacts(
+        `${sent}\n3\tAXStaticText\t\t\tThe computer refused: …\n4\tAXGroup\t\t\tWorked for 3s · 5 actions · 4 failed`,
+        sent,
+      ),
+    ).toMatchObject({
+      computerStep: null,
+      runLine: { actions: 5, failed: 4 },
+      runEnded: "refused",
+    });
     expect(conversationFacts(`${sent} Used the computer: 5 calls.`, sent).runEnded).toBe("used");
   });
 
@@ -1328,5 +1349,42 @@ describe("The this-Mac phase's messages to the scripted computer scenarios", () 
       ["0\tAXGroup\tAXLandmarkRegion\tconversation\t", `3\tAXStaticText\t\t\t${words}`].join("\n");
     expect(conversationFacts(dump(message), message).messageShown).toBe(true);
     expect(conversationFacts(dump("#computer. 700,400,860480"), message).messageShown).toBe(false);
+  });
+});
+
+describe("The this-Mac phase's geometry", () => {
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  // As the hosted Mac had them: the app kept its minimum width (900) over the test window's left.
+  const screen = { width: 1280, height: 800 };
+  const app = box(0, 25, 900, 686);
+  const opened = box(794, 240, 410, 208);
+
+  it("finds no point for the bot where the app's window covers the test window", () => {
+    expect(overlaps(app, opened)).toBe(true);
+    // The points the phase sent then, 700,400 and 860,480, were on Clawtrate's window.
+    expect((700 / 1000) * screen.width).toBeLessThan(app.X + app.Width);
+    expect(pointsIn(box(794, 240, 130, 208), [app], screen)).toBeNull();
+  });
+
+  it("puts the test window beside the app, apart from it, and its points inside it, off the app", () => {
+    const place = besideApp(app, opened, screen)!;
+    expect(place.X).toBeGreaterThanOrEqual(app.X + app.Width);
+    expect(place.X + place.Width).toBeLessThanOrEqual(screen.width);
+    expect(overlaps(app, place)).toBe(false);
+    const points = pointsIn(place, [app], screen)!;
+    expect(points).toHaveLength(4);
+    for (const [mx, my] of [points.slice(0, 2), points.slice(2)] as [number, number][]) {
+      const x = (mx / 1000) * screen.width;
+      const y = (my / 1000) * screen.height;
+      expect(x).toBeGreaterThan(place.X);
+      expect(x).toBeLessThan(place.X + place.Width);
+      expect(y).toBeGreaterThan(place.Y);
+      expect(y).toBeLessThan(place.Y + place.Height);
+      expect(x).toBeGreaterThan(app.X + app.Width);
+    }
+  });
+
+  it("says there is no room when the app fills the screen", () => {
+    expect(besideApp(box(0, 25, 1200, 686), opened, screen)).toBeNull();
   });
 });
