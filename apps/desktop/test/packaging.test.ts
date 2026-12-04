@@ -244,7 +244,7 @@ describe("the computer helper", () => {
     }
   });
 
-  it("is asked for its proof-only build in two files only: the helper and the hosted proof", () => {
+  it("is asked for its proof-only build in the helper and the two hosted proofs only", () => {
     const root = join(APP, "..", "..");
     const files = execFileSync("git", ["grep", "-l", "CLAWTRATE_COMPUTER_PROOF"], {
       cwd: root,
@@ -255,6 +255,7 @@ describe("the computer helper", () => {
       .filter((file) => file !== "apps/desktop/test/packaging.test.ts");
     expect(files.sort()).toEqual([
       ".github/workflows/computer.yml",
+      ".github/workflows/first-run.yml",
       "apps/desktop/packaging/mac/computer.swift",
     ]);
   });

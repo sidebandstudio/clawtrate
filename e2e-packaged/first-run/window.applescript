@@ -153,6 +153,13 @@ on run argv
       on error
         set roleName to ""
       end try
+      -- A tab (the Work pane's Computer), pressed by its name; never part of a read.
+      if mode is "press" and roleName is "AXRadioButton" then
+        if my labelOf(uiItem, roleName) is target then
+          perform action "AXPress" of uiItem
+          return "ok"
+        end if
+      end if
       if mode is "read" and roleName is "AXWebArea" then
         set output to output & roleName & tab & linefeed
       end if

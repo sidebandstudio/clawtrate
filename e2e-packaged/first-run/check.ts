@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { userInfo } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -46,6 +47,7 @@ import {
 } from "./screens.ts";
 import { observeMac } from "./system-observation.ts";
 import { forbiddenKind, STEPS, type Element } from "./verdict.ts";
+import { thisMacPhase } from "./this-mac.ts";
 
 // `out` is uploaded and gets only the sanitized result, the pictures of recognised screens and
 // the settings-read log. `raw` stays on the runner: the app's own output, the system
@@ -915,6 +917,30 @@ try {
     const checked = assertPublic(publicResult(result));
     verdict = checked.verdict;
     writeFileSync(join(out, "result.json"), JSON.stringify(checked, null, 2) + "\n");
+    // The this-Mac job's last phase, once the walk itself passed (this-mac.ts): fixed check names
+    // and booleans only, in a file of their own.
+    if (verdict === "passed" && process.env.FIRST_RUN_THIS_MAC === "1") {
+      const findings = await thisMacPhase({
+        appPid: child!.pid!,
+        providerUrl: `http://127.0.0.1:${(provider!.address() as AddressInfo).port}`,
+        testWindowLog: process.env.TEST_WINDOW_LOG ?? "",
+        testWindowPid: Number(process.env.TEST_WINDOW_PID),
+        raw,
+        press: (name) => press(name, "inspection"),
+        read: async () => parse(await ax("read")),
+        focus: async () => void (await ax("focus")),
+        compose: async () => void (await ax("compose")),
+        type: async (text) => void (await ax("type", text)),
+        enter: async () => void (await ax("enter")),
+        conversation: () => ax("conversation"),
+        alive: appAlive,
+      }).catch((error: unknown) => {
+        privately("this-mac", error);
+        return [{ check: "the this-Mac phase ran to its end", ok: false }];
+      });
+      writeFileSync(join(out, "this-mac.json"), JSON.stringify(findings, null, 2) + "\n");
+      if (!findings.length || findings.some(({ ok }) => !ok)) verdict = "failed";
+    }
     writeFileSync(
       join(out, "settings-read.log"),
       checked.settingsReads.lines.map((line) => `${line}\n`).join(""),
