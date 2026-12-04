@@ -2,7 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
-import { noThisMac, ThisMac } from "./this-mac.ts";
+import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
@@ -16241,21 +16241,6 @@ export class ClawtrateClient {
     return this.thisMac?.close() ?? Promise.resolve();
   }
 
-  /** The running tasks whose latest tool step is a `computer` call, among the tasks this app follows. */
-  private computerTasks(): { key: string; bot: string | null }[] {
-    const tasks: { key: string; bot: string | null }[] = [];
-    for (const [key, transcript] of Object.entries(this.state.transcripts)) {
-      const run = transcript.runs.find(
-        (each) => each.state === "running" || each.state === "waiting",
-      );
-      const last = run?.steps.findLast((step) => step.toolName !== null);
-      if (last?.toolName !== "computer") continue;
-      const agentId = /^agent:([^:]+):/.exec(key)?.[1];
-      tasks.push({ key, bot: this.state.bots.find((bot) => bot.id === agentId)?.name ?? null });
-    }
-    return tasks;
-  }
-
   /** The proved sockets of the connection to `url`: local connect's, from setup or the saved route. */
   private provedSockets(url: string): WebSocketFactory | null {
     const check = this.setupCheck?.url === url ? this.setupCheck : null;
@@ -16297,7 +16282,7 @@ export class ClawtrateClient {
             );
             return typeof answer?.setupCode === "string" ? answer.setupCode : null;
           },
-          computerTasks: () => this.computerTasks(),
+          tiedTask: (tie) => tiedTaskOf(this.state, tie),
           stopTask: async (key) => {
             await this.stopTask(key, null);
           },

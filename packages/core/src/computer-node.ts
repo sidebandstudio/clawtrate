@@ -609,6 +609,8 @@ export type ThisComputerOptions = {
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
   onUse?: (use: ComputerUse | null) => void;
+  /** Each call of the current use, after its first: what ties it to a task may be known by now. */
+  onCall?: (use: ComputerUse) => void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -834,6 +836,7 @@ export class ThisComputer {
     const fresh = !this.owner;
     this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
     if (fresh) this.options.onUse?.(this.use);
+    else this.options.onCall?.(this.use!);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }

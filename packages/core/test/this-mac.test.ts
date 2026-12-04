@@ -2,12 +2,14 @@
 // the pill's Stop ends. The helper and the node are doubles: nothing captures, posts or connects.
 
 import { describe, expect, it, vi } from "vitest";
+import { projectDetails } from "../src/actions.ts";
 import type { ComputerNodeOptions, HandEvent, Hands } from "../src/computer-node.ts";
 import type { KeyValueStore } from "../src/host.ts";
 import {
   noThisMac,
   THIS_MAC_SET_UP_KEY,
   ThisMac,
+  tiedTaskOf,
   type ThisMacContext,
   type ThisMacPane,
 } from "../src/this-mac.ts";
@@ -50,7 +52,9 @@ function world(
       posts.push(event);
       return { refused: null };
     },
-    release: vi.fn(async (events: HandEvent[]) => void releases.push(events)),
+    release: vi.fn(async (events: HandEvent[]): Promise<void> => {
+      releases.push(events);
+    }),
     stop: vi.fn(async (use: string) => void stops.push(use)),
     ask: vi.fn(async () => {
       status.screen = true;
@@ -63,7 +67,8 @@ function world(
   let pane: ThisMacPane = noThisMac;
   const nodes: ComputerNodeOptions[] = [];
   const pills: ({ bot: string | null } | null)[] = [];
-  const tasks: { key: string; bot: string | null }[] = [];
+  /** Running tasks, each with the node its latest `computer` call was sent to. */
+  const tasks: { key: string; bot: string; node: string }[] = [];
   const stoppedTasks: string[] = [];
   const ctx: ThisMacContext = {
     host: {
@@ -90,7 +95,26 @@ function world(
     canAdmin: () => true,
     pairingWaits: () => false,
     nodeCode: vi.fn(async () => "code"),
-    computerTasks: () => tasks,
+    tiedTask: (tie) =>
+      tiedTaskOf(
+        {
+          transcripts: Object.fromEntries(
+            tasks.map((t) => [
+              t.key,
+              {
+                runs: [
+                  {
+                    state: "running",
+                    steps: [{ toolName: "computer", details: { node: t.node } }],
+                  },
+                ],
+              },
+            ]),
+          ),
+          bots: tasks.map((t) => ({ id: t.key.split(":")[1], name: t.bot })),
+        } as never,
+        tie,
+      ),
     stopTask: async (key) => void stoppedTasks.push(key),
     get: () => pane,
     set: (next) => (pane = next),
@@ -182,7 +206,7 @@ describe("the row's states", () => {
     w.connect();
     expect(w.pane().status).toBe("awake");
     // A bot's first call takes the computer: Working, and the pill.
-    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow" });
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
     await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
     expect(w.pane()).toEqual({ status: "working", bot: "Marlow" });
     expect(w.pills.at(-1)).toEqual({ bot: "Marlow" });
@@ -202,7 +226,7 @@ describe("Stop", () => {
     const mac = new ThisMac(w.ctx);
     await mac.refresh();
     w.connect();
-    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow" });
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
     await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
     expect(mac.inUse).toBe(true);
     expect(await mac.stop()).toBe("agent:marlow:main");
@@ -211,20 +235,77 @@ describe("Stop", () => {
     expect(mac.inUse).toBe(false);
   });
 
-  it("ends the use but guesses no task when two are running computer steps", async () => {
+  it("names no bot and stops no task for a task that used another computer, though it is the only one in view", async () => {
     const w = world({ setUp: true });
     const mac = new ThisMac(w.ctx);
     await mac.refresh();
     w.connect();
-    w.tasks.push(
-      { key: "agent:marlow:main", bot: "Marlow" },
-      { key: "agent:pip:main", bot: "Pip" },
-    );
+    // Task A uses this Mac from another client, out of view; task B, in view, used another node.
+    w.tasks.push({ key: "agent:pip:b", bot: "Pip", node: "another-node" });
     await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
     expect(w.pills.at(-1)).toEqual({ bot: null });
+    expect(w.pane()).toEqual({ status: "working", bot: null });
     expect(await mac.stop()).toBeNull();
     expect(w.stops).toEqual([USE]);
     expect(w.stoppedTasks).toEqual([]);
+  });
+
+  it("names the bot once a later call is tied to its task", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    const shot = JSON.stringify({ executionId: USE });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    expect(w.pills.at(-1)).toEqual({ bot: null });
+    // The first call's result came back naming this node.
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    expect(w.pills.at(-1)).toEqual({ bot: "Marlow" });
+  });
+});
+
+describe("what ties a use to its task", () => {
+  const running = (node: string) => ({
+    runs: [{ state: "running", steps: [{ toolName: "computer", details: { node } }] }],
+  });
+  const bots = [
+    { id: "marlow", name: "Marlow" },
+    { id: "pip", name: "Pip" },
+  ];
+  const state = (transcripts: Record<string, unknown>) => ({ transcripts, bots }) as never;
+
+  it("keeps the node a computer call's result names, which the tie reads", () => {
+    expect(projectDetails({ node: "node", action: "screenshot" })).toMatchObject({ node: "node" });
+  });
+
+  it("is the task the call named, before anything else", () => {
+    const s = state({ "agent:pip:x": running("another"), "agent:marlow:y": running("node") });
+    expect(tiedTaskOf(s, { sessionKey: "agent:pip:x", nodeId: "node" })).toEqual({
+      key: "agent:pip:x",
+      bot: "Pip",
+    });
+  });
+
+  it("is otherwise the one running task whose latest computer call went to this node", () => {
+    expect(
+      tiedTaskOf(state({ "agent:marlow:y": running("node") }), {
+        sessionKey: null,
+        nodeId: "node",
+      }),
+    ).toEqual({ key: "agent:marlow:y", bot: "Marlow" });
+    expect(
+      tiedTaskOf(state({ "agent:pip:b": running("another") }), {
+        sessionKey: null,
+        nodeId: "node",
+      }),
+    ).toBeNull();
+    expect(
+      tiedTaskOf(state({ "agent:marlow:y": running("node"), "agent:pip:z": running("node") }), {
+        sessionKey: null,
+        nodeId: "node",
+      }),
+    ).toBeNull();
   });
 });
 
@@ -260,13 +341,15 @@ describe("leaving a gateway, and quitting", () => {
     w.connect();
     await w.nodes[0]!.computer.act(down, null);
     let letGo!: () => void;
-    w.hands.release.mockImplementationOnce(() => new Promise<void>((resolve) => (letGo = resolve)));
+    w.hands.release.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (letGo = () => resolve())),
+    );
     // The row reset by a gateway switch that stalls: the old node still held a button.
     mac.leave();
     expect(mac.hasRun).toBe(true);
     let quit = false;
     const closing = mac.close().then(() => (quit = true));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     expect(quit).toBe(false);
     letGo();
     await closing;
