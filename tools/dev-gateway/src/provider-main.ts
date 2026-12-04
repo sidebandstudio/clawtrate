@@ -4,6 +4,8 @@
 
 import { startFakeProvider } from "./fake-provider.ts";
 import { startScriptedPages } from "./scripted-pages.ts";
+import { startScriptedDesktop } from "./scripted-desktop-server.ts";
+import { DESKTOP_ACCOUNT } from "./scripted-desktop.ts";
 import { PROVIDER_PORT } from "./env.ts";
 
 const log = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
@@ -22,8 +24,25 @@ const server = startFakeProvider({
 server.on("listening", () => console.log(`scripted provider listening on 127.0.0.1:${port}`));
 const pages = pagesPort ? startScriptedPages({ port: pagesPort, log }) : null;
 pages?.on("listening", () => console.log(`scripted pages listening on 127.0.0.1:${pagesPort}`));
+// The computer the gateway's Host Desktop attaches to (`desktop.host.port`).
+const desktopPort = process.env.SCRIPTED_DESKTOP_PORT
+  ? Number(process.env.SCRIPTED_DESKTOP_PORT)
+  : null;
+const desktop =
+  desktopPort && process.env.SCRIPTED_DESKTOP_RECORD
+    ? startScriptedDesktop({
+        port: desktopPort,
+        account: DESKTOP_ACCOUNT,
+        record: process.env.SCRIPTED_DESKTOP_RECORD,
+      })
+    : null;
+void desktop?.then(
+  () => console.log(`scripted desktop listening on 127.0.0.1:${desktopPort}`),
+  (error: unknown) => console.log(`scripted desktop failed: ${String(error)}`),
+);
 const shutdown = () => {
   pages?.close();
+  void desktop?.then((each) => each.close()).catch(() => {});
   server.close(() => process.exit(0));
 };
 process.on("SIGTERM", shutdown);

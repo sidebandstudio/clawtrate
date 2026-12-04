@@ -5,6 +5,10 @@
 // account sign-in, as a Mac's Screen Sharing does, for a development gateway's Host Desktop.
 
 export const SCREEN_WIDTH = 640;
+/** The development computer's own account: what its sign-in form takes. Invented, never a person's. */
+export const DESKTOP_ACCOUNT = { username: "scripted", password: ["scripted", "desktop"].join("-") };
+/** The file in an instance's run folder the scripted desktop appends received input to. */
+export const DESKTOP_RECORD_FILE = "desktop-input.jsonl";
 export const SCREEN_HEIGHT = 400;
 const VERSION = "RFB 003.008\n";
 

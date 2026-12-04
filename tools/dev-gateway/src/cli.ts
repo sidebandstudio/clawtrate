@@ -98,6 +98,7 @@ import {
   type InstancePaths,
   type RunResult,
 } from "./env.ts";
+import { DESKTOP_RECORD_FILE } from "./scripted-desktop.ts";
 import {
   BROWSER_PORT_OFFSET,
   DESKTOP_PORT_OFFSET,
@@ -919,6 +920,12 @@ export function devConfigContract(
       config: optional({}),
     });
   }
+  // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
+  // instance's scripted desktop, never this computer's own screen sharing.
+  (contract.desktop!.host as Record<string, unknown>).enabled = matching(
+    "true or false",
+    (value) => typeof value === "boolean",
+  );
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
   (contract as Record<string, unknown>).meta = optional({
@@ -1678,15 +1685,14 @@ export async function start(
         const picked =
           inst.name === null
             ? DEFAULT_PORTS
-            : await choosePorts(
-                inst.name,
-                inst.home,
-                undefined,
-                browserPortOffsets(browserBots.length),
-              );
+            : await choosePorts(inst.name, inst.home, undefined, [
+                ...browserPortOffsets(browserBots.length),
+                DESKTOP_PORT_OFFSET,
+              ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
+          picked.gatewayPort + DESKTOP_PORT_OFFSET,
           ...(browsing ? browserPortsOf(picked) : []),
         ]) {
           if (await inst.listening(port)) {
@@ -1747,6 +1753,9 @@ export async function start(
                 : {}),
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
+              // The computer Host Desktop attaches to, on the port the config names.
+              SCRIPTED_DESKTOP_PORT: String(ports.gatewayPort + DESKTOP_PORT_OFFSET),
+              SCRIPTED_DESKTOP_RECORD: join(inst.runDir, DESKTOP_RECORD_FILE),
               // The pages the development browser may open, when there is one.
               ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
