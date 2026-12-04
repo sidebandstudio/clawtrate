@@ -16286,6 +16286,8 @@ export class ClawtrateClient {
           stopTask: async (key) => {
             await this.stopTask(key, null);
           },
+          // Fixed words (`THIS_MAC_NOTES`): the packaged walk reads them in the app's output.
+          note: (words) => this.log("info", `this-mac: ${words}`),
           get: () => this.state.computer?.thisMac ?? noThisMac,
           set: (thisMac) =>
             this.store.update((state) => ({

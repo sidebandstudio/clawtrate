@@ -7,6 +7,7 @@ import type { ComputerNodeOptions, HandEvent, Hands } from "../src/computer-node
 import type { KeyValueStore } from "../src/host.ts";
 import {
   noThisMac,
+  THIS_MAC_NOTES,
   THIS_MAC_SET_UP_KEY,
   ThisMac,
   tiedTaskOf,
@@ -75,6 +76,7 @@ function world(
   /** Running tasks, each with the node its latest `computer` call was sent to. */
   const tasks: { key: string; bot: string; node: string }[] = [];
   const stoppedTasks: string[] = [];
+  const notes: string[] = [];
   const ctx: ThisMacContext = {
     host: {
       hands: () => hands,
@@ -127,6 +129,7 @@ function world(
       nodes.push(node);
       return { stop: () => void nodeStops++ };
     },
+    note: (words) => void notes.push(words),
   };
   return {
     ctx,
@@ -140,6 +143,7 @@ function world(
     posts,
     releases,
     nodeStops: () => nodeStops,
+    notes,
     helperDies: () => goneListeners.forEach((gone) => gone()),
     status,
     pane: () => pane,
@@ -219,6 +223,30 @@ describe("Awake", () => {
       await new ThisMac(w.ctx).refresh();
       expect(w.pane().status).toBe("needs-accessibility");
       expect(w.nodes).toEqual([]);
+    }
+  });
+
+  it("ends a node the gateway never confirms, though the app came to the front meanwhile", async () => {
+    vi.useFakeTimers();
+    try {
+      const w = world({ setUp: true });
+      const mac = new ThisMac(w.ctx);
+      await mac.refresh();
+      // Clawtrate brought to the front while the node waits for the gateway's answer.
+      await mac.refresh();
+      expect(w.pane().status).toBe("setting-up");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(w.pane().status).toBe("failed");
+      expect(w.nodeStops()).toBe(1);
+      // A node confirmed in time is never ended by it.
+      const ok = world({ setUp: true });
+      await new ThisMac(ok.ctx).refresh();
+      ok.connect();
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(ok.pane().status).toBe("awake");
+      expect(ok.nodeStops()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -422,5 +450,48 @@ describe("a helper that dies", () => {
     expect(mac.inUse).toBe(false);
     expect(w.releases).toHaveLength(1);
     expect(w.pane().status).toBe("awake");
+  });
+});
+
+describe("the set-up's notes", () => {
+  it("say each step in fixed words: permissions, the app's own wait, the code, the socket, the answer", async () => {
+    const w = world();
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    await mac.press();
+    w.nodes[0]!.onState?.("socket-open");
+    w.nodes[0]!.onState?.("closed");
+    w.nodes[0]!.onState?.("socket-open");
+    w.connect();
+    expect(w.notes).toEqual([
+      "the row's press starts the set-up",
+      "the helper reads Screen Recording as granted",
+      "the helper reads Accessibility as granted",
+      "the helper reads posting events as granted",
+      "the app reads Accessibility as granted",
+      "nothing of the app's own pairing waits",
+      "the node's setup code was made",
+      "the node starts with its setup code",
+      "the node's socket opened",
+      "the node's socket closed before the gateway answered",
+      "the node's socket opened",
+      "the gateway confirmed the node's pairing",
+    ]);
+    expect(w.notes.every((note) => (THIS_MAC_NOTES as readonly string[]).includes(note))).toBe(
+      true,
+    );
+  });
+
+  it("tell a pairing that waits for an approval from a refused one", async () => {
+    for (const [state, said] of [
+      ["pairing-waits", "the gateway waits for an approval of the node's pairing"],
+      ["pairing-refused", "the gateway refused the node's pairing"],
+    ] as const) {
+      const w = world({ setUp: true });
+      await new ThisMac(w.ctx).refresh();
+      w.nodes[0]!.onState?.(state);
+      expect(w.notes.at(-1)).toBe(said);
+      expect(w.pane().status).toBe("failed");
+    }
   });
 });
