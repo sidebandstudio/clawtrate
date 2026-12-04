@@ -13,6 +13,7 @@ const REQUEST_MS = 30_000;
 export type HelperHands = Hands & {
   /** macOS's Screen Recording prompt, from the helper so that it names the app that started it. */
   ask(): Promise<{ screen: boolean }>;
+  onGone(gone: () => void): () => void;
   close(): void;
 };
 

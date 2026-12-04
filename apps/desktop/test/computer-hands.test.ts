@@ -2,7 +2,7 @@
 // The "helper" here is a shell that reads its input and exits; nothing captures or posts.
 
 import { describe, expect, it, vi } from "vitest";
-import { helperHands } from "../src/node/computer-hands.ts";
+import { helperHands } from "@clawtrate/core/node";
 
 describe("the helper's end", () => {
   it("is told when the helper ends by itself", async () => {
