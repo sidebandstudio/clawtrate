@@ -7,7 +7,6 @@ import {
   type T3CodeState,
   type T3Outcome,
 } from "@clawtrate/core";
-import { requireNativeView } from "expo";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -18,7 +17,6 @@ import {
   Modal,
   TextInput,
   View,
-  type ViewProps,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import {
@@ -29,6 +27,7 @@ import {
 } from "../../../../packages/ui/src/bots/t3-code-words.ts";
 import { sameShown, shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import type { T3ReturnNavigation } from "../host/t3-return.ts";
+import { T3ApprovalBrowser } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
@@ -37,14 +36,6 @@ import { Button, Txt } from "./ui.tsx";
 
 const TITLE = "T3 Code";
 const ADDRESS = "T3 Code's MCP URL";
-const Browser = requireNativeView<
-  ViewProps & {
-    page: { link: string; callbackOrigin: string | null };
-    light: boolean;
-    onReturn: (event: { nativeEvent: { url: string } }) => void;
-    onLoadFailed: () => void;
-  }
->("ClawtrateT3Approval");
 
 type Sheet = { link: string; navigation: T3ReturnNavigation | null; stamp: ShownStamp };
 
@@ -122,19 +113,16 @@ export function T3CodeConnect({
     sheet && client.store.get().t3Code?.waiting && sameShown(sheet.stamp, shownStamp(connection))
       ? sheet
       : null;
+  if (sheet && !openSheet) setSheet(null);
   useEffect(() => {
-    if (!openSheet) {
-      if (sheet) setSheet(null);
-      return;
-    }
     // A gateway with a public callback can finish on its own while the app is in the background.
-    if (openSheet.navigation) return;
+    if (!openSheet || openSheet.navigation) return;
     const listener = AppState.addEventListener("change", (value) => {
       if (value === "active" && current(openSheet.stamp))
         void send({ type: "checkT3SignIn", stamp: openSheet.stamp }).catch(() => {});
     });
     return () => listener.remove();
-  }, [current, openSheet, send, sheet]);
+  }, [current, openSheet, send]);
 
   async function press(
     action: NonNullable<typeof busy>,
@@ -225,26 +213,41 @@ export function T3CodeConnect({
       shown === "unreachable");
   const asking = !canAdmin && adminFor !== null;
   const action = failed
-    ? { id: "read", label: "Try again", run: () => void read() }
+    ? "read"
     : isConnecting || asking
       ? null
       : canConnect
-        ? { id: "connect", label: "Connect", run: connect }
+        ? "connect"
         : shown === "connected"
-          ? {
-              id: "disconnect",
-              label: "Disconnect",
-              run: () => change("Disconnecting T3 Code", "disconnectT3Code"),
-            }
+          ? "disconnect"
           : shown === "on" && view?.entry === "ours"
-            ? {
-                id: "off",
-                label: "Turn off",
-                run: () => change("Switching T3 Code off", "endT3SignIn"),
-              }
+            ? "off"
             : shown === "unapplied"
-              ? { id: "read", label: "Read again", run: () => void read() }
+              ? "read"
               : null;
+  const labels = {
+    read: failed ? "Try again" : "Read again",
+    connect: "Connect",
+    disconnect: "Disconnect",
+    off: "Turn off",
+  };
+
+  function act() {
+    switch (action) {
+      case "read":
+        void read();
+        break;
+      case "connect":
+        connect();
+        break;
+      case "disconnect":
+        change("Disconnecting T3 Code", "disconnectT3Code");
+        break;
+      case "off":
+        change("Switching T3 Code off", "endT3SignIn");
+        break;
+    }
+  }
 
   return (
     <View
@@ -273,12 +276,12 @@ export function T3CodeConnect({
         </View>
         {action && (
           <Button
-            testID={`t3-code-${action.id}`}
-            spoken={`${action.label} T3 Code`}
-            label={action.label}
+            testID={`t3-code-${action}`}
+            spoken={`${labels[action]} T3 Code`}
+            label={labels[action]}
             variant="quiet"
             disabled={busy !== null}
-            onPress={action.run}
+            onPress={act}
             style={{ minHeight: 44, alignSelf: "center", paddingHorizontal: S["space-2"] }}
           />
         )}
@@ -362,7 +365,7 @@ export function T3CodeConnect({
                 Couldn't open the approval page.
               </Txt>
             ) : (
-              <Browser
+              <T3ApprovalBrowser
                 style={{ flex: 1 }}
                 light={scheme === "light"}
                 page={{
