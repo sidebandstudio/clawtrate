@@ -13,6 +13,7 @@ import {
   fullView,
   openFull,
   OTTO_COMPUTER,
+  painted,
   refusals,
   take,
   tileReady,
@@ -33,12 +34,6 @@ const SCENES: Scene[] = [
       await panel(page).getByRole("button", { name: "About the gateway's reason" }).click();
       await expect(panel(page).locator("#computer-browser-why")).toBeVisible();
     },
-  },
-  {
-    name: "computer-nothing",
-    rows: "F-141",
-    query: `${COMPUTER}&computer=nopluginempty`,
-    ready: (page) => expect(panel(page).getByTestId("computer-nothing")).toBeVisible(),
   },
   {
     name: "computer-unconfigured",
@@ -289,6 +284,60 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       );
       await settle(page);
       await expect(page).toHaveScreenshot(`computer-native-needs-admin-dark-${size.name}.png`);
+    });
+  });
+}
+
+// The gateway's own computer: its row in each state, and its picture grown to the window, with
+// Watching and Take control. Dark, at desktop and phone width; the picture is the scripted
+// desktop's (tools/dev-gateway/src/scripted-desktop.ts), still.
+const DESKTOP = `${COMPUTER}&computer=nopluginempty`;
+const DESKTOP_WORDS = [
+  ["off", "Not set up"],
+  ["signin", "Sign in"],
+  ["password", "Sign in"],
+  ["live", "Awake"],
+  ["working", "Working"],
+  ["unreachable", "Can't reach it"],
+  ["needsadmin", "Needs full control"],
+  ["same", "Awake"],
+] as const;
+const desktopRow = (page: Page) => panel(page).getByTestId("desktop-row");
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`desktop ${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+    for (const [state, word] of DESKTOP_WORDS)
+      test(`F-141: the gateway's computer's row, ${state}`, async ({ page }) => {
+        await openFixture(page, `${DESKTOP}&desktop=${state}`, "dark");
+        await expect(desktopRow(page).getByTestId("desktop-word")).toHaveText(word);
+        if (state === "live" || state === "working")
+          await painted(desktopRow(page).locator(".desktop-screen canvas"));
+        else await expect(desktopRow(page).locator("canvas")).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`computer-desktop-${state}-dark-${size.name}.png`);
+      });
+    test("F-142: one press fills the window with the computer's screen; Take control", async ({
+      page,
+    }) => {
+      await openFixture(page, `${DESKTOP}&desktop=live`, "dark");
+      await painted(desktopRow(page).locator(".desktop-screen canvas"));
+      await desktopRow(page).getByRole("button", { name: /awake/ }).click();
+      const full = page.getByRole("dialog");
+      await expect(full.getByRole("button", { name: "Watching" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await painted(full.locator(".desktop-screen canvas"));
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-desktop-full-dark-${size.name}.png`);
+      await full.getByRole("button", { name: "Take control" }).click();
+      await expect(full.getByRole("button", { name: "Take control" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await painted(full.locator(".desktop-screen canvas"));
+      await settle(page);
+      await expect(page).toHaveScreenshot(`computer-desktop-control-dark-${size.name}.png`);
     });
   });
 }

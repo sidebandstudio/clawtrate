@@ -37,9 +37,11 @@ export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
+export * from "./desktop.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";
+export * from "./found-accounts.ts";
 export * from "./routines.ts";
 export * from "./search.ts";
 export {
@@ -154,3 +156,4 @@ export * from "./gateway-version.ts";
 export * from "./nothing-new.ts";
 export * from "./notifications.ts";
 export * from "./t3-code.ts";
+export * from "./t3-sign-in.ts";

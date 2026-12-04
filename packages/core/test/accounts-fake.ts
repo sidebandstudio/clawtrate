@@ -723,6 +723,8 @@ export async function accountsClient(
     readAgainMs?: number;
     /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), shortened. */
     settingsWaits?: { restartMs: number; pauseMs: number };
+    /** Whether the host asks the account finder at all (`ClientOptions.findAccounts`). */
+    findAccounts?: boolean;
   } = {},
 ) {
   const fake = options.gateway ?? new AccountsGateway();
@@ -741,6 +743,7 @@ export async function accountsClient(
     ...FAST,
     ...(options.readAgainMs === undefined ? {} : { readAgainMs: options.readAgainMs }),
     ...(options.settingsWaits ? { settingsWaits: options.settingsWaits } : {}),
+    ...(options.findAccounts === undefined ? {} : { findAccounts: options.findAccounts }),
     ...(options.setupTokenSignIn === undefined
       ? {}
       : { setupTokenSignIn: options.setupTokenSignIn }),

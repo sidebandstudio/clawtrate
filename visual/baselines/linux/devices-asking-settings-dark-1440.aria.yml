@@ -39,11 +39,6 @@
     - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected.
     - region "T3 Code":
       - heading "T3 Code" [level=4]
-      - term: State
-      - definition: Not connected
-      - text: MCP URL
-      - button "About T3 Code's MCP URL"
-      - textbox "MCP URL About T3 Code's MCP URL":
-        - /placeholder: https://code.example.net/mcp
-      - button "Connect"
+      - paragraph: Not connected
+      - button "Connect T3 Code"
   - status

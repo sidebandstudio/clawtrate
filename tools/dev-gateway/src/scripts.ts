@@ -269,9 +269,17 @@ export function effectivePrompt(messages: ChatMessage[]): string {
   return parts.map((part) => part.text).join("");
 }
 
+/**
+ * The user message OpenClaw's completions transport adds after a tool result with pictures, for a
+ * model that takes images (@openclaw/ai 2026.10.6, openai-completions-transport): the `computer`
+ * tool's screenshot comes this way.
+ */
+const isToolImages = (message: ChatMessage) =>
+  /^Image\(s\) from tool result #\d+( \([^)]*\))?:/.test(messageText(message));
+
 /** A user message the gateway wrote itself beside the prompt. */
 const isGatewayAside = (message: ChatMessage) =>
-  isRuntimeContext(message) || isPromptUpdate(message);
+  isRuntimeContext(message) || isPromptUpdate(message) || isToolImages(message);
 
 /** The gateway's own follow-up after a reply that had reasoning but no visible text. */
 export const VISIBLE_ANSWER_REPROMPTS = [

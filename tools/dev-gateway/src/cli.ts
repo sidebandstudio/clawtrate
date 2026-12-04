@@ -98,8 +98,10 @@ import {
   type InstancePaths,
   type RunResult,
 } from "./env.ts";
+import { DESKTOP_RECORD_FILE } from "./scripted-desktop.ts";
 import {
   BROWSER_PORT_OFFSET,
+  DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
   T3_CODE_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
@@ -499,6 +501,12 @@ export type StartOptions = {
    */
   messageTool?: boolean;
   /**
+   * The `computer` tool offered to every bot, and image input for the scripted model, which the
+   * gateway requires before it offers that tool; named instances only. A bot drives a paired node
+   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   */
+  computer?: boolean;
+  /**
    * The gateway's OpenAI-compatible HTTP API (`POST /v1/chat/completions`), on the gateway's own
    * loopback port with its token; named instances only. Another tool's sessions come from it.
    */
@@ -521,6 +529,12 @@ export type StartOptions = {
    * instances only. Not with `t3Code`.
    */
   t3CodeSignIn?: boolean;
+  /**
+   * What listens on the instance's desktop port (`desktop.host.port`): the scripted desktop
+   * signing in with an Apple account (`account`, the default) or a VNC password (`password`), or
+   * nothing (`none`), for a real VNC server of your own on that port (README, "A real desktop").
+   */
+  desktop?: "account" | "password" | "none";
   /**
    * The plugins the desktop app carries that the start installed through its install engine
    * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
@@ -588,6 +602,9 @@ export function devConfig(
       ...(options.httpApi ? { http: { endpoints: { chatCompletions: { enabled: true } } } } : {}),
     },
     discovery: { mdns: { mode: "off" } },
+    // Host Desktop stays off until the app turns it on, and then attaches only to this
+    // instance's own port: never to this computer's own screen sharing on its default port.
+    desktop: { host: { enabled: false, port: ports.gatewayPort + DESKTOP_PORT_OFFSET } },
     update: { checkOnStart: false },
     // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
     // the system's file-event service was busy (#914).
@@ -610,7 +627,7 @@ export function devConfig(
               id: MODEL_ID,
               name: "Scripted dev model",
               reasoning: true,
-              input: ["text"],
+              input: options.computer ? ["text", "image"] : ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128000,
               maxTokens: 8192,
@@ -681,6 +698,7 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        ...(options.computer ? ["computer"] : []),
         // A tool only the running version has that a scenario uses (versions.ts).
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
@@ -698,6 +716,7 @@ export function devConfig(
           !(browsers && tool === "browser") &&
           !(options.images && tool === "image_generate") &&
           !(options.messageTool && tool === "message") &&
+          !(options.computer && tool === "computer") &&
           !(options.skillReview && form.skillReviewTools.includes(tool)),
       ),
     },
@@ -941,6 +960,12 @@ export function devConfigContract(
       config: optional({}),
     });
   }
+  // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
+  // instance's scripted desktop, never this computer's own screen sharing.
+  (contract.desktop!.host as Record<string, unknown>).enabled = matching(
+    "true or false",
+    (value) => typeof value === "boolean",
+  );
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
   (contract as Record<string, unknown>).meta = optional({
@@ -1031,6 +1056,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "renewTimeoutMs" &&
         key !== "images" &&
         key !== "messageTool" &&
+        key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "t3Code" &&
@@ -1038,6 +1064,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "browser" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
+        key !== "desktop" &&
         key !== "openclaw" &&
         key !== "standIns",
     ) ||
@@ -1046,6 +1073,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
@@ -1054,6 +1082,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
+    ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
       !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
     !recordedStandIns((recorded as StartOptions).standIns)
@@ -1584,6 +1613,8 @@ export async function start(
     images?: boolean;
     /** The message tool for every bot (`StartOptions.messageTool`). */
     messageTool?: boolean;
+    /** The computer tool for every bot (`StartOptions.computer`). */
+    computer?: boolean;
     /** The gateway's HTTP API (`StartOptions.httpApi`). */
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
@@ -1598,6 +1629,8 @@ export async function start(
     installPlugins?: string[];
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
     withNpm?: boolean;
+    /** What listens on the instance's desktop port (`StartOptions.desktop`). */
+    desktop?: "account" | "password" | "none";
   } = {},
 ): Promise<void> {
   assertInstanceStateDir(inst.stateDir, inst.name, inst.home);
@@ -1617,6 +1650,8 @@ export async function start(
   if (options.messageTool && inst.name === null) {
     throw new Error("the default instance never offers the message tool; use --instance <name>");
   }
+  if (options.computer && inst.name === null)
+    throw new Error("the default instance never offers the computer tool; use --instance <name>");
   if (options.httpApi && inst.name === null) {
     throw new Error("the default instance never serves the HTTP API; use --instance <name>");
   }
@@ -1653,6 +1688,7 @@ export async function start(
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
     ...(options.messageTool ? { messageTool: true } : {}),
+    ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.t3Code ? { t3Code: true } : {}),
@@ -1662,6 +1698,7 @@ export async function start(
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
       : {}),
     ...(npmWanted(options) ? { withNpm: true } : {}),
+    ...(options.desktop && options.desktop !== "account" ? { desktop: options.desktop } : {}),
   };
   // A test's stand-ins, refused here if they name a folder outside the temporary folder.
   const standIns = standInsDir(process.env);
@@ -1713,11 +1750,13 @@ export async function start(
             ? DEFAULT_PORTS
             : await choosePorts(inst.name, inst.home, undefined, [
                 ...browserPortOffsets(browserBots.length),
+                DESKTOP_PORT_OFFSET,
                 ...(startOptions.t3CodeSignIn ? [T3_CODE_PORT_OFFSET] : []),
               ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
+          picked.gatewayPort + DESKTOP_PORT_OFFSET,
           ...(browsing ? browserPortsOf(picked) : []),
           ...(startOptions.t3CodeSignIn ? [t3CodePort(picked)] : []),
         ]) {
@@ -1779,6 +1818,14 @@ export async function start(
                 : {}),
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
+              // The computer Host Desktop attaches to, on the port the config names.
+              ...(startOptions.desktop === "none"
+                ? {}
+                : {
+                    SCRIPTED_DESKTOP_PORT: String(ports.gatewayPort + DESKTOP_PORT_OFFSET),
+                    SCRIPTED_DESKTOP_RECORD: join(inst.runDir, DESKTOP_RECORD_FILE),
+                    SCRIPTED_DESKTOP_KIND: startOptions.desktop ?? "account",
+                  }),
               // The pages the development browser may open, when there is one.
               ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
@@ -2338,6 +2385,8 @@ export async function status(
   const owner = ownership(runner.stateDir);
   log(`instance    ${inst.name ?? "(default)"}`);
   log(`state dir   ${runner.stateDir} (${owner})`);
+  if (connection)
+    log(`desktop     127.0.0.1:${Number(new URL(connection.url).port) + DESKTOP_PORT_OFFSET}`);
   const marker = owner === "owned" ? readMarker(runner.stateDir) : null;
   for (const role of ["provider", "gateway", "node"] as const) {
     if (role === "node" && marker?.nodePid === undefined && marker?.nodePending !== true) continue;
@@ -3995,11 +4044,17 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
+
+const desktopKind = (value: string) => {
+  if (value !== "account" && value !== "password" && value !== "none")
+    throw new Error(`--desktop takes account, password or none, not ${JSON.stringify(value)}`);
+  return value;
+};
 
 export async function main(
   argv: string[],
@@ -4024,11 +4079,13 @@ export async function main(
       "renew-timeout-ms": { type: "string" },
       "with-images": { type: "boolean", default: false },
       "with-message-tool": { type: "boolean", default: false },
+      "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "with-t3-code": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
       "with-npm": { type: "boolean", default: false },
+      desktop: { type: "string" },
       agent: { type: "string" },
       provider: { type: "string" },
     },
@@ -4045,6 +4102,7 @@ export async function main(
       "first-bot",
       "with-images",
       "with-message-tool",
+      "with-computer",
       "with-http-api",
       "with-skill-review",
       "with-t3-code",
@@ -4052,6 +4110,7 @@ export async function main(
       "with-browser",
       "with-npm",
       "renew-timeout-ms",
+      "desktop",
     ] as const) {
       if (values[option] !== undefined && values[option] !== false)
         throw new Error(`--${option} is a start option; ${command} does not take it`);
@@ -4134,11 +4193,13 @@ export async function main(
         node: values["with-node"],
         images: values["with-images"],
         messageTool: values["with-message-tool"],
+        computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         t3Code: values["with-t3-code"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
         withNpm: values["with-npm"],
+        ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
     case "stop":

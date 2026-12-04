@@ -26,16 +26,11 @@
     - paragraph: gateway.example keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
     - region "T3 Code":
       - heading "T3 Code" [level=4]
-      - term: State
-      - definition: Not connected
+      - paragraph: Not connected
       - region "Access":
         - text: Read-only. Connecting T3 Code needs admin access.
         - button "Request admin access"
-      - text: MCP URL
-      - button "About T3 Code's MCP URL"
-      - textbox "MCP URL About T3 Code's MCP URL" [disabled]:
-        - /placeholder: https://code.example.net/mcp
-      - button "Connect" [disabled]
+      - button "Connect T3 Code" [disabled]
   - status
 - region "Conversation":
   - button "Back to bots"

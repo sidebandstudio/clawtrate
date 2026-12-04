@@ -48,7 +48,9 @@ import {
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
+import type { T3StartAnswer } from "./t3-sign-in.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
+import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
 import {
@@ -469,6 +471,8 @@ export type BridgeCommand =
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /** Read the accounts, sign-ins, bindings and catalogue again. */
   | { type: "refreshAccounts" }
+  /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
+  | { type: "findAccounts" }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -767,6 +771,17 @@ export type BridgeCommand =
   | { type: "computerCheck" }
   | { type: "computerDismiss" }
   | { type: "computerStopTask" }
+  /**
+   * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
+   * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
+   * bytes both ways (`n`: the observer's number; `data`: base64).
+   */
+  | { type: "desktopRetry" }
+  | { type: "desktopSetUp" }
+  | { type: "desktopSignIn"; username: string; password: string }
+  | { type: "desktopControl"; control: boolean }
+  | { type: "desktopRead"; n: number }
+  | { type: "desktopWrite"; n: number; data: string }
   /** Where a task's bot runs its commands, and the named nodes' records, read now. */
   | { type: "readMachine"; key: string; nodes: string[]; probe: boolean }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
@@ -809,7 +824,12 @@ export type BridgeCommand =
   // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
   // gateway and connection the screen's read was made on, and are read back.
   | { type: "readT3Code" }
+  // Connect starts a sign-in on the person's press; the engine runs its window from there
+  // (`t3-sign-in.ts`). The screen asks it to look at once when the app comes back to the front
+  // (`checkT3SignIn`), and Cancel or Turn off ends it (`endT3SignIn`).
   | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  | { type: "checkT3SignIn"; stamp: GatewayStamp }
+  | { type: "endT3SignIn"; stamp: GatewayStamp }
   | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
@@ -1022,6 +1042,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeRoutine: RoutineRemove;
   readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
+  findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;
@@ -1102,6 +1123,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   computerCheck: void;
   computerDismiss: void;
   computerStopTask: void;
+  desktopRetry: void;
+  desktopSetUp: void;
+  desktopSignIn: void;
+  desktopControl: void;
+  desktopRead: DesktopRead;
+  desktopWrite: void;
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   readUsageLimits: ProviderLimits;
@@ -1119,7 +1146,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
   readT3Code: T3CodeView;
-  connectT3Code: T3Outcome;
+  connectT3Code: T3StartAnswer;
+  checkT3SignIn: void;
+  endT3SignIn: T3Outcome;
   disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
@@ -1177,6 +1206,12 @@ export type HostInfo = {
    * address-and-token form as its first screen, as the web preview does by default.
    */
   setup?: SetupOffer;
+  /**
+   * Where Connect first tries T3 Code when the gateway has no address saved: T3 Code's usual one
+   * (`T3_USUAL_ADDRESS`) in the packaged app; on a development host only its own instance's
+   * stand-in, or none. The app never fetches it; the gateway does.
+   */
+  t3CodeAddress?: string;
 };
 
 /** Renderer-side view of the bridge, implemented over IPC or a WebSocket. */
@@ -1269,6 +1304,8 @@ const BOT_ID_PATTERN = /^[\w.-]{1,128}$/;
 const SKILL_REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
+/** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
+const MAX_DESKTOP_WRITE_CHARS = 48_000;
 /** Why a held or queued message cannot be taken back to edit: its files would not fit. */
 export const TAKE_BACK_NO_ROOM =
   "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
@@ -1972,6 +2009,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.setupToken === true ? { setupToken: true } : {}),
       };
     case "refreshAccounts":
+    case "findAccounts":
     case "recheckSignIn":
     case "dismissBotCreation":
       return { type: command.type };
@@ -2824,6 +2862,39 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "computerInput":
       return { type: "computerInput", input: parseInput(command.input) };
+    case "desktopRetry":
+    case "desktopSetUp":
+      return { type: command.type };
+    case "desktopSignIn": {
+      // The account name is empty for a computer that asks for a VNC password alone.
+      const field = (value: unknown, what: string, empty = false) => {
+        if (
+          typeof value !== "string" ||
+          (!empty && value.trim() === "") ||
+          utf8Length(value) > MAX_SIGN_IN_BYTES
+        )
+          throw new Error(`invalid ${what}`);
+        return value;
+      };
+      return {
+        type: "desktopSignIn",
+        username: field(command.username, "account name", true),
+        password: field(command.password, "password"),
+      };
+    }
+    case "desktopControl":
+      return { type: "desktopControl", control: flag(command.control) };
+    case "desktopRead":
+      return { type: "desktopRead", n: count(command.n, Number.MAX_SAFE_INTEGER, "view") };
+    case "desktopWrite": {
+      if (typeof command.data !== "string" || command.data.length > MAX_DESKTOP_WRITE_CHARS)
+        throw new Error("invalid desktop data");
+      return {
+        type: "desktopWrite",
+        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
+        data: command.data,
+      };
+    }
     case "computerRelease": {
       const answer = command.answer;
       if (answer === null || answer === undefined) return { type: "computerRelease", answer: null };
@@ -2989,6 +3060,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "readT3Code":
       return { type: command.type };
     case "disconnectT3Code":
+    case "endT3SignIn":
+    case "checkT3SignIn":
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "connectT3Code": {
       const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
@@ -3392,6 +3465,8 @@ class ViewerSession implements BridgeSession {
         return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
+      case "findAccounts":
+        return client.findAccounts();
       case "loadModelCatalog":
         return this.fitList(await client.loadModelCatalog(command.provider));
       case "refreshModels":
@@ -3874,6 +3949,21 @@ class ViewerSession implements BridgeSession {
           owner: (key && this.open.get(key)) || owner,
         });
       }
+      case "desktopRetry":
+        return client.desktopRetry(this.viewer);
+      case "desktopSetUp":
+        return client.desktopSetUp(this.viewer);
+      case "desktopSignIn":
+        return client.desktopSignIn(this.viewer, {
+          username: command.username,
+          password: command.password,
+        });
+      case "desktopControl":
+        return client.desktopControl(this.viewer, command.control);
+      case "desktopRead":
+        return client.desktopRead(this.viewer, command.n);
+      case "desktopWrite":
+        return client.desktopWrite(this.viewer, command.n, command.data);
       case "readMachine":
         return client.readMachine(this.mine(command.key), command.nodes, command.probe);
       case "readUsage":
@@ -3919,7 +4009,11 @@ class ViewerSession implements BridgeSession {
       case "readT3Code":
         return client.readT3Code();
       case "connectT3Code":
-        return client.connectT3Code(command.address, command.stamp);
+        return client.startT3SignIn(command.address, command.stamp);
+      case "checkT3SignIn":
+        return client.checkT3SignIn(command.stamp);
+      case "endT3SignIn":
+        return client.endT3SignIn(command.stamp);
       case "disconnectT3Code":
         return client.disconnectT3Code(command.stamp);
       case "readBotCopy":

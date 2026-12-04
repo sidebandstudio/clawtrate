@@ -1,5 +1,6 @@
 import {
   browserUse,
+  computerWorking,
   gatewayStamp,
   type AccountsState,
   type Bot,
@@ -429,6 +430,7 @@ export function WorkPanel({
               transcript={transcript}
               computer={computer}
               connection={connection}
+              working={computerWorking(transcripts)}
               interactive={interactive}
               visible={tab === "computer"}
               announce={announce}

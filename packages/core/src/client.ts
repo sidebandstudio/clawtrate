@@ -98,6 +98,7 @@ import {
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
+import { SETUP_DETECT } from "./found-accounts.ts";
 import {
   dismissCheckInSave,
   loadCheckIns,
@@ -257,14 +258,13 @@ import type {
 } from "./host.ts";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
+import { type T3CodeView, type T3Gateway, type T3Outcome } from "./t3-code.ts";
 import {
-  connectT3Code,
-  disconnectT3Code,
-  loadT3Code,
-  type T3CodeView,
-  type T3Gateway,
-  type T3Outcome,
-} from "./t3-code.ts";
+  initialT3Code,
+  T3SignInEngine,
+  type T3CatchReturn,
+  type T3StartAnswer,
+} from "./t3-sign-in.ts";
 import {
   asRecord,
   botIdFromSessionKey,
@@ -440,6 +440,7 @@ import { capId, enforce, jsonLength, jsonTextLength } from "./bounds.ts";
 import {
   endpointSpellings,
   gatewayEndpoint,
+  loopbackHost,
   protectedGatewayUrl,
   validateGatewayUrl,
 } from "./gateway-url.ts";
@@ -592,6 +593,7 @@ import {
   type ComputerInput,
   type StopAnswer,
 } from "./computer.ts";
+import { desktopSignIns, type DesktopRead, type DesktopSignIn } from "./desktop.ts";
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
@@ -1139,6 +1141,13 @@ export type ClientOptions = {
   supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
+  /** A development build: T3 Code's own port on this machine is never used, whoever typed it. */
+  devBuild?: boolean;
+  /**
+   * The desktop app catching the browser's return from T3 Code's sign-in for a gateway on another
+   * computer, on this computer's loopback (`t3-sign-in.ts`, `T3CatchReturn`).
+   */
+  catchT3Return?: T3CatchReturn;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -1153,6 +1162,12 @@ export type ClientOptions = {
    * never requested, so every write fails at once.
    */
   readOnly?: boolean;
+  /**
+   * Ask the gateway's account finder (`found-accounts.ts`) at all; true when absent. The finder
+   * runs the agent tools of the computer the gateway runs on, and a development build's gateway
+   * runs on the developer's own: only a packaged app asks it by itself.
+   */
+  findAccounts?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -1801,6 +1816,13 @@ function withLive(transcript: Transcript): Transcript {
       live.text === transcript.live.text);
   return same ? transcript : { ...transcript, live };
 }
+
+/** The T3 Code steps' requests that change nothing: every other one counts as sent. */
+const isT3Read = (method: string) =>
+  method === "config.get" ||
+  method === "users.prefs.get" ||
+  method === "agent.wait" ||
+  method === "tools.effective";
 
 export class ClawtrateClient {
   /**
@@ -2459,7 +2481,9 @@ export class ClawtrateClient {
   private checkInReads = 0;
   /** Provider accounts per bot (`accounts-engine.ts`); its state is `accounts`. */
   private readonly accounts = new AccountsEngine({
-    offers: (method) => method === SETUP_AUTH_START && this.setupAuthAdvertised,
+    offers: (method) =>
+      (method === SETUP_AUTH_START && this.setupAuthAdvertised) ||
+      (method === SETUP_DETECT && this.setupDetectAdvertised),
     setupTokenSignIn: () => this.options.setupTokenSignIn ?? SETUP_TOKEN_SIGN_IN_ENABLED,
     request: (method, params, options) => {
       if (!this.protocol) return Promise.reject(new NotSentError());
@@ -2682,6 +2706,22 @@ export class ClawtrateClient {
     scrub: (text) => this.scrub(text),
     waits: () => this.options.settingsWaits,
   });
+  /** T3 Code's sign-in window (`t3-sign-in.ts`); its state is `t3Code`. */
+  private readonly t3 = new T3SignInEngine({
+    get: () => this.state.t3Code ?? initialT3Code,
+    set: (next) => this.store.update((state) => ({ ...state, t3Code: next })),
+    request: (method, params) => this.request(method, params),
+    gateway: (what, stamp) => this.t3Gateway(what, stamp),
+    canWrite: () =>
+      !this.options.readOnly &&
+      this.holds(ADMIN_SCOPE) &&
+      this.state.connection.scopes.includes(ADMIN_SCOPE),
+    linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
+    devBuild: () => this.options.devBuild === true,
+    local: () => this.gatewayHere(),
+    catchReturn: () => this.options.catchT3Return,
+    now: () => this.now(),
+  });
   /**
    * Where a bot runs and the gateway's machines (`machines.ts`): read when a page
    * asks and answered, never kept; writes read back before they answer.
@@ -2766,6 +2806,8 @@ export class ClawtrateClient {
   private voiceAdvertised: boolean | null = null;
   /** Whether the latest hello's `features.methods` lists the setup sign-in (#932). */
   private setupAuthAdvertised = false;
+  /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
+  private setupDetectAdvertised = false;
   private readonly computer: ComputerViews = new ComputerViews({
     request: (method, params) => this.request(method, params),
     openStream: (url) => {
@@ -2795,7 +2837,31 @@ export class ClawtrateClient {
     answer: (key, id, answers, owner) => this.answerQuestion(key, id, answers, { owner }),
     withdraw: (owner) => this.withdraw(owner),
     stopTask: (key, owner) => this.stopTask(key, owner),
+    sameComputer: () => {
+      const url = this.state.connection.gatewayUrl;
+      return url !== null && this.socketsProved(url);
+    },
+    signIns: {
+      load: () => this.signIns.load(),
+      save: (signIn) => this.signIns.save(signIn),
+      clear: () => this.signIns.clear(),
+    },
     log: (level, message) => this.log(level, message),
+  });
+  /** The gateway computer's sign-in on a host without secure storage: this process only. */
+  private readonly sessionSignIns = new Map<string, DesktopSignIn>();
+  /** The gateway computer's sign-in, bound to the gateway's own identity (`desktopSignIns`). */
+  private readonly signIns = desktopSignIns({
+    session: this.sessionSignIns,
+    storage: {
+      get: (key) => this.host.storage.get(key),
+      set: (key, value) => this.host.storage.set(key, value),
+      delete: (key) => this.host.storage.delete(key),
+    },
+    secure: () => this.secureCredentials(),
+    gatewayId: () => this.state.connection.gatewayId,
+    deviceId: () => this.state.connection.deviceId,
+    gatewayUrl: () => this.state.connection.gatewayUrl,
   });
 
   constructor(host: ClawtrateHost, options: ClientOptions = {}) {
@@ -3353,6 +3419,10 @@ export class ClawtrateClient {
       if (gatewayUrl !== undefined && this.settings.url !== gatewayUrl) {
         throw new GatewayChangedError();
       }
+      const forgotten = {
+        gatewayId: this.state.connection.gatewayId,
+        gatewayUrl: this.settings.url,
+      };
       // A cleanup for one selection never ends a later one, even of the same address.
       if (selection !== undefined && this.selectionApplied !== selection) {
         throw new GatewayChangedError();
@@ -3378,6 +3448,8 @@ export class ClawtrateClient {
       if (replacing) this.writes.chosen = ++this.writes.choices;
       else if (saved === null || this.recordSeen(saved)) {
         await this.forgetRecord();
+        // The gateway computer's sign-in goes with the gateway.
+        await this.signIns.forget(forgotten).catch(() => undefined);
         // A real deletion (not Back on an empty store) is a choice that blocks older setup saves.
         if (saved !== null) this.writes.chosen = ++this.writes.choices;
       }
@@ -9580,6 +9652,17 @@ export class ClawtrateClient {
     return this.accounts.load();
   }
 
+  /** Ask the gateway's finder for the model accounts its computer has, once a connection. */
+  findAccounts(): Promise<void> {
+    if (
+      this.options.readOnly ||
+      this.options.findAccounts === false ||
+      this.state.connection.status !== "connected"
+    )
+      return Promise.resolve();
+    return this.accounts.findAccounts();
+  }
+
   /** Read one provider's full list for "View more"; the answer is kept nowhere. */
   loadModelCatalog(provider: string): Promise<ModelList> {
     // The gateway's words go to the screen with no credential this client holds.
@@ -10306,28 +10389,44 @@ export class ClawtrateClient {
 
   // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
 
-  /** What T3 Code is on the gateway, read now, never kept. Only the gateway talks to T3 Code. */
+  /** What T3 Code is on the gateway, read now; the state (`t3Code`) shows it. */
   readT3Code(): Promise<T3CodeView> {
-    return loadT3Code((method, params) => this.request(method, params));
-  }
-
-  /** Save T3 Code's address on the gateway, switched off: one patch, read back, then its receipt. */
-  async connectT3Code(address: string, stamp: GatewayStamp): Promise<T3Outcome> {
-    return connectT3Code(await this.t3Gateway("Connecting T3 Code", stamp), address);
+    return this.t3.read();
   }
 
   /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
-  async disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
-    return disconnectT3Code(await this.t3Gateway("Disconnecting T3 Code", stamp));
+  disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
+    return this.t3.disconnect(stamp);
   }
 
   /**
-   * The gateway a T3 Code write goes to: the one the screen's read was made on (`stamp`), on the
+   * The person's press on Connect: the address saved, the sign-in window recorded and opened (the
+   * server on for every bot), and the gateway's link to open in their browser. The engine runs the
+   * window from there (`t3-sign-in.ts`).
+   */
+  startT3SignIn(address: string, stamp: GatewayStamp): Promise<T3StartAnswer> {
+    return this.t3.start(address, stamp);
+  }
+
+  /** The app came back to the front: the open window asks at once whether its link was used. */
+  async checkT3SignIn(stamp: GatewayStamp): Promise<void> {
+    this.requireSameTarget(stamp);
+    await this.t3.check();
+  }
+
+  /** Cancel, or Turn off: the server switched off, read back. */
+  endT3SignIn(stamp: GatewayStamp): Promise<T3Outcome> {
+    return this.t3.end(stamp);
+  }
+
+  /**
+   * The gateway a T3 Code step goes to: the one the screen's read was made on (`stamp`), on the
    * connection open now. Every request of the step, its reads, its patch and its receipt, is
    * checked against both before it goes and again when it is answered: another gateway or
    * connection meanwhile ends the step there, and nothing more is sent.
    */
-  private async t3Gateway(what: string, stamp: GatewayStamp): Promise<T3Gateway> {
+  private async t3Gateway(what: string, stamp: GatewayStamp | null): Promise<T3Gateway> {
+    if (stamp === null) stamp = gatewayStamp(this.state.connection);
     if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
     if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
       throw new Error(`${what} needs admin access.`);
@@ -10343,7 +10442,7 @@ export class ClawtrateClient {
     return {
       request: async (method, params) => {
         check();
-        if (method === "config.patch" || method === "users.prefs.set") sent = true;
+        if (!isT3Read(method)) sent = true;
         const answer = await this.request(method, params);
         check();
         return answer;
@@ -14110,6 +14209,7 @@ export class ClawtrateClient {
     this.taskModelsAdvertised =
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
+    this.setupDetectAdvertised = listed?.includes(SETUP_DETECT) ?? false;
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
@@ -14127,6 +14227,7 @@ export class ClawtrateClient {
         if (generation !== this.generation || epoch !== this.epoch) return;
         this.accounts.onHello({ reload: !forHelp });
         this.gatewaySettings.onHello();
+        void this.t3.connected();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
@@ -15791,6 +15892,7 @@ export class ClawtrateClient {
       case "config.changed":
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
+        this.t3.configChanged();
         return;
       case "plugins.changed":
         // Tool-server tools come from the gateway's bundle-mcp plugin: read each task's map again.
@@ -16071,6 +16173,24 @@ export class ClawtrateClient {
   }
   computerStopTask(viewer: string, options: { owner?: object } = {}): Promise<void> {
     return this.computer.stopTask(viewer, options.owner ?? null);
+  }
+  desktopRetry(viewer: string): Promise<void> {
+    return this.computer.desktopRetry(viewer);
+  }
+  desktopSetUp(viewer: string): Promise<void> {
+    return this.computer.desktopSetUp(viewer);
+  }
+  desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
+    return this.computer.desktopSignIn(viewer, signIn);
+  }
+  desktopControl(viewer: string, control: boolean): Promise<void> {
+    return this.computer.desktopControl(viewer, control);
+  }
+  desktopRead(viewer: string, n: number): Promise<DesktopRead> {
+    return this.computer.desktopRead(viewer, n);
+  }
+  desktopWrite(viewer: string, n: number, data: string): void {
+    this.computer.desktopWrite(viewer, n, data);
   }
 
   /** Where the task's bot runs its commands, and the named nodes' records, read now. */
@@ -17263,6 +17383,17 @@ export class ClawtrateClient {
    * gateway was saved with, as the host gives it. The one place a proved route is named, for the
    * full-access gate.
    */
+  /** The gateway runs on this computer: a loopback address, or local connect's proved route. */
+  private gatewayHere(): boolean {
+    const url = this.state.connection.gatewayUrl;
+    if (url === null || this.socketsProved(url)) return true;
+    try {
+      return loopbackHost(new URL(url).hostname);
+    } catch {
+      return true;
+    }
+  }
+
   private socketsProved(url: string): boolean {
     const check = this.setupCheck?.url === url ? this.setupCheck : null;
     // The setup's own factory, when it has one, makes every socket: its last proof decides.

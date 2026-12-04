@@ -424,6 +424,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`first-bot-providers-dark-${size.name}.png`);
     });
 
+    test("found accounts come first, and a slow finder never holds the tiles", async ({ page }) => {
+      await openFixture(page, `${FIRST}&found=slow`);
+      const dialog = await providers(page);
+      // The tiles show at once; nothing says the finder is still out.
+      await expect(dialog.getByRole("list", { name: "Providers" })).toBeVisible();
+      await expect(dialog.getByTestId("found")).toHaveCount(0);
+      await page.evaluate(() =>
+        (globalThis as unknown as { releaseFound: () => void }).releaseFound(),
+      );
+      const found = dialog.getByTestId("found");
+      await expect(found.locator("[data-found]")).toHaveCount(2);
+      await expect(found).not.toContainText(/connected|ready|signed in/i);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-found-dark-${size.name}.png`);
+      await found.getByRole("button", { name: /^Anthropic/ }).click();
+      await expect(dialog.getByTestId("api-key")).toBeVisible();
+    });
+
     test("F-504: the gateway's sign-in steps stay in the setup dialog", async ({ page }) => {
       await openFixture(page, FIRST);
       const dialog = await signIn(page);

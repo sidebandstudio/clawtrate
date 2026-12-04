@@ -1033,6 +1033,7 @@ export function Settings({
 
   const accountsSection = useAccountsSection({
     refreshOnOpen: section !== "updates",
+    shown: section === "accounts",
     accounts,
     bots,
     connection,

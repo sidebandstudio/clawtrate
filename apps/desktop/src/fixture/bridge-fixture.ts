@@ -91,7 +91,7 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
-import { t3CodeCommands } from "./t3-code.ts";
+import { FIXTURE_T3_URL, t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -159,6 +159,7 @@ export const FIXTURE_INFO: HostInfo = {
   version: "0.1.0",
   devGateway: { url: "ws://127.0.0.1:19001" },
   deviceName: "Clawtrate Web",
+  t3CodeAddress: FIXTURE_T3_URL,
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
@@ -1146,6 +1147,7 @@ export function createFixtureBridge(
   // Juniper's research run that uses the browser, and the engine answered by a scripted plugin.
   const computerParams = options.computer ?? {
     mode: null,
+    desktop: null,
     firstWatch: false,
     takeRace: false,
     readOnly: false,
@@ -1418,7 +1420,7 @@ export function createFixtureBridge(
       sent.push(command);
       return machine;
     }
-    const t3 = t3Command(command, () => state, deferred);
+    const t3 = t3Command(command, () => state, set, deferred);
     if (t3) {
       sent.push(command);
       return t3;
@@ -1546,6 +1548,24 @@ export function createFixtureBridge(
           return e.dismiss(v);
         case "computerStopTask":
           return e.stopTask(v);
+      }
+    }
+    if (computer && command.type.startsWith("desktop")) {
+      const e = computer.engine;
+      const v = FIXTURE_VIEWER;
+      switch (command.type) {
+        case "desktopRetry":
+          return e.desktopRetry(v);
+        case "desktopSetUp":
+          return e.desktopSetUp(v);
+        case "desktopSignIn":
+          return e.desktopSignIn(v, { username: command.username, password: command.password });
+        case "desktopControl":
+          return e.desktopControl(v, command.control);
+        case "desktopRead":
+          return e.desktopRead(v, command.n);
+        case "desktopWrite":
+          return e.desktopWrite(v, command.n, command.data);
       }
     }
     if (command.type === "readMachine") {
