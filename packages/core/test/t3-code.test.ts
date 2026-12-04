@@ -20,6 +20,8 @@ import {
   T3_WINDOW_MS,
   type T3Gateway,
   readLogin,
+  t3Candidates,
+  t3LinkAt,
 } from "../src/t3-code.ts";
 import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
 import { ClawtrateClient } from "../src/client.ts";
@@ -469,6 +471,8 @@ function signingGateway(
     publicOrigin?: boolean;
     /** How it answers a whole return handed to it (`callbackUrl`): its status, or a refusal. */
     callback?: "authorized" | "expired" | "refused";
+    /** The link it gets for the entry's address, as T3 Code builds it; null: not reached. */
+    linkFor?: (url: string) => string | null;
   } = {},
   config: Json = clone(BEFORE),
 ) {
@@ -517,7 +521,14 @@ function signingGateway(
           throw new AnswerError("MCP sign-in could not be completed. Try connecting again.");
         return { status: options.callback ?? "authorized", serverName: "t3code" };
       }
-      const link = links.length > 1 ? links.shift()! : links[0]!;
+      const url = (gw.config() as { mcp?: { servers?: { t3code?: { url?: string } } } }).mcp
+        ?.servers?.t3code?.url;
+      const link = options.linkFor
+        ? options.linkFor(url ?? "")
+        : links.length > 1
+          ? links.shift()!
+          : links[0]!;
+      if (link === null) throw new AnswerError("MCP sign-in could not be started.");
       return {
         status: "redirect",
         serverName: "t3code",
@@ -594,6 +605,7 @@ function engineOn(
     linkSignIn?: boolean;
     devBuild?: boolean;
     local?: boolean;
+    gatewayHost?: string;
     catchReturn?: T3CatchReturn;
     /** The gateway refuses the call's stamp (another gateway or connection meanwhile). */
     refused?: () => boolean;
@@ -619,6 +631,7 @@ function engineOn(
     linkSignIn: () => options.linkSignIn ?? true,
     devBuild: () => options.devBuild ?? false,
     local: () => options.local ?? true,
+    gatewayHost: () => options.gatewayHost ?? "",
     catchReturn: () => options.catchReturn,
     now: () => gw.at(),
     timers: {
@@ -1287,8 +1300,16 @@ describe("signing in to T3 Code", () => {
 });
 
 /** A client on a 2026.12.1 gateway (`first`, an admin connection) that signs in as `signing` does. */
-async function signingClient(options: { holdLogin?: Promise<void> } = {}) {
-  const signing = signingGateway();
+async function signingClient(
+  options: {
+    holdLogin?: Promise<void>;
+    /** Where the gateway is reached: by default at loopback, on this computer. */
+    url?: string;
+    linkFor?: (url: string) => string | null;
+  } = {},
+) {
+  const home = options.url ?? URL_A;
+  const signing = signingGateway({ linkFor: options.linkFor });
   const first = identifiedGateway("first");
   first.connectReply = (params) => {
     const { scopes } = params as { scopes: string[] };
@@ -1304,8 +1325,8 @@ async function signingClient(options: { holdLogin?: Promise<void> } = {}) {
   const second = identifiedGateway("second");
   const storage = guidesOff(
     memoryStorage({
-      connection: JSON.stringify({ url: URL_A, token: null }),
-      [tokenKey(URL_A)]: JSON.stringify({
+      connection: JSON.stringify({ url: home, token: null }),
+      [tokenKey(home)]: JSON.stringify({
         token: "device-token",
         grantedScopes: ADMIN_SCOPES,
         heldScopes: ADMIN_SCOPES.filter((scope) => scope !== "operator.admin"),
@@ -1363,5 +1384,146 @@ describe("leaving a gateway while its sign-in window is held", () => {
     expect(signing.on()).toBe(false);
     expect(offBefore).toBe(true);
     client.stop();
+  });
+});
+
+describe("Connect T3 Code with the gateway on another computer", () => {
+  const HOST = "gw.example.net";
+  const AT_HOST = `https://${HOST}/mcp`;
+  const TYPED = "https://t3.example.org/mcp";
+  /** T3 Code as it builds its link: at the origin it was asked at, when that origin reaches it. */
+  const t3At =
+    (...reached: string[]) =>
+    (url: string) => {
+      const origin = url.replace(/\/mcp$/, "");
+      return reached.includes(origin) ? `${origin}/oauth/mcp/authorize?state=s` : null;
+    };
+  const entryUrls = (gw: ReturnType<typeof signingGateway>) =>
+    gw
+      .patches()
+      .map((c) => (JSON.parse(String(c.params.raw)) as Json).mcp as Json | undefined)
+      .map((mcp) => ((mcp?.servers as Json | undefined)?.t3code as Json | null)?.url)
+      .filter((url) => url !== undefined);
+
+  it("the client gives the engine the name it reaches the gateway at", async () => {
+    const { client, signing } = await signingClient({
+      url: `wss://${HOST}:8443`,
+      linkFor: t3At(`https://${HOST}`, "http://127.0.0.1:3773"),
+    });
+    expect(
+      await client.startT3SignIn(T3_USUAL_ADDRESS, gatewayStamp(client.state.connection)),
+    ).toEqual({ status: "link", link: `https://${HOST}/oauth/mcp/authorize?state=s` });
+    expect(entryUrls(signing)).toEqual([AT_HOST]);
+    client.stop();
+  });
+
+  it("tries the given address unless at loopback, then T3 Code beside the gateway, each once", () => {
+    expect(t3Candidates(T3_USUAL_ADDRESS, HOST)).toEqual([AT_HOST]);
+    expect(t3Candidates(TYPED, HOST)).toEqual([TYPED, AT_HOST]);
+    expect(t3Candidates(AT_HOST, HOST)).toEqual([AT_HOST]);
+    // T3 Code's page address is enough: its `/mcp` is tried.
+    expect(t3Candidates("https://t3.example.org", HOST)).toEqual([TYPED, AT_HOST]);
+    // Never what the gateway's settings would be refused: http beyond loopback.
+    expect(t3Candidates("http://t3.example.org:3773/mcp", HOST)).toEqual([AT_HOST]);
+    expect(t3Candidates("http://localhost:3773/mcp", "")).toEqual([]);
+  });
+
+  it("takes a link only at the origin it was asked at, never at loopback", () => {
+    expect(t3LinkAt(`${AT_HOST.replace("/mcp", "")}/oauth/mcp/authorize?state=s`, AT_HOST)).toBe(
+      true,
+    );
+    expect(t3LinkAt("https://other.example.org/oauth/mcp/authorize", AT_HOST)).toBe(false);
+    expect(t3LinkAt("http://127.0.0.1:3773/oauth/mcp/authorize", T3_USUAL_ADDRESS)).toBe(false);
+  });
+
+  it("never writes or opens a loopback address: the address beside the gateway connects in one press", async () => {
+    const gw = signingGateway({ linkFor: t3At("http://127.0.0.1:3773", `https://${HOST}`) });
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: HOST });
+    const answer = await engine.start(T3_USUAL_ADDRESS, STAMP);
+    expect(answer).toEqual({ status: "link", link: `https://${HOST}/oauth/mcp/authorize?state=s` });
+    expect(entryUrls(gw)).toEqual([AT_HOST]);
+    expect(state()).toMatchObject({ waiting: true, view: { url: AT_HOST, on: true } });
+  });
+
+  it("moves to the next address in the same window when a link is elsewhere, and keeps the one that worked", async () => {
+    const gw = signingGateway({
+      linkFor: (url) =>
+        url === TYPED
+          ? "https://elsewhere.example.org/oauth/mcp/authorize?state=s"
+          : t3At(`https://${HOST}`)(url),
+    });
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: HOST });
+    expect(await engine.start(TYPED, STAMP)).toMatchObject({ status: "link" });
+    expect(gw.logins()).toHaveLength(2);
+    expect(entryUrls(gw)).toEqual([TYPED, AT_HOST]);
+    // One window: recorded once, switched on once.
+    expect(gw.switches()).toEqual([ON]);
+    expect(state().view).toMatchObject({ entry: "ours", url: AT_HOST, on: true });
+    const receipt = gw.prefs()[T3_RECEIPT_KEY] as Json;
+    expect(receipt.address).toBe(AT_HOST);
+  });
+
+  it("none works: the window is shut, no entry is left at an address that didn't work, and the field is asked for", async () => {
+    // Today's fault: the entry left at loopback by a press before this fix.
+    const gw = signingGateway({ linkFor: t3At("http://127.0.0.1:3773") });
+    await connectT3Code(gw.access, T3_USUAL_ADDRESS);
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: HOST });
+    expect(await engine.start(T3_USUAL_ADDRESS, STAMP)).toEqual({ status: "ended" });
+    expect(gw.logins()).toHaveLength(1);
+    expect(gw.on()).toBe(false);
+    expect((await loadT3Code(gw.access.request)).entry).toBe("none");
+    expect(state()).toMatchObject({ waiting: false, ended: "unreachable", tried: "" });
+  });
+
+  it("a loopback link from an address beyond it (a proxy that doesn't forward the name) is never opened", async () => {
+    const gw = signingGateway({
+      linkFor: () => "http://127.0.0.1:3773/oauth/mcp/authorize?state=s",
+    });
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: HOST });
+    expect(await engine.start(TYPED, STAMP)).toEqual({ status: "ended" });
+    expect(gw.logins()).toHaveLength(2);
+    expect(gw.on()).toBe(false);
+    expect(state()).toMatchObject({ ended: "unreachable", tried: "" });
+  });
+
+  it("none works: an address that worked before stays, with its sign-in time", async () => {
+    const gw = signingGateway({ linkFor: () => null });
+    await connectT3Code(gw.access, TYPED);
+    const held = gw.prefs()[T3_RECEIPT_KEY] as Json;
+    await gw.access.request("users.prefs.set", {
+      entries: { [T3_RECEIPT_KEY]: { ...held, signedInAt: 5 } },
+    });
+    const { engine } = engineOn(gw, { local: false, gatewayHost: HOST });
+    expect(await engine.start(TYPED, STAMP)).toEqual({ status: "ended" });
+    expect(entryUrls(gw)).toEqual([TYPED, AT_HOST, TYPED]);
+    expect(await loadT3Code(gw.access.request)).toMatchObject({
+      entry: "ours",
+      url: TYPED,
+      on: false,
+      signedInAt: 5,
+    });
+  });
+
+  it("the address that worked is the first tried at the next press", async () => {
+    const gw = signingGateway({ linkFor: t3At(`https://${HOST}`), signedIn: () => true });
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: HOST });
+    await engine.start(T3_USUAL_ADDRESS, STAMP);
+    await engine.end(STAMP);
+    await settled();
+    const before = gw.logins().length;
+    // The part passes the entry's own address at the next press.
+    await engine.start(state().view!.url!, STAMP);
+    expect(gw.logins()).toHaveLength(before + 1);
+    expect(entryUrls(gw)).toEqual([AT_HOST]);
+  });
+
+  it("a gateway on this computer is as before: its loopback link is opened at the address given", async () => {
+    const gw = signingGateway({ linkFor: t3At("http://127.0.0.1:3773") });
+    const { engine } = engineOn(gw, { gatewayHost: "127.0.0.1" });
+    expect(await engine.start(T3_USUAL_ADDRESS, STAMP)).toEqual({
+      status: "link",
+      link: "http://127.0.0.1:3773/oauth/mcp/authorize?state=s",
+    });
+    expect(entryUrls(gw)).toEqual([T3_USUAL_ADDRESS]);
   });
 });

@@ -42,6 +42,8 @@ export function T3CodeConnect({
   // The field shows only after a press that couldn't reach T3 Code, holding what was tried.
   const [typed, setTyped] = useState<string | null>(null);
   const address = typed ?? (ended === "unreachable" ? tried : null);
+  // A gateway on another computer where no address worked: the person says where T3 Code is.
+  const ask = ended === "unreachable" && tried === "";
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -175,7 +177,13 @@ export function T3CodeConnect({
       </h4>
       <p className="t3-connect-state" data-testid="t3-state" data-state={shown ?? undefined}>
         <span key={readFailed ? "failed" : (shown ?? "reading")} className="t3-connect-words">
-          {readFailed ? "Couldn't read" : shown ? T3_STATE_WORDS[shown] : "Reading…"}
+          {readFailed
+            ? "Couldn't read"
+            : shown === "unreachable" && ask
+              ? "Couldn't find T3 Code"
+              : shown
+                ? T3_STATE_WORDS[shown]
+                : "Reading…"}
         </span>
       </p>
       {shown === "approving" && actions && (
@@ -231,18 +239,28 @@ export function T3CodeConnect({
             void connect();
           }}
         >
+          {address !== null && ask && (
+            <p className="settings-note" id="t3-address-hint">
+              Enter the address of T3 Code on the gateway's computer.
+            </p>
+          )}
           {address !== null && (
             <input
               ref={field}
               id="t3-address"
               className="input mono"
               aria-label="T3 Code's MCP URL"
+              placeholder={ask ? "https://t3.example.net" : undefined}
               value={address}
               spellCheck={false}
               autoComplete="off"
               disabled={!admin || busy || noReceipts}
               aria-invalid={problem !== null}
-              aria-describedby={problem ? "t3-address-error" : undefined}
+              aria-describedby={
+                [problem && "t3-address-error", ask && "t3-address-hint"]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
               onChange={(event) => setTyped(event.target.value)}
             />
           )}

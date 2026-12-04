@@ -9,6 +9,8 @@
 //   unreachable  Connect: the gateway can't start a sign-in at the address; Connect again: the
 //                gateway refuses the write
 //   notcompleted Connect: the return is used, and the proof doesn't pass
+//   elsewhere    Connect, with the gateway on another computer: no address works; then a typed one
+//                connects
 //   old          a gateway without the sign-in by link (before OpenClaw 2026.12.1)
 //   readfails    the gateway's settings can't be read
 //   unapplied    Clawtrate's entry, saved and not applied (reload off)
@@ -125,6 +127,10 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
             stale = false;
             t3({});
             return refused({ status: "changed", view: view() });
+          }
+          if (param === "elsewhere" && presses === 1) {
+            t3({ ended: "unreachable", tried: "" });
+            return { status: "ended" };
           }
           entry = "ours";
           url = checked.url;
