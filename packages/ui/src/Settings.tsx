@@ -100,6 +100,48 @@ export function gatewayState(connection: ConnectionState): string {
 }
 
 /**
+ * The Gateway's first row's name: the gateway's own name, or where it runs. Never its address,
+ * which is on Details.
+ */
+export function gatewayRowName(connection: {
+  gatewayUrl: string | null;
+  gatewayName: string | null;
+}): string {
+  if (connection.gatewayName) return connection.gatewayName;
+  let host = "";
+  try {
+    host = new URL(connection.gatewayUrl ?? "").hostname;
+  } catch {
+    // No address, or not one: it runs elsewhere.
+  }
+  return host === "localhost" || host === "[::1]" || /^127\./.test(host)
+    ? "This computer"
+    : "Another computer";
+}
+
+/**
+ * The Gateway's first row: its state in words and its one action. Disconnect while connected or
+ * trying again by itself, which stops the retries; Reconnect once it is stopped or failed and not
+ * retrying; neither before there is anything to connect to.
+ */
+export function gatewayRow(connection: ConnectionState): {
+  words: string;
+  action: "retry" | "suspend" | null;
+} {
+  const state = gatewayState(connection);
+  const trying =
+    connection.status === "connected" ||
+    connection.status === "connecting" ||
+    connection.status === "reconnecting";
+  if (trying)
+    return { words: state === "Offline" ? "Offline, trying again" : state, action: "suspend" };
+  return {
+    words: state,
+    action: state === "Offline" || state === "Disconnected" ? "retry" : null,
+  };
+}
+
+/**
  * Whether the connection ended because This computer's check refused it, or the address is
  * This computer's own, on a host that offers This computer: its way on is offered here too.
  */
@@ -956,11 +998,7 @@ export function Settings({
   const gatewayUrl = connection.gatewayUrl;
   const state = gatewayState(connection);
   const problem = gatewayProblem(connection);
-  const canReconnect = state === "Offline" || state === "Disconnected";
-  const canDisconnect =
-    connection.status === "connected" ||
-    connection.status === "connecting" ||
-    connection.status === "reconnecting";
+  const { action: rowAction, words: rowState } = gatewayRow(connection);
   const deviceName =
     info.deviceName ?? (info.kind === "desktop" ? "Clawtrate Desktop" : "Clawtrate Web");
   // Re-pair (F-456): ask the gateway's owner for this device's interactive access. The old
@@ -1160,15 +1198,15 @@ export function Settings({
     <div className="settings-rows">
       <dl className="facts">
         <div className="b-row settings-gateway-row">
-          <dt title={gatewayTitle(connection)}>{gatewayTitle(connection)}</dt>
+          <dt>{gatewayRowName(connection)}</dt>
           <dd className="settings-state" data-testid="gateway-state">
             <span className="status-dot" data-status={dot} aria-hidden="true" />
-            {state}
+            {rowState}
           </dd>
-          {(canReconnect || canDisconnect) && (
+          {rowAction && (
             <dd className="settings-actions">
               <GatewayConnectionButton
-                action={canReconnect ? "retry" : "suspend"}
+                action={rowAction}
                 onFailed={(text) =>
                   setConnectionFailure(text === null ? null : { url: gatewayUrl, text })
                 }
