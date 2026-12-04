@@ -3,6 +3,7 @@ import { HOME, panesFor, type Route } from "../src/navigation.ts";
 import {
   CHAT_MIN,
   LIST_MIN,
+  chatPane,
   panes,
   uprightFold,
   type Region,
@@ -131,6 +132,16 @@ describe("the iPhone app's panes", () => {
     // A fold too near the other edge for the chat beside it.
     const farEdge = { ...UNFOLDED_LANDSCAPE, regions: [{ ...UPRIGHT_FOLD, x: 640 }] };
     expect(panes(farEdge)).toEqual({ kind: "stack" });
+  });
+
+  it("gives a chat the full inner display when the list is hidden and restores the split", () => {
+    for (const window of [UNFOLDED_PORTRAIT, UNFOLDED_LANDSCAPE]) {
+      const layout = panes(window);
+      if (layout.kind !== "split") throw new Error("expected a split");
+      expect(chatPane(layout, false)).toEqual(layout.chat);
+      expect(chatPane(layout, true)).toEqual({ x: 0, width: window.width });
+      expect(chatPane(layout, false)).toEqual(layout.chat);
+    }
   });
 });
 

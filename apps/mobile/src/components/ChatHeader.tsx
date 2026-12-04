@@ -7,6 +7,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
+import { SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { BackButton, HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
 import { RoundButton, Txt } from "./ui.tsx";
@@ -26,6 +27,7 @@ export function ChatHeader({
   onProfile,
   onMore,
   moreRef,
+  sidebar,
 }: {
   bot: Bot;
   pose: AvatarState;
@@ -39,6 +41,7 @@ export function ChatHeader({
   onProfile?: (() => void) | undefined;
   onMore: () => void;
   moreRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  sidebar?: { hidden: boolean; toggle: () => void } | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -85,6 +88,15 @@ export function ChatHeader({
       }}
     >
       {!vertical && <BackButton label={back} onPress={onBack} />}
+      {sidebar && (
+        <RoundButton
+          testID="conversation-list-toggle"
+          label={sidebar.hidden ? "Show conversations" : "Hide conversations"}
+          onPress={sidebar.toggle}
+        >
+          <SidebarIcon color={c.text} />
+        </RoundButton>
+      )}
       <Pressable
         testID="title-pill"
         accessibilityRole="button"

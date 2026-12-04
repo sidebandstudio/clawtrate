@@ -811,6 +811,7 @@ export function Chat({
   syncPhase: phase = "none",
   setupAsk = null,
   backSwipe,
+  sidebar,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -829,6 +830,7 @@ export function Chat({
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
   onProfile?: (() => void) | undefined;
+  sidebar?: { hidden: boolean; toggle: () => void } | undefined;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
@@ -1711,6 +1713,7 @@ export function Chat({
         onProfile={canShowInfo ? onProfile : undefined}
         onMore={openMore}
         moreRef={moreButton}
+        sidebar={sidebar}
       />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {!obscured && statusStrip}
