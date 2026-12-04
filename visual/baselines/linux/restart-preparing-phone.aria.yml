@@ -17,4 +17,6 @@
     - group "Update status":
       - term: Updates
       - definition: Preparing Clawtrate 0.2.0 for restart…
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Preparing Clawtrate 0.2.0 for restart…

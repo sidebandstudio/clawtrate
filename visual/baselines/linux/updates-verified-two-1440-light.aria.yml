@@ -28,4 +28,6 @@
     - group "Update status":
       - term: Updates
       - definition: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen.
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen. This build can't install updates itself.

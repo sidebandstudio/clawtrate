@@ -29,5 +29,7 @@
       - term: Updates
       - definition: Couldn't check for updates.
       - button "Try again"
-      - paragraph: Checks stable.updates.example for a newer build, only when you choose to.
+      - paragraph: Checks stable.updates.example for a newer build.
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Couldn't check for updates. This build can't install updates itself.
