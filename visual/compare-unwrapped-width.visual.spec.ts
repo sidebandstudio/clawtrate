@@ -66,8 +66,8 @@ async function farLongLine(page: Page) {
 }
 
 /**
- * The list's sideways scroll, and how far its drawn rows reach: a chunk the browser hasn't drawn
- * is passed over, never read, so reading doesn't lay it out.
+ * The list's sideways scroll, which chunks are drawn, and how far their rows reach: a chunk the
+ * browser hasn't drawn is passed over, never read, so reading doesn't lay it out.
  */
 const reach = (lines: Locator) =>
   lines.evaluate((list) => {
@@ -99,6 +99,7 @@ const reach = (lines: Locator) =>
       scrollLeft: list.scrollLeft,
       needed: Math.ceil(needed),
       textInView,
+      drawn,
       first: drawn[0],
       last: drawn[drawn.length - 1],
     };
@@ -199,7 +200,7 @@ for (const size of [WIDE, PHONE])
   test.describe(`compare unwrapped width ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-638: unwrapped, a comparison of short lines scrolls sideways only as far as its lines reach: as it opens, by wheel, down through it and back, and compared again", async ({
+    test("F-638: unwrapped, a comparison of short lines scrolls sideways only as far as its lines reach: as it opens, by wheel, and down through it and back", async ({
       page,
     }) => {
       test.setTimeout(120_000);
@@ -226,17 +227,44 @@ for (const size of [WIDE, PHONE])
       await wheel(page, lines, -600, 0);
       expect((await reach(lines)).scrollLeft).toBe(0);
 
-      // Down to the last line and back: never wider than the widest row drawn on the way.
+      // Down to the last line and back: never wider than the widest row drawn on the way. A turn is
+      // a chunk's height and the pane's together, less a little: each chunk is still on screen, so
+      // drawn and read, at one turn or the next.
+      const turn = await lines.evaluate((list) => {
+        const chunk = list.querySelector(".compare-chunk")!.getBoundingClientRect();
+        const pane = document.querySelector(".work-sections")!.getBoundingClientRect();
+        const shown = Math.min(pane.bottom, innerHeight) - Math.max(pane.top, 0);
+        return Math.floor(chunk.height + shown) - 100;
+      });
       let widest = opened.needed;
+      const read = new Set<number>();
       const step = async () => {
         const now = await reach(lines);
         widest = Math.max(widest, now.needed);
         noWiderThan(now, widest);
+        for (const [at, on] of now.drawn.entries()) if (on) read.add(at);
       };
-      await wheel(page, lines, 0, 1_500, step);
+      await step();
+      await wheel(page, lines, 0, turn, step);
       await expect(lines.locator(".diff-line").last().locator(".ln")).toHaveText("1600");
       await expect(lines.locator(".diff-line").last()).toBeInViewport();
-      await wheel(page, lines, 0, -1_500, step);
+      // Every chunk was read while drawn on the way down.
+      expect(read.size).toBe(opened.drawn.length);
+      await wheel(page, lines, 0, -turn, step);
+      expect(await page.locator(".work-sections").evaluate((pane) => pane.scrollTop)).toBe(0);
+    });
+
+    test("F-638: unwrapped, Find from the top brings a line far down a comparison of short lines into view, and compared again it is no wider than its lines", async ({
+      page,
+    }) => {
+      await openGauge(page);
+      const lines = await compareGauges(page);
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      // At the top, the far chunks aren't drawn yet; line 1,597 is in the last of them.
+      const opened = await reach(lines);
+      expect([opened.first, opened.last]).toEqual([true, false]);
       expect(await page.locator(".work-sections").evaluate((pane) => pane.scrollTop)).toBe(0);
 
       // Find a line far down from the top: brought into view.
