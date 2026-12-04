@@ -931,7 +931,9 @@ export function turnErrorOf(
   // The message is on its way again, or its send is recorded and speaks for itself: the
   // conversation shows that send, and no card (`resentCopies`).
   const resentAway = sentAgain?.away === true;
-  return { earlier, notRun, repeated, cause, title, retry, resend, reason, resentAway };
+  // A not-run retry that left and has not settled as a failure.
+  const sending = sentAgain?.sending === true;
+  return { earlier, notRun, repeated, cause, title, retry, resend, sending, reason, resentAway };
 }
 
 /**
@@ -948,7 +950,7 @@ function resendOf(run: Run, transcript: Transcript, taskKey: string) {
   // A copy that left and has not settled as a failure.
   const sending =
     copy !== undefined && !["failed", "unknown", "not-sent", "cancelled"].includes(copy.status);
-  return { id, copy, recorded, away: sending || recorded };
+  return { id, copy, recorded, sending, away: sending || recorded };
 }
 
 /**
