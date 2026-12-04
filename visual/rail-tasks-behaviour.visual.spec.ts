@@ -1143,3 +1143,36 @@ test.describe("on a phone", () => {
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
 });
+
+test("Regenerate name (#1673): the row works until the answer, a name that fits is said once, and so is a refusal", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
+    page.evaluate((call) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Record<"holdRail" | "releaseRail" | "refuse", (type?: string) => void>;
+      };
+      clawtrateFixture[call]("regenerateTaskName");
+    }, call);
+  const row = taskRow(page, "Certificate renewal");
+  await fixture("holdRail");
+  await taskMenu(page, "Certificate renewal");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(row).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await fixture("releaseRail");
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.");
+  expect(await sent(page, "regenerateTaskName")).toEqual([
+    expect.objectContaining({ type: "regenerateTaskName", key: "agent:otto:cert-renewal" }),
+  ]);
+  await fixture("refuse");
+  await taskMenu(page, "Certificate renewal");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The gateway refused the change.",
+  );
+  await expect(page.getByTestId("rail-notice")).toHaveCount(1);
+  await expect(row).toContainText("Certificate renewal");
+});
