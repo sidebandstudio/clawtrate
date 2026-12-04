@@ -78,7 +78,12 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import { instanceForm, instancePorts, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
+import {
+  instanceForm,
+  instancePorts,
+  mustApprove,
+  openInstance,
+} from "../../../tools/dev-gateway/src/cli.ts";
 import {
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
@@ -4908,7 +4913,7 @@ describe("the iOS app", () => {
         (r) => r.deviceId === phone.deviceId && r.requestId && r.scopes?.includes("operator.admin"),
       ),
     );
-    await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+    await mustApprove(openInstance(env.instance), "devices", admin.requestId!, admin.deviceId!);
     const row = { id: `routine-${lit(id)}` };
     await steps("routine-paused", [
       tap({ id: "back", text: lit("Back to Pip's tasks") }),
@@ -5005,8 +5010,7 @@ describe("the iOS app", () => {
   });
 
   async function attachReviewFiles(key: string) {
-    // The gateway writes attachment blocks after the reply. Both file checks start with
-    // the same completed reply, with the files confirmed by history before opening it.
+    // The gateway writes attachment blocks after the reply. Check when each file is in history.
     await gatewayCall("chat.send", {
       sessionKey: key,
       message: "#attach",
@@ -5196,14 +5200,15 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async () => {
+  it("F-115: on iPhone, tapping a PDF from chat or Task info opens the reader with file information and Close returns to its opener", async ({
+    annotate,
+  }) => {
     const own = await gatewayTask("pip", "Preview check");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const pdf = { id: "bot-file-info", text: "reviews-draft\\.pdf.*" };
     const close = { id: "document-preview-close" };
     const info = { id: "document-preview-info" };
     try {
-      await attachReviewFiles(own.key);
       launch({ fresh: true, devGateway: front.url });
       await steps("preview-connect", [
         waitFor({ id: "welcome" }),
@@ -5212,7 +5217,7 @@ describe("the iOS app", () => {
         waitFor({ id: "pairing" }, 90_000),
       ]);
       devGateway("approve");
-      await steps("preview-pdf", [
+      await steps("preview-open-chat", [
         waitFor({ id: "bot-pip" }, 120_000),
         // Just after pairing, a tap on a slow runner can land while Home is still settling and
         // not open the bot (#1437), so it is tapped again while its conversation hasn't come.
@@ -5223,9 +5228,19 @@ describe("the iOS app", () => {
         waitFor({ id: `task-${lit(own.key)}` }, 60_000),
         tap({ id: `task-${lit(own.key)}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        waitFor(lit(ATTACH_TEXT), 120_000),
-        scrollTo(pdf, "DOWN"),
-        still,
+        waitFor({ id: "chat-empty" }),
+        notSee({ id: "bot-file-info" }),
+      ]);
+      await attachReviewFiles(own.key);
+      await annotate(
+        "Both attachment records are in gateway history. The phone has kept the chat open.",
+      );
+      await steps("preview-live-files", [
+        see(lit(ATTACH_TEXT)),
+        see(pdf),
+        see({ id: "bot-file-info", text: "reviews\\.txt.*" }),
+      ]);
+      await steps("preview-pdf", [
         tap(pdf),
         waitFor(close, 60_000),
         waitFor("PDF.*"),
