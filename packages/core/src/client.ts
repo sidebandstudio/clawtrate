@@ -2825,7 +2825,11 @@ export class ClawtrateClient {
             key,
             JSON.stringify({ token: signIn.password, username: signIn.username }),
           );
-        else this.sessionSignIns.set(key, signIn);
+        else {
+          // The current gateway's alone.
+          this.sessionSignIns.clear();
+          this.sessionSignIns.set(key, signIn);
+        }
       },
       clear: async () => {
         const key = this.signInKey();

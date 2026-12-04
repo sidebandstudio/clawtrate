@@ -26,6 +26,8 @@ import {
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
 import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
+import { MAX_SIGN_IN_BYTES } from "./desktop.ts";
+import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
   MAX_GATEWAY_NAMES,
@@ -474,6 +476,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
+  // The gateway computer's sign-in, on a host without secure storage: the current gateway's
+  // alone, in this process only (`desktop.ts`).
+  sessionSignIns: {
+    max: 1,
+    each: MAX_GATEWAY_URL_CHARS * 3 + ID + SHORT + 2 * 6 * MAX_SIGN_IN_BYTES,
+    row: "bookkeeping",
+  },
   // OpenClaw's settings (`gateway-settings.ts`): each listed setting's reload kind, looked up when
   // it is first shown on a connection, and the settings read from the gateway's schema (`gateway-schema.ts`),
   // both let go on another connection or gateway.
