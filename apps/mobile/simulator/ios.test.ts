@@ -7652,9 +7652,15 @@ describe("the iOS app", () => {
     expect(closed.get("run-line")![0]!.y2).toBeLessThanOrEqual(closed.get("turn-bot")![0]!.y1);
     await shoot("activity");
     if (frame().pointsWide === 375) {
+      const task = { id: `task-${lit(key)}` };
+      await steps("activity-reopen", [
+        tap({ id: "back" }),
+        waitFor(task, 60_000),
+        tap(task),
+        waitFor(reply, 120_000),
+      ]);
       textSize("accessibility-extra-extra-extra-large");
       await steps("activity-largest-text", [
-        "hideKeyboard",
         scrollTo(line, "UP", LARGEST_TEXT_SCROLL_MS),
         still,
         see(line),
