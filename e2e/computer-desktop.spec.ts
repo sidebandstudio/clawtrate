@@ -24,8 +24,8 @@ import {
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const cleanups: Array<() => Promise<void>> = [];
-const scratch = mkdtempSync(join(tmpdir(), "clawtrate-e2e-desktop-input-"));
-cleanups.push(async () => rmSync(scratch, { recursive: true, force: true }));
+/** The records' folder, made by the first check that serves the desktop. */
+let scratch = "";
 /** The record of the scripted desktop serving now. */
 let RECORD = "";
 /** The scripted desktop serving now, and the address of this file's host. */
@@ -115,6 +115,11 @@ async function serve(
   await serving?.close();
   const gatewayPort = listInstances().find((row) => row.name === INSTANCE)?.gatewayPort;
   if (!gatewayPort) throw new Error(`instance ${INSTANCE} has no gateway port`);
+  if (!scratch) {
+    const made = mkdtempSync(join(tmpdir(), "clawtrate-e2e-desktop-input-"));
+    scratch = made;
+    cleanups.push(async () => rmSync(made, { recursive: true, force: true }));
+  }
   RECORD = join(scratch, `${kind}.jsonl`);
   serving = await startScriptedDesktop({
     port: gatewayPort + DESKTOP_PORT_OFFSET,
