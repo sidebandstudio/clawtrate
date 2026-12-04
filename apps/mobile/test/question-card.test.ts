@@ -1561,7 +1561,7 @@ describe("a task's files on iPhone", () => {
     await (await drag()).release(240);
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(one(drawn, "transcript")).toBeDefined();
-    expect(native.focused).toContain("chat-more");
+    await rendered(() => native.focused.includes("chat-more"));
     expect(native.gatewayRead.mock.lastCall?.[2]).toBe(true);
   });
 
@@ -1730,7 +1730,7 @@ describe("a task's files on iPhone", () => {
     await back(drawn, "chat");
     expect(one(drawn, "transcript")).toBe(transcript);
     expect(chat.props.accessibilityElementsHidden).toBe(false);
-    expect(native.focused.at(-1)).toBe("chat-more");
+    await rendered(() => native.focused.at(-1) === "chat-more");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
   });
 
