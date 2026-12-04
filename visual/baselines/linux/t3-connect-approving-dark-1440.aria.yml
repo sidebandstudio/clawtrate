@@ -30,8 +30,8 @@
     - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device holds admin access, which it asked for to change bots and accounts.
     - region "T3 Code":
       - heading "T3 Code" [level=4]
-      - paragraph: Approve in your browser
-      - paragraph: On for every bot until then.
+      - paragraph: On for every bot until you approve
+      - paragraph: Choose Full access in T3 Code, then approve.
       - button "Cancel"
   - status
 - navigation "Bots":
