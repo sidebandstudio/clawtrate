@@ -1,7 +1,8 @@
 // Settings' frame (bots.md section 7): six sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
-import { initialState, type ConnectionState } from "@clawtrate/core";
+import { initialState, type CheckInsState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { checkInsCount } from "../src/check-ins/words.ts";
 import { findIn } from "../src/search/match.ts";
 import { gatewayRowName } from "../src/format.ts";
 import { gatewayRow, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
@@ -110,5 +111,35 @@ describe("the Gateway's first row", () => {
     expect(gatewayRowName({ gatewayName: null, gatewayUrl: "ws://127.0.0.1:18789" })).toBe(
       "This computer",
     );
+  });
+});
+
+describe("General's Check-ins row", () => {
+  const read: CheckInsState = {
+    status: "ready",
+    error: null,
+    stamp: null,
+    model: "heartbeat",
+    scheduler: true,
+    readBotIds: ["otto", "pip"],
+    jobs: [{ botId: "otto", enabled: true, everyMs: 1_800_000, nextRunAtMs: null }],
+    settings: [],
+    defaults: null,
+    save: null,
+  };
+  const bots = [{ id: "otto" }, { id: "pip" }];
+
+  it("counts the bots that check in once a read has landed, and says None only when it says none", () => {
+    expect(checkInsCount(read, bots)).toBe("1 bot");
+    expect(checkInsCount({ ...read, jobs: [] }, bots)).toBe("None");
+  });
+
+  it("has no value before a read has landed, after one failed, or where check-ins are routines", () => {
+    expect(checkInsCount(undefined, bots)).toBeNull();
+    expect(
+      checkInsCount({ ...read, status: "loading", model: null, readBotIds: [] }, bots),
+    ).toBeNull();
+    expect(checkInsCount({ ...read, status: "error", error: "no answer" }, bots)).toBeNull();
+    expect(checkInsCount({ ...read, model: "routines" }, bots)).toBeNull();
   });
 });

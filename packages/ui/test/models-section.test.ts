@@ -18,6 +18,7 @@ import {
   modelWords,
   restartWords,
   useModelsSection,
+  defaultModelName,
 } from "../src/bots/ModelsSection.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
@@ -344,5 +345,28 @@ describe("F-569: Settings › Models", () => {
     });
     expect(html).toContain('aria-label="Remove Globex One, Globex from the backups"');
     expect(html.match(/>Remove</g)).toHaveLength(1);
+  });
+});
+
+describe("Accounts' Default model row", () => {
+  it("is the model's name with its account's label, and never an id, visible or spoken", () => {
+    expect(defaultModelName(accounts)).toBe("Swift 1, on Work");
+    // The same account with no label: its provider, not "acme:work".
+    const unlabeled = {
+      ...accounts,
+      accounts: accounts.accounts.map((each) =>
+        each.id === "acme:work" ? { ...each, label: null } : each,
+      ),
+    };
+    expect(defaultModelName(unlabeled)).toBe("Swift 1, Acme");
+    expect(defaultModelName(unlabeled)).not.toContain("acme:work");
+    // A reference the catalog doesn't know shows no value rather than the reference.
+    expect(
+      defaultModelName({
+        ...accounts,
+        defaults: { ...accounts.defaults!, primary: "initech/unlisted@initech:lab" },
+      }),
+    ).toBeNull();
+    expect(defaultModelName({ ...accounts, defaults: null })).toBeNull();
   });
 });

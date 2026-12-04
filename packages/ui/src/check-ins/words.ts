@@ -48,12 +48,13 @@ export function cadence(ms: number): string {
 const checksIn = (job: CheckInJob | undefined): job is CheckInJob & { everyMs: number } =>
   job !== undefined && job.enabled && job.everyMs !== null;
 
-/** General's "Check-ins" row: how many of the bots check in; nothing until it is read. */
+/** General's "Check-ins" row: how many of the bots check in, once a read has landed. */
 export function checkInsCount(
   checkIns: CheckInsState | undefined,
   bots: ReadonlyArray<{ id: string }>,
 ): string | null {
-  if (!checkIns || checkIns.model === "routines") return null;
+  // "None" only when a read says so: nothing before one has landed, or after one failed.
+  if (!checkIns || checkIns.status !== "ready" || checkIns.model !== "heartbeat") return null;
   const count = bots.filter(
     (bot) =>
       checkIns.readBotIds.includes(bot.id) &&
