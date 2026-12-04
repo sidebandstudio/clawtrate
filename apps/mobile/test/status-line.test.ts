@@ -321,17 +321,6 @@ async function lay(
   await act(() => sleep(5));
 }
 
-/** The chat reports a scroll to `y`, 600 points tall over `content`. */
-const scrollEvent = (renderer: ReactTestRenderer, y: number, content = 3_000) =>
-  act(async () =>
-    one(renderer, "transcript").props.onScroll({
-      nativeEvent: {
-        contentOffset: { x: 0, y },
-        contentSize: { width: 390, height: content },
-        layoutMeasurement: { width: 390, height: 600 },
-      },
-    }),
-  );
 /** A credential this device holds, long enough that a phrase shortens it. */
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
