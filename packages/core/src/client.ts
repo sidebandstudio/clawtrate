@@ -958,8 +958,10 @@ export const SKILL_REVIEWS_WAIT_MS = 2_000;
 const verdictKey = (note: SkillNote, text: string) =>
   sha256Hex(utf8Bytes(`${note.reviewId}\0${note.agentId ?? ""}\0${text}`));
 
-/** Whether a history read lists a turn the gateway holds to run. One it withdrew stays listed as `cancelled`. */
-function holdsInput(history: RawRecord | null): boolean {
+/** A history read can report active work in its session row without including an in-flight run. */
+function historyHasWork(history: RawRecord | null): boolean {
+  if (asRecord(history?.sessionInfo)?.hasActiveRun === true) return true;
+  // A queued input the gateway withdrew stays listed as `cancelled`.
   const items = asRecord(history?.pendingInputs)?.items;
   return Array.isArray(items) && items.some((item) => asRecord(item)?.state !== "cancelled");
 }
@@ -8769,7 +8771,7 @@ export class ClawtrateClient {
         aliases,
       );
       const ctx = { ...this.context(sessionKey), raw: this.foreignRaw };
-      const busy = inFlight !== null || holdsInput(history);
+      const busy = inFlight !== null || historyHasWork(history);
       const found = runsFromHistory(messages, inFlight, ctx, { busy }).filter((run) =>
         ids.has(run.id),
       );
@@ -15149,6 +15151,15 @@ export class ClawtrateClient {
       if (this.rows.delete(key)) this.publishTasks();
       return;
     }
+    // The session row can report completion without the run's terminal frame or id.
+    // Read history to settle the live run and get its reply. The row alone cannot
+    // tell which run ended, and a newer run may already be in flight.
+    if (
+      row.hasActiveRun === false &&
+      (row.status === "done" || row.status === "failed" || row.status === "aborted") &&
+      this.state.transcripts[key]?.live
+    )
+      this.scheduleHistory(key);
     // Rows read on an earlier connection are not merged with this one's events: another gateway
     // may answer at the same address with the same keys. The list is read again instead.
     if (!this.rowsReadHere()) {
@@ -15489,7 +15500,7 @@ export class ClawtrateClient {
       const scratch = new RawTable();
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
-      const busy = inFlightId !== null || holdsInput(history);
+      const busy = inFlightId !== null || historyHasWork(history);
       // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
       // first message failed while its task was still being set up says so after a reload (#1314).
       const fromHistory = settingUpByRow(
