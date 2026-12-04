@@ -2763,6 +2763,13 @@ export class ClawtrateClient {
     linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
     devBuild: () => this.options.devBuild === true,
     local: () => this.gatewayHere(),
+    gatewayHost: () => {
+      try {
+        return new URL(this.state.connection.gatewayUrl ?? "").hostname;
+      } catch {
+        return "";
+      }
+    },
     catchReturn: () => this.options.catchT3Return,
     now: () => this.now(),
   });

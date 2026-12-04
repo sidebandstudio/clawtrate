@@ -99,6 +99,41 @@ export function t3Address(text: string): { url: string } | { problem: T3AddressP
   return { problem: url.protocol === "http:" ? "not-secure" : "not-an-address" };
 }
 
+/**
+ * For a gateway on another computer, the addresses one press tries, in order: the one given (the
+ * entry's, or the person's) unless it is at loopback, then T3 Code published beside the gateway
+ * under the name the app reaches the gateway at, on HTTPS's own port. Each once, and only one
+ * `t3Address` takes. An address with no path is T3 Code's page: its `/mcp` is tried.
+ */
+export function t3Candidates(given: string, gatewayHost: string): string[] {
+  const tries: string[] = [];
+  for (const text of [given, ...(gatewayHost ? [`https://${gatewayHost}/mcp`] : [])]) {
+    const checked = t3Address(text);
+    if ("problem" in checked) continue;
+    const url = new URL(checked.url);
+    if (isLoopback(url.hostname)) continue;
+    const address = url.pathname === "/" ? `${originOf(url)}/mcp` : checked.url;
+    if (!tries.includes(address)) tries.push(address);
+  }
+  return tries;
+}
+
+/**
+ * Whether a sign-in link sends the browser to the address the gateway was asked at: T3 Code builds
+ * its link from that address, so the same origin says the person's browser meets the server the
+ * gateway reached. Never one at loopback: from another computer that is a different server.
+ */
+export function t3LinkAt(link: string, address: string): boolean {
+  try {
+    const at = new URL(link);
+    return originOf(at) === originOf(new URL(address)) && !isLoopback(at.hostname);
+  } catch {
+    return false;
+  }
+}
+
+const originOf = (url: URL) => `${url.protocol}//${url.host}`;
+
 function isLoopback(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (host === "localhost" || host === "[::1]") return true;
@@ -408,6 +443,15 @@ export function disconnectT3Code(gateway: T3Gateway): Promise<T3Outcome> {
 /** What the window keeps in the receipt besides the address: a time set, or taken out (null). */
 type Marks = { windowAt?: number | null; signedInAt?: number | null };
 
+/** A receipt with the window's marks: each time set, or taken out (null). */
+function withMarks(receipt: RawRecord, marks: Marks): RawRecord {
+  const next = { ...receipt };
+  for (const [key, value] of Object.entries(marks))
+    if (value === null) delete next[key];
+    else next[key] = value;
+  return next;
+}
+
 /** The entry an attempt started on: its address, and the window it recorded. */
 export type T3Attempt = { url: string; windowAt: number };
 
@@ -439,11 +483,7 @@ export async function switchT3Code(
           : { status: "refused", reason: view.entry === "none" ? "nothing" : "theirs" },
     (view) => view.entry === "ours" && view.on === on,
     (after, held) => {
-      const next: RawRecord = { ...(held ?? {}), hash: hashOf(after) ?? "unread" };
-      for (const [key, value] of Object.entries(marks))
-        if (value === null) delete next[key];
-        else next[key] = value;
-      return { [T3_RECEIPT_KEY]: next };
+      return { [T3_RECEIPT_KEY]: withMarks({ ...held, hash: hashOf(after) ?? "unread" }, marks) };
     },
   );
   if (outcome.status !== "refused") return outcome;
@@ -452,6 +492,35 @@ export async function switchT3Code(
     return null;
   });
   return { ...outcome, view };
+}
+
+/**
+ * Move Clawtrate's entry to another address, on or off as it is: the entry's `url` alone, held to
+ * the read and read back, then the receipt's address with it and its marks. Only while `only`
+ * holds for the entry read.
+ */
+export async function moveT3Code(
+  gateway: T3Gateway,
+  address: string,
+  marks: Marks,
+  only: (view: T3CodeView) => boolean,
+): Promise<T3Outcome> {
+  const checked = t3Address(address);
+  if ("problem" in checked)
+    return { status: "refused", reason: "address", problem: checked.problem };
+  const url = checked.url;
+  return write(
+    gateway,
+    (view) =>
+      !only(view)
+        ? { status: "changed", view }
+        : { patch: { mcp: { servers: { [T3_SERVER]: { url } } } }, replacePaths: [] },
+    (_view, after) => rec(rec(rec(rec(after.config).mcp).servers)[T3_SERVER]).url === url,
+    (after, held) => {
+      const next = { ...held, address: url, hash: hashOf(after) ?? "unread" };
+      return { [T3_RECEIPT_KEY]: withMarks(next, marks) };
+    },
+  );
 }
 
 /**

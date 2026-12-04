@@ -24,7 +24,8 @@
 import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -537,92 +538,69 @@ async function main(): Promise<number> {
       return { authorizationUrl, redirectUrl };
     });
 
-    // 5b. T3 Code builds the link from the address it was asked at: asked at another name, through
-    // a proxy that forwards the name as it came (a tunnel, Tailscale Serve), the link is at that
-    // name; asked at loopback it is loopback (above). A proxy that says it took HTTPS gets https.
+    // 5b. T3 Code builds the link from the address it was asked at. Asked at another name through
+    // an HTTPS proxy that forwards the name as it came and says it took HTTPS (as Tailscale Serve
+    // does), the link is at that name; asked at loopback it is loopback (above). The proxy's
+    // certificate is made here and thrown away, so the gateway is told not to check it for this
+    // one entry (`sslVerify: false`), then the entry is put back.
     await step("asked at another name, the link is at that name", async () => {
       const name = Object.values(networkInterfaces())
         .flat()
         .find((one) => one && one.family === "IPv4" && !one.internal)?.address;
       expect(name, "the runner has no address beyond loopback");
+      const key = join(scratch, "proxy-key.pem");
+      const cert = join(scratch, "proxy-cert.pem");
+      const made = spawnSync(
+        "openssl",
+        `req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t3-check -keyout ${key} -out ${cert}`
+          .split(" ")
+          .concat(["-addext", `subjectAltName=IP:${name}`]),
+        { encoding: "utf8" },
+      );
+      expect(made.status === 0, `openssl made no certificate: ${clean(made.stderr ?? "")}`);
       const seen: string[] = [];
-      const proxy = createHttpServer((request, response) => {
-        seen.push(`${request.method} ${request.url?.split("?")[0]}`);
-        const forwarded = httpRequest(
-          {
-            host: "127.0.0.1",
-            port,
-            method: request.method,
-            path: request.url,
-            headers: request.headers,
-          },
-          (answer) => {
-            response.writeHead(answer.statusCode ?? 502, answer.headers);
-            answer.pipe(response);
-          },
-        );
-        forwarded.on("error", () => response.destroy());
-        request.pipe(forwarded);
-      });
+      const proxy = createHttpsServer(
+        { key: readFileSync(key), cert: readFileSync(cert) },
+        (request, response) => {
+          seen.push(`${request.method} ${request.url?.split("?")[0]}`);
+          const forwarded = httpRequest(
+            {
+              host: "127.0.0.1",
+              port,
+              method: request.method,
+              path: request.url,
+              headers: { ...request.headers, "x-forwarded-proto": "https" },
+            },
+            (answer) => {
+              response.writeHead(answer.statusCode ?? 502, answer.headers);
+              answer.pipe(response);
+            },
+          );
+          forwarded.on("error", () => response.destroy());
+          request.pipe(forwarded);
+        },
+      );
       await new Promise<void>((resolve) => proxy.listen(0, "0.0.0.0", resolve));
+      const there = `https://${name}:${(proxy.address() as { port: number }).port}`;
       try {
-        const there = `http://${name}:${(proxy.address() as { port: number }).port}`;
         const read = await patch(op!, {
-          mcp: { servers: { [T3_SERVER]: { url: `${there}/mcp` } } },
+          mcp: { servers: { [T3_SERVER]: { url: `${there}/mcp`, sslVerify: false } } },
         });
-        expect(
-          rec(entryOf(read)).url === `${there}/mcp`,
-          "the entry's address reads back differently",
-        );
-        const direct = await fetch(`${there}/.well-known/oauth-protected-resource/mcp`);
-        answers.otherNameDocument = {
-          status: direct.status,
-          resource: rec(await direct.json()).resource,
-        };
+        expect(rec(entryOf(read)).url === `${there}/mcp`, "the entry reads back differently");
         const answer = rec(
           await op!.request("mcp.authLogin", { serverName: T3_SERVER }).catch((error: unknown) => {
-            answers.otherNameProxySaw = seen;
-            answers.otherNameGatewayLog = readFileSync(join(inst.runDir, "gateway.log"), "utf8")
-              .split("\n")
-              .filter((line) => /mcp|oauth|ssrf|blocked/i.test(line))
-              .slice(-15)
-              .map(clean);
+            answers.otherName = { proxySaw: seen };
             throw error;
           }),
         );
-        const at = new URL(String(answer.authorizationUrl ?? "")).origin;
+        const at = URL.parse(String(answer.authorizationUrl ?? ""))?.origin ?? "";
         answers.otherName = { status: answer.status, linkAtThatName: at === there, proxySaw: seen };
         expect(answer.status === "redirect", `the link's status is ${String(answer.status)}`);
         expect(at === there, `the link is at ${clean(at)}, not the name it was asked at`);
       } finally {
-        await patch(op!, { mcp: { servers: { [T3_SERVER]: { url: address } } } });
+        await patch(op!, { mcp: { servers: { [T3_SERVER]: { url: address, sslVerify: null } } } });
         proxy.close();
       }
-      const behind = await new Promise<Json>((resolve, reject) => {
-        const asked = httpRequest(
-          {
-            host: "127.0.0.1",
-            port,
-            path: "/.well-known/oauth-authorization-server",
-            headers: { host: "t3.example.net", "x-forwarded-proto": "https" },
-          },
-          (answer) => {
-            let body = "";
-            answer.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
-            answer.on("end", () => resolve(rec(JSON.parse(body))));
-          },
-        );
-        asked.on("error", reject);
-        asked.end();
-      });
-      answers.behindHttpsProxy = {
-        issuer: behind.issuer,
-        authorize: behind.authorization_endpoint,
-      };
-      expect(
-        behind.issuer === "https://t3.example.net",
-        `behind HTTPS the issuer is ${String(behind.issuer)}`,
-      );
     });
 
     browser = await chromium.launch();

@@ -11,6 +11,7 @@ import {
   disconnectT3Code,
   loadT3Code,
   markT3Window,
+  moveT3Code,
   proveT3SignIn,
   readLogin,
   sameAttempt,
@@ -18,6 +19,8 @@ import {
   strayWindow,
   switchT3Code,
   t3Address,
+  t3Candidates,
+  t3LinkAt,
   T3_SERVER,
   T3_WINDOW_MS,
   type T3Attempt,
@@ -104,6 +107,8 @@ export type T3EngineDeps = {
   devBuild?: () => boolean;
   /** The gateway runs on this computer (a loopback address, or local connect's proved route). */
   local?: () => boolean;
+  /** The name this app reaches the gateway at, for T3 Code published beside it. */
+  gatewayHost?: () => string;
   /** How the host catches the browser's return here, when it can (the desktop app). */
   catchReturn?: () => T3CatchReturn | undefined;
   now?: () => number;
@@ -260,6 +265,17 @@ export class T3SignInEngine {
         status: "stopped",
         outcome: { status: "refused", reason: "address", problem: "own-port" },
       };
+    // A gateway on another computer: its loopback isn't this computer's, so a short list is tried
+    // in one window, and only a link at the address the gateway was asked at is opened.
+    const remote = !(this.deps.local?.() ?? true);
+    const tries = remote
+      ? t3Candidates(checked.url, this.deps.gatewayHost?.() ?? "")
+      : [checked.url];
+    if (tries.length === 0) {
+      this.patch({ ended: "unreachable", tried: "" });
+      return { status: "ended" };
+    }
+    const first = tries[0]!;
     this.patch({ ended: null, tried: null });
     const gateway = await this.deps.gateway("Connecting T3 Code", stamp);
     const stop = (outcome: T3Outcome): T3StartAnswer => {
@@ -268,21 +284,30 @@ export class T3SignInEngine {
     };
     let view = await loadT3Code(gateway.request);
     if (view.entry === "theirs") return stop({ status: "refused", reason: "theirs" });
-    // Another address than the one saved: the saved entry is taken out, switched off, first.
-    if (view.entry === "ours" && view.url !== shownAddress(checked.url)) {
+    // The address that worked before on a gateway on another computer: kept if none works now.
+    const worked =
+      remote && view.entry === "ours" && view.signedInAt !== null && view.url !== null
+        ? { url: view.url, signedInAt: view.signedInAt }
+        : null;
+    // Another address than the one saved: the saved entry is switched off first, then taken out,
+    // or, on a gateway on another computer, moved.
+    if (view.entry === "ours" && view.url !== shownAddress(first)) {
       if (view.on) {
         const off = await switchT3Code(gateway, false, { windowAt: null });
         if (off.status !== "done") return stop(off);
       }
-      const removed = await disconnectT3Code(gateway);
-      if (removed.status !== "done") return stop(removed);
-      view = removed.view;
+      const saved = view.url;
+      const changed = remote
+        ? await moveT3Code(gateway, first, { signedInAt: null }, (seen) => seen.url === saved)
+        : await disconnectT3Code(gateway);
+      if (changed.status !== "done") return stop(changed);
+      view = changed.view;
     }
     if (view.entry === "none") {
-      const saved = await connectT3Code(gateway, checked.url);
+      const saved = await connectT3Code(gateway, first);
       if (saved.status !== "done") return stop(saved);
     }
-    const attempt: T3Attempt = { url: checked.url, windowAt: this.now() };
+    const attempt: T3Attempt = { url: first, windowAt: this.now() };
     const marked = await markT3Window(gateway, attempt.windowAt);
     if (marked.status !== "done") return stop(marked);
     // Held from its record: from here a switch, the bound and Cancel shut the window.
@@ -309,17 +334,44 @@ export class T3SignInEngine {
       return stop(opened);
     }
     this.show(opened.view);
-    let login: ReturnType<typeof readLogin>;
-    try {
-      login = readLogin(await gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
-    } catch (error) {
-      if (gateway.stopped?.(error)) throw error;
+    const ask = async (): Promise<ReturnType<typeof readLogin>> => {
+      try {
+        return readLogin(await gateway.request("mcp.authLogin", { serverName: T3_SERVER }));
+      } catch (error) {
+        if (gateway.stopped?.(error)) throw error;
+        return null;
+      }
+    };
+    let login = await ask();
+    // On a gateway on another computer, a link elsewhere than the address asked at (its loopback,
+    // above all) is never opened: the entry moves to the next address, in the same window.
+    for (const next of tries.slice(1)) {
+      if (
+        shutMeanwhile() ||
+        !remote ||
+        (login && ("authorized" in login || t3LinkAt(login.link, live.url)))
+      )
+        break;
       login = null;
+      const moved = await moveT3Code(gateway, next, { signedInAt: null }, (seen) =>
+        sameAttempt(seen, live),
+      );
+      if (shutMeanwhile()) return { status: "ended" };
+      if (moved.status !== "done") {
+        await this.shut(live, { windowAt: null }).catch(() => {});
+        await this.leave(gateway, live, worked);
+        return stop(moved);
+      }
+      live.url = next;
+      this.show(moved.view);
+      login = await ask();
     }
     if (shutMeanwhile()) return { status: "ended" };
+    if (remote && login && "link" in login && !t3LinkAt(login.link, live.url)) login = null;
     if (login === null) {
       await this.shut(live, { windowAt: null });
-      this.patch({ ended: "unreachable", tried: checked.url });
+      if (remote) await this.leave(gateway, live, worked);
+      this.patch({ ended: "unreachable", tried: remote ? "" : checked.url });
       return { status: "ended" };
     }
     if ("authorized" in login) {
@@ -553,6 +605,35 @@ export class T3SignInEngine {
     if ("view" in outcome && outcome.view) this.show(outcome.view);
     else await this.read().catch(() => {});
     return outcome;
+  }
+
+  /**
+   * A press on a gateway on another computer that found no address: the entry goes back to the
+   * one that worked before, with its sign-in time, or is taken out. It never stays at one that
+   * didn't work, its loopback above all.
+   */
+  private async leave(
+    gateway: T3Gateway,
+    live: Live,
+    worked: { url: string; signedInAt: number } | null,
+  ): Promise<void> {
+    const outcome = await (
+      worked
+        ? worked.url === shownAddress(live.url)
+          ? null
+          : moveT3Code(
+              gateway,
+              worked.url,
+              { signedInAt: worked.signedInAt },
+              (seen) => seen.url === shownAddress(live.url),
+            )
+        : disconnectT3Code(gateway)
+    )?.catch((error: unknown) => {
+      if (gateway.stopped?.(error)) throw error;
+      return null;
+    });
+    if (outcome && "view" in outcome && outcome.view) this.show(outcome.view);
+    else await this.read().catch(() => {});
   }
 
   /** The attempt ends here: its timers stop, its link is dropped, and leaving waits no more. */
