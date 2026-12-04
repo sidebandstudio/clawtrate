@@ -51,6 +51,7 @@ import {
   MoreIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   RestoreIcon,
   SearchIcon,
   SectionIcon,
@@ -295,6 +296,8 @@ const SPOKEN: Record<RunState, string> = {
 /** What a bot's rows can do: set only when the connection writes. */
 type TaskActions = {
   renaming: string | null;
+  /** The tasks whose name is being made again ("Regenerate name"). */
+  naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
   endRename: (task: Task, renamed: boolean) => void;
@@ -412,6 +415,8 @@ function TaskRows({
               data-status={task.status}
               data-state={state ?? undefined}
               data-unread={unread}
+              data-naming={actions?.naming.has(task.key) || undefined}
+              aria-busy={actions?.naming.has(task.key) || undefined}
               aria-current={current ? "true" : undefined}
               aria-label={spoken}
               aria-description={
@@ -838,6 +843,7 @@ export function Rail({
    * sends that, since the field stays open while the list is read again, even on another gateway.
    */
   const [renaming, setRenaming] = useState<{ key: string; shown: ShownStamp } | null>(null);
+  const [naming, setNaming] = useState<ReadonlySet<string>>(new Set());
   /**
    * The bot whose name is a field in its row (F-026): where its row was listed and the name it
    * showed when the field opened, which the rename is held to. A refusal that says the bot was
@@ -1033,6 +1039,7 @@ export function Rail({
   const taskActions: TaskActions | null = interactive
     ? {
         renaming: renaming?.key ?? null,
+        naming,
         onRename: (task) => {
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
@@ -1053,6 +1060,35 @@ export function Rail({
         onNewTask: newTask,
       }
     : null;
+
+  /**
+   * "Regenerate name": the row shows it working until the answer comes, then one line says when
+   * the name already fits, or why it failed. A new name shows as the row's title.
+   */
+  const regenerate = (task: Task) => {
+    if (naming.has(task.key)) return;
+    const shown = listedOn();
+    setNaming((now) => new Set(now).add(task.key));
+    void runner
+      .run(TASK_FAILED.regenerate, async () => {
+        const outcome = await bridge.invoke({
+          type: "regenerateTaskName",
+          key: task.key,
+          stamp: await screenStamp(bridge, shown),
+        });
+        if (outcome.status === "renamed") setAnnouncement(TASK_SAID.renamed(outcome.name));
+        else if (outcome.status === "unchanged")
+          runner.tell({ text: TASK_SAID.nameFits, tone: "info" });
+        else throw new Error(outcome.reason);
+      })
+      .finally(() =>
+        setNaming((now) => {
+          const next = new Set(now);
+          next.delete(task.key);
+          return next;
+        }),
+      );
+  };
 
   /** Mark unread or read (F-022), on the gateway and in this viewer. */
   // This viewer's own read state follows only once the gateway took the change: a refused or
@@ -1971,6 +2007,19 @@ export function Rail({
               onSelect: () => {
                 close();
                 setRenaming({ key: task.key, shown: listedOn() });
+              },
+            },
+          ]
+        : []),
+      ...(items.includes("rename")
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.regenerate,
+              icon: <RefreshIcon />,
+              onSelect: () => {
+                closeMenu(true);
+                regenerate(task);
               },
             },
           ]

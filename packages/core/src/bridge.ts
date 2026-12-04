@@ -13,6 +13,7 @@ import type {
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { utf8Length } from "./encoding.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
+import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
@@ -716,6 +717,8 @@ export type BridgeCommand =
       connectedAt?: number | null;
     }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
+  /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
+  | { type: "regenerateTaskName"; key: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -1102,6 +1105,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
   renameTask: void;
+  regenerateTaskName: TaskNameOutcome;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -2807,6 +2811,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         label: command.label,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "regenerateTaskName":
+      return {
+        type: "regenerateTaskName",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "pinTask":
       return {
         type: "pinTask",
@@ -3889,6 +3899,8 @@ class ViewerSession implements BridgeSession {
         );
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
+      case "regenerateTaskName":
+        return client.regenerateTaskName(command.key, { owner, stamp: command.stamp });
       case "pinTask":
         return client.pinTask(command.key, command.pinned, { owner, stamp: command.stamp });
       case "markTask":

@@ -545,7 +545,17 @@ import {
   type CreatedTask,
   type TaskActionContext,
 } from "./task-actions.ts";
-import { nameTask } from "./task-names.ts";
+import {
+  FIRST_CHECK_ROWS,
+  hasName,
+  historyFirstText,
+  nameTask,
+  regenerateTaskName,
+  repairNaming,
+  replacePlainName,
+  type NamingContext,
+  type TaskNameOutcome,
+} from "./task-names.ts";
 import { endsRun, fromActivity, WaitingIndex } from "./waiting.ts";
 import {
   coveredRuns,
@@ -817,6 +827,13 @@ type TaskNaming = {
 };
 /** Titles made from tasks' first messages the client keeps (`firstMessageTitles`); the oldest goes past it. */
 export const MAX_FIRST_MESSAGE_TITLES = 200;
+/**
+ * A listed task with no name is named by any client once its row is this old: by then the device
+ * that sent its first message has finished its own chain (`task-names.ts`) or is gone.
+ */
+export const UNNAMED_AFTER_MS = 10 * 60_000;
+/** The tasks with no name one connection names, most recent first, one at a time. */
+export const MAX_UNNAMED_PER_CONNECTION = 12;
 
 /**
  * A title made from a task's first message, and the outgoing message it was made from while that
@@ -2375,6 +2392,20 @@ export class ClawtrateClient {
    * first message names it, so two devices never both do.
    */
   private readonly taskNames = new Map<string, TaskNaming>();
+  /**
+   * Tasks this client named with no model (`plainTaskName`), by key, oldest first, up to
+   * `MAX_NAMED_TASKS`: once a model writes a name on the gateway, each is asked again.
+   */
+  private readonly plainNames = new Map<
+    string,
+    { sessionId: string; botId: string; text: string; plain: string; gatewayId: string }
+  >();
+  /** Old tasks with no name this connection has looked at (`nameUnnamed`), by key and session. */
+  private readonly unnamedSeen = new Set<string>();
+  /** The connection `nameUnnamed` runs on, while it runs; and whether models named nothing on it. */
+  private unnamedRun: { epoch: number; modelsDown: boolean } | null = null;
+  /** The gateways step 2 of naming was looked at on in this run (`repairNaming`). */
+  private readonly repairsTried = new Set<string>();
   /**
    * The title each task's first message makes, by task key, oldest first: what a task shows when
    * nothing stronger names it (`taskTitle`, #741). From the creation that sent the message, then
@@ -13870,6 +13901,8 @@ export class ClawtrateClient {
     this.outboxOrigins.clear();
     this.unnamedSends.clear();
     this.taskNames.clear();
+    this.unnamedSeen.clear();
+    this.unnamedRun = null;
     this.firstMessageTitles.clear();
     this.firstMessageGateway = null;
   }
@@ -14770,6 +14803,7 @@ export class ClawtrateClient {
     // The rows first: between the two, a row shown with the earlier stamp is refused, never sent.
     this.publishTasks();
     this.setDiscovery({ tasksRead: read });
+    void this.nameUnnamed(epoch);
     if (epoch !== this.waitingEpoch && this.waiting.keys().some(this.unheldWait))
       this.scheduleRefresh(this.generation);
   }
@@ -16494,19 +16528,177 @@ export class ClawtrateClient {
       first: null,
       later: [],
     });
-    const ctx = this.actionContext(null, this.epoch);
-    void nameTask(
-      {
-        request: ctx.request,
-        row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null,
-        botModel: () => this.state.bots.find((bot) => bot.id === botId)?.model ?? null,
-      },
-      { key, sessionId, botId, text, ownSends },
-    )
+    void nameTask(this.namingContext(key, botId, this.actionContext(null, this.epoch).request), {
+      key,
+      sessionId,
+      botId,
+      text,
+      ownSends,
+    })
+      .then((kept) => kept && this.keptName(key, botId, sessionId, text, kept))
       .catch(() => null)
       .finally(() => {
         if (this.taskNames.get(key)?.stage === "naming") this.taskNames.delete(key);
       });
+  }
+
+  /**
+   * What naming a task reads and asks through (`task-names.ts`), on `request`'s connection. Step 2
+   * is offered on an admin connection, once per gateway in this run; the gateway's own setting is
+   * its lasting receipt.
+   */
+  private namingContext(
+    key: string,
+    botId: string,
+    request: (method: string, params: unknown) => Promise<unknown>,
+  ): NamingContext {
+    const gatewayId = this.state.connection.gatewayId;
+    const admin = this.holds(ADMIN_SCOPE) && this.state.connection.scopes.includes(ADMIN_SCOPE);
+    return {
+      request,
+      row: () => this.rows.get(capId(key, MAX_ID_CHARS)) ?? null,
+      botModel: () => this.state.bots.find((bot) => bot.id === botId)?.model ?? null,
+      ...(admin && gatewayId !== null && !this.options.readOnly
+        ? {
+            repair: async (bot: string) => {
+              if (this.repairsTried.has(gatewayId)) return false;
+              this.repairsTried.add(gatewayId);
+              return repairNaming(request, bot);
+            },
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * A name `nameTask` kept: one made with no model is noted, to be asked again of a model later;
+   * one a model wrote says the gateway's models name tasks now, so those noted are asked again.
+   */
+  private keptName(
+    key: string,
+    botId: string,
+    sessionId: string | null,
+    text: string,
+    kept: { name: string; plain: boolean },
+  ): void {
+    const gatewayId = this.state.connection.gatewayId;
+    if (!kept.plain) {
+      this.plainNames.delete(key);
+      void this.replacePlainNames();
+      return;
+    }
+    if (sessionId === null || gatewayId === null) return;
+    this.plainNames.delete(key);
+    if (this.plainNames.size >= MAX_NAMED_TASKS) {
+      const oldest = this.plainNames.keys().next();
+      if (!oldest.done) this.plainNames.delete(oldest.value);
+    }
+    this.plainNames.set(key, { sessionId, botId, text, plain: kept.name, gatewayId });
+  }
+
+  /** Ask a model again for each task named with no model on this gateway, one at a time. */
+  private async replacePlainNames(): Promise<void> {
+    const epoch = this.epoch;
+    const gatewayId = this.state.connection.gatewayId;
+    for (const [key, noted] of [...this.plainNames]) {
+      if (epoch !== this.epoch || gatewayId === null) return;
+      if (noted.gatewayId !== gatewayId) continue;
+      this.plainNames.delete(key);
+      const request = this.actionContext(null, epoch).request;
+      await replacePlainName(this.namingContext(key, noted.botId, request), {
+        key,
+        ...noted,
+      }).catch(() => null);
+    }
+  }
+
+  /**
+   * Name the listed tasks that have none, once the list is read on a connection that writes: each
+   * task whose row is older than `UNNAMED_AFTER_MS`, made by any device, from its first message in
+   * the gateway's history, through the whole chain. Once the models name none on this connection,
+   * the rest get the name made with no model. One at a time, at most
+   * `MAX_UNNAMED_PER_CONNECTION`, each task once per connection.
+   */
+  private async nameUnnamed(epoch: number): Promise<void> {
+    if (this.unnamedRun || this.options.readOnly || !this.state.connection.canWrite) return;
+    if (this.state.connection.gatewayId === null) return;
+    const now = this.now();
+    const unnamed = [...this.rows.values()]
+      .filter((row) => {
+        const key = sessionRowKey(row);
+        return (
+          key !== null &&
+          /^agent:[^:]+:dashboard:/u.test(key) &&
+          row.archived !== true &&
+          !hasName(row) &&
+          typeof row.sessionId === "string" &&
+          typeof row.updatedAt === "number" &&
+          now - row.updatedAt > UNNAMED_AFTER_MS &&
+          !this.taskNames.has(key) &&
+          !this.unnamedSeen.has(`${key}\u0000${row.sessionId}`)
+        );
+      })
+      .sort((a, b) => (b.updatedAt as number) - (a.updatedAt as number))
+      .slice(0, MAX_UNNAMED_PER_CONNECTION);
+    if (unnamed.length === 0) return;
+    const run = { epoch, modelsDown: false };
+    this.unnamedRun = run;
+    try {
+      for (const row of unnamed) {
+        if (this.unnamedRun !== run || epoch !== this.epoch) return;
+        const key = sessionRowKey(row)!;
+        const sessionId = row.sessionId as string;
+        this.unnamedSeen.add(`${key}\u0000${sessionId}`);
+        const botId = rowBotOf(key, row);
+        if (!botId) continue;
+        const request = this.actionContext(null, epoch).request;
+        const text = await request("chat.history", { sessionKey: key, limit: FIRST_CHECK_ROWS })
+          .then(historyFirstText)
+          .catch(() => null);
+        if (!text) continue;
+        const kept = await nameTask(this.namingContext(key, botId, request), {
+          key,
+          sessionId,
+          botId,
+          text,
+          withModels: !run.modelsDown,
+        }).catch(() => null);
+        if (!kept) continue;
+        if (kept.plain) run.modelsDown = true;
+        this.keptName(key, botId, sessionId, text, kept);
+      }
+    } finally {
+      if (this.unnamedRun === run) this.unnamedRun = null;
+    }
+  }
+
+  /**
+   * "Regenerate name" (`regenerateTaskName`): a model's name for the task from its conversation so
+   * far, with `stamp` as for `archiveTask`. Answers what it did; a refusal of access throws.
+   */
+  async regenerateTaskName(
+    key: string,
+    options: { owner?: object; stamp?: GatewayStamp } = {},
+  ): Promise<TaskNameOutcome> {
+    const ctx = await this.settleTaskWrite(options.owner ?? null, options.stamp);
+    await ctx.ensureWrite();
+    const row = this.rows.get(capId(key, MAX_ID_CHARS)) ?? null;
+    const botId = rowBotOf(key, row ?? {});
+    if (!botId) throw new Error("This task isn't listed.");
+    const current =
+      Object.values(this.state.tasksByBot)
+        .flat()
+        .find((task) => task.key === key)?.title ?? null;
+    const outcome = await regenerateTaskName(this.namingContext(key, botId, ctx.request), {
+      key,
+      botId,
+      current,
+    });
+    if (outcome.status === "renamed") {
+      this.plainNames.delete(key);
+      void this.replacePlainNames();
+    }
+    return outcome;
   }
 
   /** A bot's replacement first task, "Main", after its last unarchived task went (F-424). */
