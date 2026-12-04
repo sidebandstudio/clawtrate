@@ -5,7 +5,7 @@ declare module "*.png" {
   export default asset;
 }
 
-declare module "*/desktop-view.js" {
+declare module "clawtrate-desktop-view" {
   const html: string;
   export default html;
 }

@@ -8,7 +8,7 @@ import {
   type Ref,
 } from "react";
 import WebView, { type WebViewMessageEvent } from "react-native-webview";
-import html from "../../build/desktop-view.js";
+import html from "clawtrate-desktop-view";
 import { useRuntime } from "../runtime.ts";
 
 const source = { html };

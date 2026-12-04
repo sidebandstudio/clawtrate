@@ -5,4 +5,11 @@ const { getDefaultConfig } = require("expo/metro-config");
 
 execFileSync(process.execPath, [join(__dirname, "scripts/desktop-view.mjs")], { stdio: "inherit" });
 
-module.exports = getDefaultConfig(__dirname);
+const config = getDefaultConfig(__dirname);
+const resolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, name, platform) => {
+  const file = name === "clawtrate-desktop-view" ? join(__dirname, "build/desktop-view.js") : name;
+  return (resolveRequest ?? context.resolveRequest)(context, file, platform);
+};
+
+module.exports = config;

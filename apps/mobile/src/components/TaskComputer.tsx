@@ -219,7 +219,7 @@ function ModePill({
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected: !control }}
-        onPress={watch}
+        onPress={() => watch()}
         testID="phone-computer-watching"
         style={styles.segment}
       >
@@ -232,7 +232,7 @@ function ModePill({
         accessibilityState={{ selected: control, disabled: !live }}
         accessibilityHint={control ? "Opens the keyboard" : undefined}
         disabled={!live}
-        onPress={take}
+        onPress={() => take()}
         testID="phone-computer-control"
         style={styles.segment}
       >
