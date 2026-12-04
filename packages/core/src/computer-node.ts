@@ -318,11 +318,13 @@ const KEY_CODES: Record<string, number> = {
   pagedown: 0x79, left: 0x7b, right: 0x7c, down: 0x7d, up: 0x7e,
   f1: 0x7a, f2: 0x78, f3: 0x63, f4: 0x76, f5: 0x60, f6: 0x61, f7: 0x62, f8: 0x64, f9: 0x65,
   f10: 0x6d, f11: 0x67, f12: 0x6f,
+  shift: 0x38, control: 0x3b, option: 0x3a, command: 0x37, fn: 0x3f, capslock: 0x39,
 };
 const KEY_ALIASES: Record<string, string> = {
   arrowleft: "left", arrowright: "right", arrowup: "up", arrowdown: "down",
   page_up: "pageup", page_down: "pagedown", kp_enter: "enter", minus: "-", equal: "=",
   period: ".", comma: ",", slash: "/", semicolon: ";", backslash: "\\", grave: "`",
+  ctrl: "control", alt: "option", opt: "option", cmd: "command", meta: "command", super: "command",
 };
 
 /** One combo, "cmd+shift+t" or "Return": its key and modifiers. */
@@ -333,7 +335,9 @@ function parseCombo(combo: string): { key: number; flags: number } {
   const key = KEY_CODES[name];
   if (key === undefined || parts.some((part) => !part))
     throw invalid(`INVALID_REQUEST: unsupported key '${combo.slice(0, 32)}'`);
-  return { key, flags: parseModifiers(parts.join("+")) };
+  // A modifier pressed as the key carries its own flag, as a held Shift does.
+  const own = ["shift", "control", "option", "command", "fn"].includes(name) ? parseModifiers(name) : 0;
+  return { key, flags: parseModifiers(parts.join("+")) | own };
 }
 
 /** `keys`: one combo or several separated by spaces, pressed in turn. */
