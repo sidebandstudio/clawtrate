@@ -17,90 +17,116 @@ import { join } from "node:path";
 export const SUITE = "the iOS app";
 
 /**
- * Each job's checks, in job order. Minutes are each check's median, then its fastest and slowest,
- * over eleven passing runs on GitHub's runner in November 2026. A runner's pace moves all of a
- * job's checks together, from about a third faster to half again as slow, and any job can get a
- * slow one, so the lists even out the medians rather than one run's times.
+ * Checks in each job, in the order Vitest runs them. Minutes are medians of passing checks
+ * on GitHub's xcode-27 runner on December 3 and 4, 2026. Checks without a passing time use
+ * the median across measured checks. Build, Simulator boot and gateway setup are separate.
  */
 export const JOBS: readonly (readonly string[])[] = [
   [
-    "F-001 F-009 F-263:", // 18 (10 to 23)
-    "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-    "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
-    "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
-    "F-427:",
-    "F-646:",
-    "on iPhone, a bot's Tasks list", // 5 (3 to 8)
-    "on iPhone, a dropped connection", // 6 (3 to 14)
-    "F-068 F-073 F-097 F-106:", // 16, on one run
-    "F-647:", // pairs with write and resends after a pre-run failure
+    // 101.4 minutes
+    "F-001 F-009 F-263:", // 20.7
+    "F-002 F-003 F-009:", // 20.6, starts on the address screen left by the welcome check
+    "on iPhone, the app switcher shows the privacy cover", // 2.8
+    "on iPhone, the app switcher covers Settings", // 6.8
+    "F-427:", // 2.2
+    "F-063 F-065:", // 32.4
+    "F-020 F-323:", // 15.9
   ],
   [
-    "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
-    "F-562:", // 2, on one run
-    "on iPhone, Search opens", // new, not timed yet, in the job's pairing after F-562
-    "F-243:", // the long-message case split from F-063 F-065
-    "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
-    "F-020 F-323:", // 16 (9 to 20)
-    "F-002:", // new, not timed yet
-    "F-044 F-045:", // pairs with write and runs one turn
-    "F-058:", // two tasks running on one bot
-    "F-059:", // reads the task back after two turns
+    // 101.0 minutes
+    "F-015 F-017 F-019 F-562:", // 8.3
+    "F-562:", // 4.2
+    "on iPhone, Search opens", // 5.0, uses the read-only pairing after F-562
+    "F-002:", // 8.5
+    "F-068 F-073 F-097 F-106:", // 16.5
+    "F-067 F-243 F-260 F-283:", // 33.3
+    "F-058:", // 12.6, suite median
+    "F-091 F-093 F-293 F-429 F-430 F-431:", // 12.6, suite median
   ],
   [
-    "on iPhone at the largest text size", // 12 (7 to 15), with the job's pairing
-    "F-507: on iPhone, a device without a camera", // no-camera and paste field
-    "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
-    "F-507 F-509:", // pastes a code and waits for approval
-    "F-519:", // 13 (8 to 21)
-    "F-014 F-027 F-244 F-399:", // new, not timed yet
-    "F-230 F-507:",
-    "F-230 F-389 F-390:",
-    "F-526:",
-    "F-658:",
-    "F-064:", // with the job's read-only pairing
-    "on iPhone, Use another gateway lets go", // new, not timed yet, before Settings forgets it
-    "F-131 F-232 F-233 F-235 F-237:", // new, with the job's read-only pairing
-    "on iPhone, Settings shows", // 17 (9 to 25)
-    "on iPhone, a bot whose tasks the gateway failed", // 6 (5 to 10)
+    // 100.2 minutes
+    "F-507: on iPhone, a device without a camera", // 1.7
+    "F-507: setup sends no credential", // 3.4
+    "F-507 F-509:", // 6.0
+    "F-230 F-507:", // 2.0
+    "F-230 F-389 F-390:", // 5.7
+    "F-526:", // 12.7
+    "on iPhone, Use another gateway lets go", // 5.3, before Settings forgets the gateway
+    "F-131 F-232 F-233 F-235 F-237:", // 4.7
+    "on iPhone, Settings shows", // 19.8
+    // Starts with its own pairing after Settings forgets the gateway.
+    "on iPhone, a bot whose tasks the gateway failed", // 32.9
+    "F-040 F-042 F-242:", // 6.0
   ],
   [
-    "on iPhone, a paired gateway that repeats", // 12 (8 to 16)
-    "on iPhone, long names:", // 16 (11 to 24)
-    "F-017:", // 13 (10 to 21)
-    "F-535:",
-    "F-557:", // 12 (8 to 15)
-    "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
-    "F-115: on iPhone, tapping a PDF",
-    "F-043:", // pairs and requests admin for the effort change
-    "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
-    "F-040 F-042 F-242:", // with the job's read pairing
-    "F-252: on iPhone, a bot's routines", // with the job's read pairing
-    "F-252: on iPhone, Next run",
-    "F-034 F-035 F-472 F-520 F-627:",
-    "F-660 F-661:",
+    // 100.3 minutes
+    "F-535:", // 12.6, suite median
+    "F-557:", // 14.7
+    "F-115: on iPhone, a file a bot attaches", // 17.6
+    "F-115: on iPhone, tapping a PDF", // 11.9
+    "F-071:", // 15.8
+    "F-044 F-045:", // 12.6, suite median
+    "F-662:", // 10.0
+    "F-647:", // 5.1
   ],
   [
-    "F-520:", // pairs with write and checks both first runs
-    "F-035:", // pairs with write to open New bot
-    "F-618:", // with the job's read-only pairing
-    "F-022 F-056 F-277 F-278:", // new, not timed yet
-    "F-648:",
-    "F-112 F-113 F-114 F-292 F-302 F-303:", // new, not timed yet
-    "F-067 F-243 F-260 F-283:", // 25, on one slow run
-    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // new, not timed yet, pairs read-only first, after Pip's and Marlow's first runs
+    // 100.3 minutes
+    "F-064:", // 26.1
+    "on iPhone, a dropped connection", // 7.4
+    "on iPhone at the largest text size", // 8.2
+    "F-519:", // 20.2
+    "F-417:", // 16.1
+    "on iPhone, a paired gateway that repeats", // 15.0
+    "F-043:", // 7.4
   ],
   [
-    "F-423 F-090 F-429:",
-    "F-322 F-450:", // with the job's read-only pairing
-    "F-091 F-093 F-293 F-429 F-430 F-431:", // new, not timed yet, with the job's pairing
-    "F-070 F-071:", // new, not timed yet
-    "F-071:",
-    "F-061 F-096 F-281 F-282:", // new, not timed yet
-    "F-081 F-084 F-089:", // new, not timed yet
-    "F-662:",
-    "F-663:",
-    "F-090 F-102:", // new, not timed yet, with the status line check's pairing
+    // 101.0 minutes
+    "on iPhone, a bot's Tasks list", // 4.9
+    "F-017:", // 19.5
+    "F-070 F-071:", // 11.8
+    "F-660 F-661:", // 12.9
+    "F-423 F-090 F-429:", // 26.6
+    "F-081 F-084 F-089:", // 12.6, suite median
+    "F-090 F-102:", // 12.6, suite median
+  ],
+  [
+    // 100.3 minutes
+    "F-014 F-027 F-244 F-399:", // 10.1
+    "F-014:", // 12.5
+    "on iPhone, long names:", // 19.9
+    "F-252: on iPhone, a bot's routines", // 4.5
+    "F-351:", // 15.3
+    "F-252: on iPhone, Next run", // 3.0
+    "F-112 F-113 F-114 F-292 F-302 F-303:", // 35.0
+  ],
+  [
+    // 100.3 minutes
+    "F-646:", // 4.1
+    "F-027:", // 20.1
+    "F-037 F-038:", // 13.8
+    "F-035:", // 16.9
+    "F-520:", // 20.2
+    "F-059:", // 12.6, suite median
+    "F-663:", // 12.6, suite median
+  ],
+  [
+    // 100.2 minutes
+    "F-618:", // 7.3
+    "F-016:", // 19.1
+    "F-266 F-624:", // 31.2
+    "F-655 F-656 F-657 F-659:", // 12.6, suite median
+    "F-658:", // 9.5
+    "F-648:", // 13.2
+    "F-322 F-450:", // 7.3
+  ],
+  [
+    // 101.0 minutes
+    "F-243:", // 4.3
+    "F-034 F-035 F-472 F-520 F-627:", // 12.6, suite median
+    "F-061 F-096 F-281 F-282:", // 14.9
+    "F-022 F-056 F-277 F-278:", // 35.9
+    "F-095 F-433:", // 12.6, suite median
+    "F-119 F-121 F-122 F-123 F-124 F-125 F-440:", // 20.7
   ],
 ];
 
