@@ -5,6 +5,7 @@
 // their fields are cleared as they are sent.
 
 import {
+  connectsInOnePress,
   isSignInActive,
   labelProblem,
   normalizeLabel,
@@ -13,6 +14,7 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
+  type FoundAccount,
   type GatewayAccount,
   type HostInfo,
   type SignInState,
@@ -105,6 +107,7 @@ export function useConnect({
   onRetryGateway,
   ownSignIn,
   onBegin,
+  onFoundKey,
 }: {
   from: "create" | "settings";
   draftName: string | null;
@@ -132,6 +135,8 @@ export function useConnect({
   ownSignIn?: string | null;
   /** A sign-in (or a key that goes through one) starts here, sent with this id. */
   onBegin?: (request: string) => void;
+  /** First setup: a found key is taken as the bot's account, connected when the bot is made. */
+  onFoundKey?: (row: FoundAccount) => void;
 }): ConnectView {
   const bridge = useBridge();
   const admin = connection.canAdmin;
@@ -566,7 +571,13 @@ export function useConnect({
         <FoundRows
           choices={found}
           connection={connection}
-          onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
+          onChoose={(path, row) =>
+            onFoundKey && connectsInOnePress(row)
+              ? onFoundKey(row)
+              : "key" in path
+                ? void toKey(path.key)
+                : choose(path.tile)
+          }
         />
         {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
         {tiles.length > 0 && (

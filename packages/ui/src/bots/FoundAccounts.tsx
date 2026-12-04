@@ -73,7 +73,7 @@ export function FoundRows({
 }: {
   choices: ReadonlyArray<{ row: FoundAccount; path: FoundPath }>;
   connection: ConnectionState;
-  onChoose: (path: FoundPath) => void;
+  onChoose: (path: FoundPath, row: FoundAccount) => void;
 }) {
   if (choices.length === 0) return null;
   const where = `Found on ${connection.gatewayName ?? gatewayLabel(connection.gatewayUrl)}`;
@@ -92,7 +92,7 @@ export function FoundRows({
                 type="button"
                 className="b-choice"
                 data-found={row.kind}
-                onClick={() => onChoose(path)}
+                onClick={() => onChoose(path, row)}
               >
                 <ProviderLogo logo={logo} name={name} />
                 <span className="b-choice-text">

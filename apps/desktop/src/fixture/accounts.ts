@@ -1973,6 +1973,11 @@ export function accountCommand(
                       ? `${name} was created, but OpenClaw's first-run questions were not turned off: the gateway did not answer.`
                       : null,
                 missing,
+                // As the engine settles a found key whose activation failed: its kind is what
+                // was refused, and Finish needs another account.
+                ...(command.found && missing.includes("account-model")
+                  ? { accountChecked: command.found }
+                  : {}),
                 uncertain: false,
               },
               bindings: [

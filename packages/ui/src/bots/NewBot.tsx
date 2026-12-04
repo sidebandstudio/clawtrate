@@ -7,10 +7,11 @@ import type {
   AccountsState,
   Bot,
   ConnectionState,
+  FoundAccount,
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
-import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
+import { cleanJob, firstChoice, foundOn, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
@@ -218,7 +219,10 @@ export function NewBot({
       ...(kept.length > 0 ? { unsure: kept } : {}),
     });
   };
+  // First setup: a key the gateway's finder found, taken as the account; Create bot connects it.
+  const [foundKey, setFoundKey] = useState<FoundAccount | null>(null);
   const chooseFirstAccount = (account: string) => {
+    setFoundKey(null);
     setSignedIn(account);
     keepFirstDraft(draft.name, account);
   };
@@ -340,6 +344,15 @@ export function NewBot({
       : null;
   const firstChoice =
     onlyChoice && signedIn === null && leftUnsure(onlyChoice.account) ? null : onlyChoice;
+  // Only while this connection's finder still lists it: a changed gateway or connection drops it.
+  const foundChoice =
+    first &&
+    foundKey &&
+    foundOn(accounts.found, connection).some(
+      (row) => row.kind === foundKey.kind && row.model === foundKey.model,
+    )
+      ? foundKey
+      : null;
   const nameIt = signedIn === null && (candidates.length > 1 || candidates.some(leftUnsure));
   // A Create whose answer was lost stays with the account it was made with until it settles: its
   // retry sends that account's plan, so the sheet shows that account and nothing swaps it.
@@ -583,7 +596,9 @@ export function NewBot({
     value === GATEWAY_CHOICE
       ? (gw?.provider ?? null)
       : (accounts.accounts.find((a) => a.id === value)?.provider ?? null);
-  const provider = first ? (firstChoice?.account.provider ?? null) : providerOf(draft.account);
+  const provider = first
+    ? (foundChoice?.provider ?? firstChoice?.account.provider ?? null)
+    : providerOf(draft.account);
   // "View more" for this dialog, and the effort resolved once from the model's row: what Effort
   // shows and what Create sends.
   const list = useModelList(provider ?? "", connection, !first && step === "account");
@@ -653,15 +668,24 @@ export function NewBot({
     }
   };
   const create = async () => {
-    const sent = first
-      ? {
-          ...draft,
-          name,
-          account: firstChoice?.account.id ?? null,
-          model: firstChoice?.model ?? null,
-          effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
-        }
-      : { ...draft, effort: shownEffort };
+    const sent =
+      first && foundChoice
+        ? {
+            ...draft,
+            name,
+            account: GATEWAY_CHOICE,
+            model: foundChoice.model.slice(foundChoice.provider.length + 1),
+            effort: null,
+          }
+        : first
+          ? {
+              ...draft,
+              name,
+              account: firstChoice?.account.id ?? null,
+              model: firstChoice?.model ?? null,
+              effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+            }
+          : { ...draft, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
     if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
@@ -683,7 +707,7 @@ export function NewBot({
         return;
       }
       setPictureFailed(false);
-      if (first && firstChoice) chooseFirstAccount(firstChoice.account.id);
+      if (first && firstChoice && !foundChoice) chooseFirstAccount(firstChoice.account.id);
       announce(first ? "Checking this account…" : "Creating the bot");
       await send(sent, avatar);
     } finally {
@@ -703,6 +727,7 @@ export function NewBot({
         model: sent.model,
         effort: sent.effort,
         ...(first ? { verifyAccountModel: true } : { job: cleanJob(sent.job) }),
+        ...(first && foundChoice ? { found: foundChoice.kind } : {}),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
@@ -859,6 +884,28 @@ export function NewBot({
         Try again
       </button>
     );
+    const nameField = (
+      <label className="b-field">
+        Name
+        <input
+          className="input"
+          autoComplete="off"
+          maxLength={40}
+          placeholder="Juniper"
+          value={creation?.uncertain ? creation.name : draft.name}
+          disabled={busy || preparing || creation?.uncertain}
+          onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+        />
+      </label>
+    );
+    const accountCheckCard = (
+      <InfoCard id="first-bot-account-check">
+        When you press Create bot, Clawtrate asks your gateway to send one short test message
+        through this account to check that it can run the model. It is a real request: your provider
+        may bill it or count it against your account’s allowance, and a failed test can be noted on
+        the account.
+      </InfoCard>
+    );
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -892,6 +939,15 @@ export function NewBot({
           </Note>
         ) : !ready ? (
           <p role="status">Checking which models your gateway can use…</p>
+        ) : foundChoice ? (
+          <>
+            {nameField}
+            <p className="b-hint">
+              Uses {providerName(foundChoice.provider)} API key.{" "}
+              <InfoTip id="first-bot-account-check" about="checking this account" />
+            </p>
+            {accountCheckCard}
+          </>
         ) : nameIt ? (
           <label className="b-field">
             Account
@@ -912,18 +968,7 @@ export function NewBot({
           </label>
         ) : firstChoice ? (
           <>
-            <label className="b-field">
-              Name
-              <input
-                className="input"
-                autoComplete="off"
-                maxLength={40}
-                placeholder="Juniper"
-                value={creation?.uncertain ? creation.name : draft.name}
-                disabled={busy || preparing || creation?.uncertain}
-                onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
-              />
-            </label>
+            {nameField}
             <p className="b-hint">
               Uses{" "}
               {foundForThem ||
@@ -935,12 +980,7 @@ export function NewBot({
                 : providerName(firstChoice.account.provider)}
               . <InfoTip id="first-bot-account-check" about="checking this account" />
             </p>
-            <InfoCard id="first-bot-account-check">
-              When you press Create bot, Clawtrate asks your gateway to send one short test message
-              through this account to check that it can run the model. It is a real request: your
-              provider may bill it or count it against your account’s allowance, and a failed test
-              can be noted on the account.
-            </InfoCard>
+            {accountCheckCard}
           </>
         ) : (
           <Note tone="warn">
@@ -1039,7 +1079,7 @@ export function NewBot({
               Start a conversation with this bot
             </button>
           )}
-        {!partial && firstChoice && problem !== "unusable" && (
+        {!partial && (foundChoice || (firstChoice && problem !== "unusable")) && (
           <button
             type="button"
             className="button"
@@ -1465,6 +1505,12 @@ export function NewBot({
             ? {
                 ownSignIn,
                 onBegin: beginOwnSignIn,
+                onFoundKey: (row: FoundAccount) => {
+                  setFoundKey(row);
+                  setFoundForThem(false);
+                  setFirstConnect(false);
+                  focusStep();
+                },
               }
             : {})}
           onDone={(account) => {

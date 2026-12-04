@@ -257,6 +257,25 @@ const createdWith = (page: Page) =>
     );
   });
 
+const createdOn = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return clawtrateFixture.sent.flatMap((command) =>
+      command.type === "createBot"
+        ? [
+            {
+              account: command.account,
+              provider: command.provider,
+              model: command.model,
+              found: command.found,
+            },
+          ]
+        : [],
+    );
+  });
+
 const refreshes = (page: Page) =>
   page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as {
@@ -438,8 +457,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(found).not.toContainText(/connected|ready|signed in/i);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-found-dark-${size.name}.png`);
+      // A found key is the bot's account: Create bot makes the bot and connects the key for it.
       await found.getByRole("button", { name: /^Anthropic/ }).click();
-      await expect(dialog.getByTestId("api-key")).toBeVisible();
+      await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible();
+      await expect(dialog.getByText("Uses Anthropic API key.")).toBeVisible();
+      await expect(dialog.getByTestId("api-key")).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-found-key-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect
+        .poll(() => createdOn(page))
+        .toEqual([
+          {
+            account: null,
+            provider: "anthropic",
+            model: "claude-opus-5-5",
+            found: "anthropic-api-key",
+          },
+        ]);
+    });
+
+    test("a found key whose activation failed shows nothing connected and asks for another account", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&found=1&create=account-model`);
+      const dialog = await providers(page);
+      await dialog
+        .getByTestId("found")
+        .getByRole("button", { name: /^Anthropic/ })
+        .click();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog.getByTestId("create-partial")).toContainText(
+        "Choose another account to finish setup.",
+      );
+      await expect(dialog).not.toContainText(/connected|ready|signed in/i);
+      await expect(dialog.getByRole("button", { name: /^Finish/ })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Connect another account" })).toBeVisible();
     });
 
     test("F-504: the gateway's sign-in steps stay in the setup dialog", async ({ page }) => {
