@@ -31,6 +31,7 @@ export function Access({
   testID,
   style,
   cleartextShown = false,
+  adminFor,
 }: {
   connection: ConnectionState;
   botName?: string;
@@ -39,10 +40,12 @@ export function Access({
   style?: StyleProp<ViewStyle>;
   /** The screen shows the cleartext notice already (Settings' connection card). */
   cleartextShown?: boolean;
+  /** The action this screen asks for admin to perform. */
+  adminFor?: string;
 }) {
   const { c } = useTheme();
   const { send, redact } = useRuntime();
-  const words = accessWords(connection, botName, need);
+  const words = accessWords(connection, botName, need, adminFor);
   if (!words) return null;
   const upgrade = connection.upgrade;
   // Offline, the request may be asked again when it connects: nothing promises how it ends.
