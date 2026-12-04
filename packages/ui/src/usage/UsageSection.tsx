@@ -373,7 +373,15 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
   const r = report.report;
   return (
     <>
-      <h4 className="b-group">By bot</h4>
+      <h4 className="b-group">
+        By bot
+        {left > 0 && <InfoTip id="usage-bots-note" about="By bot" />}
+      </h4>
+      {left > 0 && (
+        <InfoCard id="usage-bots-note">
+          {`${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`}
+        </InfoCard>
+      )}
       <PeriodChoice value={period} onChange={setPeriod} />
       {report.status === "loading" && report.waiting && (
         <p className="b-hint" role="status" data-testid="usage-waiting">
@@ -420,15 +428,7 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
           <dl className="facts c-total">
             <div>
               <dt>Every bot</dt>
-              <dd data-testid="usage-all-total">
-                {figureLine(r.figure)}
-                {/* Said in full to a screen reader; the row shows the figure. */}
-                {left > 0 && (
-                  <span className="visually-hidden">
-                    {` ${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`}
-                  </span>
-                )}
-              </dd>
+              <dd data-testid="usage-all-total">{figureLine(r.figure)}</dd>
             </div>
           </dl>
           <h4 className="b-group">
