@@ -186,6 +186,12 @@ pnpm dev-gateway start --instance t3 --with-t3-code
 
 `--with-t3-code` (named instances only) runs a stand-in for T3 Code's tool server, `tools/dev-gateway/src/t3-code-mcp.ts`, as `mcp.servers.t3code` beside the coding agent, and offers its tools to every bot. It mirrors the send tool of T3 Code 0.1.8-nightly.20261109.4433 ([research](../research/provider-accounts-and-t3-code.md), B.2 and B.6): `t3_thread_send {threadId, environmentId?, message, mode?, freshContext?, clientRequestId?}`, answered with `{threadId, link, messageId, runId, status, delivery}` as structured content and the same JSON as text, or with T3 Code's failure, `{_tag: "OrchestratorMcpFailure", code, message}` with `isError: true`. It holds one environment and two seeded threads, numbers its messages and runs in order, keeps them in memory, makes no network request and writes no file; its links use the reserved `.example` domain. A check that passes against it shows that Clawtrate handles that contract, not that a real T3 Code accepts the call. Send `#t3-send` or `#t3-refused`. `pnpm e2e` starts its main instance with it, and `pnpm scenarios` runs its checks on the image instance.
 
+```bash
+pnpm dev-gateway start --instance t3s --with-t3-code-sign-in
+```
+
+`--with-t3-code-sign-in` (named instances only, not with `--with-t3-code`) runs T3 Code's sign-in instead, over HTTP: `tools/dev-gateway/src/t3-code-http.ts`, a stand-in for T3 Code's discovery documents, dynamic registration, approve page, token exchange with PKCE and `/mcp`, following T3 Code's source. It listens on loopback on a port of the instance's own block (printed as `T3 Code` by `start`, and kept in the instance's run folder as `t3-code-address` until the run stops; any other port is refused). No server entry is written: the app writes `mcp.servers.t3code` at that address, and the instance's contract takes that entry, switched off or on, at that address only. Its tools are offered to every bot. Its approve page is one button and always grants full access, so it stands in for a T3 Code browser that is already signed in. `GET /stand-in/log` gives what happened (counts and tool names, never a code, a token or what a call carried), and `POST /stand-in/revoke` withdraws every sign-in.
+
 ## Another tool's sessions
 
 ```bash
