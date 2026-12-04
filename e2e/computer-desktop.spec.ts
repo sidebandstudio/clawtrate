@@ -1,25 +1,36 @@
 // The gateway's own computer in the Computer tab against the run's development gateway (work-pane.md,
-// section 15, "The gateway's own computer"). The instance's Host Desktop attaches only to its own
-// scripted desktop (tools/dev-gateway/src/scripted-desktop-server.ts, on the port the instance's
-// config names), which signs the gateway in with an invented account and records the keys and
-// pointer events it receives. The page gets admin as a person's device does, by asking and being
-// approved; the first press switches Host Desktop on and signs in, and the rest is watched through
-// what the scripted desktop received.
+// section 15, "The gateway's own computer"). The instance's Host Desktop attaches only to the port
+// its config names, which this file serves itself with the scripted desktop
+// (tools/dev-gateway/src/scripted-desktop-server.ts), in both of the sign-ins real servers use: an
+// Apple account, which the gateway does, and a VNC password, which the app does. It records the
+// keys and pointer events it receives. The page gets admin as a person's device does, by asking
+// and being approved; each first press switches Host Desktop on and signs in, and the rest is
+// watched through what the scripted desktop received.
 import { expect, test, type Page } from "@playwright/test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
+import { DESKTOP_PORT_OFFSET } from "../tools/dev-gateway/src/instance.ts";
+import { startScriptedDesktop } from "../tools/dev-gateway/src/scripted-desktop-server.ts";
+import { DESKTOP_ACCOUNT, type DesktopInput } from "../tools/dev-gateway/src/scripted-desktop.ts";
 import {
-  DESKTOP_ACCOUNT,
-  DESKTOP_RECORD_FILE,
-  type DesktopInput,
-} from "../tools/dev-gateway/src/scripted-desktop.ts";
-import { devGateway, FORBIDDEN_PORTS, startHost, stopChild } from "./global-setup.ts";
+  devGateway,
+  FORBIDDEN_PORTS,
+  listInstances,
+  startHost,
+  stopChild,
+} from "./global-setup.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
-const RECORD = join(openInstance(INSTANCE).runDir, DESKTOP_RECORD_FILE);
 const cleanups: Array<() => Promise<void>> = [];
+const scratch = mkdtempSync(join(tmpdir(), "clawtrate-e2e-desktop-input-"));
+cleanups.push(async () => rmSync(scratch, { recursive: true, force: true }));
+/** The record of the scripted desktop serving now. */
+let RECORD = "";
+/** The scripted desktop serving now, and the address of this file's host. */
+let serving: { close(): Promise<void> } | null = null;
+let hostUrl = "";
 
 test.describe.configure({ mode: "serial", timeout: 180_000 });
 
@@ -71,6 +82,7 @@ async function adminPage(page: Page): Promise<void> {
     rmSync(data, { recursive: true, force: true });
   });
   const url = await started.url;
+  hostUrl = url;
   expect(FORBIDDEN_PORTS).not.toContain(Number(new URL(url).port));
   await page.goto(url);
   await page.getByRole("button", { name: "Use the development gateway" }).click();
@@ -95,46 +107,51 @@ async function showComputer(page: Page): Promise<void> {
   await page.getByRole("tab", { name: /^Computer/ }).click();
 }
 
-test("F-141, F-142: the gateway's computer is set up on the first press, watched, taken and given back", async ({
-  page,
-}) => {
-  // Host Desktop goes back off afterwards, as this run's other checks found it.
-  cleanups.push(async () => {
-    const admin = await openOperator(
-      openInstance(INSTANCE),
-      "Clawtrate desktop check (admin)",
-      ["operator.read", "operator.admin"],
-      [],
-    );
-    try {
-      const read = await admin.request<{ hash: string }>("config.get", {});
-      await admin.request("config.patch", {
-        raw: JSON.stringify({ desktop: { host: { enabled: false } } }),
-        baseHash: read.hash,
-      });
-    } finally {
-      await admin.close();
-    }
+/** The instance's desktop port served by the scripted desktop, signing in the given way. */
+async function serve(
+  kind: "account" | "password",
+  account: { username: string; password: string } = DESKTOP_ACCOUNT,
+): Promise<void> {
+  await serving?.close();
+  const gatewayPort = listInstances().find((row) => row.name === INSTANCE)?.gatewayPort;
+  if (!gatewayPort) throw new Error(`instance ${INSTANCE} has no gateway port`);
+  RECORD = join(scratch, `${kind}.jsonl`);
+  serving = await startScriptedDesktop({
+    port: gatewayPort + DESKTOP_PORT_OFFSET,
+    account,
+    record: RECORD,
+    kind,
   });
-  await adminPage(page);
-  await showComputer(page);
+}
+cleanups.push(async () => {
+  await serving?.close();
+  serving = null;
+});
+
+/** Host Desktop off again, as this run's other checks find it, and as the next check starts. */
+async function hostDesktopOff(): Promise<void> {
+  const admin = await openOperator(
+    openInstance(INSTANCE),
+    "Clawtrate desktop check (admin)",
+    ["operator.read", "operator.admin"],
+    [],
+  );
+  try {
+    const read = await admin.request<{ hash: string }>("config.get", {});
+    await admin.request("config.patch", {
+      raw: JSON.stringify({ desktop: { host: { enabled: false } } }),
+      baseHash: read.hash,
+    });
+  } finally {
+    await admin.close();
+  }
+}
+cleanups.push(hostDesktopOff);
+
+/** One press fills the window; Watching sends nothing, Take control a key and a click; Back. */
+async function watchTakeAndReturn(page: Page): Promise<void> {
   const row = page.locator("#work-tabpanel-computer").getByTestId("desktop-row");
   const word = row.getByTestId("desktop-word");
-  await expect(word).toHaveText("Not set up", { timeout: 30_000 });
-
-  // The first press switches Host Desktop on; the computer asks for its account once.
-  await row.getByRole("button", { name: /not set up/ }).click();
-  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
-  const form = row.getByRole("form", { name: /^Sign in to / });
-  await form.getByPlaceholder("Account name").fill(DESKTOP_ACCOUNT.username);
-  await form.getByPlaceholder("Password").fill(DESKTOP_ACCOUNT.password);
-  await form.getByRole("button", { name: "Sign in" }).click();
-  await expect(word).toHaveText("Awake", { timeout: 30_000 });
-  await expect(form).toHaveCount(0);
-  const thumb = row.locator(".desktop-screen canvas");
-  await expect.poll(() => thumb.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
-
-  // One press fills the window with the same picture; Watching sends nothing of the person's.
   const before = received().length;
   await row.getByRole("button", { name: /awake/ }).click();
   const full = page.getByRole("dialog");
@@ -149,12 +166,10 @@ test("F-141, F-142: the gateway's computer is set up on the first press, watched
   expect(received().slice(before)).toEqual([]);
 
   // Take control: a key and a click reach the computer.
-  await full.getByRole("button", { name: "Take control" }).click();
-  await expect(full.getByRole("button", { name: "Take control" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect.poll(() => picture.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
+  const take = full.getByRole("button", { name: "Take control" });
+  await take.click();
+  await expect(take).toHaveAttribute("aria-pressed", "true");
+  await expect(take).toBeEnabled({ timeout: 15_000 });
   await picture.click({ position: { x: 60, y: 50 } });
   await page.keyboard.press("KeyA");
   await expect
@@ -176,7 +191,7 @@ test("F-141, F-142: the gateway's computer is set up on the first press, watched
     "aria-pressed",
     "true",
   );
-  await expect.poll(() => picture.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
+  await expect(take).toBeEnabled({ timeout: 15_000 });
   await page.waitForTimeout(500);
   const watched = received().length;
   await picture.click({ position: { x: 80, y: 60 } });
@@ -189,4 +204,66 @@ test("F-141, F-142: the gateway's computer is set up on the first press, watched
   await expect(full).toHaveCount(0);
   await expect(word).toHaveText("Awake");
   await expect(row.getByRole("button", { name: /awake/ })).toBeFocused();
+}
+
+test("F-141, F-142: a computer that signs in with an Apple account is set up on the first press, watched, taken and given back", async ({
+  page,
+}) => {
+  await serve("account");
+  await adminPage(page);
+  await showComputer(page);
+  const row = page.locator("#work-tabpanel-computer").getByTestId("desktop-row");
+  const word = row.getByTestId("desktop-word");
+  await expect(word).toHaveText("Not set up", { timeout: 30_000 });
+
+  // The first press switches Host Desktop on; the computer asks for its account once.
+  await row.getByRole("button", { name: /not set up/ }).click();
+  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  const form = row.getByRole("form", { name: /^Sign in to / });
+  await form.getByPlaceholder("Account name").fill(DESKTOP_ACCOUNT.username);
+  await form.getByPlaceholder("Password").fill(DESKTOP_ACCOUNT.password);
+  await form.getByRole("button", { name: "Sign in" }).click();
+  await expect(word).toHaveText("Awake", { timeout: 30_000 });
+  await expect(form).toHaveCount(0);
+  const thumb = row.locator(".desktop-screen canvas");
+  await expect.poll(() => thumb.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
+
+  await watchTakeAndReturn(page);
+
+  // Another bot, and back: the row is watched again, with its word.
+  await page.getByTestId("bot").filter({ hasText: "Pip" }).first().click();
+  await page.getByTestId("bot").filter({ hasText: "Otto" }).first().click();
+  await showComputer(page);
+  await expect(word).toHaveText("Awake", { timeout: 30_000 });
+  await expect.poll(() => thumb.evaluate((c: HTMLCanvasElement) => c.width)).toBeGreaterThan(0);
+});
+
+test("F-141, F-142: a computer that signs in with a VNC password asks for the password alone, and is watched and taken", async ({
+  page,
+}) => {
+  // Another password than the account's the first check signed in with: that one is tried,
+  // refused and forgotten, and the form asks for the password alone.
+  const vnc = { username: "", password: ["vnc", "only"].join("-") };
+  await hostDesktopOff();
+  await serve("password", vnc);
+  await page.goto(hostUrl);
+  await showComputer(page);
+  const row = page.locator("#work-tabpanel-computer").getByTestId("desktop-row");
+  const word = row.getByTestId("desktop-word");
+  await expect(word).toHaveText("Not set up", { timeout: 30_000 });
+  await row.getByRole("button", { name: /not set up/ }).click();
+  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  const form = row.getByRole("form", { name: /^Sign in to / });
+  await expect(form.getByPlaceholder("Account name")).toHaveCount(0);
+  const password = form.getByPlaceholder("Password");
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  // A wrong password is refused too, and the form asks again.
+  await password.fill("not-the-password");
+  await form.getByRole("button", { name: "Sign in" }).click();
+  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  await expect(password).toHaveAttribute("aria-invalid", "true");
+  await password.fill(vnc.password);
+  await form.getByRole("button", { name: "Sign in" }).click();
+  await expect(word).toHaveText("Awake", { timeout: 30_000 });
+  await watchTakeAndReturn(page);
 });

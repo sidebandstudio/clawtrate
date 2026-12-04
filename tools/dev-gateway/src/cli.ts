@@ -1055,6 +1055,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "browser" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
+        key !== "desktop" &&
         key !== "openclaw" &&
         key !== "standIns",
     ) ||
@@ -1071,6 +1072,7 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
+    ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
       !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
     !recordedStandIns((recorded as StartOptions).standIns)
