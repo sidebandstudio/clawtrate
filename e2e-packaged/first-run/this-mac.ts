@@ -784,16 +784,49 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     (await windows()).find(
       (w) => w.pid === d.appPid && w.bounds.Width === 300 && w.bounds.Height === 40,
     )?.bounds ?? null;
+  /** A key to Clawtrate: the front app read and the key sent in one script, nothing between. */
+  const keyToClawtrate = (said: string, key: string) =>
+    act(said, async () => {
+      const { stdout } = await run("/usr/bin/osascript", [
+        "-l",
+        "JavaScript",
+        "-e",
+        `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("${key}", { using: "command down" }); "sent" }`,
+      ]);
+      return stdout.trim();
+    });
+  /** A new task for the bot (Command-T), its conversation empty and its composer there. */
+  const newTask = async (label: string) => {
+    await toFront();
+    need(
+      `${label}: Command-T went to Clawtrate in front`,
+      (await keyToClawtrate("opening a new task", "t")) === "sent",
+      "Clawtrate in front",
+    );
+    need(
+      `${label}: a new task opens, its conversation empty and its composer there`,
+      await until(async () => {
+        const seen = await d.read().catch(() => []);
+        return composerIn(seen) && !seen.some(({ text }) => text.startsWith("#computer"));
+      }, 30),
+      "the new task",
+    );
+  };
+  /** A finished run's own line under its message: "Worked for …" or "Stopped after …". */
+  const RUN_LINE = /\b(?:Worked for|Stopped after) \d+s\b/;
   /**
-   * A drag held across turns: the pill is up during it, `act` runs, and the button is let go. With
-   * `readAfter`, the message is checked as typed once the button is let go, so nothing but `act`
-   * takes the hold's 20 seconds.
+   * A drag held across turns: the pill is up during it, `act` runs, and the button is let go. Each
+   * starts from a task of its own and ends once its bot's run has (`last`: the app is gone), so no
+   * step inherits another's frames, history, held button or a run still going. With `readAfter`,
+   * the message is checked as typed once the button is let go, so nothing but `act` takes the
+   * hold's 20 seconds.
    */
   const held = async (
     label: string,
     act: (pill: Box) => Promise<void>,
-    { readAfter = false } = {},
+    { readAfter = false, last = false } = {},
   ) => {
+    await newTask(label);
     const from = windowLog(d.testWindowLog).length;
     const message = computerMessage("#computer-hold", geometry!.points);
     // The hold lasts 20 seconds: the pill is looked for at once, then the message is checked,
@@ -819,6 +852,12 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       "the button's release in the test window",
     );
     if (readAfter) await typedAsSent(message);
+    if (!last)
+      need(
+        `${label}: the bot's run ends`,
+        await until(async () => RUN_LINE.test(await afterSent()), 60),
+        "the bot's run to end",
+      );
     return pill!;
   };
 
@@ -1097,36 +1136,10 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     // closed and the pill up, Clawtrate activated as the Dock does it (LaunchServices, the bundle
     // this very process is) opens its main window again, and the bot's use goes on.
     //
-    // It starts a new task first, as a person would: by now the conversation holds every earlier
-    // step, and on the slower runner a read of the whole window ran past its limit. And while the
-    // drag is held, only what the hold is for is done, from the window server's own lists: the
-    // window's reads (the message as typed, the conversation back) come once the button is let go.
+    // While the drag is held, only what the hold is for is done, from the window server's own
+    // lists: the window's reads (the message as typed, the conversation back) come once the button
+    // is let go.
     await step("the Dock brings the window back during a held drag", async () => {
-      await toFront();
-      // A key to Clawtrate: the front app read and the key sent in one script, nothing between.
-      const keyToClawtrate = (said: string, key: string) =>
-        act(said, async () => {
-          const { stdout } = await run("/usr/bin/osascript", [
-            "-l",
-            "JavaScript",
-            "-e",
-            `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("${key}", { using: "command down" }); "sent" }`,
-          ]);
-          return stdout.trim();
-        });
-      need(
-        "Command-T went to Clawtrate in front",
-        (await keyToClawtrate("opening a new task", "t")) === "sent",
-        "Clawtrate in front",
-      );
-      need(
-        "a new task opens, its conversation empty and its composer there",
-        await until(async () => {
-          const seen = await d.read().catch(() => []);
-          return composerIn(seen) && !seen.some(({ text }) => text.startsWith("#computer"));
-        }, 30),
-        "the new task",
-      );
       const from = windowLog(d.testWindowLog).length;
       const mainWindow = async () => largest((await frames()).app);
       await held(
@@ -1218,21 +1231,25 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
 
     // Quitting during a held drag lets go of the button.
     await step("quit during a held drag", async () => {
-      await held("quitting", async () => {
-        await toFront();
-        // The front app read and the keys sent in one script: nothing can come between.
-        const sent = await act("pressing Command-Q", async () => {
-          const { stdout } = await run("/usr/bin/osascript", [
-            "-l",
-            "JavaScript",
-            "-e",
-            `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("q", { using: "command down" }); "sent" }`,
-          ]);
-          return stdout.trim();
-        });
-        need("Command-Q went to Clawtrate in front", sent === "sent", "Clawtrate in front");
-        need("the app quits", await until(() => !d.alive(), 30), "the app to quit");
-      });
+      await held(
+        "quitting",
+        async () => {
+          await toFront();
+          // The front app read and the keys sent in one script: nothing can come between.
+          const sent = await act("pressing Command-Q", async () => {
+            const { stdout } = await run("/usr/bin/osascript", [
+              "-l",
+              "JavaScript",
+              "-e",
+              `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("q", { using: "command down" }); "sent" }`,
+            ]);
+            return stdout.trim();
+          });
+          need("Command-Q went to Clawtrate in front", sent === "sent", "Clawtrate in front");
+          need("the app quits", await until(() => !d.alive(), 30), "the app to quit");
+        },
+        { last: true },
+      );
     });
   } catch (error) {
     if (!(error instanceof Missed)) throw error;
