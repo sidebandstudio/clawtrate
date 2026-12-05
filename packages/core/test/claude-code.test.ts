@@ -1,9 +1,8 @@
 // A bot on the person's Claude plan through Claude Code on the gateway's Mac (#1657): what is read
 // of the program's answers and nothing more, the model chosen, the one write and its read-back, Undo
-// that puts back only what is still as it was written, and a first reply that counts only when it
-// is a real one. The engine runs against a small gateway of the test's own: `config.get` with its
-// revision and applied hashes, `config.patch` as a merge patch held to its base hash, and
-// `models.list`.
+// that puts back only what is still as it was written. The engine runs against a small gateway of
+// the test's own: `config.get` with its revision and applied hashes, `config.patch` as a merge
+// patch held to its base hash, and `models.list`.
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
 import { AccountsEngine } from "../src/accounts-engine.ts";
@@ -18,14 +17,12 @@ import {
   pickClaudeModel,
   readClaudeAuthStatus,
   readClaudeVersion,
-  replyCheckOf,
   restoredAsBefore,
   routedAsWritten,
   sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeChange,
 } from "../src/claude-code.ts";
-import { newRun, RawTable, runsFromHistory } from "../src/runs.ts";
 
 type Raw = Record<string, unknown>;
 
@@ -188,16 +185,19 @@ describe("what is read of Claude Code's answers", () => {
       status: "plan",
       plan: null,
     });
-    // A plan name that isn't a short word is dropped.
-    expect(
-      readClaudeAuthStatus(
-        JSON.stringify({
-          loggedIn: true,
-          authMethod: "claude.ai",
-          subscriptionType: "x".repeat(40),
-        }),
-      ).plan,
-    ).toBeNull();
+    // Only a plan name the program is known to report crosses; any other is a plan with no name.
+    for (const known of ["pro", "max", "team", "enterprise"])
+      expect(
+        readClaudeAuthStatus(
+          JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: known }),
+        ),
+      ).toEqual({ status: "plan", plan: known });
+    for (const unknown of ["ultra", "Max", "max plan", "x".repeat(40), 5])
+      expect(
+        readClaudeAuthStatus(
+          JSON.stringify({ loggedIn: true, authMethod: "claude.ai", subscriptionType: unknown }),
+        ),
+      ).toEqual({ status: "plan", plan: null });
   });
 
   it("F-644: signed in with an API key, or any other way, isn't the plan; signed out and anything unreadable say so", () => {
@@ -531,102 +531,5 @@ describe("Undo", () => {
     expect(
       parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp, change: { botId: "pip" } }),
     ).not.toHaveProperty("change");
-  });
-});
-
-describe("the first reply", () => {
-  type Shape = Parameters<typeof newRun>[1];
-  /** A run as the transcript has it: its state, its own answer, and what the gateway says answered. */
-  const run = (
-    id: string,
-    state: Shape["state"],
-    said: { answered?: boolean; provider?: string | null; origin?: Shape["origin"] } = {},
-  ) => ({
-    ...newRun(id, { state, origin: said.origin ?? "local" }, 1),
-    ...(said.answered === false ? {} : { answeredInHistory: true as const }),
-    provider: said.provider === undefined ? "claude-cli" : said.provider,
-  });
-  const task = (
-    runs: ReturnType<typeof run>[],
-    change: Partial<{ status: "ready" | "loading" }> = {},
-  ) => ({
-    status: "ready" as const,
-    runs,
-    steerAliases: {} as Record<string, string>,
-    queueAliases: {} as Record<string, string>,
-    ...change,
-  });
-  const ASKED = "msg-asked";
-
-  it("F-644: counts only the host's own run, once it completed with an answer the Claude Code runtime gave", () => {
-    expect(replyCheckOf(task([run(ASKED, "completed")]), ASKED)).toBe("replied");
-    // An accepted send, a run still going, or a completed run with no answer of its own is never a reply.
-    expect(replyCheckOf(undefined, ASKED)).toBe("waiting");
-    expect(replyCheckOf(task([run(ASKED, "completed")]), null)).toBe("waiting");
-    expect(replyCheckOf(task([run(ASKED, "completed")], { status: "loading" }), ASKED)).toBe(
-      "waiting",
-    );
-    expect(replyCheckOf(task([]), ASKED)).toBe("waiting");
-    expect(replyCheckOf(task([run(ASKED, "running")]), ASKED)).toBe("waiting");
-    expect(replyCheckOf(task([run(ASKED, "completed", { answered: false })]), ASKED)).toBe(
-      "waiting",
-    );
-    // The run under another name the gateway gave it is still that run.
-    expect(
-      replyCheckOf(
-        { ...task([run("gw-run", "completed")]), queueAliases: { [ASKED]: "gw-run" } },
-        ASKED,
-      ),
-    ).toBe("replied");
-  });
-
-  it("F-644: an unrelated run of the task that finished first is never the reply", () => {
-    const first = run("someone-else", "completed", { origin: "gateway" });
-    expect(replyCheckOf(task([first, run(ASKED, "running")]), ASKED)).toBe("waiting");
-    expect(replyCheckOf(task([first]), ASKED)).toBe("waiting");
-  });
-
-  it("F-644: a reply the gateway says another runtime gave (the route put back in between) isn't on the plan", () => {
-    expect(replyCheckOf(task([run(ASKED, "completed", { provider: "anthropic" })]), ASKED)).toBe(
-      "other",
-    );
-  });
-
-  it("F-644: a reply the gateway gives no runtime for is only said to have come, not how", () => {
-    // Until the gateway's history of the run is read, a live event's silence decides nothing.
-    expect(replyCheckOf(task([run(ASKED, "completed", { provider: null })]), ASKED)).toBe(
-      "waiting",
-    );
-    expect(
-      replyCheckOf(
-        task([{ ...run(ASKED, "completed", { provider: null }), ranInHistory: true as const }]),
-        ASKED,
-      ),
-    ).toBe("unconfirmed");
-  });
-
-  it("F-644: a run that failed, stopped or was cancelled fails the check, whatever text it left", () => {
-    for (const state of ["failed", "stopped", "cancelled"] as const)
-      expect(replyCheckOf(task([run(ASKED, state)]), ASKED)).toBe("failed");
-  });
-
-  it("F-644: the gateway's word on what answered a run is kept from its reply row, and wins over a live event's", () => {
-    const rows = [
-      { role: "user", content: "Hi", __openclaw: { idempotencyKey: `${ASKED}:user` } },
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Yes." }],
-        provider: "claude-cli",
-        model: "claude-sonnet-5-5",
-        stopReason: "stop",
-        __openclaw: { runId: ASKED },
-      },
-    ];
-    const [fromHistory] = runsFromHistory(rows, null, {
-      sessionKey: "agent:otto:check",
-      now: 5_000,
-      raw: new RawTable(),
-    });
-    expect(fromHistory).toMatchObject({ id: ASKED, provider: "claude-cli", state: "completed" });
   });
 });

@@ -124,7 +124,7 @@ export type AccountParams = {
   newbot: string | null;
   /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
   firstmsg: string | null;
-  /** Claude Code on the gateway's Mac and the bot's first reply through it (#1657, `claude-code.ts`). */
+  /** Claude Code on the gateway's Mac and the host's moves onto it (#1657, `claude-code.ts`). */
   claude: string | null;
   admin: string | null;
   bot: string | null;

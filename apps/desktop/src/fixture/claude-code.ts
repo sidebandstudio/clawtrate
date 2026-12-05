@@ -1,17 +1,13 @@
 // The fixture's Claude Code on the gateway's Mac (#1657), chosen by `claude=`: what the host's
-// check finds (`plan`, `other`, `signed-out`, `not-found`, `unknown`, `unavailable`), and how the
-// move and the bot's first reply go: `noreply` (still waiting), `fails` (the run fails), `two` (an
-// unrelated run of the task finished first, while the asked one still runs), `noruntime` (the reply
-// came and the gateway didn't say what answered it), `otherroute` (the gateway says another runtime
-// answered it), `notapplied` (the gateway took the move and hasn't applied it), `unread` (its apply
-// couldn't be read back), `noask` (the first reply couldn't be asked), `changed` (Undo finds the
-// bot's model changed since) and `unconfirmed` (Undo sent, its apply not read back). The move and its Undo answer as the desktop host does, the first
-// reply arriving in the new task the host asked it in.
+// check finds (`plan`, `pro`, `other`, `signed-out`, `not-found`, `unknown`, `unavailable`), and how
+// the move and its Undo go: `notapplied` (the gateway took the move and hasn't applied it), `unread`
+// (its apply couldn't be read back), `changed` (Undo finds the bot's model changed since),
+// `unconfirmed` (Undo sent, its apply not read back) and `undorefused` (Undo refused). The move and
+// its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
+// which stand, the latest for each bot.
 
 import {
   gatewayStamp,
-  newRun,
-  REPLY_CHECK_TEXT,
   sameStamp,
   type BridgeCommand,
   type ClaudeCodeCheck,
@@ -19,9 +15,7 @@ import {
   type ClaudeCodeStatus,
   type ClaudeCodeUndo,
   type ClawtrateState,
-  type RunState,
 } from "@clawtrate/core";
-import { emptyTranscript } from "./rail.ts";
 
 const STATUSES: ClaudeCodeStatus[] = [
   "plan",
@@ -31,113 +25,59 @@ const STATUSES: ClaudeCodeStatus[] = [
   "unknown",
   "unavailable",
 ];
-const MODEL = "anthropic/claude-sonnet-5-5";
-/** The run the fixture's host asks the first reply in: its own message's. */
-const ASKED_RUN = "plan-check-run";
 
-/** The task the first reply is asked in, with its run as `param` says. */
-function askedTask(state: ClawtrateState, botId: string, param: string | null, now: number) {
-  const key = `agent:${botId}:plan-check`;
-  const runState: RunState =
-    param === "noreply" || param === "two" ? "running" : param === "fails" ? "failed" : "completed";
-  const asked = {
-    id: "plan-check-ask",
-    role: "user" as const,
-    timestamp: now - 4_000,
-    blocks: [{ kind: "text" as const, text: REPLY_CHECK_TEXT }],
-    model: null,
+/** The route's commands, answered as the host does; undefined for any other command. */
+export function claudeCodeFixture(param: string | null) {
+  const moves: ClaudeCodeMove[] = [];
+  const status: ClaudeCodeStatus =
+    param === "pro"
+      ? "plan"
+      : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
+  const plan = status !== "plan" ? null : param === "pro" ? "pro" : "max";
+  const here = (state: ClawtrateState, stamp: Parameters<typeof sameStamp>[0]) => {
+    if (!sameStamp(stamp, gatewayStamp(state.connection)))
+      throw new Error("This change was made for another gateway, so nothing was sent.");
   };
-  const answered = {
-    id: "plan-check-reply",
-    role: "assistant" as const,
-    timestamp: now - 1_000,
-    blocks: [{ kind: "text" as const, text: "Yes, I can reply on your plan." }],
-    model: MODEL,
-  };
-  // What the gateway says answered the run: the Claude Code runtime, unless `param` says otherwise.
-  const provider =
-    param === "noruntime" ? null : param === "otherroute" ? "anthropic" : "claude-cli";
-  const run = (id: string, state = runState) =>
-    newRun(
-      id,
-      {
-        state,
-        origin: id === ASKED_RUN ? "local" : "gateway",
-        bound: true,
-        provider,
-        ...(state === "completed"
-          ? { answeredInHistory: true as const, ranInHistory: true as const }
-          : {}),
-        ...(state === "running" ? {} : { endedAt: now - 1_000 }),
-      },
-      now - 4_000,
-    );
-  return {
-    key,
-    state: {
-      ...state,
-      transcripts: {
-        ...state.transcripts,
-        [key]: {
-          ...emptyTranscript(key, now),
-          items: runState === "completed" || param === "two" ? [asked, answered] : [asked],
-          runs:
-            param === "two" ? [run("other-run", "completed"), run(ASKED_RUN)] : [run(ASKED_RUN)],
-        },
-      },
-    },
-  };
-}
-
-/** The answer to one of the route's commands; undefined for any other. */
-export function claudeCodeCommand(
-  command: BridgeCommand,
-  get: () => ClawtrateState,
-  set: (state: ClawtrateState) => void,
-  param: string | null,
-  now: number,
-): unknown {
-  const state = get();
-  switch (command.type) {
-    case "checkClaudeCode": {
-      const status = STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable");
-      return {
-        status,
-        version: status === "unavailable" || status === "not-found" ? null : "2.1.120",
-        plan: status === "plan" ? "max" : null,
-      } satisfies ClaudeCodeCheck;
+  return (command: BridgeCommand, state: ClawtrateState): unknown => {
+    switch (command.type) {
+      case "checkClaudeCode":
+        return {
+          status,
+          version: status === "unavailable" || status === "not-found" ? null : "2.1.120",
+          plan,
+        } satisfies ClaudeCodeCheck;
+      case "claudeCodeMoves":
+        return sameStamp(command.stamp, gatewayStamp(state.connection)) ? [...moves] : [];
+      case "useClaudeCode": {
+        here(state, command.stamp);
+        if (!state.connection.canAdmin)
+          throw new Error("Changing a bot's settings needs admin access.");
+        const move: ClaudeCodeMove = {
+          id: `move-${moves.length + 1}`,
+          botId: command.botId,
+          applied: param === "notapplied" ? "no" : param === "unread" ? "unknown" : "yes",
+          plan,
+        };
+        const earlier = moves.findIndex((each) => each.botId === command.botId);
+        if (earlier >= 0) moves.splice(earlier, 1);
+        moves.push(move);
+        return move;
+      }
+      case "undoClaudeCode": {
+        here(state, command.stamp);
+        const at = moves.findIndex((each) => each.id === command.id);
+        if (at < 0)
+          throw new Error("This change wasn't made here, so there's nothing of it to put back.");
+        if (param === "undorefused") throw new Error("The gateway refused the change.");
+        const undo: ClaudeCodeUndo =
+          param === "changed"
+            ? { kept: ["model"], restored: false }
+            : { kept: [], restored: param !== "unconfirmed" };
+        if (undo.restored) moves.splice(at, 1);
+        return undo;
+      }
+      default:
+        return undefined;
     }
-    case "useClaudeCode": {
-      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
-        throw new Error("This change was made for another gateway, so nothing was sent.");
-      if (!state.connection.canAdmin)
-        throw new Error("Changing a bot's settings needs admin access.");
-      const applied = param === "notapplied" ? "no" : param === "unread" ? "unknown" : "yes";
-      const move: ClaudeCodeMove = {
-        id: "move-1",
-        botId: command.botId,
-        applied,
-        key: null,
-        runId: null,
-        askError: null,
-      };
-      if (applied !== "yes") return move;
-      if (param === "noask") return { ...move, askError: "The gateway refused the new task." };
-      const task = askedTask(state, command.botId, param, now);
-      set(task.state);
-      return { ...move, key: task.key, runId: ASKED_RUN };
-    }
-    case "undoClaudeCode":
-      if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
-        throw new Error("This change was made for another gateway, so nothing was sent.");
-      if (command.id !== "move-1")
-        throw new Error("This change wasn't made here, so there's nothing of it to put back.");
-      return (
-        param === "changed"
-          ? { kept: ["model"], restored: false }
-          : { kept: [], restored: param !== "unconfirmed" }
-      ) satisfies ClaudeCodeUndo;
-    default:
-      return undefined;
-  }
+  };
 }

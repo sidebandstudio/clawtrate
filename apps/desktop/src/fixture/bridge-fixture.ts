@@ -4,7 +4,7 @@
 
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
-import { claudeCodeCommand } from "./claude-code.ts";
+import { claudeCodeFixture } from "./claude-code.ts";
 import { fixtureRoutines, routineCommands, type RoutineParams } from "./routines.ts";
 import {
   applyApprovalResolved,
@@ -1004,6 +1004,8 @@ export function createFixtureBridge(
   const pictureAnswer = pictureAnswers(name);
   const sentPictureAnswer = sentPictureAnswers(name);
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
+  // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
+  const claudeCode = claudeCodeFixture(accountParams.claude);
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   /** A task of Wren's, for `newbot=written`: someone wrote to it. */
@@ -1363,8 +1365,8 @@ export function createFixtureBridge(
       });
       return;
     }
-    // Claude Code on the gateway's Mac, and the bot's first reply through it (#1657).
-    const claude = claudeCodeCommand(command, () => state, set, accountParams.claude, Date.now());
+    // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
+    const claude = claudeCode(command, state);
     if (claude !== undefined) {
       sent.push(command);
       return claude;

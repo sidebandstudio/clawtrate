@@ -53,6 +53,7 @@ export function useAccountsSection({
   info,
   announce,
   toNav,
+  openBot = null,
 }: {
   accounts: AccountsState;
   refreshOnOpen: boolean;
@@ -63,6 +64,8 @@ export function useAccountsSection({
   info: HostInfo;
   announce: (text: string) => void;
   toNav: ReactNode;
+  /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
+  openBot?: ((botId: string) => void) | null;
 }): { view: SectionView | null; connect: ReactNode | null } {
   const bridge = useBridge();
   // A label step left open comes back where it was left (section 6).
@@ -160,7 +163,13 @@ export function useAccountsSection({
         title: CLAUDE_PLAN_WORDS.title,
         back: back("Back to accounts", () => go({ page: "list" })),
         body: (
-          <ClaudePlan accounts={accounts} bots={bots} connection={connection} announce={announce} />
+          <ClaudePlan
+            accounts={accounts}
+            bots={bots}
+            connection={connection}
+            announce={announce}
+            onMessage={openBot}
+          />
         ),
         foot: adminFoot,
       },

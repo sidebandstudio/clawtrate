@@ -3,7 +3,7 @@
 // runs their gateway. Neither name is the name of a Clawtrate feature, and nothing here suggests
 // that either company stands behind Clawtrate.
 
-import { REPLY_CHECK_LABEL, type ClaudeCodeUndo } from "@clawtrate/core";
+import type { ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
@@ -13,7 +13,7 @@ export const CLAUDE_PLAN_WORDS = {
     "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
   checking: "Looking for Claude Code on this Mac…",
-  signedIn: (plan: string | null) =>
+  signedIn: (plan: ClaudePlanName | null) =>
     plan
       ? `Claude Code on this Mac is signed in to your Claude plan (${capitalised(plan)}).`
       : "Claude Code on this Mac is signed in to your Claude plan.",
@@ -40,25 +40,16 @@ export const CLAUDE_PLAN_WORDS = {
   needsAdmin: "Changing a bot's account needs admin access.",
   noBots: "There is no bot to use it for yet.",
   pointing: (name: string) => `Pointing ${name} at Claude Code…`,
-  asking: (name: string) => `Asking ${name} for a first reply…`,
-  replied: (name: string) => `${name} answered through your Claude plan.`,
-  noReply: (name: string) => `${name} didn't answer through Claude Code.`,
-  unclear: (name: string) =>
-    `Clawtrate can't tell whether ${name}'s reply came through your Claude plan: the gateway changed.`,
-  unconfirmed: (name: string) =>
-    `${name} replied, but the gateway didn't say what answered, so Clawtrate can't confirm it was your Claude plan.`,
-  otherRuntime: (name: string) =>
-    `${name} replied, but the gateway says it didn't answer through Claude Code. Its settings may have been changed since.`,
-  notApplied: (name: string) =>
-    `The gateway took the change to ${name} but hasn't applied it yet, so no reply was asked for.`,
+  /** The move confirmed by reading the config back: the setting, and nothing about a reply. */
+  setToRun: (name: string, plan: ClaudePlanName | null) =>
+    plan
+      ? `${name} is set to run on your Claude ${capitalised(plan)} plan, through Claude Code on this Mac.`
+      : `${name} is set to run on your Claude plan, through Claude Code on this Mac.`,
+  tryIt: "Send a message to try it.",
+  message: (name: string) => `Message ${name}`,
+  notApplied: (name: string) => `The gateway took the change to ${name} but hasn't applied it yet.`,
   unknownApplied: (name: string) =>
     `The gateway took the change to ${name}, but Clawtrate couldn't read whether it applied.`,
-  notAsked: (name: string) =>
-    `${name} now runs through Claude Code, but its first reply couldn't be asked for.`,
-  where: (name: string, replied: boolean) =>
-    replied
-      ? `The reply is in a new task under ${name}, "${REPLY_CHECK_LABEL}".`
-      : `The new task under ${name}, "${REPLY_CHECK_LABEL}", says why.`,
   undo: "Undo",
   undone: (name: string, undo: ClaudeCodeUndo) =>
     undo.kept.length > 0

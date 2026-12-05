@@ -6169,18 +6169,6 @@ export class ClawtrateClient {
     text: string,
     options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
   ): Promise<string> {
-    return (await this.createTaskAsked(botId, text, options)).key;
-  }
-
-  /**
-   * `createTask`, with the id of the run its first message starts: the message's own id, which
-   * the gateway runs it under (#1657), so a check can read that run and no other.
-   */
-  async createTaskAsked(
-    botId: string,
-    text: string,
-    options: { label?: string; owner?: object; retryUnknown?: boolean } = {},
-  ): Promise<{ key: string; runId: string }> {
     this.requireStableSendSelection();
     const body = text.trim();
     if (!body) throw new Error("The message is empty.");
@@ -6200,12 +6188,12 @@ export class ClawtrateClient {
     );
     if (earlier && (earlier.status === "creating" || earlier.status === "checking")) {
       // Asked again while the first is out or being checked: the same request, so the same outcome.
-      return { key: await this.awaitCreation(earlier.id), runId: earlier.id };
+      return this.awaitCreation(earlier.id);
     }
     if (earlier?.status === "created" && earlier.key) {
       // Found created after its answer was lost: asking again is the same request, not a second task.
       this.openSession(earlier.key);
-      return { key: earlier.key, runId: earlier.id };
+      return earlier.key;
     }
     if (earlier?.status === "unknown" && !options.retryUnknown) {
       // It may exist: only the user's own retry (`retryCreation`), warned, asks again.
@@ -6279,7 +6267,7 @@ export class ClawtrateClient {
       sent = true;
       const result = asRecord(await this.request("sessions.create", creationParams(creation)));
       release();
-      return { key: this.completeCreation(creation, result, true, forGateway), runId: creation.id };
+      return this.completeCreation(creation, result, true, forGateway);
     } catch (error) {
       if (!sent) {
         // Nothing was asked of the gateway: an earlier refused attempt goes back to how it was,
@@ -9992,8 +9980,18 @@ export class ClawtrateClient {
   }
 
   /**
+   * Connected now to a gateway whose every socket the host proved belongs to a process on this
+   * Mac: local connect's proof (`socketsProved`), the one this Mac's node uses. A gateway reached
+   * through a forwarded port never passes.
+   */
+  gatewayOnThisMac(): boolean {
+    const { status, gatewayUrl } = this.state.connection;
+    return status === "connected" && gatewayUrl !== null && this.socketsProved(gatewayUrl);
+  }
+
+  /**
    * Point one bot at Claude Code (#1657), only to the gateway the page read (`stamp`). Answered only
-   * by the desktop host, which also asks the first reply and keeps the move for Undo.
+   * by the desktop host, which keeps the move for Undo.
    */
   async useClaudeCode(
     botId: string,

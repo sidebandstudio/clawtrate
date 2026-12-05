@@ -1,10 +1,10 @@
 // "Use an existing sign-in" in Settings → Accounts (#1657): a bot on the person's Claude plan,
 // through the Claude Code already on the Mac that runs their gateway. In the fixture mode `claude=`
-// gives what the host's check finds and how the bot's first reply goes
+// gives what the host's check finds and how the move and its Undo go
 // (apps/desktop/src/fixture/claude-code.ts); every name is made up. Each status is said in its own
 // words with only the actions that can help; "Use this sign-in" points the chosen bot at Claude
-// Code, asks it for a first reply in a new task, and says done only once that reply has come; Undo
-// puts back what it changed. The words are read exactly from `claude-plan-words.ts`.
+// Code and says what was set, with a button to its conversation and Undo, drawn from what the host
+// says stands. The words are read exactly from `claude-plan-words.ts`.
 import { test, type Page } from "@playwright/test";
 import { CLAUDE_PLAN_WORDS as W } from "../packages/ui/src/bots/claude-plan-words.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -81,14 +81,15 @@ for (const size of [WIDE, PHONE])
       await expect(page).toHaveScreenshot(`existing-sign-in-not-found-dark-${size.name}.png`);
     });
 
-    test("F-644: Use this sign-in points the bot at Claude Code and is done only once it has replied, with Undo", async ({
+    test("F-644: Use this sign-in says the bot is set to run on the plan, with Message and Undo", async ({
       page,
     }) => {
       await existing(page, "plan");
       await use(page);
       const done = plan(page).getByTestId("claude-plan-done");
-      await expect(done).toContainText(W.replied("Otto"));
-      await expect(done).toContainText(W.where("Otto", true));
+      await expect(done.getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
+      await expect(done).toContainText(W.tryIt);
+      await expect(done.getByRole("button", { name: W.message("Otto") })).toBeVisible();
       await expect(done.getByRole("button", { name: W.undo })).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`existing-sign-in-done-dark-${size.name}.png`);
@@ -145,26 +146,44 @@ test.describe("use an existing sign-in, each answer", () => {
     await expect(plan(page)).toContainText(W.needsAdmin);
   });
 
-  test("F-644: while the first reply hasn't come it says it is asking, and isn't done", async ({
+  test("F-644: a plan the app recognises is named; Message opens the bot's own conversation", async ({
     page,
   }) => {
-    await existing(page, "noreply");
+    await existing(page, "pro");
     await use(page);
     const done = plan(page).getByTestId("claude-plan-done");
-    await expect(done).toContainText(W.asking("Otto"));
-    await expect(done).not.toContainText(W.replied("Otto"));
+    await expect(done.getByRole("status")).toHaveText(W.setToRun("Otto", "pro"));
+    await done.getByRole("button", { name: W.message("Otto") }).click();
+    await expect(settings(page)).toHaveCount(0);
+  });
+
+  test("F-644: leaving the page and coming back finds the move standing, with its Undo", async ({
+    page,
+  }) => {
+    await existing(page, "plan");
+    await use(page);
+    await expect(plan(page).getByTestId("claude-plan-done")).toBeVisible();
+    await settings(page).getByRole("button", { name: "Back to accounts" }).click();
+    await settings(page).getByTestId("existing-sign-in").click();
+    const done = plan(page).getByTestId("claude-plan-done");
+    await expect(done.getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
     await expect(done.getByRole("button", { name: W.undo })).toBeVisible();
   });
 
-  test("F-644: a first reply that failed says the bot didn't answer, never that it did", async ({
+  test("F-644: a refused Undo says why and keeps its Undo, there too after coming back", async ({
     page,
   }) => {
-    await existing(page, "fails");
+    await existing(page, "undorefused");
     await use(page);
+    await plan(page).getByRole("button", { name: W.undo }).click();
     const done = plan(page).getByTestId("claude-plan-done");
-    await expect(done).toContainText(W.noReply("Otto"));
-    await expect(done).toContainText(W.where("Otto", false));
-    await expect(done).not.toContainText(W.replied("Otto"));
+    await expect(done.getByRole("alert")).toHaveText("The gateway refused the change.");
+    await expect(done.getByRole("button", { name: W.undo })).toBeEnabled();
+    await settings(page).getByRole("button", { name: "Back to accounts" }).click();
+    await settings(page).getByTestId("existing-sign-in").click();
+    await expect(
+      plan(page).getByTestId("claude-plan-done").getByRole("button", { name: W.undo }),
+    ).toBeVisible();
   });
 
   test("F-644: Undo puts the bot back, and says so", async ({ page }) => {
@@ -190,22 +209,17 @@ test.describe("use an existing sign-in, each answer", () => {
   for (const [claude, said] of [
     ["notapplied", W.notApplied("Otto")],
     ["unread", W.unknownApplied("Otto")],
-    ["noask", W.notAsked("Otto")],
-    // An unrelated run of the task that finished first is never the reply: still asking.
-    ["two", W.asking("Otto")],
-    ["noruntime", W.unconfirmed("Otto")],
-    ["otherroute", W.otherRuntime("Otto")],
   ] as const)
-    test(`F-644: a move that is ${claude} says so, never that the bot answered, and keeps its Undo`, async ({
+    test(`F-644: a move that is ${claude} says so, never that the bot is set to run, and keeps its Undo`, async ({
       page,
     }) => {
       await existing(page, claude);
       await use(page);
       const done = plan(page).getByTestId("claude-plan-done");
-      await expect(done).toContainText(said);
-      await expect(done).not.toContainText(W.replied("Otto"));
+      await expect(done.getByRole("status")).toHaveText(said);
+      await expect(done).not.toContainText(W.setToRun("Otto", "max"));
+      await expect(done.getByRole("button", { name: W.message("Otto") })).toHaveCount(0);
       await expect(done.getByRole("button", { name: W.undo })).toBeVisible();
-      if (claude === "noask") await expect(done).toContainText("The gateway refused the new task.");
     });
 
   test("F-644: Undo after the bot was changed elsewhere leaves that change, and says so", async ({

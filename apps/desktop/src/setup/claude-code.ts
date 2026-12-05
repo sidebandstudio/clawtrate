@@ -18,10 +18,17 @@ import {
   type ClaudeCodeCheck,
   type ClaudeCodeStatus,
 } from "@clawtrate/core";
+import type { spawn as nodeSpawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import type { ProgramRequest, ProgramResult, RunProgram } from "./programs.ts";
+import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
+import {
+  ProgramRunner,
+  type ProgramRequest,
+  type ProgramResult,
+  type RunProgram,
+} from "./programs.ts";
 
 /** Where Claude Code is installed, in the order it is looked for. */
 export const claudeCodeCandidates = (home: string): string[] => [
@@ -101,15 +108,18 @@ export const claudeCodeRequestCheck =
 
 /** The system's own folders: what every question's `PATH` has. */
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+/** Homebrew's folders, Apple silicon's and Intel's: where an npm install's `node` usually is. */
+const HOMEBREW_PATH = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 /**
  * The `PATH` Claude Code at `place`, resolved to `target`, is asked with: the folder of the place on
- * the list and the folder of the file it resolves to, then the system's own. A Claude Code installed
- * with npm or under Homebrew's Node starts with `env node`, which finds the `node` installed beside
- * it there; nothing else of the app's own `PATH` is passed.
+ * the list and the folder of the file it resolves to, then Homebrew's, then the system's own. A
+ * Claude Code installed with npm starts with `env node`, which finds the `node` installed beside it,
+ * or Homebrew's when the install is under another prefix (`~/.npm-global`); nothing else of the
+ * app's own `PATH` is passed.
  */
 export const pathFor = (place: string, target: string): string =>
-  [...new Set([dirname(place), dirname(target), ...SYSTEM_PATH])].join(":");
+  [...new Set([dirname(place), dirname(target), ...HOMEBREW_PATH, ...SYSTEM_PATH])].join(":");
 
 /** A path resolved through its links, or null when it doesn't resolve. */
 async function resolved(path: string): Promise<string | null> {
@@ -202,6 +212,67 @@ export async function checkClaudeCode(options: {
   }
   return best;
 }
+
+/**
+ * How Claude Code's runner tells a program it started is still its own, without starting anything
+ * to ask (setup's runner asks `ps`): the runner keeps a group only until its leader's own handle
+ * reports the exit, which is when the leader is reaped, so a group still kept can't have had its id
+ * reused, and only the two questions ever start.
+ */
+export const byChildHandle: Identify = () => ({ state: "alive", identity: "spawned" });
+
+/** What a question asked once Claude Code's questions were stopped is refused with. */
+export const QUESTIONS_STOPPED = "Claude Code's questions were stopped, so this one wasn't asked.";
+
+/**
+ * Claude Code's questions on their own runner, stopped as a whole at quit: once stopped, no
+ * question starts (a check between its two goes no further), and the stop resolves only once every
+ * program the runner started, and its group, has ended.
+ */
+export class ClaudeCodeQuestions {
+  private stopped = false;
+  private readonly runner: Pick<ProgramRunner, "run" | "stopAllAndWait" | "running" | "groupsLeft">;
+
+  constructor(runner: Pick<ProgramRunner, "run" | "stopAllAndWait" | "running" | "groupsLeft">) {
+    this.runner = runner;
+  }
+
+  run: RunProgram = (request) =>
+    this.stopped ? Promise.reject(new Error(QUESTIONS_STOPPED)) : this.runner.run(request);
+
+  /** Programs it started that are still running, or whose groups still have members. */
+  left(): number {
+    return this.runner.running().length + this.runner.groupsLeft();
+  }
+
+  /** From now on no question starts. */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** Stops them all: none starts after, and it resolves once every one started has ended. */
+  stopAndWait(): Promise<void> {
+    this.stop();
+    return this.runner.stopAllAndWait();
+  }
+}
+
+/**
+ * Claude Code's questions on a runner of their own, which lets only them run (`claudeCodeRequestCheck`),
+ * in `folder`, and starts nothing else: no `ps` after each (`byChildHandle`).
+ */
+export const claudeCodeQuestions = (
+  folder: string,
+  home: string,
+  spawn?: typeof nodeSpawn,
+): ClaudeCodeQuestions =>
+  new ClaudeCodeQuestions(
+    new ProgramRunner({
+      check: claudeCodeRequestCheck(folder, home),
+      identify: byChildHandle,
+      ...(spawn ? { spawn } : {}),
+    }),
+  );
 
 /** A file this account may run, following its links: only that is asked, nothing of it is read. */
 export async function runnableFile(path: string): Promise<boolean> {

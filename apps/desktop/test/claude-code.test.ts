@@ -9,10 +9,8 @@
 // children, and no process is ever signalled; nothing outside the temporary home is started.
 import {
   MAX_CLAUDE_CODE_MOVES,
-  REPLY_CHECK_LABEL,
-  REPLY_CHECK_LABEL_TRIES,
-  REPLY_CHECK_TEXT,
   type ClaudeCodeChange,
+  type ClaudeCodeCheck,
   type ConnectionState,
 } from "@clawtrate/core";
 import { execFile } from "node:child_process";
@@ -30,15 +28,16 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
-  connectedHere,
   ELSEWHERE,
   isClaudeCodeCommand,
-  onThisMac,
+  NO_PLAN_NOW,
   type ClaudeCodeClient,
 } from "../src/main/claude-code-commands.ts";
 import {
   checkClaudeCode,
+  ClaudeCodeQuestions,
   claudeCodeRequestCheck,
+  QUESTIONS_STOPPED,
   isClaudeCodeQuestion,
   pathFor,
   runnableFile,
@@ -48,6 +47,13 @@ import type { ProgramRequest, ProgramResult } from "../src/setup/programs.ts";
 
 /** A temporary home as its folder resolves (the system's temporary folder is reached by a link). */
 const homeFor = (prefix: string) => realpathSync(tempDir(prefix));
+
+/** A promise the test settles when it chooses. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
 
 /** The empty folder of the app's own the questions run in. */
 const FOLDER = tempDir("claude-check-");
@@ -244,6 +250,7 @@ const connection = (change: Partial<ConnectionState> = {}) =>
     status: "connected",
     gatewayUrl: "ws://127.0.0.1:18789",
     gatewayId: "gateway-a",
+    target: 1,
     ...change,
   }) as ConnectionState;
 
@@ -253,51 +260,45 @@ const CHANGE: ClaudeCodeChange = {
   key: "anthropic/claude-sonnet-5-5",
   before: { model: { absent: true }, models: "absent", entry: "absent", runtime: { absent: true } },
 };
+const PLAN_FOUND: ClaudeCodeCheck = { status: "plan", version: "2.1.120", plan: "pro" };
 
 /** A client of the test's own: answers the move as told, and records what it was asked. */
 function host(
   options: {
     applied?: "yes" | "no" | "unknown";
-    ask?: "ok" | "refused";
-    /** How many of the bot's task names are taken already, from the first. */
-    taken?: number;
     connection?: ConnectionState;
-    check?: boolean;
+    /** Local connect's proof that the gateway's socket is on this Mac. */
+    proved?: boolean;
+    check?: (() => Promise<ClaudeCodeCheck>) | null;
+    undo?: "refused";
   } = {},
 ) {
   const calls: string[] = [];
-  const labels: string[] = [];
   const state = { connection: options.connection ?? connection() };
+  const at = { proved: options.proved ?? true };
   const client: ClaudeCodeClient = {
     state,
+    gatewayOnThisMac: () =>
+      at.proved && state.connection.status === "connected" && state.connection.gatewayUrl !== null,
     useClaudeCode: async (botId) => {
       calls.push(`use ${botId}`);
       return { change: { ...CHANGE, botId }, applied: options.applied ?? "yes" };
     },
     undoClaudeCode: async (change) => {
       calls.push(`undo ${change.botId}`);
+      if (options.undo === "refused") throw new Error("The gateway refused the change.");
       return { kept: [], restored: true };
-    },
-    createTaskAsked: async (botId, text, { label }) => {
-      calls.push(`ask ${botId} ${text === REPLY_CHECK_TEXT} ${label === REPLY_CHECK_LABEL}`);
-      labels.push(label);
-      if (labels.length <= (options.taken ?? 0)) throw new Error(`label already in use: ${label}`);
-      if (options.ask === "refused") throw new Error("The gateway refused the new task.");
-      return { key: `agent:${botId}:plan-check`, runId: `ask-${labels.length}` };
     },
   };
   let next = 0;
   const moves = new ClaudeCodeMoves(() => `move-${++next}`);
   return {
     calls,
-    labels,
     state,
+    at,
     moves,
     parts: {
-      check:
-        options.check === false
-          ? null
-          : async () => ({ status: "plan" as const, version: "2.1.120", plan: "pro" }),
+      check: options.check === undefined ? async () => PLAN_FOUND : options.check,
       client,
       moves,
     },
@@ -305,124 +306,172 @@ function host(
 }
 
 const STAMP = { gatewayId: "gateway-a", target: 1 };
+const check = { type: "checkClaudeCode" as const };
 const use = (botId = "otto") => ({ type: "useClaudeCode" as const, botId, stamp: STAMP });
 const undo = (id: string, stamp = STAMP) => ({ type: "undoClaudeCode" as const, id, stamp });
+const standing = (stamp = STAMP) => ({ type: "claudeCodeMoves" as const, stamp });
 const page = () => true;
+const UNAVAILABLE = { status: "unavailable", version: null, plan: null };
 
 describe("the commands on the desktop host", () => {
-  it("F-644: the check is answered only for a gateway on this Mac, connected now, for the app's own page, where the host can look", async () => {
-    expect(isClaudeCodeCommand({ type: "checkClaudeCode" })).toBe(true);
+  it("F-644: the check is answered only for a gateway proved on this Mac, connected now, for the app's own page, where the host can look", async () => {
+    expect(isClaudeCodeCommand(check)).toBe(true);
     expect(isClaudeCodeCommand(use())).toBe(true);
-    expect(onThisMac("ws://127.0.0.1:18789")).toBe(true);
-    expect(onThisMac("ws://localhost:18789")).toBe(true);
-    expect(onThisMac("wss://gateway.example.com")).toBe(false);
-    expect(onThisMac("ws://box.example.org:18789")).toBe(false);
-    expect(onThisMac(null)).toBe(false);
-    // A remembered address on this Mac while disconnected isn't a gateway here.
-    expect(connectedHere(connection({ status: "disconnected" }))).toBe(false);
-    const check = { type: "checkClaudeCode" as const };
-    const unavailable = { status: "unavailable", version: null, plan: null };
-    expect(await answerClaudeCodeCommand(check, host().parts, page)).toEqual({
-      status: "plan",
-      version: "2.1.120",
-      plan: "pro",
-    });
+    expect(isClaudeCodeCommand(standing())).toBe(true);
+    expect(await answerClaudeCodeCommand(check, host().parts, page)).toEqual(PLAN_FOUND);
     for (const parts of [
-      host({ check: false }).parts,
-      host({ connection: connection({ gatewayUrl: "wss://gateway.example.com" }) }).parts,
+      host({ check: null }).parts,
+      // A gateway reached through a forwarded port on this Mac's loopback: no proof, no answer.
+      host({ proved: false }).parts,
       host({ connection: connection({ status: "disconnected" }) }).parts,
     ])
-      expect(await answerClaudeCodeCommand(check, parts, page)).toEqual(unavailable);
-    expect(await answerClaudeCodeCommand(check, host().parts, () => false)).toEqual(unavailable);
+      expect(await answerClaudeCodeCommand(check, parts, page)).toEqual(UNAVAILABLE);
+    expect(await answerClaudeCodeCommand(check, host().parts, () => false)).toEqual(UNAVAILABLE);
     // A check that throws is a value too.
-    const throwing = { ...host().parts, check: () => Promise.reject(new Error("boom")) };
-    expect(await answerClaudeCodeCommand(check, throwing, page)).toEqual({
+    const throwing = host({ check: () => Promise.reject(new Error("boom")) });
+    expect(await answerClaudeCodeCommand(check, throwing.parts, page)).toEqual({
       status: "unknown",
       version: null,
       plan: null,
     });
   });
 
-  it("F-644: the move and its Undo are refused off this Mac, while disconnected, where the host can't look, and for another page", async () => {
-    for (const parts of [
-      host({ check: false }).parts,
-      host({ connection: connection({ gatewayUrl: "wss://gateway.example.com" }) }).parts,
-      host({ connection: connection({ status: "disconnected" }) }).parts,
-    ]) {
-      await expect(answerClaudeCodeCommand(use(), parts, page)).rejects.toThrow(ELSEWHERE);
-      await expect(answerClaudeCodeCommand(undo("move-1"), parts, page)).rejects.toThrow(ELSEWHERE);
-    }
-    const at = host();
-    await expect(answerClaudeCodeCommand(use(), at.parts, () => false)).rejects.toThrow(ELSEWHERE);
-    expect(at.calls).toEqual([]);
-  });
-
-  it("F-644: the first reply is asked only once the gateway has applied the move; the move is kept either way", async () => {
-    const applied = host();
-    expect(await answerClaudeCodeCommand(use(), applied.parts, page)).toEqual({
-      id: "move-1",
-      botId: "otto",
-      applied: "yes",
-      key: "agent:otto:plan-check",
-      // The run the host's own message started: the only one whose reply counts.
-      runId: "ask-1",
-      askError: null,
-    });
-    expect(applied.calls).toEqual(["use otto", "ask otto true true"]);
-    for (const state of ["no", "unknown"] as const) {
-      const at = host({ applied: state });
-      expect(await answerClaudeCodeCommand(use(), at.parts, page)).toEqual({
-        id: "move-1",
-        botId: "otto",
-        applied: state,
-        key: null,
-        runId: null,
-        askError: null,
+  it("F-644: a forwarded gateway, a disconnected one, a host that can't look or another page gets no move, no Undo and nothing standing", async () => {
+    const made = host();
+    await answerClaudeCodeCommand(use(), made.parts, page);
+    for (const change of ["forwarded", "disconnected", "no look", "page"] as const) {
+      const at = host(change === "no look" ? { check: null } : {});
+      // A move this host made stands, so only the context can refuse Undo and the list.
+      at.moves.add({
+        change: CHANGE,
+        gatewayId: "gateway-a",
+        move: made.moves.standing("gateway-a")[0]!,
       });
-      expect(at.calls).toEqual(["use otto"]);
-      expect(at.moves.get("move-1")?.change.botId).toBe("otto");
+      if (change === "forwarded") at.at.proved = false;
+      if (change === "disconnected") at.state.connection = connection({ status: "disconnected" });
+      const caller = change === "page" ? () => false : page;
+      await expect(answerClaudeCodeCommand(use(), at.parts, caller)).rejects.toThrow(ELSEWHERE);
+      await expect(answerClaudeCodeCommand(undo("move-1"), at.parts, caller)).rejects.toThrow(
+        ELSEWHERE,
+      );
+      expect(await answerClaudeCodeCommand(standing(), at.parts, caller)).toEqual([]);
+      expect(at.calls).toEqual([]);
     }
   });
 
-  it("F-644: a first reply that couldn't be asked keeps the move and its Undo, and says why", async () => {
-    const at = host({ ask: "refused" });
-    expect(await answerClaudeCodeCommand(use(), at.parts, page)).toMatchObject({
-      id: "move-1",
-      applied: "yes",
-      key: null,
-      askError: "The gateway refused the new task.",
-    });
+  it("F-644: the move is made only while the host's own check, right before it, finds a plan", async () => {
+    for (const status of ["other", "signed-out", "not-found", "unknown"] as const) {
+      const at = host({ check: async () => ({ status, version: null, plan: null }) });
+      await expect(answerClaudeCodeCommand(use(), at.parts, page)).rejects.toThrow(NO_PLAN_NOW);
+      expect(at.calls).toEqual([]);
+    }
+    const failing = host({ check: () => Promise.reject(new Error("boom")) });
+    await expect(answerClaudeCodeCommand(use(), failing.parts, page)).rejects.toThrow(NO_PLAN_NOW);
+    expect(failing.calls).toEqual([]);
+  });
+
+  it("F-644: the move says what the gateway did and the plan found; it is kept whether applied or not", async () => {
+    for (const applied of ["yes", "no", "unknown"] as const) {
+      const at = host({ applied });
+      const move = { id: "move-1", botId: "otto", applied, plan: "pro" };
+      expect(await answerClaudeCodeCommand(use(), at.parts, page)).toEqual(move);
+      expect(at.calls).toEqual(["use otto"]);
+      expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toEqual([move]);
+    }
+  });
+
+  it("F-644: a plan found is never said for a connection, a proof or a page that changed while the host looked", async () => {
+    const changes: Array<Partial<ConnectionState> | "page" | "proof"> = [
+      { status: "disconnected" },
+      { gatewayId: "gateway-b" },
+      { target: 2 },
+      { gatewayUrl: "ws://127.0.0.1:18790" },
+      "page",
+      "proof",
+    ];
+    for (const change of changes)
+      for (const ends of ["answers", "throws"] as const) {
+        const held = deferred<void>();
+        let shown = true;
+        const at = host({
+          check: async () => {
+            await held.promise;
+            if (ends === "throws") throw new Error("boom");
+            return PLAN_FOUND;
+          },
+        });
+        const answer = answerClaudeCodeCommand(check, at.parts, () => shown);
+        // The probe is held while the connection, its proof or the page changes.
+        if (change === "page") shown = false;
+        else if (change === "proof") at.at.proved = false;
+        else at.state.connection = { ...at.state.connection, ...change };
+        held.resolve();
+        expect(await answer).toEqual(UNAVAILABLE);
+      }
+  });
+
+  it("F-644: nothing is written for a context that changed during the check before the move", async () => {
+    for (const change of ["page", "proof", "target"] as const) {
+      const held = deferred<void>();
+      let shown = true;
+      const at = host({
+        check: async () => {
+          await held.promise;
+          return PLAN_FOUND;
+        },
+      });
+      const moved = answerClaudeCodeCommand(use(), at.parts, () => shown);
+      if (change === "page") shown = false;
+      else if (change === "proof") at.at.proved = false;
+      else at.state.connection = { ...at.state.connection, target: 2 };
+      held.resolve();
+      await expect(moved).rejects.toThrow(ELSEWHERE);
+      expect(at.calls).toEqual([]);
+    }
+  });
+
+  it("F-644: a page left while its move is out finds the move standing when it comes back, with its Undo", async () => {
+    const held = deferred<void>();
+    const at = host();
+    const useClaudeCode = at.parts.client.useClaudeCode;
+    at.parts.client.useClaudeCode = async (botId, stamp) => {
+      await held.promise;
+      return useClaudeCode(botId, stamp);
+    };
+    void answerClaudeCodeCommand(use(), at.parts, page);
+    // The page that asked is gone; the one opened next asks what stands, which waits for the move.
+    const asked = answerClaudeCodeCommand(standing(), at.parts, page);
+    held.resolve();
+    expect(await asked).toEqual([{ id: "move-1", botId: "otto", applied: "yes", plan: "pro" }]);
     expect(await answerClaudeCodeCommand(undo("move-1"), at.parts, page)).toEqual({
       kept: [],
       restored: true,
     });
-    expect(at.calls).toEqual(["use otto", "ask otto true true", "undo otto"]);
+    expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toEqual([]);
   });
 
-  it("F-644: a bot moved before gets its first reply asked under the next name no task of it has", async () => {
-    const again = host({ taken: 2 });
-    expect(await answerClaudeCodeCommand(use(), again.parts, page)).toMatchObject({
-      key: "agent:otto:plan-check",
-      askError: null,
-    });
-    expect(again.labels).toEqual([
-      REPLY_CHECK_LABEL,
-      `${REPLY_CHECK_LABEL} (2)`,
-      `${REPLY_CHECK_LABEL} (3)`,
+  it("F-644: a move written as the context changed is kept for Undo, though its page is told it can't be said", async () => {
+    let shown = true;
+    const at = host();
+    const useClaudeCode = at.parts.client.useClaudeCode;
+    at.parts.client.useClaudeCode = async (botId, stamp) => {
+      const done = await useClaudeCode(botId, stamp);
+      shown = false;
+      return done;
+    };
+    await expect(answerClaudeCodeCommand(use(), at.parts, () => shown)).rejects.toThrow(ELSEWHERE);
+    expect(at.moves.get("move-1")?.change.botId).toBe("otto");
+  });
+
+  it("F-644: a refused Undo keeps the move, and its Undo", async () => {
+    const at = host({ undo: "refused" });
+    await answerClaudeCodeCommand(use(), at.parts, page);
+    await expect(answerClaudeCodeCommand(undo("move-1"), at.parts, page)).rejects.toThrow(
+      "The gateway refused the change.",
+    );
+    expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toMatchObject([
+      { id: "move-1", botId: "otto" },
     ]);
-    // Only so many: then it says why, and the move and its Undo stay.
-    const full = host({ taken: REPLY_CHECK_LABEL_TRIES });
-    expect(await answerClaudeCodeCommand(use(), full.parts, page)).toMatchObject({
-      id: "move-1",
-      key: null,
-      askError: `label already in use: ${REPLY_CHECK_LABEL} (${REPLY_CHECK_LABEL_TRIES})`,
-    });
-    expect(full.labels).toHaveLength(REPLY_CHECK_LABEL_TRIES);
-    expect(full.moves.get("move-1")).toBeDefined();
-    // Any other refusal isn't asked again.
-    const refused = host({ ask: "refused" });
-    await answerClaudeCodeCommand(use(), refused.parts, page);
-    expect(refused.labels).toEqual([REPLY_CHECK_LABEL]);
   });
 
   it("F-644: Undo puts back only a move this host made, on the gateway it made it on", async () => {
@@ -433,14 +482,21 @@ describe("the commands on the desktop host", () => {
     await expect(answerClaudeCodeCommand(undo("move-9"), at.parts, page)).rejects.toThrow(
       "This change wasn't made here",
     );
-    // Another gateway's stamp, even with the move's own id.
+    // Another gateway's stamp, even with the move's own id: not the gateway connected now.
     await expect(
       answerClaudeCodeCommand(
         undo("move-1", { gatewayId: "gateway-b", target: 1 }),
         at.parts,
         page,
       ),
-    ).rejects.toThrow("This change wasn't made here");
+    ).rejects.toThrow(ELSEWHERE);
+    expect(
+      await answerClaudeCodeCommand(
+        standing({ gatewayId: "gateway-b", target: 1 }),
+        at.parts,
+        page,
+      ),
+    ).toEqual([]);
     // Each id puts back its own bot, and is let go once restored.
     await answerClaudeCodeCommand(undo("move-2"), at.parts, page);
     expect(at.calls.filter((call) => call.startsWith("undo"))).toEqual(["undo pip"]);
@@ -448,13 +504,16 @@ describe("the commands on the desktop host", () => {
     expect(at.moves.get("move-1")?.change.botId).toBe("otto");
   });
 
-  it("F-644: at most a few moves are kept", () => {
+  it("F-644: at most a few moves are kept, the latest for each bot standing", () => {
     const moves = new ClaudeCodeMoves();
-    const ids = Array.from({ length: MAX_CLAUDE_CODE_MOVES + 2 }, () =>
-      moves.add({ change: CHANGE, gatewayId: "gateway-a" }),
+    const move = { botId: "otto", applied: "yes" as const, plan: null };
+    const ids = Array.from(
+      { length: MAX_CLAUDE_CODE_MOVES + 2 },
+      () => moves.add({ change: CHANGE, gatewayId: "gateway-a", move }).id,
     );
     expect(moves.get(ids[0]!)).toBeUndefined();
     expect(moves.get(ids.at(-1)!)).toBeDefined();
+    expect(moves.standing("gateway-a").map((each) => each.id)).toEqual([ids.at(-1)]);
   });
 });
 
@@ -503,6 +562,65 @@ const runInside = (home: string) => {
       );
     });
 };
+
+describe("Claude Code's questions at quit", () => {
+  it("F-644: stopped while the version question runs, the sign-in question never starts, and the stop waits for what runs", async () => {
+    const home = homeFor("claude-quit-");
+    const program = file(join(home, "a/claude"));
+    const asked: string[] = [];
+    const version = deferred<ProgramResult>();
+    const ended = deferred<void>();
+    let running = 0;
+    // A runner of the test's own: it starts nothing, and holds the version question until stopped.
+    const fake = {
+      run: async (request: ProgramRequest) => {
+        asked.push(request.args.join(" "));
+        running++;
+        const result = request.args[0] === "--version" ? await version.promise : ok(PLAN);
+        running--;
+        return result;
+      },
+      stopAllAndWait: async () => {
+        version.resolve({ ...ok(""), exitCode: null, failed: true });
+        await ended.promise;
+      },
+      running: () => (running > 0 ? [1] : []),
+      groupsLeft: () => 0,
+    };
+    const questions = new ClaudeCodeQuestions(fake);
+    const checked = checkClaudeCode({
+      home,
+      folder: FOLDER,
+      run: questions.run,
+      runnable: runnableFile,
+      places: [program],
+    }).catch((error: Error) => error.message);
+    await expect.poll(() => asked).toEqual(["--version"]);
+    expect(questions.left()).toBe(1);
+    let stopped = false;
+    const stopping = questions.stopAndWait().then(() => (stopped = true));
+    // The held question ends, and the check would go on: its next question isn't started.
+    expect(await checked).toBe(QUESTIONS_STOPPED);
+    expect(asked).toEqual(["--version"]);
+    // The stop waits for the runner's own wait, which covers its groups.
+    await Promise.resolve();
+    expect(stopped).toBe(false);
+    ended.resolve();
+    await stopping;
+    expect(stopped).toBe(true);
+    await expect(
+      questions.run({
+        program,
+        args: ["--version"],
+        env: {},
+        cwd: FOLDER,
+        timeoutMs: 1_000,
+        maxBytes: 1_024,
+      }),
+    ).rejects.toThrow(QUESTIONS_STOPPED);
+    expect(asked).toEqual(["--version"]);
+  });
+});
 
 describe("an inert stand-in Claude Code", () => {
   it("F-644: its answers read as the plan, another sign-in, signed out or unknown, and it is asked only its two questions", async () => {

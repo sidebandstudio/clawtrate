@@ -6,13 +6,12 @@
 // host), and keeps of the answer only its status, its kind and a short plan name. What crosses
 // the bridge is `ClaudeCodeCheck` and `ClaudeCodeChange`, plain data with no credential in it.
 //
-// Here: reading the program's two answers, choosing the model, the one write that points one bot
-// at Claude Code and its Undo, and whether the bot's first reply on the route has come.
+// Here: reading the program's two answers, choosing the model, and the one write that points one
+// bot at Claude Code and its Undo. Whether the bot then answers is the person's to see, in its own
+// conversation, where any failure shows as every failure does.
 
 import { readCatalog, type CatalogModel } from "./accounts.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import { runHasAnswer } from "./runs.ts";
-import type { Transcript } from "./types.ts";
 
 /** The provider whose models Claude Code runs. */
 export const CLAUDE_PROVIDER = "anthropic";
@@ -31,9 +30,12 @@ export const CLAUDE_CODE_SOURCE_REFUSED =
 export const MAX_CLAUDE_CODE_UNDO_CHARS = 4_096;
 /** The most moves the desktop host keeps for Undo: past it, the oldest is let go. */
 export const MAX_CLAUDE_CODE_MOVES = 8;
-/** A plan's short name as kept: a word or two, at most 24 characters; anything else is dropped. */
-const planName = (value: unknown): string | null =>
-  typeof value === "string" && /^[A-Za-z][A-Za-z0-9 _-]{0,23}$/.test(value) ? value : null;
+/** The plan names the program is known to report; any other is kept as no name. */
+export const CLAUDE_PLANS = ["pro", "max", "team", "enterprise"] as const;
+export type ClaudePlanName = (typeof CLAUDE_PLANS)[number];
+/** A plan's short name as kept: one the program is known to report, else none. */
+const planName = (value: unknown): ClaudePlanName | null =>
+  CLAUDE_PLANS.find((each) => each === value) ?? null;
 
 /**
  * What the host found of Claude Code on the gateway's Mac. `plan`: signed in to a Claude plan;
@@ -49,8 +51,8 @@ export type ClaudeCodeCheck = {
   status: ClaudeCodeStatus;
   /** The program's version, `x.y.z`, when it said one. */
   version: string | null;
-  /** The plan's short name as the program gives it ("max", "pro"), with `plan` only. */
-  plan: string | null;
+  /** The plan's short name as the program gives it, one of `CLAUDE_PLANS`, with `plan` only. */
+  plan: ClaudePlanName | null;
 };
 
 /** `claude --version`: its first `x.y.z`, or null. */
@@ -66,7 +68,7 @@ export function readClaudeVersion(stdout: string): string | null {
  */
 export function readClaudeAuthStatus(stdout: string): {
   status: "plan" | "other" | "signed-out" | "unknown";
-  plan: string | null;
+  plan: ClaudePlanName | null;
 } {
   let answer: RawRecord | null;
   try {
@@ -348,67 +350,16 @@ export function restoredAsBefore(read: RawRecord | null, change: ClaudeCodeChang
   return model && runtime;
 }
 
-/** The message that asks for the first reply on the route, in the new task it opens. */
-export const REPLY_CHECK_TEXT =
-  "Please answer in one short sentence, so I know you can reply on my Claude plan.";
-export const REPLY_CHECK_LABEL = "First reply on your plan";
 /**
- * The names the first reply's task is asked under, one after another: the gateway keeps a bot's
- * task names unique ("label already in use"), so a bot moved again gets "First reply on your plan
- * (2)", and so on, up to this many.
- */
-export const REPLY_CHECK_LABEL_TRIES = 5;
-export const replyCheckLabel = (attempt: number) =>
-  attempt <= 1 ? REPLY_CHECK_LABEL : `${REPLY_CHECK_LABEL} (${attempt})`;
-/** The gateway's answer to a task name another task of the bot has. */
-export const labelInUse = (error: unknown) =>
-  error instanceof Error && /^label already in use: /.test(error.message);
-
-/**
- * How the bot's first reply on the route stands. Only the run the host's own message started
- * (`runId`) counts, never another run of the task. `replied` once that run completed with an answer
- * of its own (`runHasAnswer`) and the gateway says the Claude Code runtime answered it (the run's
- * `provider`); `other` when it says another runtime did (the route was put back in between);
- * `unconfirmed` when its history of the run says nothing of it (until history has the run, a reply
- * with no runtime named is still `waiting`); `failed` once that run failed, stopped or was cancelled,
- * whatever text it left; else `waiting`. A catalog read, an accepted send or a run still going is
- * never a reply.
- */
-export type FirstReply = "waiting" | "replied" | "unconfirmed" | "other" | "failed" | "unclear";
-
-export function replyCheckOf(
-  transcript: Pick<Transcript, "status" | "runs" | "steerAliases" | "queueAliases"> | undefined,
-  runId: string | null,
-): FirstReply {
-  if (!transcript || transcript.status !== "ready" || runId === null) return "waiting";
-  const canonical = (id: string) =>
-    transcript.steerAliases[id] ?? transcript.queueAliases[id] ?? id;
-  const asked = canonical(runId);
-  const run = transcript.runs.find((each) => canonical(each.id) === asked);
-  if (!run) return "waiting";
-  if (run.state === "failed" || run.state === "stopped" || run.state === "cancelled")
-    return "failed";
-  if (run.state !== "completed" || !runHasAnswer(run)) return "waiting";
-  if (run.provider === CLAUDE_CODE_RUNTIME) return "replied";
-  if (run.provider !== null) return "other";
-  // A live event names no runtime: the gateway's history of the run, once read, is its word.
-  return run.ranInHistory ? "unconfirmed" : "waiting";
-}
-
-/**
- * The host's answer to "Use this sign-in": the move's own id, which Undo names; whether the gateway
- * applied it (`yes`), took it without applying it yet (`no`), or took it and couldn't be read back
- * (`unknown`); and, only after a confirmed apply, the task the first reply is asked in, or why it
- * couldn't be asked.
+ * The host's move of one bot onto Claude Code, as it keeps it: its own id, which Undo names;
+ * whether the gateway applied it (`yes`), took it without applying it yet (`no`), or took it and
+ * couldn't be read back (`unknown`); and the plan the host's check found right before it.
  */
 export type ClaudeCodeMove = {
   id: string;
   botId: string;
   applied: "yes" | "no" | "unknown";
-  key: string | null;
-  /** The run the first reply was asked in: the host's own message, the only run that counts. */
-  runId: string | null;
-  askError: string | null;
+  plan: ClaudePlanName | null;
 };
 
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */

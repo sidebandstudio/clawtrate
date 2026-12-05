@@ -1,24 +1,22 @@
 // Settings → Accounts → "Use an existing sign-in" (#1657): one bot on the person's Claude plan,
 // through the Claude Code that is already on the Mac that runs their gateway. Clawtrate asks the
 // host whether Claude Code is there and signed in (`checkClaudeCode`), says so in plain words, and
-// on "Use this sign-in" has the host point the chosen bot at it (`useClaudeCode`); once the gateway
-// has applied that, the host asks the bot for a first reply in a new task, and the page says done
-// only once that task's one run has answered, on the same gateway (`replyCheckOf`). A move the
-// gateway took keeps its Undo, whatever happens after; Undo names the host's own record of the move.
-// No sign-in happens here: a person signs in through Claude Code itself.
+// on "Use this sign-in" has the host point the chosen bot at it (`useClaudeCode`). The page says
+// what the host did, which it can know; whether the bot then answers is for its own conversation.
+// The host keeps each move: on open and after every answer the page asks it which stand
+// (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
+// nothing. No sign-in happens here: a person signs in through Claude Code itself.
 
 import {
   gatewayBotHidden,
-  replyCheckOf,
   type AccountsState,
   type Bot,
   type ClaudeCodeCheck,
   type ClaudeCodeMove,
   type ClaudeCodeUndo,
   type ConnectionState,
-  type FirstReply,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -29,14 +27,7 @@ import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 const SETUP_PAGE = "https://code.claude.com/docs/en/setup";
 const SIGN_IN_PAGE = "https://code.claude.com/docs/en/authentication";
 
-type Step =
-  | { kind: "choose" }
-  | { kind: "pointing"; bot: Bot }
-  /** The gateway took the move: Undo stays, whatever else is said. */
-  | { kind: "moved"; bot: Bot; move: ClaudeCodeMove; undoError: string | null }
-  /** Nothing was moved. */
-  | { kind: "failed"; message: string }
-  | { kind: "undone"; bot: Bot; undo: ClaudeCodeUndo };
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function Link({ href, children }: { href: string; children: ReactNode }) {
   return (
@@ -53,33 +44,19 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/**
- * What is said of the first reply: asked, answered on the plan, answered without the gateway saying
- * how, answered by another runtime, not answered, or can't be told.
- */
-const replyWords = (name: string, reply: FirstReply) =>
-  reply === "replied"
-    ? W.replied(name)
-    : reply === "unconfirmed"
-      ? W.unconfirmed(name)
-      : reply === "other"
-        ? W.otherRuntime(name)
-        : reply === "failed"
-          ? W.noReply(name)
-          : reply === "unclear"
-            ? W.unclear(name)
-            : W.asking(name);
-
 export function ClaudePlan({
   accounts,
   bots,
   connection,
   announce,
+  onMessage,
 }: {
   accounts: AccountsState;
   bots: readonly Bot[];
   connection: ConnectionState;
   announce: (text: string) => void;
+  /** Opens a bot's own conversation; null where the conversations aren't shown. */
+  onMessage: ((botId: string) => void) | null;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
@@ -88,8 +65,17 @@ export function ClaudePlan({
   const [asked, setAsked] = useState(0);
   const check = answer?.asked === asked ? answer.check : null;
   const [chosen, setChosen] = useState<string | null>(null);
-  const [step, setStep] = useState<Step>({ kind: "choose" });
+  /** A move asked and not answered yet. */
+  const [pointing, setPointing] = useState<Bot | null>(null);
+  /** Why the last move wasn't made. */
+  const [failure, setFailure] = useState<string | null>(null);
+  /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
+  const [standing, setStanding] = useState<readonly ClaudeCodeMove[]>([]);
   const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState<{ id: string; message: string } | null>(null);
+  const [undone, setUndone] = useState<{ id: string; name: string; undo: ClaudeCodeUndo } | null>(
+    null,
+  );
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
@@ -106,70 +92,65 @@ export function ClaudePlan({
     };
   }, [bridge, asked]);
 
+  /** Asks the host which moves stand, on the gateway the page was opened on. */
+  const ask = useCallback(async (): Promise<readonly ClaudeCodeMove[]> => {
+    let found: readonly ClaudeCodeMove[] = [];
+    try {
+      const stamp = await screenStamp(bridge, openedOn);
+      found = await bridge.invoke({ type: "claudeCodeMoves", stamp });
+    } catch {
+      // Not this gateway now: none stands here.
+    }
+    if (live.current) setStanding(found);
+    return found;
+  }, [bridge, openedOn]);
+  useEffect(() => void ask(), [ask]);
+
   const admin = connection.canAdmin;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
   const pickable = bots.filter(
     (each) => !gatewayBotHidden(each, bots, state.showGatewayBot === true),
   );
   const bot = pickable.find((each) => each.id === chosen) ?? pickable[0] ?? null;
-  // The first reply counts only from the task the host asked it in, on the gateway the page was
-  // opened on: once another gateway (or none) is connected, it can't be said to be the one asked.
-  const replyTask = step.kind === "moved" ? step.move.key : null;
-  const sameGateway =
-    state.connection.status === "connected" &&
-    state.connection.gatewayId === openedOn.gatewayId &&
-    state.connection.target === openedOn.target;
-  const reply =
-    replyTask === null
-      ? null
-      : sameGateway
-        ? replyCheckOf(state.transcripts[replyTask], step.kind === "moved" ? step.move.runId : null)
-        : "unclear";
-  useEffect(() => {
-    if (step.kind !== "moved" || reply === null || reply === "waiting") return;
-    announce(replyWords(step.bot.name, reply));
-  }, [announce, reply, step]);
-  // The task the reply was asked in is let go when the page goes.
-  useEffect(() => {
-    if (replyTask === null) return;
-    return () => void bridge.send({ type: "closeSession", key: replyTask }).catch(() => {});
-  }, [bridge, replyTask]);
+  const nameOf = (botId: string) => bots.find((each) => each.id === botId)?.name ?? botId;
+  // The latest move standing, unless it is the one just undone (then that is said instead).
+  const latest = standing.at(-1) ?? null;
+  const shown = latest !== null && latest.id !== undone?.id ? latest : null;
 
   const use = async () => {
     if (!bot) return;
-    setStep({ kind: "pointing", bot });
+    setPointing(bot);
+    setFailure(null);
+    setUndone(null);
+    setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      const move = await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
-      if (live.current) setStep({ kind: "moved", bot, move, undoError: null });
+      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
     } catch (error) {
-      if (live.current)
-        setStep({
-          kind: "failed",
-          message: error instanceof Error ? error.message : String(error),
-        });
+      if (live.current) setFailure(message(error));
     }
+    const found = await ask();
+    if (!live.current) return;
+    setPointing(null);
+    const move = found.findLast((each) => each.botId === bot.id);
+    if (move?.applied === "yes") announce(W.setToRun(bot.name, move.plan));
   };
 
-  const undo = async () => {
-    if (step.kind !== "moved") return;
+  const undo = async (move: ClaudeCodeMove) => {
     setUndoing(true);
+    setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      const done = await bridge.invoke({ type: "undoClaudeCode", id: step.move.id, stamp });
+      const done = await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
       if (!live.current) return;
-      setStep({ kind: "undone", bot: step.bot, undo: done });
-      announce(W.undone(step.bot.name, done));
+      setUndone({ id: move.id, name: nameOf(move.botId), undo: done });
+      announce(W.undone(nameOf(move.botId), done));
     } catch (error) {
-      // The move stays, and so does its Undo.
-      if (live.current)
-        setStep({
-          ...step,
-          undoError: error instanceof Error ? error.message : String(error),
-        });
-    } finally {
-      if (live.current) setUndoing(false);
+      // The host keeps the move it couldn't put back, and so Undo stays.
+      if (live.current) setUndoError({ id: move.id, message: message(error) });
     }
+    await ask();
+    if (live.current) setUndoing(false);
   };
 
   const again = (
@@ -236,87 +217,86 @@ export function ClaudePlan({
     }
   };
 
-  const after = (): ReactNode => {
-    switch (step.kind) {
-      case "pointing":
-        return (
-          <p className="b-lead" role="status" aria-busy="true">
-            {W.pointing(step.bot.name)}
-          </p>
-        );
-      case "moved": {
-        const { move, bot } = step;
-        const said =
-          move.applied === "no"
-            ? W.notApplied(bot.name)
-            : move.applied === "unknown"
-              ? W.unknownApplied(bot.name)
-              : move.askError !== null
-                ? W.notAsked(bot.name)
-                : replyWords(bot.name, reply ?? "waiting");
-        const good = reply === "replied";
-        const warn =
-          move.applied !== "yes" ||
-          move.askError !== null ||
-          (reply !== null && reply !== "waiting" && reply !== "replied");
-        return (
-          <Note
-            tone={warn ? "warn" : undefined}
-            icon={good ? <CheckIcon /> : undefined}
-            testId="claude-plan-done"
+  const moved = (move: ClaudeCodeMove): ReactNode => {
+    const name = nameOf(move.botId);
+    const confirmed = move.applied === "yes";
+    return (
+      <Note
+        tone={confirmed ? undefined : "warn"}
+        icon={confirmed ? <CheckIcon /> : undefined}
+        testId="claude-plan-done"
+      >
+        <p role="status">
+          {confirmed
+            ? W.setToRun(name, move.plan)
+            : move.applied === "no"
+              ? W.notApplied(name)
+              : W.unknownApplied(name)}
+        </p>
+        {confirmed && <p className="b-hint">{W.tryIt}</p>}
+        {undoError?.id === move.id && <p role="alert">{undoError.message}</p>}
+        <div className="b-actions">
+          {confirmed && onMessage && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              onClick={() => onMessage(move.botId)}
+            >
+              {W.message(name)}
+            </button>
+          )}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={undoing}
+            onClick={() => void undo(move)}
           >
-            <p role="status">{said}</p>
-            {move.askError !== null && <p>{move.askError}</p>}
-            {reply !== null && reply !== "waiting" && reply !== "unclear" && (
-              <p>{W.where(bot.name, reply !== "failed")}</p>
-            )}
-            {step.undoError !== null && <p role="alert">{step.undoError}</p>}
-            <div className="b-actions">
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={undoing}
-                onClick={() => void undo()}
-              >
-                {W.undo}
-              </button>
-            </div>
-          </Note>
-        );
-      }
-      case "undone":
-        return (
-          <Note testId="claude-plan-done">
-            <p role="status">{W.undone(step.bot.name, step.undo)}</p>
-          </Note>
-        );
-      case "failed":
-        return (
-          <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-done">
-            <p role="alert">{step.message}</p>
-            <div className="b-actions">
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                onClick={() => setStep({ kind: "choose" })}
-              >
-                {W.back}
-              </button>
-            </div>
-          </Note>
-        );
-      default:
-        return null;
-    }
+            {W.undo}
+          </button>
+        </div>
+      </Note>
+    );
   };
+
+  const after = (): ReactNode => (
+    <>
+      {pointing && (
+        <p className="b-lead" role="status" aria-busy="true">
+          {W.pointing(pointing.name)}
+        </p>
+      )}
+      {failure !== null && !pointing && (
+        <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-failed">
+          <p role="alert">{failure}</p>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => setFailure(null)}
+            >
+              {W.back}
+            </button>
+          </div>
+        </Note>
+      )}
+      {undone && !pointing && (
+        <Note testId="claude-plan-done">
+          <p role="status">{W.undone(undone.name, undone.undo)}</p>
+        </Note>
+      )}
+      {shown && !pointing && moved(shown)}
+    </>
+  );
 
   return (
     <div data-testid="claude-plan">
       <p className="b-lead">{W.lead}</p>
       {status()}
-      {check?.status === "plan" && step.kind === "choose" && (
+      {check?.status === "plan" && !pointing && failure === null && !shown && (
         <>
           <h4 className="b-group">{W.changesTitle}</h4>
           <ul className="b-changes" data-testid="claude-plan-changes">
