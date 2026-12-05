@@ -217,6 +217,24 @@ export function quotesRefusal(
   return null;
 }
 
+/**
+ * Why this draft's tasks can't go, or null: behind one of the gateway's own commands, chosen from
+ * "/" or typed, which reads only its first line and would drop their links. A skill takes them.
+ */
+export function tasksRefusal(
+  chips: readonly MenuRow[],
+  tasks: number,
+  words = "",
+  rows: readonly MenuRow[] | null = null,
+): string | null {
+  return tasks > 0 && leadingCommand(chips, words, rows)?.kind === "command"
+    ? TASK_COMMAND_REFUSED
+    : null;
+}
+/** Why a gateway command can't go with tasks above the composer. */
+export const TASK_COMMAND_REFUSED =
+  "This command doesn't take tasks. Remove the command or the tasks to send it.";
+
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
@@ -381,10 +399,13 @@ export function Composer({
    * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
    * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
    */
-  const addTask = (markdown: string): string | null => {
+  const addTask = async (markdown: string): Promise<string | null> => {
     const link = parseThreadLinkMarkdown(markdown)?.link;
     const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
     if (!task) return null;
+    // And the client would link it: listed there too, its title carrying no credential it holds.
+    const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
+    if (linkable.length === 0) return null;
     setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
     focusRef.current?.focus();
     return task.title || UNTITLED_THREAD;
@@ -423,7 +444,9 @@ export function Composer({
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
-  const quotesRefused = quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows);
+  const quotesRefused =
+    quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
+    tasksRefusal(tokens, linked.length, text, slashRows);
   const refused =
     files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
@@ -527,12 +550,17 @@ export function Composer({
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
-      // quotes never go behind one of the gateway's own commands, which would drop them.
-      if (quotes.length > 0 && leadingCommand(tokens, text, slashRows)?.kind === "unknown") {
+      // quotes and tasks never go behind one of the gateway's own commands, which would drop them.
+      if (
+        (quotes.length > 0 || linked.length > 0) &&
+        leadingCommand(tokens, text, slashRows)?.kind === "unknown"
+      ) {
         const rows = await bridge
           .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           .catch(() => null);
-        const refusal = quotesRefusal(tokens, quotes, text, rows);
+        const refusal =
+          quotesRefusal(tokens, quotes, text, rows) ??
+          tasksRefusal(tokens, linked.length, text, rows);
         if (refusal) {
           onNotice({ title: "Couldn't send this message.", reason: refusal });
           return;
@@ -551,8 +579,22 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      // The tasks as they stand now: what is cleared is exactly what is sent.
-      const sent = linksNow(taskKeys);
+      // The tasks as they stand now, after any wait: the draft's keys and the client's list read
+      // again, and each link built by the client. What is cleared is exactly what is sent.
+      const keysNow = readDraftTasks(draftKey);
+      const sent =
+        keysNow.length === 0
+          ? []
+          : await bridge.invoke({ type: "linkTasks", keys: keysNow }).catch(() => null);
+      if (sent === null) {
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "Its tasks couldn't be read. Send it again.",
+        });
+        return;
+      }
       const sentKeys = sent.map(({ link }) => link.key);
       const body = composedText(chips, send.quotes, withThreadLinks(words, sent));
       const taken = files;
@@ -616,9 +658,7 @@ export function Composer({
       text,
       files,
       tokens,
-      taskKeys,
       linked,
-      linksNow,
       setTaskKeys,
       quotes,
       place,
@@ -668,22 +708,9 @@ export function Composer({
   }, [view, stop, sendAs, focusRef, setText, text]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
-  // "@" lists the tasks the list holds too, after the gateway's bots and routines.
-  const threadRows = useMemo(
-    () =>
-      threadLinks
-        ? threadMentionRows(
-            threadLinks.tasks,
-            threadLinks.gatewayId,
-            taskKey,
-            (id) => threadLinks.bot(id)?.name ?? null,
-          )
-        : [],
-    [threadLinks, taskKey],
-  );
   const shownRows =
     picker && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? [...menuRows.rows, ...(menuRows.trigger === "@" ? threadRows : [])]
+      ? menuRows.rows
           .filter((row) => {
             // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
             if (row.attach && detaching !== null) return false;
@@ -702,8 +729,31 @@ export function Composer({
   const readMenu = (trigger: "/" | "@") => {
     const asked = ++menuRead.current;
     setMenuRows({ trigger, rows: null, error: null });
-    void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
-      (rows) => {
+    // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
+    // client would link.
+    const tasks =
+      trigger === "@" && threadLinks
+        ? threadLinks.tasks.filter((task) => task.key !== taskKey)
+        : [];
+    const linkable =
+      tasks.length === 0
+        ? Promise.resolve([])
+        : bridge.invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) }).catch(() => []);
+    void Promise.all([
+      bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }),
+      linkable,
+    ]).then(
+      ([gatewayRows, links]) => {
+        const keys = new Set(links.map(({ link }) => link.key));
+        const rows = [
+          ...gatewayRows,
+          ...threadMentionRows(
+            tasks.filter((task) => keys.has(task.key)),
+            gatewayNow,
+            taskKey,
+            (id) => threadLinks?.bot(id)?.name ?? null,
+          ),
+        ];
         if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
       },
       (error: unknown) => {
@@ -746,7 +796,7 @@ export function Composer({
     // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
     // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    if (row.kind === "thread") addTask(row.insert);
+    if (row.kind === "thread") void addTask(row.insert);
     else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
@@ -1033,8 +1083,9 @@ export function Composer({
     setThreadOver(false);
     if (carriesThread(event)) {
       event.preventDefault();
-      const title = addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE));
-      if (title) onAnnounce(`${title} added`);
+      void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
+        if (title) onAnnounce(`${title} added`);
+      });
       return;
     }
     if (event.dataTransfer.files.length === 0) return;

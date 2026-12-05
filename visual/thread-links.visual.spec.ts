@@ -214,8 +214,11 @@ test.describe("what the composer keeps of a task: its key", () => {
     await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
   });
 
-  test("a task added while a send is still on its way stays in the draft", async ({ page }) => {
-    // A quote behind a command typed by hand: the send first reads the "/" list, held here.
+  test("a send reads the draft and the list again after its wait; a task added once it went stays", async ({
+    page,
+  }) => {
+    // A quote behind a command typed by hand: the send first reads the "/" list, held here, and
+    // then the message itself is held.
     await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`);
     const opener = page
       .getByTestId("bot-file")
@@ -236,24 +239,121 @@ test.describe("what the composer keeps of a task: its key", () => {
     await page.evaluate(() => {
       const w = window as unknown as {
         clawtrateFixture: { invoke: (c: { type: string; trigger?: string }) => Promise<unknown> };
-        release: () => void;
+        release: Record<string, () => void>;
       };
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
-      const held = new Promise<void>((resolve) => (w.release = resolve));
+      w.release = {};
+      const hold = (name: string) => new Promise<void>((resolve) => (w.release[name] = resolve));
+      const lookup = hold("lookup");
+      const message = hold("message");
       w.clawtrateFixture.invoke = async (command) => {
-        if (command.type === "readComposerMenu" && command.trigger === "/") await held;
+        if (command.type === "readComposerMenu" && command.trigger === "/") await lookup;
+        if (command.type === "sendMessage") await message;
         return invoke(command);
       };
     });
+    const release = (name: string) =>
+      page.evaluate(
+        (name) => (window as unknown as { release: Record<string, () => void> }).release[name]!(),
+        name,
+      );
     await page.keyboard.press("Enter");
+    // While the "/" list is read: one task added, and the first one leaves the list.
     await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
     await expect(page.getByTestId("thread-chip")).toHaveCount(2);
-    await page.evaluate(() => (window as unknown as { release: () => void }).release());
+    const cert = row(page, "Certificate renewal warning");
+    await cert.focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await expect(cert).toHaveCount(0);
+    await release("lookup");
+    // Once the message has gone, another is added.
+    await expect(page.locator('[data-testid="thread-chip"]:not([data-state])')).toHaveCount(0);
+    await dropData(page, link("Router firmware", "agent:otto:router-firmware"));
+    await release("message");
     await expect.poll(() => sentTexts(page)).toHaveLength(1);
     const [text] = await sentTexts(page);
-    expect(text).toContain(`(clawtrate://thread/${gateway}/agent:otto:cert-renewal)`);
-    expect(text).not.toContain("backup-check");
-    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+    expect(text).toContain(`(clawtrate://thread/${gateway}/agent:otto:backup-check)`);
+    expect(text).not.toContain("cert-renewal");
+    expect(text).not.toContain("router-firmware");
+    await expect(page.getByTestId("thread-chip")).toHaveText([
+      "TaskNo longer available",
+      "Router firmware",
+    ]);
+  });
+
+  test("a task whose title carries a held credential can't be added, copied or sent", async ({
+    page,
+  }) => {
+    await openChat(page);
+    const rename = async (from: string, to: string) => {
+      await row(page, from).focus();
+      await page.keyboard.press("Shift+F10");
+      await page.getByRole("menu").getByRole("menuitem", { name: "Rename" }).click();
+      await page.getByRole("textbox", { name: `Rename ${from}` }).fill(to);
+      await page.keyboard.press("Enter");
+      await expect(row(page, to)).toHaveCount(1);
+    };
+    // In the draft before its title takes one, then not sent and left in the draft.
+    await field(page).click();
+    await mention(page, "cert", "Certificate renewal warning");
+    await rename("Weekly backup check", "Weekly held-credential check");
+    await rename("Certificate renewal warning", "Cert held-credential");
+    // "@" doesn't list it; a drop adds nothing.
+    await page.keyboard.type("@weekly");
+    await expect(page.getByRole("option").filter({ hasText: "held-credential" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await dropData(page, link("Weekly", "agent:otto:backup-check"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(1);
+    // Copy link copies nothing and says so.
+    await page.evaluate(() => navigator.clipboard.writeText("before").catch(() => {}));
+    await row(page, "Weekly held-credential check").focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
+    await expect(page.getByText("Couldn't copy the link.")).toBeAttached();
+    await field(page).fill("Just words.");
+    await page.keyboard.press("Enter");
+    expect(await sentTexts(page)).toEqual(["Just words."]);
+    await expect(page.getByTestId("thread-chip")).toHaveCount(1);
+  });
+
+  test("a gateway command doesn't take tasks, chosen or typed; a skill does", async ({ page }) => {
+    await openChat(page);
+    await field(page).click();
+    await mention(page, "weekly", "Weekly backup check");
+    const words = "This command doesn't take tasks. Remove the command or the tasks to send it.";
+    // On Send, as a quote's refusal is; or in the notice when the "/" list wasn't read yet.
+    const refused = page
+      .getByText(words)
+      .or(page.locator(`button[title="${words}"]`))
+      .first();
+    // Chosen from "/".
+    await page.keyboard.type("/status");
+    await page.getByRole("option").filter({ hasText: "status" }).first().click();
+    await expect(refused).toBeAttached();
+    await page.keyboard.press("Enter");
+    // Typed by hand, the "/" menu not read.
+    await page.getByRole("button", { name: "Remove /status" }).click();
+    await page.evaluate(() => {
+      const input = document.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]')!;
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      set.call(input, "/status now");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.keyboard.press("Escape");
+    await field(page).press("Enter");
+    await expect(refused).toBeAttached();
+    expect(await sentTexts(page)).toEqual([]);
+    await expect(page.getByTestId("thread-chip")).toHaveCount(1);
+    // A skill takes them.
+    await field(page).fill("/weather here");
+    await page.keyboard.press("Escape");
+    await field(page).press("Enter");
+    await expect
+      .poll(() => sentTexts(page))
+      .toEqual([
+        `/weather here\n\n[Weekly backup check](clawtrate://thread/${gateway}/agent:otto:backup-check)`,
+      ]);
   });
 
   test("a task that leaves the list isn't sent, and shows as gone until it comes off", async ({

@@ -226,17 +226,19 @@ export function mentionRows(
 
 /**
  * The "@" menu's threads: each task the list holds on the gateway of `gatewayId`, but the one the
- * message goes to, most recent first, with its bot's name. None while the identity isn't known.
+ * message goes to, most recent first, with its bot's name. None while the identity isn't known; a
+ * task whose title carries a credential the client holds is left out, as its link would carry it.
  */
 export function threadMentionRows(
   tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
   gatewayId: string | null,
   current: string,
   botName: (botId: string) => string | null,
+  scrub: Scrub = none,
 ): MenuRow[] {
   if (gatewayId === null) return [];
   return [...tasks]
-    .filter((task) => task.key !== current)
+    .filter((task) => task.key !== current && scrub(task.title) === task.title)
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .flatMap((task) => {
       const thread = { link: { gateway: gatewayId, key: task.key }, title: task.title };

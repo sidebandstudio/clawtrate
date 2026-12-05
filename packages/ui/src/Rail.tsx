@@ -16,6 +16,7 @@ import {
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
   taskLinkMarkdown,
+  threadLinkMarkdown,
   THREAD_DRAG_TYPE,
   tasksUnderBot,
 } from "@clawtrate/core";
@@ -944,15 +945,33 @@ export function Rail({
    * known first: a row acts with the stamp of its own read, never the connection's at the click.
    */
   const listedOn = (): ShownStamp => discovery.tasksRead ?? shownStamp(connection);
-  /** A task's link with its title, on the gateway its row was read from. */
-  const linkOf = (task: Task) => taskLinkMarkdown(task, listedOn().gatewayId);
+  /**
+   * What a task's row carries when dragged: its link on the gateway its row was read from, with no
+   * title, since a drop reads only the key and a drag can leave the app.
+   */
+  const linkOf = (task: Task) =>
+    taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
+  /**
+   * A task's link with its title, as the client builds it: on the gateway its row was read from,
+   * and nothing copied for a title that carries a credential the client holds.
+   */
   const copyLink = (task: Task) => {
-    const text = linkOf(task);
-    void (text === null ? Promise.resolve("failed") : copyText(text)).then((result) =>
-      setAnnouncement(
-        result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
-      ),
-    );
+    const gateway = listedOn().gatewayId;
+    void bridge
+      .invoke({ type: "linkTasks", keys: [task.key] })
+      .catch(() => [])
+      .then(([linked]) => {
+        const text =
+          linked && linked.link.gateway === gateway
+            ? threadLinkMarkdown(linked.link, linked.title)
+            : null;
+        return text === null ? "failed" : copyText(text);
+      })
+      .then((result) =>
+        setAnnouncement(
+          result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
+        ),
+      );
   };
 
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
