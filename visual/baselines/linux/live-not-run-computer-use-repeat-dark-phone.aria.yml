@@ -70,6 +70,7 @@
       - paragraph: Codex couldn't finish checking Computer Use, so your message didn't run.
       - paragraph: This sometimes clears by itself.
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - paragraph: Can you check the backup log from last night too?
     - alert:
@@ -80,6 +81,7 @@
       - paragraph: This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work.
       - button "Turn off Computer Use on this gateway"
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - status
   - button "Attach files"

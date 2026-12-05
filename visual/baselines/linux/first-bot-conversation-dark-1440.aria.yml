@@ -7,12 +7,13 @@
   - button "New"
   - list:
     - listitem:
-      - button "Juniper, 1 task": Juniper
+      - button "Juniper"
   - status
   - button "New gateway, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Juniper, Main. Show details.": Juniper ·Main
+  - button "Juniper. Show details.": Juniper
   - button "Show work panel"
   - heading "Send a message to start" [level=1]
   - button "Attach files"

@@ -1,4 +1,4 @@
-// Settings → Skills state transitions and notices: unidentified gateway handling, truncation and
+// Settings → General → Skills state transitions and notices: unidentified gateway handling, truncation and
 // default-selection notices, file-picker read invalidation, and draft-scoped save completions.
 
 import {
@@ -84,7 +84,7 @@ function listOf(overrides: Partial<SkillLibraryList> = {}): SkillLibraryList {
   };
 }
 
-describe("Settings → Skills load states and notices", () => {
+describe("Settings → General → Skills load states and notices", () => {
   it("F-361: explains when the skill library cannot be tied to a gateway identity instead of loading forever", () => {
     const nullStamp: GatewayStamp = { gatewayId: null, target: 1 };
     const readKey = ":1:100:0";
@@ -322,7 +322,7 @@ describe("Settings → Skills load states and notices", () => {
   });
 });
 
-describe("Settings → Skills picker and save concurrency", () => {
+describe("Settings → General → Skills picker and save concurrency", () => {
   it("F-361: invalidates earlier file reads when another file is picked or Cancel runs", async () => {
     const stamp: GatewayStamp = { gatewayId: "gw-one", target: 1 };
     let seq = 0;

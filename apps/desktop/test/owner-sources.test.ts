@@ -19,7 +19,33 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
+  "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
+  "packages/core/src/des.ts:FP": "static, DES's final permutation",
+  "packages/core/src/des.ts:E": "static, DES's expansion",
+  "packages/core/src/des.ts:P": "static, DES's round permutation",
+  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
+  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
+  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
+  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
+  "packages/core/src/memory-items.ts:USER_TEMPLATES":
+    "static, the two forms of the template OpenClaw writes as USER.md",
+  "packages/core/src/memory-items.ts:TEMPLATE": "static, the blocks of those two templates",
+  "packages/core/src/memory-items.ts:blocks>found":
+    "one call's blocks of one memory file, at most 256 KiB (`MAX_MEMORY_BYTES`), returned",
+  "packages/core/src/bot-profile.ts:INSTRUCTION_FILES": "static, two workspace filenames",
+  "packages/core/src/diagnostics-bot.ts:WORDS":
+    "static, the gateway's fixed sentences for each failure reason",
+  "packages/core/src/diagnostics.ts:HELP_CHECK_IDS": "static, the six checks of Get help",
+  "packages/core/src/diagnostics.ts:APPROVAL_CODES":
+    "static, the seven typed refusals of a device's pairing",
+  "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
+    "static, the OpenClaw versions this build was checked with",
+  "packages/core/src/bot-name-write.ts:GATEWAY_PLACEHOLDERS":
+    "static, the placeholder values the gateway ignores on an identity line",
+  "packages/core/src/bot-name-write.ts:IDENTITY_LABELS":
+    "static, the six labels the gateway reads as identity fields",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
@@ -34,6 +60,24 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
     "static, the providers that name a task and their small models",
+  "packages/core/src/task-names.ts:conversationSource>sections":
+    "one call's messages of one history page the gateway answered, returned as one string",
+  "packages/core/src/task-names.ts:conversationSource>chosen":
+    "one call's choice among those messages, within 1000 characters, returned as one string",
+  "packages/core/src/computer-node.ts:COMPUTER_CAPS": "static, the node's two capabilities",
+  "packages/core/src/computer-node.ts:COMPUTER_COMMANDS": "static, the node's two commands",
+  "packages/core/src/computer-node.ts:COMPUTER_ACTIONS": "static, the fifteen actions it declares",
+  "packages/core/src/computer-node.ts:COMMON": "static, the four fields every action may carry",
+  "packages/core/src/computer-node.ts:REFERENCES": "static, the contract's four window fields",
+  "packages/core/src/computer-node.ts:NUMBERS": "static, the four coordinate fields",
+  "packages/core/src/computer-node.ts:COUNTS": "static, the four whole-number fields",
+  "apps/desktop/src/main/computer.ts:PILL_FADE": "static, the pill's four fade steps",
+  "packages/core/src/node/computer-hands.ts:helperHands>listeners":
+    "who is told of the helper's end: the one running node, removed when it stops",
+  "packages/core/src/node/computer-hands.ts:helperHands>waitingOn":
+    "each helper process's own unanswered requests, weakly, gone with the process",
+  "packages/core/src/node/computer-hands.ts:started>pending":
+    "one helper process's unanswered requests, each removed on its answer, its 30 s limit or that process's end",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "packages/core/src/openclaw-update.ts:RUN_STATUSES": "static, the gateway's five run statuses",
   "packages/core/src/openclaw-update.ts:UPDATE_ASK_WAITS_MS":
@@ -44,11 +88,15 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "packages/core/src/approvals.ts:APPROVAL_KINDS": "static, three kinds",
+  "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
+    "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
   "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
+  "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
+    "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",
   "packages/core/src/file-paths.ts:FILE_TOOLS": "static, four tool names",
   "packages/core/src/file-paths.ts:CHANGE_TOOLS": "static, three tool names",
@@ -61,6 +109,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/file-paths.ts:filePathsOf>paths":
     "one call's paths, at most `MAX_STEP_PATHS`, returned to the caller",
   "packages/core/src/files.ts:TASK_PICTURE_TYPES": "static, five media types",
+  "packages/core/src/plugin-install.ts:DECLARED_GROUPS": "static, the ten declared groups",
+  "packages/core/src/plugin-install.ts:CARRIED_PLUGIN_IDS": "static, the plugins Clawtrate carries",
+  "packages/core/src/plugin-install.ts:BUSY_WAITS": "static, three waits",
+  "packages/core/src/plugin-install.ts:OFF_WAITS": "static, six waits",
   "packages/core/src/mapping.ts:NOT_FILES": "static, six block types that are never a file",
   "packages/core/src/mapping.ts:KNOWN_FILES": "static, three block types that hand a file over",
   "packages/core/src/mapping.ts:RUN_STATE_FIELDS":
@@ -76,9 +128,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/files.ts:VIDEO_EXTENSIONS": "static, six extensions",
   "packages/core/src/files.ts:SCRIPT_EXTENSIONS": "static, four extensions",
   "packages/core/src/files.ts:DOCUMENT_EXTENSIONS": "static, twenty-three extensions",
+  "packages/core/src/handed-files.ts:KINDS":
+    "static, the three kinds of artifact the task's file list keeps (file, audio, video)",
   "packages/core/src/approvals.ts:DECISIONS": "static, three decisions",
   "packages/core/src/cards.ts:T3_CODE_TOOLS": "static, T3 Code's seven tool names",
-  "packages/core/src/client.ts:REQUESTED_SCOPES": "static, one scope",
   "packages/core/src/client.ts:CLIENT_CAPS": "static, one cap",
   "packages/core/src/client.ts:APPROVAL_CAPS": "static, three caps",
   "packages/core/src/client.ts:APPROVAL_SOURCES": "static, three list readers",
@@ -99,6 +152,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/secret-box.ts:RECOVERY_BUTTONS": "static, two button labels",
   "packages/core/src/accounts-engine.ts:CERTAIN_REFUSALS": "static, seven error codes",
   "packages/core/src/accounts.ts:KIND_RECORDS": "static, the four kinds Clawtrate records",
+  "packages/core/src/accounts.ts:SIGN_IN_BILLING":
+    "static, the gateway's sign-ins known to be a plan or per token",
   "packages/core/src/machines.ts:NODE_APPROVALS_COMMANDS": "static, two command names",
   "packages/core/src/machines.ts:DEFAULTS_CHOICES":
     "static, the four choices of a machine's defaults",
@@ -106,17 +161,39 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/machines.ts:readMachines>places":
     "one read's command place per listed bot, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
+  "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
+  "packages/core/src/bot-copy.ts:sourceValues>wanted":
+    "one copy's settings to write, at most six, gone when it returns",
+  "packages/core/src/bridge.ts:COPY_STATUSES": "static, the five words a copy's row can have",
+  "packages/core/src/bot-copy.ts:importBot>wanted":
+    "one import's settings to write, at most four, gone when it returns",
+  "packages/core/src/bot-file.ts:PICTURE_TYPES": "static, the four picture types a file can carry",
+  "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
+  "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
+  "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.byProvider":
+    "static, the fixed list's shape for a tool policy by provider",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.codeMode":
+    "static, the fixed list's three shapes of code mode",
+  "packages/core/src/bot-copy.ts:COPIED_LIMITS.tools.swarm":
+    "static, the fixed list's two shapes of swarm",
+  "packages/core/src/bot-copy.ts:retryBotCopy>values.files":
+    "an import's retry, which writes no file: always empty, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>missing":
     "one creation's steps that did not land, at most four, gone when it returns",
   "packages/core/src/accounts-engine.ts:complete>errors":
     "the words for those steps, one each, gone when it returns",
   "packages/core/src/accounts-engine.ts:readAll>sent":
     "one accounts read's number per listed bot, as its request was sent, at most `MAX_BOTS`, gone when it returns",
+  "packages/core/src/accounts-engine.ts:readViews>views":
+    "one accounts read's view per listed bot, at most `MAX_BOTS`, gone when it returns",
   "packages/core/src/accounts-engine.ts:writeModel>paths":
     "one model write's replaced paths, one, gone when it returns",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   "packages/core/src/state-bounds.ts:SESSION_ROW_FIELDS": "static, the twenty-one fields read",
   "packages/core/src/state-bounds.ts:SESSION_ROW_IDS": "static, five field names",
+  "packages/core/src/state-bounds.ts:TASK_MODEL_ROW_FIELDS": "static, four field names",
   // Static templates: initial or empty values inside plain objects, copied, never grown.
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.exec": "static, three decisions",
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.plugin": "static, two decisions",
@@ -137,16 +214,32 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",
+  "packages/core/src/late-questions.ts:ON_ITS_WAY":
+    "static, the outbox statuses still on their way",
+  "packages/core/src/types.ts:initialState.openQuestions.open":
+    "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.computer.control":
     "static, an empty list copied on write",
   "packages/core/src/computer.ts:initialComputerState.control":
     "static, an empty list copied on write",
   "packages/core/src/computer.ts:readTabs>tabs":
     "one answer; the tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
+  "packages/core/src/computer.ts:readNativeTabs>tabs":
+    "one answer of the gateway's own route; the task's tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
   "packages/core/src/computer.ts:stopTask>sent.runIds":
     "the empty list while the stop is sent; the answer replaces it, never grows it",
   "packages/core/src/computer.ts:stopTask>stop.runIds":
     "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
+  "packages/core/src/notifications.ts:createNotifier>held":
+    "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+  "apps/desktop/src/main/notifications.ts:startNotifications>off":
+    "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS`; a switch beyond it is refused",
+  "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
+    "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
+  "apps/desktop/src/main/notifications.ts:startNotifications>shown":
+    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed or closed, but on Windows a closed one stays as it stays in Action Center",
+  "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
+    "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",
   "packages/core/src/accounts.ts:initialAccountsState.accounts":
@@ -163,6 +256,26 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:SETTINGS_OWNED_ELSEWHERE":
+    "static, the design's thirteen settings other parts of Clawtrate write",
+  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
+    "static, the three subtrees All OpenClaw settings never changes",
+  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
+    "static, the one setting outside them that decides who can reach OpenClaw",
+  "packages/core/src/gateway-settings.ts:RELOAD_KINDS":
+    "static, the three reload kinds OpenClaw answers",
+  "packages/core/src/gateway-settings.ts:SENSITIVE_KEY_PATTERNS":
+    "static, OpenClaw's seven key-name patterns for a secret",
+  "packages/core/src/gateway-settings.ts:NOT_SENSITIVE_SUFFIXES":
+    "static, OpenClaw's ten names that look like a secret and aren't",
+  "packages/core/src/gateway-schema.ts:indexSchema>out":
+    "one schema's settings, at most MAX_INDEXED_SETTINGS, kept by the engine (`schemaSettings`)",
+  "packages/core/src/gateway-settings.ts:initialGatewaySettings.staged":
+    "static, an empty list copied on write",
+  "packages/core/src/gateway-settings.ts:patchFor>replacePaths":
+    "one patch's arrays, at most the setting's value of MAX_SETTING_VALUE_CHARS",
+  "packages/core/src/gateway-settings.ts:write>save.current":
+    "an empty list in a save's record, bounded in the state by MAX_STAGED_SETTINGS",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
@@ -197,6 +310,8 @@ const ALLOWED: Record<string, string> = {
   // One read: kept while one list read is in flight, then dropped.
   "packages/core/src/client.ts:afterActivityOnce>steered":
     "transient, the held messages released as steers in one synchronous update, at most the task's outbox (16)",
+  "packages/core/src/runs.ts:settleJoinedSteerRuns>joined":
+    "one call; the steer ids of one task's ended runs, at most `MAX_RUN_LIST` × `MAX_STEERS_PER_RUN`, dropped when it returns",
   "packages/core/src/client.ts:keepLinkedRuns>linked":
     "one call; the run ids other followed tasks' sends name, at most `MAX_TRACKED_TASKS` × `MAX_LINKED_RUNS`, dropped when it returns",
   "packages/core/src/client.ts:backfillApprovalKind>pendingBefore":
@@ -213,6 +328,8 @@ const ALLOWED: Record<string, string> = {
     "one hello; the gateways named by the access waiters it grants, at most `MAX_ACCESS_WAITERS`, dropped once its identity answers",
   "packages/core/src/client.ts:botDeleteContext>listedUnder":
     "one delete; the bot each listed task is under as the delete is sent, at most `MAX_LISTED_TASKS`, dropped with the context",
+  "packages/core/src/client.ts:readTranscript>settled":
+    "one history read; its skill notes' verdicts, at most `MAX_SKILL_VERDICTS`, then the task's `skillVerdicts` value, counted there",
   "packages/core/src/client.ts:readRecipientRuns>inferred":
     "one history read; the run ids whose end that read does not establish, at most 40 messages' runs, dropped when it returns",
   // The renderer's side of the web bridge, in a browser tab, not the host.
@@ -229,6 +346,8 @@ const ALLOWED: Record<string, string> = {
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
+  "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
+    "a private host's own origins, set once when it listens: at most three",
   // The SSH transport of "Another computer".
   "apps/desktop/src/main/ssh/forward.ts:BACKOFF_MS": "static, five delays",
   "apps/desktop/src/main/update/feed.ts:FILE_KEYS": "static, the three artifacts a feed names",
@@ -339,6 +458,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/computer-node.ts:REFUSAL_KINDS":
+    "static, the fixed words of each kind of refusal the computer node gives",
+  "packages/core/src/computer-node.ts:KIND_BY_MESSAGE":
+    "static, each of the node's own refusals by its message, to its fixed kind",
+  "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
+    "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":
     "static, the first line of each section a build has written (two)",
   "packages/core/src/guides.ts:SECTION_LAST_LINES":

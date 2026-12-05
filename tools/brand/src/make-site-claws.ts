@@ -1,13 +1,14 @@
 // Writes the website's Claws: every `<svg class="claw-art" data-choice="…">` in
-// site/index.html gets its resting pose, drawn from the shared avatar spec by the
-// same code the page uses for the poses it acts out (site/claw-draw.js, with the
-// spec copy site/creatures.js). The page's markup names each Claw:
+// site/index.html and site/docs/index.html gets its resting pose, drawn from the
+// shared avatar spec by the same code the pages use for the poses they act out
+// (site/claw-draw.js, with the spec copy site/creatures.js). A page's markup names
+// each Claw:
 //
 //   data-choice="clawling/dome/pair/even/green"   family, its parts in picker order, colour
 //   data-wear="beanie"                            one of the spec's eight accessories
 //   data-gaze="0.6 0.2" data-blink="800"          where it looks and when it first blinks
 //
-//   node tools/brand/src/make-site-claws.ts && pnpm exec prettier --write site/index.html
+//   node tools/brand/src/make-site-claws.ts && pnpm exec prettier --write site/index.html site/docs/index.html
 //
 // Run `pnpm brand:creatures` first when the spec changed. The site never runs this.
 
@@ -16,7 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-const PAGE = join(ROOT, "site/index.html");
+const PAGES = ["site/index.html", "site/docs/index.html"];
 
 type Draw = {
   choiceOf: (text: string, wear?: string) => unknown;
@@ -46,6 +47,8 @@ export function siteClaws(html: string, draw: Draw = loadDraw()): string {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  writeFileSync(PAGE, siteClaws(readFileSync(PAGE, "utf8")));
-  console.log("wrote site/index.html");
+  for (const page of PAGES) {
+    writeFileSync(join(ROOT, page), siteClaws(readFileSync(join(ROOT, page), "utf8")));
+    console.log(`wrote ${page}`);
+  }
 }

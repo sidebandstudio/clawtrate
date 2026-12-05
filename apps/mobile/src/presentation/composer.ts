@@ -1,9 +1,10 @@
 // The composer's words and sizes on iPhone (visual-language.md, sections 8 and 12;
 // conversation.md, section 15): the desktop's composer as `composerFor` reads a run, with the
-// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. The
-// phone draws no question or approval yet, so where the desktop says "Answer above" it says to
-// answer on the computer. Send, Resend and Send again go only to the gateway the screen was opened
-// on, once its list comes from it (`sendWait`). Pure, so the unit tests cover it.
+// iPhone's placeholder, "Ask <Bot>", and a field that grows to a limit at every text size. Where
+// the desktop says "Answer above", the phone says so too when it draws a question it can answer
+// there (`answersHere`); otherwise, an approval or a question it can't answer, it says to answer
+// on the computer. Send, Resend and Send again go only to the gateway the screen was opened on,
+// once its list comes from it (`sendWait`). Pure, so the unit tests cover it.
 
 import {
   gatewayStamp,
@@ -18,7 +19,6 @@ import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
   stopping: "Stopping…",
-  stopSaid: "Stopping",
   /** Under words sent before iOS ended the app, not known to have gone. */
   returned: "This may already have been sent. Look before you send it again.",
   notSent: "Couldn't send this message.",
@@ -29,6 +29,8 @@ export const COMPOSER_WORDS = {
   waiting: "Waiting for the gateway. Your words stay here.",
   naming: "Waiting for the gateway to say who it is. Your words stay here.",
   elsewhere: "This chat is from another gateway. Go back and open the task again to send there.",
+  /** What Send does changed between the press and the send: nothing went. */
+  changed: "What Send does changed after you pressed it. Your words stay here. Press Send again.",
   retry: "Retry",
   newTask: "New task",
   /** The title a new task has until the gateway's list names it. */
@@ -40,16 +42,23 @@ export function newTaskBody(bot: string): string {
   return `Say what you need, and ${bot} will take it from there.`;
 }
 
-/** The composer during a run, with the iPhone's placeholder. */
+/** The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set. */
 export function composerView(
   transcript: Transcript | undefined,
   bot: string,
   connected: boolean,
+  answersHere = false,
+  chosen: "steer" | "queue" | null = null,
 ): ComposerView {
-  const view = composerFor(transcript, { bot, connected, chosen: null });
+  const view = composerFor(transcript, { bot, connected, chosen });
   if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
   if (view.placeholder === `Answer above, or message ${bot}`)
-    return { ...view, placeholder: `Answer on your computer, or ask ${bot}` };
+    return {
+      ...view,
+      placeholder: answersHere
+        ? `Answer above, or ask ${bot}`
+        : `Answer on your computer, or ask ${bot}`,
+    };
   return view;
 }
 
@@ -67,12 +76,16 @@ export function sendWait(
 ): SendWait | null {
   const now = gatewayStamp(state.connection);
   if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
-  if (
+  if (elsewhere(opened, now)) return "elsewhere";
+  return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+}
+
+/** Whether another gateway is named now than `opened`; one still saying who it is isn't another. */
+export function elsewhere(opened: GatewayStamp, now: GatewayStamp): boolean {
+  return (
     opened.target !== now.target ||
     (opened.gatewayId !== null && now.gatewayId !== null && opened.gatewayId !== now.gatewayId)
-  )
-    return "elsewhere";
-  return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
+  );
 }
 
 /**
@@ -97,8 +110,12 @@ export const FIELD_LINES = 6;
 /** The most of the window's height the field takes, so the conversation keeps room. */
 export const FIELD_SHARE = 0.3;
 
-/** The field's tallest: six lines, at most 30% of the window, never less than one line. */
-export function fieldMaxHeight(fontScale: number, windowHeight: number): number {
+/** The field scrolls after its visible lines, or after taking 30% of the window. */
+export function fieldMaxHeight(
+  fontScale: number,
+  windowHeight: number,
+  lines = FIELD_LINES,
+): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
-  return Math.max(line, Math.min(line * FIELD_LINES, windowHeight * FIELD_SHARE));
+  return Math.max(line, Math.min(line * lines, windowHeight * FIELD_SHARE));
 }

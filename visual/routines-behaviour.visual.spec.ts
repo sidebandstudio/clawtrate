@@ -25,7 +25,41 @@ async function open(page: Page, query = ROUTINES) {
   await expect(view(page)).toBeVisible();
 }
 
+// Holds each read of older runs until the test settles it with settleOlder. "repeatOlder" answers
+// the first page's runs again as the last page, as when every run on it is already listed.
+async function holdOlder(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      passOlder?: () => void;
+      repeatOlder?: () => void;
+      failOlder?: () => void;
+    };
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (command) => {
+      const each = command as { type: string; offset?: number };
+      if (each.type === "readRoutineRuns" && (each.offset ?? 0) > 0)
+        return new Promise((resolve, reject) => {
+          w.passOlder = () => resolve(invoke(command));
+          w.repeatOlder = () =>
+            resolve(
+              invoke({ ...each, offset: 0 }).then((first) => ({
+                ...(first as object),
+                nextOffset: null,
+              })),
+            );
+          w.failOlder = () => reject(new Error("busy"));
+        });
+      return invoke(command);
+    };
+  });
+}
+
+const settleOlder = (page: Page, how: "passOlder" | "repeatOlder" | "failOlder") =>
+  page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), how);
+
 /** Change the fixture's routines as a `cron` event would: `source` is a function of them. */
+
 async function change(page: Page, source: string) {
   await page.evaluate((source) => {
     const fixture = (
@@ -292,9 +326,177 @@ test.describe("1440", () => {
     )) as number[];
     expect(times).toEqual([...times].sort((a, b) => b - a));
     await expect(view(page)).toContainText(
-      "Clawtrate shows the 20 runs that finished most recently.",
+      "The list starts with up to 20 runs that finished most recently.",
     );
     await expect(view(page)).toContainText("By default the gateway keeps 7 days of runs");
+  });
+
+  test("F-355: a host restart reads a routine's runs again, from the first page", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await expect(view(page).locator("[data-run-at]")).toHaveCount(20);
+    const reads = async () =>
+      (await sent(page)).filter((type) => type === "readRoutineRuns").length;
+    const before = await reads();
+    await moveTarget(page);
+    await expect.poll(reads).toBe(before + 1);
+  });
+
+  test("F-355: an older page that fails after the person left that routine is not announced", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    await view(page).getByRole("button", { name: "Back to routines" }).click();
+    await view(page)
+      .getByTestId("routine-row")
+      .filter({ hasNotText: "Morning digest" })
+      .first()
+      .click();
+    await settleOlder(page, "failOlder");
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Couldn't load older runs.");
+  });
+
+  test("F-355: an older page that fails while the person reads one of the routine's runs is not announced", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    await view(page).locator("[data-run-at]").first().click();
+    await expect(
+      view(page).getByRole("button", { name: "Back to Morning digest, all runs" }),
+    ).toBeVisible();
+    await settleOlder(page, "failOlder");
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Couldn't load older runs.");
+  });
+
+  test("F-355: an older page that finishes leaves focus where the person moved it", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    const rows = view(page).locator("[data-run-at]");
+    await expect(rows).toHaveCount(20);
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    await rows.first().focus();
+    await settleOlder(page, "failOlder");
+    const retry = view(page).getByTestId("read-error").getByRole("button", { name: "Try again" });
+    await expect(retry).toBeVisible();
+    await expect(rows.first()).toBeFocused();
+
+    await retry.click();
+    await rows.first().focus();
+    await settleOlder(page, "passOlder");
+    await expect(rows).toHaveCount(27);
+    await expect(rows.first()).toBeFocused();
+  });
+
+  test("F-355: a last older page with nothing new moves focus from its button to the last run", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    const rows = view(page).locator("[data-run-at]");
+    await expect(rows).toHaveCount(20);
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    await settleOlder(page, "repeatOlder");
+    await expect(view(page).getByRole("button", { name: /older runs/u })).toHaveCount(0);
+    await expect(rows).toHaveCount(20);
+    await expect(rows.last()).toBeFocused();
+  });
+
+  test("F-355: an older page leaves focus alone after the person clicks away from its button", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    const rows = view(page).locator("[data-run-at]");
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    // A click on an empty part of the sidebar: focus goes to the page itself.
+    await page.locator("body").evaluate(() => (document.activeElement as HTMLElement).blur());
+    await settleOlder(page, "passOlder");
+    await expect(rows).toHaveCount(27);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  });
+
+  test("F-355: an older page that fails as the person opens a run is not announced over it", async ({
+    page,
+  }) => {
+    await open(page, "scene=main&routines=many");
+    await holdOlder(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await view(page).getByRole("button", { name: "Load older runs" }).click();
+    // The run opens after the failure is queued and before the frame that would say it.
+    await page.evaluate(() => {
+      const frame = window.requestAnimationFrame;
+      window.requestAnimationFrame = (callback) => {
+        window.requestAnimationFrame = frame;
+        document.querySelector<HTMLElement>("[data-run-at]")!.click();
+        return frame(callback);
+      };
+      (window as unknown as { failOlder: () => void }).failOlder();
+    });
+    await expect(
+      view(page).getByRole("button", { name: "Back to Morning digest, all runs" }),
+    ).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Couldn't load older runs.");
+  });
+
+  test("F-355: Load older runs shows only while the gateway has another page, puts the older runs under the first 20, and a failed page keeps them with Try again", async ({
+    page,
+  }) => {
+    const older = view(page).getByRole("button", { name: "Load older runs" });
+    const rows = view(page).locator("[data-run-at]");
+    const times = () =>
+      rows.evaluateAll((each) => each.map((row) => Number(row.getAttribute("data-run-at"))));
+    // Six runs: one page, nothing older.
+    await open(page);
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await expect(rows).toHaveCount(6);
+    await expect(older).toHaveCount(0);
+
+    await open(page, "scene=main&routines=many&olderruns=fail");
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
+    await expect(rows).toHaveCount(20);
+    const first = await times();
+    await older.click();
+    const error = view(page).getByTestId("read-error");
+    await expect(error).toContainText(
+      "Couldn't load older runs. The gateway didn't answer in time.",
+    );
+    await expect(rows).toHaveCount(20);
+    // Said aloud, and focus stays where the person can try again.
+    await expect(page.getByTestId("b-announcer")).toHaveText("Couldn't load older runs.");
+    await expect(error.getByRole("button", { name: "Try again" })).toBeFocused();
+    await error.getByRole("button", { name: "Try again" }).click();
+    await expect(rows).toHaveCount(27);
+    await expect(error).toHaveCount(0);
+    await expect(older).toHaveCount(0);
+    await expect(rows.nth(20)).toBeFocused();
+    const all = await times();
+    expect(all.slice(0, 20)).toEqual(first);
+    expect(all).toEqual([...all].sort((a, b) => b - a));
+
+    // An older run whose conversation the gateway no longer keeps still shows what it recorded.
+    await rows.last().click();
+    await expect(view(page).getByTestId("run-not-kept")).toContainText(
+      "Clawtrate can't show this run's conversation.",
+    );
+    await expect(view(page).getByTestId("run-summary")).toBeVisible();
+    await view(page).getByRole("button", { name: "Back to Morning digest, all runs" }).click();
+    await expect(rows).toHaveCount(27);
   });
 
   test("F-024: a bot whose routine is running shows the working ring, and the run under it", async ({
@@ -695,7 +897,7 @@ test.describe("1440", () => {
     );
   });
 
-  test("F-193: the bot shortcut opens the selected bot's conversation from Routines", async ({
+  test("F-193: the bot shortcut opens the selected bot's main conversation from Routines", async ({
     page,
   }) => {
     await openFixture(page, "scene=main&bot=otto&task=agent:otto:disk-space&routines=on", "light");
@@ -704,9 +906,10 @@ test.describe("1440", () => {
     // The rail's order is recent activity, so ⌘1 targets the selected bot itself.
     await page.keyboard.press("ControlOrMeta+1");
     await expect(view(page)).toHaveCount(0);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      "Disk almost full on the media box",
-    );
+    // A bot shortcut opens the bot's main conversation, also the open bot's
+    // (docs/design/bot-opens-main.md): Otto has none on the gateway yet, so it is empty.
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Otto. Show details.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing here yet");
   });
 
   test("the view has Back to the conversation, closes Work, and returns focus to the Routines button", async ({

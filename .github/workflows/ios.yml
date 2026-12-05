@@ -1,12 +1,12 @@
 name: iOS
 
-# A run holds four macOS runners for about an hour and a half, so pull requests run it only
+# A run holds six macOS runners for about an hour and a half, so pull requests run it only
 # when they change the iPhone app, this workflow, or what the Simulator checks use outside
-# them: the development gateway, which seeds the bots the checks look for, and the two files
-# the checks import from elsewhere. test/ci-ios-gate.test.ts checks that list against the
-# checks' imports. Most desktop pull requests change the shared code under packages/ that the
-# app builds from, so that is checked once a day on main. Use workflow_dispatch to run it on a
-# branch sooner.
+# them: the development gateway, which seeds the bots the checks look for, the two files the
+# checks import from elsewhere, and the app's plugin packer, which the gateway tool starts by
+# path. test/ci-ios-gate.test.ts checks that list against the checks' imports. Most desktop
+# pull requests change the shared code under packages/ that the app builds from, so that is
+# checked once a day on main. Use workflow_dispatch to run it on a branch sooner.
 #
 # Pull requests and the 09:00 nightly test the OpenClaw version docs/decisions.md pins. A second
 # nightly tests npm's newest OpenClaw, the version Update OpenClaw moves a person's gateway to,
@@ -24,6 +24,10 @@ on:
       - "tools/dev-gateway/**"
       - "tools/brand/src/png.ts"
       - "apps/desktop/src/host/runtime.ts"
+      - "apps/desktop/packaging/carried-plugins.ts"
+      - "apps/desktop/packaging/plugin-npm.ts"
+      - "apps/desktop/src/main/carried-plugins.ts"
+      - "apps/desktop/src/main/update/version.ts"
   schedule:
     # The pinned OpenClaw. The resolve and report jobs tell this run from the one below by
     # github.event.schedule.
@@ -105,21 +109,23 @@ jobs:
           fi
           echo "check=$CHECK" >> "$GITHUB_OUTPUT"
 
-  # The checks are split across four jobs by apps/mobile/simulator/jobs.ts, which lists each
+  # The checks are split across six jobs by apps/mobile/simulator/jobs.ts, which lists each
   # job's checks; the last job also runs every check no list names. Each job builds, boots and
   # seeds on its own (about 30 minutes here) and then runs about an hour of checks. One job's
   # failure doesn't stop the others, so a run reports every job's result. A run started by hand
-  # that names a check runs one job, "check", instead; every other run has the four, named as
-  # always.
+  # that names a check runs one job, "check", instead. A pull request's run has the six numbered
+  # jobs; every other run (scheduled, or started by hand with no check) adds a seventh, "duo",
+  # which runs the iPhone Duo checks on that device. A pull request that changes the Duo's layout
+  # gets a run by hand naming its check before it merges.
   simulator:
     needs: resolve
     runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || '[1, 2, 3, 4]') }}
-    # About 1.6 times the longest job's expected time on GitHub's runner.
-    timeout-minutes: 150
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '[1, 2, 3, 4, 5, 6]' || '[1, 2, 3, 4, 5, 6, "duo"]')) }}
+    # About 1.25 times the longest job seen on GitHub's runner, 143 minutes on a loaded one.
+    timeout-minutes: 180
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       CLAWTRATE_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-0
@@ -131,6 +137,15 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Select iPhone Duo on iOS 27.1
+        if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622')
+        run: |
+          echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
+          echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"
+          xcrun simctl list runtimes -j | jq -e '
+            .runtimes[] | select(.isAvailable and .identifier == "com.apple.CoreSimulator.SimRuntime.iOS-27-1")
+            | .supportedDeviceTypes[] | select(.identifier == "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo")
+          ' > /dev/null
       # The named check's pattern, before anything is built: jobs.ts lists the checks with Vitest
       # and fails, saying why, unless the input starts exactly one check's title.
       - id: one
@@ -138,6 +153,9 @@ jobs:
         env:
           CHECK: ${{ needs.resolve.outputs.check }}
         run: |
+          if [[ "$CLAWTRATE_IOS_DEVICE_TYPE" == "iPhone Duo" ]]; then
+            export CLAWTRATE_IOS_FORM=duo
+          fi
           if ! pattern=$(node apps/mobile/simulator/jobs.ts check "$CHECK"); then
             echo "::error::The check input must start exactly one check's title; the log says what it started."
             exit 1
@@ -166,12 +184,14 @@ jobs:
         run: |
           if [ -n "$ONE_CHECK" ]; then
             pattern=$ONE_CHECK
+          elif [[ "${{ matrix.job }}" == duo ]]; then
+            pattern=$(node apps/mobile/simulator/jobs.ts duo)
           else
             pattern=$(node apps/mobile/simulator/jobs.ts ${{ matrix.job }})
           fi
           pnpm mobile:check --bail=1 --reporter=verbose --testNamePattern="$pattern"
-      # What a failed check saw: Maestro's screenshots and screen hierarchies, kept for a few
-      # days. Only those: each step's flow, command list and log hold the token it typed.
+      # Keep the screenshots, screen hierarchies and redacted development logs for a few days.
+      # Each Maestro flow, command list and log can hold the token it typed.
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -179,6 +199,12 @@ jobs:
           path: |
             apps/mobile/build/maestro/**/screenshots/*.png
             apps/mobile/build/maestro/**/screen-hierarchy/*.json
+            apps/mobile/build/maestro/logs/gateway.log
+            apps/mobile/build/maestro/logs/provider.log
+            apps/mobile/build/maestro/logs/ordinary/gateway.log
+            apps/mobile/build/maestro/logs/ordinary/provider.log
+            apps/mobile/build/maestro/logs/profile/gateway.log
+            apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a

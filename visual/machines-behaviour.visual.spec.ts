@@ -14,12 +14,14 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  picture,
   release,
   sentStamp,
   SIZES,
 } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 
 test.use(contextFor(WIDE, "light"));
@@ -40,12 +42,39 @@ async function openRunsOn(page: Page) {
   await expect(page.getByTestId("runs-on-workspace")).toBeVisible();
 }
 
-async function openMachines(page: Page) {
+/** What Copy folder copies: the folder's full path, which the page names in words (#1453). */
+async function copiedFolder(page: Page): Promise<string> {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await page.getByTestId("runs-on-workspace").getByRole("button", { name: "Copy folder" }).click();
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+/** Settings › Computer, and from there a machine's page by its name, or "devices". */
+async function openMachines(page: Page, to?: string) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
-  await expect(page.getByTestId("machine-list")).toBeVisible();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  if (to) await machinePage(page, to);
 }
+
+/** From Computer's first level, a machine's page by its name, or the paired devices. */
+async function machinePage(page: Page, to: string) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await (
+    to === "devices"
+      ? settings.getByTestId("paired-devices")
+      : settings.locator(`[data-machine="${to}"] button`)
+  ).click();
+  await expect(settings.locator("#b-section-title")).toHaveText(
+    to === "devices" ? "Paired devices" : to,
+  );
+}
+
+/** Back from a machine's page or the paired devices to Computer's first level. */
+const backToComputer = (page: Page) =>
+  page.getByRole("button", { name: "Back to Computer" }).click();
 
 test("F-046: choosing where Otto's commands run is announced only once the answer comes back, and the page reads again", async ({
   page,
@@ -96,9 +125,8 @@ test("F-046: Juniper, the Main Bot, runs in a workspace of its own, not the gate
     "light",
   );
   await page.getByRole("button", { name: /^Where Juniper runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText(
-    "/srv/clawtrate/workspaces/clawtrate-main-bot",
-  );
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Juniper's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/clawtrate-main-bot");
   await expect(page.getByTestId("runs-on-page")).not.toContainText("same workspace setting");
 });
 
@@ -247,7 +275,7 @@ test("#450: a Remove confirmation sends the target of the read its row came from
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await page.getByRole("button", { name: "Remove media-box…" }).click();
   // The host is pointed at a gateway anew while the confirmation is open.
   const before = await moveTarget(page);
@@ -259,7 +287,7 @@ test("F-157: a removal that completes after the connection's access changed leav
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -274,7 +302,8 @@ test("F-157: a removal that completes after the connection's access changed leav
   await page.getByRole("button", { name: "Remove media-box…" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
   await reconnect(page, false);
-  await expect(page.getByTestId("devices-unavailable")).toBeVisible();
+  // The connection changed: Computer is back at its first level.
+  await expect(page.getByTestId("paired-devices")).toBeVisible();
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { finishRemove: () => void }).finishRemove());
   await page.waitForTimeout(300);
@@ -302,7 +331,8 @@ test("F-274: after the connection's access changes, the workspace page shows no 
     };
   });
   await reconnect(page, true);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/workspace-of-other-gateway");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe("/workspace-of-other-gateway");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /path on the gateway's machine/ })).toHaveCount(0);
 });
@@ -385,7 +415,7 @@ test("F-046: a save whose answer never came, on a gateway that can't read its se
   await expect(announcer(page)).toHaveText("Save not confirmed");
   // The workspace's own read doesn't need the settings file, and still answers; the parts that
   // do say they couldn't be read.
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByTestId("inventory-signins")).toHaveText(
     "Couldn't read: The gateway reports that its settings file isn't valid, so it can't be read.",
   );
@@ -401,7 +431,7 @@ test("F-046 F-047: a plugin credential read that never answers leaves the rest o
   await openRunsOn(page);
   const select = page.getByTestId("runs-on-machine");
   await expect(select).toHaveAccessibleName("Otto's command machine: media-box · Connected");
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByTestId("runs-on-browser")).toHaveText("Allow: not set · Deny: browser");
   await expect(page.getByTestId("inventory-secrets")).toHaveText(
     "Names in the gateway's secret store: router-admin, nas-backup, camera-feed",
@@ -457,7 +487,7 @@ test("F-046 F-273: a browser read that fails says so and offers Try again once, 
   await expect(page.getByTestId("runs-on-machine")).toHaveAccessibleName(
     "Otto's command machine: media-box · Connected",
   );
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(1);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByTestId("runs-on-browser")).toHaveText("Allow: not set · Deny: browser");
@@ -529,9 +559,7 @@ test("F-274: a path is sent as typed for the gateway to judge, beside the bot's 
   await page.getByRole("button", { name: "Change…" }).click();
   const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
   await expect(field).toBeFocused();
-  await expect(page.locator('label[for="m-workspace"]')).toContainText(
-    "Now: /srv/clawtrate/workspaces/otto",
-  );
+  await expect(page.locator('label[for="m-workspace"]')).toContainText("Now: Otto's workspace");
   await field.fill("");
   await page.getByRole("button", { name: "Save folder" }).click();
   await expect(field).toHaveAttribute("aria-invalid", "true");
@@ -542,14 +570,16 @@ test("F-274: a path is sent as typed for the gateway to judge, beside the bot's 
   expect((await sent(page)).filter((c) => c.type === "setBotWorkspace")).toEqual([
     { type: "setBotWorkspace", botId: "otto", path: "C:\\Workspaces\\Otto" },
   ]);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("C:\\Workspaces\\Otto");
+  // An absolute Windows path is the bot's workspace in words too; Copy folder copies it.
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  await expect.poll(() => copiedFolder(page)).toBe("C:\\Workspaces\\Otto");
 });
 
 test("F-156: a machine's defaults are one radio group: one tab stop, arrows move and choose, saved only once read back", async ({
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const file = page.locator('[data-testid="approvals-file"][data-machine="media-box"]');
   const group = file.getByRole("radiogroup");
   await expect(group).toHaveAccessibleName("File defaults");
@@ -581,7 +611,7 @@ test("F-156: a second choice waits until the file the first one wrote is shown",
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const group = page
     .locator('[data-testid="approvals-file"][data-machine="media-box"]')
     .getByRole("radiogroup");
@@ -604,7 +634,7 @@ test("F-156: an approvals file is shown only with admin, and a machine not conne
   );
   await expect(page.getByRole("radiogroup")).toHaveCount(0);
   await page.goto(page.url().replace("access=write", "access=admin"));
-  await openMachines(page);
+  await openMachines(page, "media-box");
   await expect(page.locator('[data-machine="media-box"]').first()).toContainText(
     "Not connected · Last seen",
   );
@@ -617,7 +647,7 @@ test("F-157: device access is asked for by name only; with it alone, only this d
   page,
 }) => {
   await openFixture(page, `${PANE}&access=write&devices=noscope&pairing=grant`, "light");
-  await openMachines(page);
+  await openMachines(page, "devices");
   await expect(page.getByTestId("devices-unavailable")).toHaveText(
     "Seeing paired devices needs device access.",
   );
@@ -629,6 +659,8 @@ test("F-157: device access is asked for by name only; with it alone, only this d
     { type: "requestAccess", tier: "pairing" },
   ]);
   await release(page);
+  // The new access reads Computer again, at its first level.
+  await machinePage(page, "devices");
   const list = page.getByTestId("device-list");
   await expect(list).toBeVisible();
   await expect(list.locator("dt").first()).toHaveText("This device");
@@ -665,7 +697,7 @@ test("F-157: a paired-device list cut to its bound says how many it leaves out",
         : result;
     };
   });
-  await openMachines(page);
+  await openMachines(page, "devices");
   await expect(page.getByTestId("devices-omitted")).toHaveText(
     "3 more paired devices aren't listed.",
   );
@@ -675,7 +707,7 @@ test("F-157: a rename that completes after its form was cancelled leaves another
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "devices");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -720,9 +752,11 @@ test("F-157: with admin, another device is renamed and a machine removed after a
       };
     };
   });
-  await openMachines(page);
+  await openMachines(page, "media-box");
   // The gateway removes only a paired record: no Remove for the unpaired one.
   await expect(page.getByRole("button", { name: "Remove media-box…" })).toHaveCount(0);
+  await backToComputer(page);
+  await machinePage(page, "devices");
   const list = page.getByTestId("device-list");
   // A paired client's last-seen reason, as the gateway gives it.
   await expect(list).toContainText(/Last seen .+ \(connect\)/);
@@ -732,13 +766,17 @@ test("F-157: with admin, another device is renamed and a machine removed after a
   await page.keyboard.press("Enter");
   await expect(settingsAnnouncer(page)).toHaveText("Renamed");
   await expect(list).toContainText("Phone");
+  await backToComputer(page);
+  await machinePage(page, "studio-mac");
   await page.getByRole("button", { name: "Remove studio-mac…" }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(confirm).toContainText("Asks the gateway to remove studio-mac's pairing.");
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(settingsAnnouncer(page)).toHaveText("Removed");
-  await expect(page.getByTestId("machine-list")).not.toContainText("studio-mac");
+  // Its page is gone with it: Computer's rows, without it.
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });
 
 const patchConnection = (page: Page, change: Partial<ClawtrateState["connection"]>) =>
@@ -1022,11 +1060,11 @@ test("F-274: a workspace save that finishes after Back and reopening still shows
   const before = await workspaceReads(page);
   await openRunsOn(page);
   await expect.poll(() => workspaceReads(page)).toBeGreaterThan(before);
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText("/srv/clawtrate/workspaces/otto");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto");
   await page.evaluate(() => (window as unknown as { answerHeld: () => void }).answerHeld());
-  await expect(page.getByTestId("runs-on-workspace")).toHaveText(
-    "/srv/clawtrate/workspaces/otto-moved",
-  );
+  await expect.poll(() => copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto-moved");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
 });
 
 test("F-046: a command save still out for Otto makes Pip's command picker wait for the new revision", async ({
@@ -1301,7 +1339,7 @@ test("F-046: Otto's command save refreshes Pip's commands without re-reading Pip
     .click();
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Where Pip runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/srv/clawtrate/workspaces/");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   const select = page.getByTestId("runs-on-machine");
   await expect(select).toBeDisabled();
@@ -1317,7 +1355,7 @@ test("F-046: Otto's command save refreshes Pip's commands without re-reading Pip
   );
   await expect(select).toBeEnabled();
   expect(await pipWorkspaceReads()).toBe(before);
-  await expect(page.getByTestId("runs-on-workspace")).toContainText("/srv/clawtrate/workspaces/");
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
 });
 
@@ -1339,9 +1377,8 @@ test("F-046: Otto's workspace save into Pip's folder makes Pip's open page say t
     .click();
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Where Pip runs: / }).click();
-  await expect(page.getByTestId("runs-on-workspace")).toContainText(
-    "/srv/clawtrate/workspaces/pip",
-  );
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Pip's workspace");
+  expect(await copiedFolder(page)).toBe("/srv/clawtrate/workspaces/pip");
   await expect(page.getByTestId("runs-on-shared")).toHaveCount(0);
   await page.evaluate(() =>
     (window as unknown as { answerHeld: () => Promise<unknown> }).answerHeld(),
@@ -1389,7 +1426,8 @@ test("F-274: Otto's workspace save still refreshes after a second connection to 
   const oldPath = "/srv/clawtrate/workspaces/otto";
   const newPath = "/srv/clawtrate/workspaces/otto-moved";
   await expect(picker).toBeEnabled();
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   await page.evaluate(() => {
     const probe = window as unknown as Probe;
     const invoke = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
@@ -1431,23 +1469,26 @@ test("F-274: Otto's workspace save still refreshes after a second connection to 
   await releaseSave("setCommandMachine");
   await expect(picker).toHaveAccessibleName("Otto's command machine: The gateway's machine");
   await expect.poll(workspaceReads).toBe(1);
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   // A reconnect to the same gateway, with another connection key, reads the old folder again.
   const beforeReconnect = await workspaceReads();
   await patch({ connectedAt: (initial.connectedAt ?? 0) + 2 });
   await expect(page.getByRole("button", { name: "Change…" })).toBeVisible();
   await expect.poll(workspaceReads).toBeGreaterThan(beforeReconnect);
-  await expect(workspace).toHaveText(oldPath);
+  await expect(workspace).toHaveText("Otto's workspace");
+  expect(await copiedFolder(page)).toBe(oldPath);
   // The workspace save ends now: the page reads the folder again and shows the new one.
   expect(await releaseSave("setBotWorkspace")).toEqual({ workspace: newPath, asTyped: true });
-  await expect(workspace).toHaveText(newPath);
+  await expect.poll(() => copiedFolder(page)).toBe(newPath);
+  await expect(workspace).toHaveText("Otto's workspace");
 });
 
 test("F-156: Home or End onto the checked choice saves nothing and leaves the choices usable", async ({
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   const group = page
     .locator('[data-testid="approvals-file"][data-machine="media-box"]')
     .getByRole("radiogroup");
@@ -1480,7 +1521,7 @@ test("F-156: one machine's pending save keeps its choices waiting while another 
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "media-box");
   // media-box's write is held until the test lets it go.
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
@@ -1505,12 +1546,17 @@ test("F-156: one machine's pending save keeps its choices waiting while another 
     "aria-disabled",
     "true",
   );
+  // Each file is on its machine's page.
+  await backToComputer(page);
+  await machinePage(page, "The gateway's machine");
   await gatewayGroup.getByRole("radio", { name: "Ask every time" }).click();
   await expect(settingsAnnouncer(page)).toHaveText(/^Saved\. .*: Ask every time$/);
   await expect(gatewayGroup.getByRole("radio", { checked: true })).toHaveAccessibleName(
     "Ask every time",
   );
   // media-box's file is still the one its pending write was made over.
+  await backToComputer(page);
+  await machinePage(page, "media-box");
   await expect(mediaGroup.getByRole("radio", { name: "Ask every time" })).toHaveAttribute(
     "aria-disabled",
     "true",
@@ -1529,7 +1575,7 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin`, "light");
-  await openMachines(page);
+  await openMachines(page, "studio-mac");
   await page.evaluate(() => {
     const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
@@ -1546,6 +1592,8 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await confirm.getByRole("button", { name: "Remove" }).click();
   await expect(confirm.getByRole("button", { name: "Remove…" })).toBeDisabled();
   await confirm.getByRole("button", { name: "Cancel" }).click();
+  await backToComputer(page);
+  await machinePage(page, "devices");
   await page
     .getByTestId("device-list")
     .getByRole("button", { name: "Remove", exact: true })
@@ -1557,7 +1605,88 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
   await page.evaluate(() => (window as unknown as { finishRemove: () => void }).finishRemove());
   await expect(settingsAnnouncer(page)).toHaveText("Removed");
-  await expect(page.getByTestId("machine-list")).not.toContainText("studio-mac");
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
+  // The machine is gone from Computer's own list, which the devices page doesn't draw.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await backToComputer(page);
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });
+
+// Computer's first level as cards: Machines, then Paired devices, each machine's state a dot and
+// words, no filled button with full access, and each row still opening its page.
+test("Computer is cards: Machines with each state a dot and words, then the Paired devices row", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=offline`, "light");
+  await openMachines(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const body = settings.locator(".b-section-body");
+  // One label: the Paired devices row carries its own name.
+  await expect(body.locator("h4.b-group")).toHaveText(["Machines"]);
+  await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+  const cards = body.locator(".settings-card");
+  await expect(cards).toHaveCount(2);
+  await expect(body.locator("button")).toHaveCount(await cards.locator("button").count());
+  // Each machine's name and state, as before; the dot says connected only when it is.
+  for (const [name, state, tone] of [
+    ["The gateway's machine", "Connected", "ok"],
+    ["media-box", /^Last seen /, null],
+    ["studio-mac", /^Last seen /, null],
+  ] as const) {
+    const row = cards.nth(0).locator(`[data-machine="${name}"] button`);
+    await expect(row.locator(".settings-card-state")).toHaveText(state);
+    const dot = row.locator(".settings-card-dot");
+    if (tone) await expect(dot).toHaveAttribute("data-tone", tone);
+    else await expect(dot).not.toHaveAttribute("data-tone");
+  }
+  await expect(cards.nth(1).getByTestId("paired-devices")).toHaveAccessibleName("Paired devices 2");
+  await machinePage(page, "media-box");
+  await backToComputer(page);
+  await expect(cards.nth(0).locator('[data-machine="media-box"] button')).toBeFocused();
+});
+
+// A long machine name beside its state: where the two don't fit on one line, the state goes under
+// the name, left-aligned, and the name keeps the row's width. Neither is cut.
+const LONG = "Production Rendering and Video Archival Workstation 01";
+for (const size of [{ name: "320", width: 320, height: 700, phone: true }, PHONE])
+  test.describe(`a long machine name at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("the state goes under the name, and the name keeps the row's width", async ({ page }) => {
+      await openFixture(page, `${PANE}&access=admin&machine=offline`, "dark");
+      await page.evaluate((long) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        const original = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const result = await original(command);
+          if (command.type !== "readMachines") return result;
+          const view = result as { machines: Array<{ name: string }> };
+          return {
+            ...view,
+            machines: view.machines.map((row) =>
+              row.name === "studio-mac" ? { ...row, name: long } : row,
+            ),
+          };
+        };
+      }, LONG);
+      await openMachines(page);
+      const row = page.locator(`[data-machine="${LONG}"] button`);
+      const name = row.locator(".m-row-name");
+      const state = row.locator(".settings-card-state");
+      await expect(state).toHaveText(/^Last seen /);
+      const rowBox = (await row.boundingBox())!;
+      const nameBox = (await name.boundingBox())!;
+      const stateBox = (await state.boundingBox())!;
+      expect(nameBox.width).toBeGreaterThanOrEqual(rowBox.width / 2);
+      // Under the name, at its left, whole on one line.
+      expect(stateBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
+      expect(Math.abs(stateBox.x - nameBox.x)).toBeLessThanOrEqual(1);
+      expect(await state.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      // The name on at most two lines.
+      expect(nameBox.height).toBeLessThanOrEqual(
+        2 * parseFloat(await name.evaluate((each) => getComputedStyle(each).lineHeight)) + 1,
+      );
+      await picture(page, `machines-long-name-dark-${size.name}.png`);
+    });
+  });

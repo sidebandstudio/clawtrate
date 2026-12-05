@@ -75,6 +75,9 @@
   - img "New bot's picture"
   - text: Name
   - textbox "Name"
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - group:
     - paragraph: Creature
     - radiogroup "Creature":
@@ -108,6 +111,12 @@
       - radio "Pink"
       - radio "Sky"
       - radio "Lime"
+      - radio "Black"
+      - radio "White"
+      - radio "Grey"
+      - radio "Teal"
+      - radio "Navy"
+      - radio "Magenta"
     - button "Use your own picture"
   - contentinfo:
     - button "Next"

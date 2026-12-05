@@ -5,11 +5,13 @@
 // control as VoiceOver does, by its role and name, or by its test id as the Simulator checks do.
 
 import {
+  AttachmentStore,
   createBridgeSession,
   MAX_ERROR_JSON_CHARS,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
@@ -17,6 +19,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentEvent,
+  grantingGateway,
   KEY,
   openTask,
   sentTexts,
@@ -30,17 +33,20 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+import { createAttached } from "../src/attached.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
+import { Outgoing } from "../src/components/Outgoing.tsx";
 import { COMPOSER_WORDS, fieldMaxHeight } from "../src/presentation/composer.ts";
+import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
-import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { ThemeContext, themeFor, type BubbleChoice, S } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 
 const native = vi.hoisted(() => ({
@@ -53,7 +59,9 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -64,7 +72,9 @@ vi.mock("react-native", async () => {
     }),
     KeyboardAvoidingView: "KeyboardAvoidingView",
     useWindowDimensions: () => native.window,
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: (node: unknown, event: string) => {
         if (event === "focus") native.focused.push(node);
@@ -73,6 +83,7 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
@@ -136,6 +147,7 @@ function runtimeOf(
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
   const runtime = {
+    client,
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = refuse?.(command);
@@ -145,6 +157,11 @@ function runtimeOf(
     // Where each task history shown was read, as the app's runtime keeps it.
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
+    // Files have checks of their own (attachments.test.ts).
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
   } as unknown as Runtime;
   return { runtime, commands };
 }
@@ -170,6 +187,7 @@ type Screen = {
   autoFocus?: boolean;
   newTask?: boolean;
   dark?: boolean;
+  bubbles?: BubbleChoice;
   state?: (state: ClawtrateState) => ClawtrateState;
   /** A command the runtime refuses, as the app's would with this error. */
   refuse?: (command: BridgeCommand) => Error | null;
@@ -210,7 +228,7 @@ async function draw(
       { value: runtime },
       createElement(
         ThemeContext.Provider,
-        { value: themeFor(each.dark ? "dark" : "light") },
+        { value: themeFor(each.dark ? "dark" : "light", each.bubbles) },
         createElement(Live, each),
       ),
     );
@@ -250,7 +268,8 @@ const buttons = (drawn: Drawn, name: string) =>
   );
 const field = (drawn: Drawn) => one(drawn, "composer-field");
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
-const press = (node: ReactTestInstance) => act(async () => node.props.onPress());
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 /** Type a message and press Send. */
 async function sendText(drawn: Drawn, text: string) {
   await type(drawn, text);
@@ -388,17 +407,134 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
     expect(input.focus).toHaveBeenCalled();
     expect(native.focused).toEqual([input]);
-    // Sent only once the gateway has it: until then, Sending (#4).
-    expect(native.announced).toEqual(["Sending"]);
+    // Sent only once the gateway has it: until then, Sending (#4). The run's start is the
+    // status line's to say.
+    expect(native.announced).toEqual(["Otto is working", "Sending"]);
     expect(field(drawn).props.value).toBe("");
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(native.announced).toEqual(["Sending", "Sent"]);
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent"]);
+    client.stop();
+  });
+
+  it("what comes in while the chat still goes to the end is followed; a drag, or a chat left elsewhere, isn't", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client);
+    const view = () => one(drawn, "transcript").props;
+    const at = (y: number, height: number) =>
+      act(async () =>
+        view().onScroll({
+          nativeEvent: {
+            contentOffset: { x: 0, y },
+            contentSize: { width: 390, height },
+            layoutMeasurement: { width: 390, height: 500 },
+          },
+        }),
+      );
+    const grow = (height: number) => act(async () => view().onContentSizeChange(390, height));
+    await act(async () =>
+      view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
+    );
+    await grow(3_000);
+    await at(0, 3_000);
+    scroll.scrollToEnd.mockClear();
+    // Not at the end: nothing is followed.
+    await grow(3_050);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await sendText(drawn, "Check the disk");
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: true });
+    // On its way there, the message and then the bot's card come in: the chat goes to the new end.
+    await at(1_200, 3_050);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_150);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    await at(2_400, 3_150);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_400);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    // Once there, a chat that goes elsewhere, as VoiceOver's scroll takes it, is followed no more.
+    await at(2_900, 3_400);
+    // There, what comes in is followed also when a scroll event brings its height first.
+    await sendText(drawn, "And the logs");
+    await at(2_900, 3_700);
+    await at(2_950, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_700);
+    expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    await at(3_200, 3_700);
+    // Dragged up a point at a time past the near-end margin, the chat has left the end as one
+    // move takes it: what comes in then stays below.
+    await act(async () => view().onScrollBeginDrag());
+    for (let y = 3_199; y >= 3_100; y -= 1) await at(y, 3_700);
+    scroll.scrollToEnd.mockClear();
+    await grow(3_750);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    const left = async (y: number, height: number) => {
+      await at(y, height);
+      scroll.scrollToEnd.mockClear();
+      await grow(height + 100);
+      expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    };
+    await left(1_000, 3_700);
+    // Nor on the way there, once the reader drags it, or it has come to rest short of the end.
+    await sendText(drawn, "And the backups");
+    await at(1_500, 3_800);
+    await act(async () => view().onScrollBeginDrag());
+    // At once: what comes in before the drag's first scroll event moves nothing.
+    scroll.scrollToEnd.mockClear();
+    await grow(3_850);
+    expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+    await left(1_400, 3_850);
+    await sendText(drawn, "And the rest");
+    await at(1_500, 3_950);
+    await act(async () => view().onMomentumScrollEnd());
+    await left(1_400, 3_950);
     client.stop();
   });
 });
 
 describe("sending (F-075, F-106, F-287)", () => {
+  it("F-064: saved and newly accepted messages use the selected fill and text, while a waiting message keeps its delivery style", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = () => ({ messages: [userRow("Earlier note", "first", 1)] });
+    const { client, transcript } = await openTask({ gateway });
+    const answer = deferred<unknown>();
+    gateway.handlers["chat.send"] = () => answer.promise;
+    const drawn = await draw(client, { bubbles: "neutral" });
+    try {
+      const colors = (id: string, fill: string, ink: string) => {
+        const bubble = one(drawn, id);
+        expect(bubble.props.style).toMatchObject({
+          backgroundColor: fill,
+          borderRadius: S["radius-lg"],
+          maxWidth: "78%",
+        });
+        expect(bubble.find((node) => (node.type as string) === "Text").props.style[0].color).toBe(
+          ink,
+        );
+      };
+      await sendText(drawn, "Another note");
+      colors("outgoing-waiting", LIGHT["bg-bubble"], LIGHT.text);
+      answer.resolve({ runId: "run-bubbles", status: "started" });
+      await settle(() => transcript().outbox[0]?.status === "sent");
+      for (const dark of [false, true]) {
+        const c = dark ? DARK : LIGHT;
+        for (const bubbles of ["neutral", "accent"] as const) {
+          await drawn.update({ dark, bubbles });
+          const fill = c[bubbles === "neutral" ? "bg-inverse" : "bubble-user"];
+          const ink = c[bubbles === "neutral" ? "text-inverse" : "bubble-user-text"];
+          colors("outgoing-accepted", fill, ink);
+          colors("turn-user", fill, ink);
+          expect(one(drawn, "outgoing").props.style.alignItems).toBe("flex-end");
+          expect(one(drawn, "turn-user").props.style.alignSelf).toBe("flex-end");
+        }
+      }
+    } finally {
+      await act(async () => drawn.renderer.unmount());
+      client.stop();
+    }
+  });
+
   it("F-106: the message shows at once from core's outbox, then in your colour, then as history holds it, exactly once", async () => {
     const { client, gateway, transcript } = await openTask();
     const answer = deferred<unknown>();
@@ -441,6 +577,7 @@ describe("sending (F-075, F-106, F-287)", () => {
     gateway.dropAll();
     await settle(() => client.state.connection.status !== "connected");
     await sendText(drawn, "While you were away");
+    native.announced = native.announced.filter((words) => words !== "Otto is working");
     expect(native.announced).toEqual(["Sends when reconnected"]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "While you were away, Sends when reconnected",
@@ -463,7 +600,13 @@ describe("sending (F-075, F-106, F-287)", () => {
     };
     await sendText(drawn, "Try this");
     await settle(() => transcript().outbox[0]?.status === "failed");
-    expect(native.announced).toEqual(["Sending", "Failed to send"]);
+    // The run it would have started ended as the desktop says it (`lifecycleWords`).
+    expect(native.announced).toEqual([
+      "Otto is working",
+      "Sending",
+      "Failed to send",
+      "Otto couldn't finish",
+    ]);
     expect(one(drawn, "outgoing-waiting").props.accessibilityLabel).toBe(
       "Try this, Failed to send",
     );
@@ -626,6 +769,69 @@ describe("sending (F-075, F-106, F-287)", () => {
   });
 });
 
+describe("a message in the outbox, to VoiceOver", () => {
+  it("reads its caption with it when the caption says more than its state, as an unconfirmed one's does", async () => {
+    const unconfirmed: OutgoingMessage = {
+      id: "m-1",
+      text: "Check the disk",
+      mode: "new",
+      status: "unconfirmed",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: 1,
+      error: null,
+      attachments: [],
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(Outgoing, { row: outgoingRow(unconfirmed, true), onAction: () => {} }),
+        ),
+      );
+    });
+    const bubble = renderer.root.find((node) => node.props.testID === "outgoing-accepted");
+    expect(bubble.props.accessibilityLabel).toBe(
+      `Check the disk, Sent. ${OUTBOX_WORDS.unconfirmed}`,
+    );
+    renderer.unmount();
+  });
+
+  it("says Sent of a steer of files alone, with what its caption adds", async () => {
+    const steer: OutgoingMessage = {
+      id: "m-2",
+      text: "",
+      mode: "steer",
+      status: "sent",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: 1,
+      error: null,
+      attachments: [],
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("light") },
+          createElement(Outgoing, { row: outgoingRow(steer, true), onAction: () => {} }),
+        ),
+      );
+    });
+    const caption = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "outgoing-caption",
+    );
+    expect(caption.props.accessibilityElementsHidden).toBe(false);
+    expect(caption.children.join("")).toBe(`Sent. ${OUTBOX_WORDS.steerAsked}`);
+    renderer.unmount();
+  });
+});
+
 describe("drafts (F-073)", () => {
   /** The state with the gateway named as `gatewayId`, or not yet named. */
   const named =
@@ -673,18 +879,28 @@ describe("drafts (F-073)", () => {
     read.resolve();
     await act(() => drafts.ready);
     expect(field(drawn).props.value).toBe("Half a thought");
-    // Words typed in another task before the read stay as typed.
-    const early = createDrafts({
-      ...storage,
-      get: async (key) => {
-        await read.promise;
-        return storage.get(key);
+    // Words typed in another task before the read stay as typed: the store's read, held until
+    // after the edit, has that task's draft, and it does not replace them.
+    const earlyRead = deferred<void>();
+    const early = createDrafts(
+      {
+        ...storage,
+        get: async (key) => {
+          await earlyRead.promise;
+          return storage.get(key);
+        },
       },
-    });
+      client.store,
+    );
     const otherDrawn = await draw(client, { task: OTHER }, early);
     await type(otherDrawn, "Typed at once");
+    expect(JSON.parse(storage.data.get(DRAFTS_KEY)!).drafts).toMatchObject({
+      [draftKey(client.state.connection, OTHER.key)]: "About the backups",
+    });
+    earlyRead.resolve();
     await act(() => early.ready);
     expect(field(otherDrawn).props.value).toBe("Typed at once");
+    expect(early.get(draftKey(client.state.connection, OTHER.key))).toBe("Typed at once");
     otherDrawn.renderer.unmount();
     // Sent, it leaves the field at once, and the store once the gateway has the message.
     await press(one(drawn, "send"));
@@ -993,6 +1209,31 @@ describe("where Send goes: the gateway the screen was opened on", () => {
   });
 });
 
+describe("a gateway forgotten while a send is out", () => {
+  it("brings nothing back to the draft when the send then fails", async () => {
+    const { client } = await openTask();
+    const drafts = createDrafts(memoryStorage(), client.store);
+    const drawn = await draw(
+      client,
+      {
+        refuse: (command) => {
+          if (command.type !== "sendMessage") return null;
+          // Use another gateway, while the send is out.
+          void drafts.forget();
+          return new Error("Not connected to the gateway.");
+        },
+      },
+      drafts,
+    );
+    await sendText(drawn, "Sent as I left");
+    await act(() => sleep(10));
+    expect(drafts.get(draftKey(client.state.connection, KEY))).toBe("");
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+    client.stop();
+  });
+});
+
 describe("Stop (F-097)", () => {
   it("is beside Send while a run this device can stop goes on; pressed, it says Stopping at once, and the run's end shows as core says", async () => {
     const { client, gateway, transcript } = await openTask();
@@ -1012,7 +1253,8 @@ describe("Stop (F-097)", () => {
     await press(one(drawn, "stop"));
     expect(texts(drawn, "stopping")).toEqual(["Stopping…"]);
     expect(all(drawn, "stop")).toHaveLength(0);
-    expect(native.announced).toEqual(["Sending", "Sent", "Stopping"]);
+    // "Stopping" once: the run's own lifecycle says it, as core has it stopping.
+    expect(native.announced).toEqual(["Otto is working", "Sending", "Sent", "Stopping"]);
     await settle(() => gateway.calls("chat.abort").length === 1);
     const { runId } = gateway.calls("chat.abort")[0] as { runId: string };
     gateway.emit("chat", { runId, sessionKey: KEY, seq: 2, state: "aborted", stopReason: "rpc" });
@@ -1066,8 +1308,8 @@ describe("a new task (F-282)", () => {
     await type(drawn, "Start a report");
     const send = one(drawn, "send");
     await act(async () => {
-      send.props.onPress();
-      send.props.onPress();
+      send.props.onPress({ nativeEvent: {} });
+      send.props.onPress({ nativeEvent: {} });
     });
     await settle(() => drawn.created.length === 1);
     expect(drawn.created).toEqual(["agent:otto:fresh"]);
@@ -1150,6 +1392,22 @@ describe("a new task (F-282)", () => {
     expect(texts(drawn, "new-task-refused")).toEqual([
       `${COMPOSER_WORDS.notStarted}Not now, for ${REDACTED}`,
     ]);
+    // It stays while its creation is there, and goes with it.
+    await act(() => sleep(20));
+    expect(all(drawn, "new-task-refused")).toHaveLength(1);
+    await press(buttons(drawn, "Dismiss")[0]!);
+    await settle(() => client.state.creations.length === 0);
+    expect(all(drawn, "new-task-refused")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("takes a tap on a creation's button at once while the keyboard is up, as the chat does", async () => {
+    const { client } = await openTask();
+    const drawn = await draw(client, { newTask: true });
+    expect(one(drawn, "new-task").props).toMatchObject({
+      keyboardDismissMode: "on-drag",
+      keyboardShouldPersistTaps: "handled",
+    });
     client.stop();
   });
 
@@ -1221,6 +1479,33 @@ describe("a new task (F-282)", () => {
     expect(JSON.stringify(reason).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
     expect(reason.length).toBeLessThan(why.length);
     expect(gateway.calls("sessions.create")).toEqual([]);
+    client.stop();
+  });
+
+  it("refused by core after it made the creation and before it asked the gateway, the words come back to the field", async () => {
+    const { client, gateway } = await openTask();
+    const drawn = await draw(client, {
+      newTask: true,
+      refuse: (command) => {
+        // As the task is asked for, the connection drops and another gateway answers there: core
+        // drops the creation it made, having asked the gateway nothing.
+        if (command.type === "createTask") {
+          gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
+          gateway.dropAll();
+        }
+        return null;
+      },
+    });
+    await sendText(drawn, "Start a report");
+    await settle(() => client.state.connection.gatewayId === "another-gateway");
+    await settle(() => client.state.creations.length === 0);
+    expect(gateway.calls("sessions.create")).toEqual([]);
+    // Back on the gateway it was written for, the words are in its field.
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
+    gateway.dropAll();
+    await settle(() => client.state.connection.gatewayId === "gateway-test");
+    await act(() => sleep(20));
+    expect(field(drawn).props.value).toBe("Start a report");
     client.stop();
   });
 

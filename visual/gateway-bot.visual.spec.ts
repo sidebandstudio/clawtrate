@@ -46,7 +46,8 @@ const ownWait = (status: "waiting" | "done") =>
   `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: state.tasksByBot.main.map((task) => task.key === "${OWN_MAIN}" ? { ...task, status: "${status}", waitingFor: ${status === "waiting" ? '"question"' : "undefined"}, waitingSince: ${status === "waiting" ? "Date.now()" : "undefined"} } : task) } })`;
 
 /** A second task of the gateway's own bot, for this check only: a copy of its main conversation. */
-const SECOND_OWN = `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: [...state.tasksByBot.main, { ...state.tasksByBot.main[0], key: "agent:main:hallway", sessionId: "main-hallway", title: "Hallway motion sensor", unread: false, updatedAt: state.tasksByBot.main[0].updatedAt - 60000 }] }, transcripts: { ...state.transcripts, "agent:main:hallway": { ...state.transcripts["${OWN_MAIN}"], sessionKey: "agent:main:hallway" } } })`;
+// A task of its own beside its main conversation: a copy of that row, not marked main.
+const SECOND_OWN = `(state) => ({ ...state, tasksByBot: { ...state.tasksByBot, main: [...state.tasksByBot.main, { ...state.tasksByBot.main[0], key: "agent:main:hallway", sessionId: "main-hallway", title: "Hallway motion sensor", isMain: undefined, unread: false, updatedAt: state.tasksByBot.main[0].updatedAt - 60000 }] }, transcripts: { ...state.transcripts, "agent:main:hallway": { ...state.transcripts["${OWN_MAIN}"], sessionKey: "agent:main:hallway" } } })`;
 
 /** The search palette's results for `query`. */
 async function palette(page: Page, query: string) {
@@ -56,10 +57,12 @@ async function palette(page: Page, query: string) {
   return found;
 }
 
+/** Settings › General › Other chats, where the gateway's own bot's switch is. */
 async function advanced(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
   return settings;
 }
 
@@ -202,11 +205,13 @@ test.describe("the gateway's own bot", () => {
   }) => {
     await openFixture(page, `bot=main&task=${OWN_MAIN}&panel=closed&gatewaybot=on`, "light");
     await setState(page, ownWait("waiting"));
+    // Its main conversation: the heading is the bot's name (docs/design/bot-opens-main.md).
     const heading = page.getByRole("heading", { level: 1 });
-    await expect(heading).toHaveText("Main");
+    await expect(heading).toHaveText("main");
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("main. Show details.");
     await expect(page.getByTestId("transcript")).toContainText(OWN_WORDS);
     const settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("transcript")).toContainText(OWN_WORDS);
     await expect(railBot(page, "main")).toBeVisible();
@@ -319,7 +324,7 @@ test.describe("the gateway's own bot", () => {
   }) => {
     await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`, "light");
     const settings = await advanced(page);
-    const toggle = settings.getByRole("switch", { name: "Show the gateway's own bot" });
+    const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(/scheduled runs that name no bot land on it/);
     await toggle.click();
@@ -343,7 +348,7 @@ test.describe("the gateway's own bot", () => {
     // The Main Bot, which Clawtrate made, is an ordinary row beside it.
     await expect(railBot(page, "Juniper").getByTestId("primary-star")).toHaveCount(0);
     await advanced(page);
-    await page.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await page.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(railBot(page, "main")).toHaveCount(0);
   });
@@ -376,10 +381,11 @@ test.describe("the gateway's own bot", () => {
     // Opened from a search result, out of the rail's rule.
     const found = await palette(page, "porch");
     await found.getByTestId("search-group-messages").getByRole("option").first().click();
-    await expect(heading).toHaveText("Main");
+    // Its main conversation: the heading is the bot's name (docs/design/bot-opens-main.md).
+    await expect(heading).toHaveText("main");
     // The switch on, then another task of the same bot.
     let settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     const own = railBot(page, "main").first();
     if ((await own.getAttribute("aria-expanded")) !== "true") await own.click();
@@ -387,7 +393,7 @@ test.describe("the gateway's own bot", () => {
     await expect(heading).toHaveText("Hallway motion sensor");
     // The switch off again: nobody opened another bot, so it stays.
     settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(heading).toHaveText("Hallway motion sensor");
     await expect(railBot(page, "main")).toBeVisible();
@@ -488,12 +494,14 @@ test.describe("the gateway's own bot", () => {
     // A second task of its own, which the search below finds.
     await setState(page, SECOND_OWN);
     const settings = await advanced(page);
-    await settings.getByRole("switch", { name: "Show the gateway's own bot" }).click();
+    await settings.getByRole("switch", { name: "The gateway's own bot" }).click();
     await page.keyboard.press("Escape");
     await expect(railBot(page, "main")).toHaveCount(0);
-    // Another bot opens: the first the rail lists, Juniper.
+    // Another bot opens: the first the rail lists, Juniper, on its main conversation, which the
+    // gateway has none of yet (docs/design/bot-opens-main.md).
     await expect(transcript).not.toContainText(OWN_WORDS);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Heat pump/);
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing here yet");
     // A message found in one of its tasks opens that task. Opened, the bot is in the rail until
     // another is opened.
     const found = await palette(page, "porch");
@@ -548,9 +556,7 @@ for (const size of SHOWN) {
     }) => {
       await openFixture(page, `${OTTO_DISK}&panel=closed&gatewaybot=off`);
       const settings = await advanced(page);
-      await expect(
-        settings.getByRole("switch", { name: "Show the gateway's own bot" }),
-      ).toBeVisible();
+      await expect(settings.getByRole("switch", { name: "The gateway's own bot" })).toBeVisible();
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`gateway-bot-setting-${size.name}.png`);
     });

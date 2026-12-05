@@ -2,13 +2,13 @@
 - status
 - navigation "Bots":
   - button "Routines"
-  - 'button "Sort bots: Manual, this device only"'
+  - 'button "Sort bots: Your order, this device only"'
   - button "Search"
   - list:
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
       - list "Otto's tasks":
@@ -37,11 +37,14 @@
     - menuitem "Show tasks"
     - separator
     - menuitem "Pin"
+    - menuitem "Move up"
     - menuitem "Move down"
     - separator
-    - menuitem "Copy conversation ID"
-    - separator
     - menuitem "Hide from sidebar"
+    - separator
+    - menuitem "Duplicate…" [disabled]: Duplicate… Duplicating Juniper needs admin access.
+    - menuitem "Export…"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

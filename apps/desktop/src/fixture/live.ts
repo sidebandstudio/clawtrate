@@ -8,11 +8,13 @@ import {
   applyQuestionRequested,
   emptyActivity,
   INTERACTIVE_SCOPES,
+  MAX_TEXT_BLOCK_CHARS,
   newRun,
   notRunRetryKey,
   parseExecApproval,
   RawTable,
   retryPlan,
+  STOPPED_BEFORE_IT_REACHED,
   type ApprovalCard,
   type BridgeCommand,
   type ClawtrateState,
@@ -22,6 +24,7 @@ import {
   type Step,
   type Transcript,
   type TranscriptBlock,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { OPEN_TASK } from "./data.ts";
 
@@ -38,6 +41,7 @@ export const LIVE_SCENES = [
   "run-thinking",
   "run-working",
   "run-streaming",
+  "run-quiet",
   "run-waiting",
   "run-question",
   "run-queued",
@@ -47,7 +51,11 @@ export const LIVE_SCENES = [
   "run-finished-before-stop",
   "run-failed",
   "not-run-api-key",
+  "not-run-no-account",
   "not-run-other",
+  "not-run-sign-in",
+  "not-run-billing",
+  "not-run-setting-up",
   "not-run-files-gone",
   "not-run-computer-use",
   "not-run-computer-use-repeat",
@@ -61,18 +69,23 @@ export const LIVE_SCENES = [
   "send-failed",
   "send-unknown",
   "stopped-not-sent",
+  "not-sent-stopped-before-it-ran",
   "not-sent-another-gateway",
   "not-sent-files-unavailable",
   "queued-refused",
   "offline-send",
   "message-actions",
   "message-actions-read",
+  "drafts",
   "message-thread-question",
   "message-thread-failed",
+  "message-long",
+  "message-long-failed",
   "run-stopped-with",
   "run-stopped-follow-up",
   "run-stopped-timeouts",
   "run-reasoning",
+  "steer-no-reply",
 ] as const;
 
 export type LiveScene = (typeof LIVE_SCENES)[number];
@@ -213,6 +226,74 @@ function withRun(
 const readStep = (now: number, change: Partial<Step> = {}) =>
   toolStep("call-read-1", "read", { path: "/var/log/backup/backup-2026-11-15.log" }, now, change);
 
+const STEER = "Only the photos folder, please.";
+
+/**
+ * History holds the message, the run's read and a steer the gateway took into that run, which
+ * then finished with no message after it (#1244): the run as the engine keeps it, its record of
+ * the steer included, once the outbox has given both messages up to their rows.
+ */
+function withSteerUnanswered(state: ClawtrateState, now: number): ClawtrateState {
+  const at = (seconds: number) => now - seconds * SECOND;
+  const path = { path: "/var/log/backup/backup-2026-11-15.log" };
+  return withTranscript(interactive(state), (transcript) => ({
+    ...transcript,
+    items: [
+      ...transcript.items,
+      {
+        id: "row-ask:90",
+        role: "user",
+        timestamp: at(42),
+        blocks: [{ kind: "text", text: ASK }],
+        model: null,
+        messageId: "row-ask",
+        idempotencyKey: "msg-1",
+      },
+      {
+        id: "row-read:91",
+        role: "assistant",
+        timestamp: at(30),
+        blocks: [
+          {
+            kind: "tool-call",
+            callId: "call-read-1",
+            name: "read",
+            argumentsText: JSON.stringify(path, null, 2),
+            result: { isError: false, text: "Backup finished 02:14, 41 GB written." },
+          },
+        ],
+        model: null,
+      },
+      {
+        id: "row-steer:92",
+        role: "user",
+        timestamp: at(26),
+        blocks: [{ kind: "text", text: STEER }],
+        model: null,
+        messageId: "row-steer",
+        idempotencyKey: "msg-steer",
+      },
+    ],
+    outbox: [],
+    runs: [
+      run(now, {
+        state: "completed",
+        messageId: null,
+        anchorItemId: "row-ask:90",
+        anchorKeyed: true,
+        textComplete: true,
+        endedAt: at(20),
+        steps: [readStep(at(30), { status: "done", endedAt: at(29) })],
+        steers: ["msg-steer"],
+        // The read after its end held every row of it.
+        endReadWhole: true,
+      }),
+    ],
+    approvals: [],
+    questions: [],
+  }));
+}
+
 const THINKING =
   "The backup log ends with a clean summary, so last night's run finished. The disk is the open question: the media folder grew by about 40 GB this week, and the transcode cache is the likeliest reason. I'll check its size before suggesting anything.";
 
@@ -286,6 +367,54 @@ function question(now: number): QuestionCard {
  * the gateway's row id, the bot's report has reactions, and a later message of yours replies to
  * an earlier answer of Otto's (F-066, F-067, F-283).
  */
+/** The long scenes' person's message: notes from a move, numbered so its end shows. */
+const LONG_ASK = Array.from(
+  { length: 120 },
+  (_, i) =>
+    `${i + 1}. The box marked "kitchen ${i + 1}" holds plates, two pans and the spare kettle; it goes on the bottom shelf in the garage until the new cupboards are fitted.`,
+).join("\n\n");
+/** The long scenes' answer: a plan, a section per box, ending on a line of its own. */
+const LONG_ANSWER = `${Array.from(
+  { length: 90 },
+  (_, i) =>
+    `### Box ${i + 1}\n\nUnpack it on the second weekend. Check the plates for chips, keep the spare kettle in its box, and note anything missing in the shared list so it can be replaced before the guests arrive.`,
+).join("\n\n")}\n\nThat is the whole plan, box by box.`;
+
+/**
+ * The long scenes' two items: whole, as a read of the item gives them, or as the conversation
+ * keeps them, each text cut to its bound and marked so.
+ */
+export function longItems(at: number, kept: boolean): TranscriptItem[] {
+  // As the state cuts it: the longest start whose JSON form fits the bound.
+  const text = (whole: string) => {
+    if (!kept) return whole;
+    let shown = whole.slice(0, MAX_TEXT_BLOCK_CHARS);
+    while (JSON.stringify(shown).length > MAX_TEXT_BLOCK_CHARS) shown = shown.slice(0, -1);
+    return shown;
+  };
+  const cut = kept ? { cut: ["blocks[0].text"] } : {};
+  return [
+    {
+      id: "row-long-ask:200",
+      role: "user",
+      timestamp: at,
+      blocks: [{ kind: "text", text: text(LONG_ASK) }],
+      model: null,
+      messageId: "row-long-ask",
+      ...cut,
+    },
+    {
+      id: "row-long-answer:201",
+      role: "assistant",
+      timestamp: at + 40 * SECOND,
+      blocks: [{ kind: "text", text: text(LONG_ANSWER), messageId: "row-long-answer" }],
+      model: null,
+      messageId: "row-long-answer",
+      ...cut,
+    },
+  ];
+}
+
 function withMessages(state: ClawtrateState): ClawtrateState {
   return withTranscript(state, (transcript) => {
     const items = transcript.items.map((each, index) => {
@@ -338,6 +467,58 @@ function withMessages(state: ClawtrateState): ClawtrateState {
       },
     };
   });
+}
+
+/** A bot's drafts for somewhere else, one of each kind, the first one discarded (`drafts.ts`). */
+function withDrafts(state: ClawtrateState, now: number): ClawtrateState {
+  const turns: Array<[string, string]> = [
+    [
+      "Draft me a reply to Rin's post. Friendly, no link.",
+      "Here's one that agrees with her and names what you build on.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme. That's the deal with an open licence: build on it, credit it, and don't pretend you made the whole thing yourself.\n\nEnd draft",
+    ],
+    [
+      "Shorter, please.",
+      "Draft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme. Build on it, credit it.\n\nEnd draft\n\nWant it warmer?",
+    ],
+    [
+      "Now an email to Dana moving Thursday's review to 3 PM.",
+      "Draft email\n\nTo: Dana Whitfield\n\nSubject: Moving Thursday's review to 3 PM\n\nHi Dana,\n\nCould we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room.\n\nThanks\n\nEnd draft",
+    ],
+    [
+      "Text Sam that I'm running late.",
+      "Draft message for WhatsApp\n\nTo: Sam Ortiz\n\nRunning about 15 minutes late, sorry! Order for me if you're hungry.\n\nEnd draft",
+    ],
+    [
+      "And a post for Bluesky about the release.",
+      "Draft post for Bluesky\n\nThe media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full.\n\nEnd draft",
+    ],
+  ];
+  const items: TranscriptItem[] = turns.flatMap(([ask, answer], index) => {
+    const at = now - (turns.length - index) * 120 * SECOND;
+    return [
+      {
+        id: `draft-ask-${index}:${index * 2}`,
+        role: "user",
+        timestamp: at,
+        blocks: [{ kind: "text", text: ask }],
+        model: null,
+        messageId: `draft-ask-${index}`,
+      },
+      {
+        id: `draft-${index}:${index * 2 + 1}`,
+        role: "assistant",
+        timestamp: at + 20 * SECOND,
+        blocks: [{ kind: "text", text: answer, messageId: `draft-${index}` }],
+        model: null,
+        messageId: `draft-${index}`,
+      },
+    ];
+  });
+  return withTranscript(state, (transcript) => ({
+    ...transcript,
+    items,
+    reactions: { "draft-0": [{ emoji: "🗑️", count: 1, mine: true }] },
+  }));
 }
 
 export function liveScene(
@@ -414,6 +595,19 @@ export function liveScene(
       return { initial: interactive(withMessages(base)), steps: [] };
     case "message-actions-read":
       return { initial: withMessages(base), steps: [] };
+    case "drafts":
+      return { initial: withDrafts(interactive(base), now), steps: [] };
+    case "message-long":
+    case "message-long-failed":
+      // A long message of the person's and a longer answer, each kept only to its start (#1257);
+      // in the failed scene the gateway doesn't answer the read for the rest.
+      return {
+        initial: withTranscript(interactive(withMessages(base)), (transcript) => {
+          const at = (transcript.items.at(-1)?.timestamp ?? now) + 60 * SECOND;
+          return { ...transcript, items: [...transcript.items, ...longItems(at, true)] };
+        }),
+        steps: [],
+      };
     case "message-thread-failed":
       // A reply the gateway refused: in its thread as in the transcript, failed, with recovery.
       return {
@@ -500,10 +694,24 @@ export function liveScene(
       };
     case "run-working":
       return { initial: withRun(base, now, { steps: [readStep(now - 3 * SECOND)] }), steps: [] };
+    case "steer-no-reply":
+      return { initial: withSteerUnanswered(base, now), steps: [] };
     case "run-streaming":
       return {
         initial: withRun(base, now, {
           steps: [readStep(now - 30 * SECOND, { status: "done", endedAt: now - 29 * SECOND })],
+          text: REPLY,
+        }),
+        steps: [],
+      };
+    case "run-quiet":
+      // A reply under way that has sent nothing since (F-642): the task opened while its run went
+      // on, and the newest time its history read gives is the read's end, three minutes back.
+      return {
+        initial: withRun(base, now, {
+          origin: "history",
+          reportedStartAt: now - 250 * SECOND,
+          steps: [readStep(now - 220 * SECOND, { status: "done", endedAt: now - 190 * SECOND })],
           text: REPLY,
         }),
         steps: [],
@@ -792,6 +1000,17 @@ export function liveScene(
         }),
         steps: [],
       };
+    // One its bot has no account for (#1647): the card offers Connect an account.
+    case "not-run-no-account":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: { message: 'No API key found for provider "acme".', kind: null },
+        }),
+        steps: [],
+      };
     case "not-run-other":
       return {
         initial: withRun(base, now, {
@@ -800,6 +1019,55 @@ export function liveScene(
           endedAt: now - 2 * SECOND,
           error: {
             message: "Error: The session is being moved to another machine. Try again in a minute.",
+            kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // The owner's case (#1649, F-654): a message the gateway couldn't run, its words none of the
+    // card's known kinds, as OpenClaw 2026.11.10 writes a provider refusing the account's
+    // sign-in; Get help says what it was.
+    case "not-run-sign-in":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
+            kind: null,
+          },
+        }),
+        steps: [],
+      };
+    // A run the provider refused for billing, its typed reason on the run's end (F-654).
+    case "not-run-billing":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "⚠️ The AI service reported a billing problem. Check your account's credit balance and usage limits before trying again.",
+            kind: null,
+            reason: "billing",
+          },
+        }),
+        steps: [],
+      };
+    // A task's first message the gateway couldn't run while the task was still being set up
+    // (#1314, OpenClaw 2026.11.11 and 2026.11.12): its words, which the card doesn't show.
+    case "not-run-setting-up":
+      return {
+        initial: withRun(base, now, {
+          state: "failed",
+          reportedStartAt: null,
+          endedAt: now - 2 * SECOND,
+          error: {
+            message:
+              "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request",
             kind: null,
           },
         }),
@@ -992,6 +1260,33 @@ export function liveScene(
         ),
         steps: [],
       };
+    // A message sent again while the bot worked, which the gateway says was stopped before it ran
+    // (#1299): Not sent, as a withdrawn steer, with Clawtrate's words.
+    case "not-sent-stopped-before-it-ran":
+      return {
+        initial: withRun(
+          base,
+          now,
+          {
+            state: "stopped",
+            stopRequestedAt: now - 3 * SECOND,
+            endedAt: now - 2 * SECOND,
+            text: REPLY,
+          },
+          {
+            outbox: [
+              message("msg-3", "Then send me a summary.", now - 3 * SECOND, {
+                status: "not-sent",
+                steer: "withdrawn",
+                runId: null,
+                notSentReason: "stopped-before-it-ran",
+                error: STOPPED_BEFORE_IT_REACHED,
+              }),
+            ],
+          },
+        ),
+        steps: [],
+      };
     case "queued-refused":
       return {
         initial: withTranscript(interactive(base), (transcript) => ({
@@ -1055,6 +1350,9 @@ export function liveScene(
  * queues; Stop goes through stopping to stopped. Returns undefined for a
  * command it does not handle.
  */
+/** What the fixture stands in for a credential the client holds, in a task's title. */
+export const FIXTURE_HELD = "held-credential";
+
 export function liveCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1065,6 +1363,13 @@ export function liveCommand(
 ): Promise<unknown> | undefined {
   const now = Date.now();
   const update = (change: (t: Transcript) => Transcript) => set(withTranscript(get(), change));
+  /** The conversation a command names, when the fixture holds it; else the open task, as before. */
+  const updateAt = (key: string, change: (t: Transcript) => Transcript) => {
+    const state = get();
+    const current = state.transcripts[key];
+    if (!current) return update(change);
+    set({ ...state, transcripts: { ...state.transcripts, [key]: change(current) } });
+  };
   switch (command.type) {
     case "requestAccess": {
       set(upgrade(get(), { status: "requesting" }));
@@ -1086,7 +1391,7 @@ export function liveCommand(
         const file = files.get(each);
         return file ? [file] : [];
       });
-      update((transcript) => {
+      updateAt(command.key, (transcript) => {
         const active = transcript.runs.find((each) =>
           ["running", "waiting", "stopping"].includes(each.state),
         );
@@ -1352,6 +1657,23 @@ export function liveCommand(
     case "setShowGatewayBot":
       set({ ...get(), showGatewayBot: command.on });
       return Promise.resolve();
+    case "linkTasks": {
+      // As the client builds them: tasks listed on this gateway, never one whose title carries the
+      // credential the fixture stands in for (FIXTURE_HELD).
+      const { connection, tasksByBot } = get();
+      const tasks = Object.values(tasksByBot).flat();
+      const gateway = connection.gatewayId;
+      return Promise.resolve(
+        gateway === null
+          ? []
+          : command.keys.flatMap((key) => {
+              const task = tasks.find((each) => each.key === key);
+              return task && !task.title.includes(FIXTURE_HELD)
+                ? [{ link: { gateway, key }, title: task.title }]
+                : [];
+            }),
+      );
+    }
     case "readComposerMenu":
       // As the gateway lists them for Otto's task: the library skills it has (the person's own and a
       // team skill), its skills and commands; or the bots and a routine.

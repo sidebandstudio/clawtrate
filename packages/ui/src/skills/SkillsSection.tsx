@@ -1,4 +1,4 @@
-// Settings → Skills (F-361): the gateway's skill library (`skills.library.list`) and importing a
+// Settings → General → Skills (F-361): the gateway's skill library (`skills.library.list`) and importing a
 // local SKILL.md (`skills.library.save`, `operator.write`). Picking a file previews its own name,
 // description and instructions locally as plain text cut to a bound; nothing reaches the gateway
 // until the person presses "Save to library". "Saved" is shown only after the gateway confirms,

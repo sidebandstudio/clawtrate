@@ -7,7 +7,7 @@
 
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { asRecord } from "./mapping.ts";
+import { asRecord, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
 import type { OutgoingAttachment } from "./client.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
@@ -31,6 +31,18 @@ export type NotRunKind =
   | "no-account"
   /** The Codex harness timed out listing its Computer Use plugins before the turn. */
   | "computer-use-timeout"
+  /**
+   * The Codex plugin couldn't identify its own processes before the turn, and says to retry: one
+   * it met could not be identified, or its look ran out of time. Sent again once by itself.
+   */
+  | "passing-fault"
+  /** The Codex plugin may not inspect its own processes before the turn. */
+  | "process-permission"
+  /**
+   * The gateway was still setting the task up when its message was dispatched (`stillSettingUp`,
+   * #1314): the model and account have nothing to do with it. Its words are not shown.
+   */
+  | "still-setting-up"
   /** Anything else: the gateway's own words. */
   | "other"
   /** The gateway said the message failed and kept no reason. */
@@ -69,7 +81,12 @@ export function notRunCause(said: string | null | undefined): NotRunCause | null
   if (!words) return { kind: "unsaid", words: null };
   const kind = kindOf(text);
   // An unknown model keeps the gateway's words too: they name the model, and what it suggests.
-  const detail = kind === "other" || kind === "model-unknown" || kind === "computer-use-timeout";
+  const detail =
+    kind === "other" ||
+    kind === "model-unknown" ||
+    kind === "computer-use-timeout" ||
+    kind === "passing-fault" ||
+    kind === "process-permission";
   return { kind, words: detail ? words : null };
 }
 
@@ -82,6 +99,21 @@ function kindOf(text: string): NotRunKind {
     )
   )
     return "computer-use-timeout";
+  // The Codex plugin's `ProcessInspectionError` (its stdio transport), word for word: its
+  // `unavailable` and `deadline` reasons, then `permission`. 2026.10.6 says `ps` where later
+  // versions say native process inspection. The gateway may put its own words around them.
+  if (
+    /\bCannot inspect Codex processes\. (?:Process identity is unavailable or invalid\. Check \/proc on Linux or (?:ps|native process inspection) on macOS, then retry\.|Process inspection exceeded its deadline\. Retry when the host is responsive\.)/.test(
+      text,
+    )
+  )
+    return "passing-fault";
+  if (
+    /\bCannot inspect Codex processes\. Check process inspection permissions \(\/proc on Linux, (?:ps|native process inspection) on macOS\), then retry\./.test(
+      text,
+    )
+  )
+    return "process-permission";
   // `Auth profile "<id>" uses <mode> auth, but <provider>/<api> <reason>.` Only the two
   // requirements read whole are ours to say; any other reason (a consent to give, an operation a
   // sign-in can't do) is the gateway's own, with its own remedy, so its words are shown.
@@ -114,7 +146,41 @@ function kindOf(text: string): NotRunKind {
   if (/^Unknown model: \S/i.test(text) || /\bThis model was not found\b/i.test(text))
     return "model-unknown";
   if (/\bNo API key found for provider "/i.test(text)) return "no-account";
+  // Asked after the kinds above: their reasons can hold any words, a model's name among them.
+  if (stillSettingUp(text)) return "still-setting-up";
   return "other";
+}
+
+/**
+ * What a run failed while its task was still being set up keeps of why, in place of the gateway's
+ * words: the phrase it is known by (`stillSettingUp`), and nothing else of the row's text.
+ */
+const SETTING_UP_SAID = "session changed before sessions.create";
+
+/**
+ * A run history rebuilt that the gateway failed before it started, and whose task's row names as
+ * its latest run, failed because the task was still being set up (#1314): history keeps only "Your
+ * request couldn't be completed." for it, the row the gateway's own words. The row is the history's
+ * `sessionInfo` when it names a failure, else the task's row, and counts only when it says that run
+ * failed. The run then says it was that kind after a reload too, but only over those general words
+ * (a reason history kept is the gateway's own, and stays), and only while nothing says it started.
+ * It keeps `SETTING_UP_SAID`, none of the row's words.
+ */
+export function settingUpByRow(
+  runs: Run[],
+  info: Record<string, unknown> | null | undefined,
+  row: Record<string, unknown> | null | undefined,
+): Run[] {
+  const runId = settingUpRun(rowSaysFailed(info) ? info : row);
+  if (!runId) return runs;
+  let changed = false;
+  const settled = runs.map((run) => {
+    if (run.id !== runId || run.state !== "failed" || !run.error || run.error.quiet) return run;
+    if (reasonOf(run.error.message) !== "" || startSeen(run)) return run;
+    changed = true;
+    return { ...run, error: { ...run.error, message: SETTING_UP_SAID } };
+  });
+  return changed ? settled : runs;
 }
 
 /**
@@ -342,6 +408,29 @@ export function messageTextOf(run: Run, transcript: Transcript): string | null {
 /** The same failed run gets the same retry key on every device. */
 export function notRunRetryKey(task: string, runId: string): string {
   return `retry_${sha256Hex(utf8Bytes(JSON.stringify([task, runId]))).slice(0, 30)}`;
+}
+
+/** A run of a message sent again for one the gateway couldn't run (`notRunRetryKey`). */
+export function isNotRunRetry(runId: string): boolean {
+  return /^retry_[0-9a-f]{30}$/.test(runId);
+}
+
+/**
+ * A message this device sent that the gateway couldn't run for a passing fault of its own: it is
+ * sent again once, by itself, under the key every device's Try again uses, so the gateway runs it
+ * once however many devices or presses send it. Never a message that was itself sent again, nor
+ * one whose run the person asked to stop: Stop wins over the fault.
+ */
+export function resendsByItself(run: Run): boolean {
+  return (
+    run.origin === "local" &&
+    run.stopRequestedAt === null &&
+    !isNotRunRetry(run.id) &&
+    !isNotRunRetry(run.messageId ?? "") &&
+    !run.retryGatewayChanged &&
+    neverRan(run) &&
+    notRunCause(run.error?.message)?.kind === "passing-fault"
+  );
 }
 
 /** The retry still has a run or a keyed message in the transcript. */

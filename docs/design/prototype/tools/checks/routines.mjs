@@ -1224,6 +1224,18 @@ await p.close();
 p = await open("view=routine&routine=digest", { width: 800, height: 760 });
 check("800: the page header keeps Run now and More only", (await p.evaluate(() => getComputedStyle(document.querySelector(".r-head [data-wide]")).display)) === "none" && (await has(p, '[data-r="more"]')));
 await p.close();
+// #1130: a run's outcome is said as the app's `runOutcome` says it, from a finished event's own fields.
+p = await open("view=routine&routine=digest");
+const said = async (runId, extra) => {
+  await event(p, FIN("digest", runId, 9, 0, extra));
+  return text(p, `[data-testid="run-row"][data-run="${runId}"] .r-run-how`);
+};
+check("a skipped run keeps the first line of its reason", (await said("skip-why", { status: "skipped", completionStatus: "unknown", error: "Another run was still going.\nIt started at 8:59." })) === "Skipped: Another run was still going.");
+check("a delivery failure gives the first line of the run's error", (await said("not-sent", { completionStatus: "failed", error: "No channel is set up.\nAdd one in Settings.", deliveryError: "other words" })) === "Ran, but its result wasn't delivered: No channel is set up.");
+check("a failure with no reason says so, and the page goes on", (await said("no-why", { status: "error", completionStatus: "failed" })) === "Failed: no reason given");
+check("a success without its time or tokens names neither", (await said("bare", { durationMs: undefined, usage: undefined })) === "Succeeded");
+check("seconds are rounded to a tenth and tokens grouped", (await said("big", { durationMs: 12345, usage: { input_tokens: 9000, output_tokens: 3345, total_tokens: 12345 } })) === "Succeeded · 12.3 s · 12,345 tokens");
+await p.close();
 p = await open("motion=reduce&view=routine&routine=digest&state=running");
 check("reduced motion: nothing runs", (await p.evaluate(() => document.getAnimations().filter((a) => a.playState === "running").length)) === 0);
 await p.close();

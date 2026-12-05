@@ -1,0 +1,316 @@
+// What the iPhone's search asks the gateway, and when (docs/design/search.md, sections 6, 8 and
+// 11; `src/search.ts`): the message search after typing pauses, for the latest text, only while
+// the chosen scope shows messages; every change to the text or the connection starts again and
+// drops what an earlier one still had out; a switch of gateway empties the field.
+
+import { initialState, type ClawtrateState, type MessageSearch } from "@clawtrate/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEADLINE_MS, PAUSE_MS, POOL } from "../../../packages/ui/src/search/rules.ts";
+import { createSearch } from "../src/search.ts";
+
+const REPLY: MessageSearch = {
+  hits: [],
+  titles: {},
+  truncated: false,
+  indexing: false,
+  archivedExcluded: 0,
+};
+const reply = (word: string): MessageSearch => ({
+  ...REPLY,
+  hits: [
+    {
+      sessionKey: "agent:otto:disk",
+      sessionId: "s-disk",
+      messageId: `m-${word}`,
+      botId: "otto",
+      role: "assistant",
+      timestamp: 1,
+      snippet: word,
+    },
+  ],
+});
+
+/** The client's state, connected to one gateway unless `over` says otherwise. */
+const at = (over: Partial<ClawtrateState["connection"]> = {}): ClawtrateState => ({
+  ...initialState,
+  connection: {
+    ...initialState.connection,
+    status: "connected",
+    gatewayUrl: "wss://home.example",
+    gatewayId: "gateway-a",
+    target: 1,
+    ...over,
+  },
+});
+
+/** A search over a gateway whose answers wait until a test gives them. */
+function searching(state = at()) {
+  const now = { state };
+  const asked: Array<{
+    query: string;
+    botId: string | null;
+    answer: (reply: MessageSearch) => void;
+    refuse: (error: Error) => void;
+  }> = [];
+  const search = createSearch({
+    ask: (query, botId) =>
+      new Promise((answer, refuse) => asked.push({ query, botId, answer, refuse })),
+    read: () => now.state,
+  });
+  return { search, asked, now };
+}
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe("the message search", () => {
+  it("is asked once typing pauses for 250 ms, for the latest text, trimmed", async () => {
+    const { search, asked } = searching();
+    search.type("d");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS - 50);
+    search.type("disk ");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS - 1);
+    expect(asked).toEqual([]);
+    expect(search.get().messages).toEqual({ status: "searching" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(asked.map(({ query, botId }) => ({ query, botId }))).toEqual([
+      { query: "disk", botId: null },
+    ]);
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toMatchObject({ status: "done", reply: reply("disk") });
+  });
+
+  it("F-618: waits for the results screen to return before sending a queued search", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    search.cover(true);
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked).toHaveLength(0);
+    search.cover(false);
+    await flush();
+    expect(asked).toHaveLength(1);
+    asked[0]!.answer(REPLY);
+    await flush();
+    search.searchEach(Array.from({ length: POOL + 1 }, (_, index) => String(index)));
+    expect(asked).toHaveLength(POOL + 1);
+    search.cover(true);
+    asked[1]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(POOL + 1);
+    search.cover(false);
+    await flush();
+    expect(asked).toHaveLength(POOL + 2);
+    search.dispose();
+  });
+
+  it("F-240: a queued query never reaches the replacement gateway before Search redraws", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    search.type("disk full");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked).toHaveLength(1);
+    now.state = at({ gatewayId: "gateway-b", connectedAt: 2 });
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("asks nothing for an empty field, or one of spaces", async () => {
+    const { search, asked } = searching();
+    search.type("   ");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS * 4);
+    expect(asked).toEqual([]);
+    expect(search.get().messages).toEqual({ status: "idle" });
+  });
+
+  it("starts again at every change to the text, and drops the answer to the text before", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    const before = search.get().generation;
+    search.type("disk full");
+    // At once, before the pause: the earlier answer's rows are gone.
+    expect(search.get().generation).toBe(before + 1);
+    expect(search.get().messages).toEqual({ status: "searching" });
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "searching" });
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked.map((each) => each.query)).toEqual(["disk", "disk full"]);
+    asked[1]!.answer(reply("full"));
+    await flush();
+    expect(search.get().messages).toMatchObject({ status: "done", reply: reply("full") });
+  });
+
+  it("keeps one request out at a time: the next waits for the one before", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    search.type("disk full");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    expect(asked).toHaveLength(1);
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(asked.map((each) => each.query)).toEqual(["disk", "disk full"]);
+  });
+
+  it("gives up on a request not answered in 8 seconds, in the design's words", async () => {
+    const { search } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS + DEADLINE_MS);
+    expect(search.get().messages).toEqual({
+      status: "failed",
+      error: "the gateway didn't answer in 8 seconds",
+    });
+  });
+
+  it("asks again on Try again, after a failure", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.refuse(new Error("the search index is busy"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "failed", error: "the search index is busy" });
+    search.retry();
+    await flush();
+    expect(asked.map((each) => each.query)).toEqual(["disk", "disk"]);
+  });
+});
+
+describe("the scopes", () => {
+  it("Bots asks nothing; choosing Messages then asks for the text, once", async () => {
+    const { search, asked } = searching();
+    search.choose("bots");
+    search.type("otto");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS * 2);
+    expect(asked).toEqual([]);
+    search.choose("messages");
+    await flush();
+    expect(asked.map((each) => each.query)).toEqual(["otto"]);
+    // Back and forth again, the answer it has is kept: nothing more is asked.
+    search.choose("bots");
+    search.choose("all");
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+});
+
+describe("the connection", () => {
+  it("offline, nothing is asked and the search says so; once connected the text is asked once", async () => {
+    const { search, asked, now } = searching(at({ status: "reconnecting" }));
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS * 2);
+    expect(asked).toEqual([]);
+    expect(search.get().messages).toEqual({ status: "offline" });
+    now.state = at();
+    search.connection(now.state.connection);
+    await flush();
+    expect(asked.map((each) => each.query)).toEqual(["disk"]);
+    search.connection(now.state.connection);
+    await flush();
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a change of connection drops what an earlier one still had out", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    now.state = at({ status: "reconnecting" });
+    search.connection(now.state.connection);
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "offline" });
+  });
+
+  it("an answer that comes after core's connection changed is dropped, before Search is told of it", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    // Core points the host at another gateway; the screen's effect hasn't run yet.
+    now.state = at({ gatewayUrl: "wss://cabin.example", gatewayId: "gateway-b", target: 2 });
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "searching" });
+  });
+
+  it("a bot's own answer after core's connection changed is dropped too", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer({ ...REPLY, truncated: true });
+    await flush();
+    search.searchEach(["a"]);
+    await flush();
+    now.state = at({ status: "reconnecting" });
+    asked[1]!.answer(reply("a"));
+    await flush();
+    const state = search.get().messages;
+    expect(state.status === "done" && state.each?.bots.map((bot) => bot.state)).toEqual([
+      "pending",
+    ]);
+  });
+
+  it("names the connection its answers were asked on", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer(REPLY);
+    await flush();
+    expect(search.get().on).toMatchObject({ status: "connected", gatewayId: "gateway-a" });
+  });
+
+  it("another gateway empties the field, and an answer from the one before is dropped", async () => {
+    const { search, asked, now } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    now.state = at({ gatewayUrl: "wss://cabin.example", gatewayId: "gateway-b", target: 2 });
+    search.connection(now.state.connection);
+    expect(search.get().text).toBe("");
+    asked[0]!.answer(reply("disk"));
+    await flush();
+    expect(search.get().messages).toEqual({ status: "idle" });
+  });
+});
+
+describe("Search each bot for more", () => {
+  it("asks each bot once, in the order given, at most four at a time", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer({ ...REPLY, truncated: true });
+    await flush();
+    const bots = ["a", "b", "c", "d", "e", "f"];
+    search.searchEach(bots);
+    await flush();
+    expect(asked.slice(1).map((each) => each.botId)).toEqual(bots.slice(0, POOL));
+    asked[1]!.answer(REPLY);
+    await flush();
+    expect(asked.slice(1).map((each) => each.botId)).toEqual(bots.slice(0, POOL + 1));
+    for (const each of asked.slice(2)) each.answer(REPLY);
+    await flush();
+    for (const each of asked.slice(POOL + 2)) each.answer(REPLY);
+    await flush();
+    expect(asked.slice(1).map((each) => each.botId)).toEqual(bots);
+    const state = search.get().messages;
+    expect(state.status === "done" && state.each?.bots.map((bot) => bot.state)).toEqual(
+      bots.map(() => "done"),
+    );
+  });
+
+  it("stops asking once the text changes", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.answer({ ...REPLY, truncated: true });
+    await flush();
+    search.searchEach(["a", "b", "c", "d", "e", "f"]);
+    await flush();
+    search.type("disk full");
+    for (const each of asked.slice(1)) each.answer(REPLY);
+    await flush();
+    expect(asked.slice(1).map((each) => each.botId)).toEqual(["a", "b", "c", "d"]);
+  });
+});

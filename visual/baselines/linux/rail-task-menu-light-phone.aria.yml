@@ -71,7 +71,7 @@
       - paragraph: Home
       - list "Home":
         - listitem:
-          - button "Marlow, 1 task, editing": Marlow editing
+          - button "Marlow, editing": Marlow editing
           - button "More for Marlow"
     - listitem:
       - paragraph: Work
@@ -86,7 +86,7 @@
     - menuitem "Rename"
     - menuitem "Pin"
     - menuitem "Mark as unread"
-    - menuitem "Copy conversation ID"
+    - menuitem "Copy link"
     - separator
     - menuitem "Archive": Archive Ends anything running in this task.
     - menuitem "Delete…"

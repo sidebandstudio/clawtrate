@@ -2,7 +2,7 @@
 - dialog "Settings":
   - region "Skills":
     - button "Close settings"
-    - button "Back to settings"
+    - button "Back to General"
     - heading "Skills" [level=3]
     - paragraph:
       - text: Skills in your gateway library are available to new tasks across your bots. Import a local

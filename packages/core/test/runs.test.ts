@@ -12,7 +12,6 @@ import {
   bindRun,
   cancelQueuedRun,
   emptyActivity,
-  failRun,
   failRunStart,
   MAX_STEP_TEXT,
   mergeHistoryRuns,
@@ -35,6 +34,7 @@ import {
   type Step,
   type TaskActivity,
 } from "../src/runs.ts";
+import { mapHistory } from "../src/mapping.ts";
 import { MAX_PREAMBLES_PER_RUN } from "../src/state-bounds.ts";
 
 const KEY = "agent:otto:disk-space";
@@ -455,17 +455,6 @@ describe("run states: the §5.6 table (F-468)", () => {
     expect(only(stopping).state).toBe("failed");
   });
 
-  it("running to failed at the turn limit (F-100)", () => {
-    let activity = bindRun(startLocalRun(emptyActivity, message("m1"), 1_000), "m1", "run-1");
-    activity = failRun(
-      activity,
-      "run-1",
-      { message: "Stopped at the 50-minute turn limit.", kind: "turn-limit" },
-      ctx(),
-    );
-    expect(only(activity)).toMatchObject({ state: "failed", error: { kind: "turn-limit" } });
-  });
-
   it("(none) or queued to failed when the gateway refuses to start the run (F-075)", () => {
     let activity = startLocalRun(emptyActivity, message("m1"), 1_000);
     activity = queueLocalRun(activity, message("m2", { mode: "queue", status: "queued" }), 1_000);
@@ -869,6 +858,69 @@ describe("rebuilding from history (F-107, F-093)", () => {
     ]);
   });
 
+  it("F-120: the same when the gateway names the run on the message's row too", () => {
+    // OpenClaw 2026.11.10, on a bot whose runtime mirrors its rows: the incoming message's row
+    // carries the run it started as well as that run's key.
+    const rows = [
+      { role: "user", content: "Reply with a note.", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "A note." }],
+        __openclaw: { id: "a1", seq: 2, runId: "run-1" },
+      },
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: {
+          kind: "inter_session",
+          sourceSessionKey: "agent:atlas:main",
+          sourceTool: "sessions_send",
+        },
+        __openclaw: { id: "m1", seq: 3, runId: "run-2", idempotencyKey: "run-2:user" },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Happy to help." }],
+        __openclaw: { id: "a2", seq: 4, runId: "run-2" },
+      },
+    ];
+    const runs = runsFromHistory(rows, null, ctx());
+    expect(runs.map((run) => [run.id, run.anchorItemId])).toEqual([
+      ["run-1", "u1:0"],
+      ["run-2", "m1:2"],
+    ]);
+  });
+
+  it("F-120: a page that begins with the message that started a run begins at that run's start", () => {
+    // A cut page whose first row names a run begins inside that run, except when that row is
+    // the message that started it: its steps then keep the ids they have with the start in view.
+    const page = (named: boolean) => [
+      {
+        role: "assistant",
+        content: "Could you look over the plan?",
+        provenance: { kind: "inter_session", sourceSessionKey: "agent:atlas:main" },
+        __openclaw: {
+          id: "m1",
+          seq: 1,
+          idempotencyKey: "run-2:user",
+          ...(named ? { runId: "run-2" } : {}),
+        },
+      },
+      {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "Thinking it over." }],
+        stopReason: "stop",
+        __openclaw: { id: "t1", seq: 2, runId: "run-2" },
+      },
+    ];
+    const stepIds = (named: boolean) =>
+      runsFromHistory(page(named), null, ctx(), { windowCut: true }).flatMap((run) =>
+        run.steps.map((step) => step.id),
+      );
+    expect(stepIds(true)).toEqual(["reasoning:run-2:s:0"]);
+    expect(stepIds(true)).toEqual(stepIds(false));
+  });
+
   it("gives the same runs and steps a reload shows as the live stream did", () => {
     const live = only(play(toolRun()).activity);
     raw = new RawTable();
@@ -938,6 +990,98 @@ describe("rebuilding from history (F-107, F-093)", () => {
     expect(runs[1]!.error?.message).toBe("provider down");
     expect(runs[1]!.steps[0]).toMatchObject({ status: "done", truncated: true });
     expect(runs[2]!.steps[0]!.status).toBe("running");
+  });
+
+  it("F-102: a run that failed after it started names the row the gateway stored its error in (#723)", () => {
+    const rows = [
+      // No `<runId>:user` key and no `startedBy`: nothing ties the run to a message.
+      { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "provider down" }],
+        stopReason: "error",
+        errorMessage: "provider down",
+        __openclaw: { id: "a1", seq: 2, runId: "r1" },
+      },
+      { role: "user", content: "b", __openclaw: { id: "u2", seq: 3 } },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Looking." },
+          { type: "toolCall", id: "c1", name: "exec", arguments: {} },
+        ],
+        stopReason: "error",
+        __openclaw: { id: "a2", seq: 4, runId: "r2" },
+      },
+    ];
+    const [failed, withCall] = runsFromHistory(rows, null, ctx());
+    expect(failed).toMatchObject({ state: "failed", anchorItemId: null, errorItemId: "a1:1" });
+    expect(mapHistory(rows).map((item) => item.id)).toContain("a1:1");
+    // A row that holds more than the error is not the error alone.
+    expect(withCall!.state).toBe("failed");
+    expect(withCall!.errorItemId).toBeUndefined();
+  });
+
+  it("F-102: a failed run's error row stays when its failure card doesn't say all of it (#723)", () => {
+    const failedWith = (text: string, errorMessage?: string) =>
+      runsFromHistory(
+        [
+          { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+          {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            stopReason: "error",
+            ...(errorMessage ? { errorMessage } : {}),
+            __openclaw: { id: "a1", seq: 2, runId: "r1" },
+          },
+        ],
+        null,
+        ctx(),
+      )[0]!;
+    // The card cuts a long error: the row keeps the rest of it.
+    const long = failedWith("x".repeat(2_048), "x".repeat(2_048));
+    expect(long.error!.message.length).toBeLessThan(2_048);
+    expect(long.errorItemId).toBeUndefined();
+    // The card says the gateway's error message, which isn't what the row holds.
+    expect(
+      failedWith("Retrying with a smaller model.", "provider down").errorItemId,
+    ).toBeUndefined();
+    // With no message of the gateway's own, the row's text may be the model's partial reply.
+    expect(failedWith("provider down").errorItemId).toBeUndefined();
+    expect(failedWith("provider down", "provider down").errorItemId).toBe("a1:1");
+  });
+
+  it("F-102: a failed run's error row stays when the live error its card keeps says something else (#723)", () => {
+    const history = (text: string) =>
+      runsFromHistory(
+        [
+          { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+          {
+            role: "assistant",
+            content: [{ type: "text", text }],
+            stopReason: "error",
+            errorMessage: text,
+            __openclaw: { id: "a1", seq: 2, runId: "run-1" },
+          },
+        ],
+        null,
+        ctx(),
+      );
+    const failed = (message: string) =>
+      play([
+        A("run-1", 1, "lifecycle", { phase: "start", startedAt: 1_001 }),
+        C("run-1", 2, "error", { errorMessage: message }),
+      ]).activity.runs;
+    // The card keeps the live error: the row says other words, so it is drawn.
+    const other = mergeHistoryRuns(failed("timeout"), history("provider down"), ctx()).runs[0]!;
+    expect(other.error?.message).toBe("timeout");
+    expect(other.errorItemId).toBeUndefined();
+    // The same words: the row is the card's, and is left out.
+    const same = mergeHistoryRuns(failed("provider down"), history("provider down"), ctx()).runs;
+    expect(same[0]!.errorItemId).toBe("a1:1");
+    // A mark an earlier read left goes when history no longer marks the row.
+    const stale = mergeHistoryRuns(same, history("timeout and more"), ctx()).runs;
+    expect(stale[0]!.errorItemId).toBeUndefined();
   });
 
   it("merges a reload into live runs without duplicating runs or steps", () => {

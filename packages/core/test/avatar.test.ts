@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AVATAR_CHOICE_VERSION,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_COLOR_NAMES,
   AVATAR_COLORS,
   AVATAR_FACEWEAR,
@@ -43,7 +44,7 @@ function everyChoice(): AvatarChoice[] {
         values.map((value: string) => ({ ...each, [key]: value })),
       );
     for (const each of partial)
-      for (const color of AVATAR_COLOR_NAMES) out.push({ ...each, color } as AvatarChoice);
+      for (const color of AVATAR_ALL_COLOR_NAMES) out.push({ ...each, color } as AvatarChoice);
   }
   return out;
 }
@@ -214,9 +215,9 @@ describe("every family, part and state", () => {
 
   it("covers each family's whole range", () => {
     const count = (family: string) => choices.filter((c) => c.family === family).length;
-    expect(count("clawling")).toBe(4 * 4 * 3 * 8);
-    expect(count("shellfolk")).toBe(4 * 8);
-    expect(count("lantern")).toBe(4 * 4 * 2 * 8);
+    expect(count("clawling")).toBe(4 * 4 * 3 * 14);
+    expect(count("shellfolk")).toBe(4 * 14);
+    expect(count("lantern")).toBe(4 * 4 * 2 * 14);
   });
 
   it("resolves to a drawable scene, on the grid, whose motions all exist", () => {
@@ -270,7 +271,8 @@ describe("every creature stays inside the circle an avatar is cropped to", () =>
     const outside: string[] = [];
     let creatures = 0;
     for (const choice of everyChoice()) {
-      if (choice.color !== "blue") continue;
+      // Blue stands for every colour drawn without an edge; black, for both drawn with one.
+      if (choice.color !== "blue" && choice.color !== "black") continue;
       creatures += 1;
       for (const state of AVATAR_STATES) {
         const reach = sceneReach(avatarScene(choice, state, avatarVariation("atlas")));
@@ -279,7 +281,7 @@ describe("every creature stays inside the circle an avatar is cropped to", () =>
           outside.push(`${encodeAvatarChoice(choice)} ${state}: ${reach.toFixed(2)}`);
       }
     }
-    expect(creatures).toBe(84);
+    expect(creatures).toBe(2 * 84);
     expect(outside).toEqual([]);
   }, 60_000);
 });

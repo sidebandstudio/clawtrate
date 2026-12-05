@@ -1,5 +1,5 @@
 // Exposes a narrow, typed IPC surface to the renderer. No Node or Electron
-// objects cross the bridge, only plain data, seven functions and the platform name.
+// objects cross the bridge, only plain data, eight functions and the platform name.
 
 import type {
   DesktopUpdates,
@@ -8,7 +8,11 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   ClawtrateState,
+  DesktopNotifications,
   HostInfo,
+  NoticeTarget,
+  NotificationsSnapshot,
+  OpenPictureResult,
   SaveResult,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
@@ -26,9 +30,34 @@ export type DesktopHostApi = {
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
   save(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
+  /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
+  openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
+  /**
+   * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
+   * answer, and the one chosen.
+   */
+  notifications: DesktopNotifications;
 };
+
+/** Take the notification the person chose, once, and hand it to the listeners there are now. */
+const openListeners = new Set<(target: NoticeTarget) => void>();
+function takeChosen(): void {
+  void ipcRenderer.invoke("clawtrate:notifications:take").then(
+    (target: NoticeTarget | null) => {
+      if (!target) return;
+      for (const listener of [...openListeners]) {
+        try {
+          listener(target);
+        } catch {
+          // Deliver it to the remaining listeners.
+        }
+      }
+    },
+    () => {},
+  );
+}
 
 // Clawtrate links. One take at a time goes to the main process; a new subscription or an
 // announced link while it is on its way asks for one more take after it, however many come.
@@ -96,6 +125,30 @@ function invokeUpdateTrack(
 
 const api: DesktopHostApi = {
   platform: process.platform,
+  notifications: {
+    get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
+    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
+    setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
+    subscribe(listener) {
+      const changed = (_event: IpcRendererEvent, snapshot: NotificationsSnapshot) =>
+        listener(snapshot);
+      ipcRenderer.on("clawtrate:notifications:changed", changed);
+      return () => ipcRenderer.removeListener("clawtrate:notifications:changed", changed);
+    },
+    showing: (botId) => ipcRenderer.send("clawtrate:notifications:showing", botId),
+    onOpen(listener) {
+      const subscribed = (target: NoticeTarget) => listener(target);
+      openListeners.add(subscribed);
+      if (openListeners.size === 1) ipcRenderer.on("clawtrate:notifications:open", takeChosen);
+      // The one that opened this window may be waiting.
+      takeChosen();
+      return () => {
+        if (openListeners.delete(subscribed) && openListeners.size === 0)
+          ipcRenderer.removeListener("clawtrate:notifications:open", takeChosen);
+      };
+    },
+  },
   desktopUpdates: {
     get: () => ipcRenderer.invoke("clawtrate:update:get"),
     check: (track, revision) =>
@@ -111,6 +164,7 @@ const api: DesktopHostApi = {
       typeof id === "string"
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
+    setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -127,6 +181,7 @@ const api: DesktopHostApi = {
   send: (command) => ipcRenderer.invoke("clawtrate:command", command),
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
+  openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   onState(listener) {
     const handler = (_event: IpcRendererEvent, state: ClawtrateState) => listener(state);
     ipcRenderer.on("clawtrate:state", handler);

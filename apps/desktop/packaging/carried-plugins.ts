@@ -117,9 +117,9 @@ export const digestOf = (tar: Buffer) =>
 /**
  * The contract families every OpenClaw version carried-plugins.json names counts in a plugin's
  * declared surface (`PLUGIN_MANIFEST_CONTRACT_KEYS`: `<2026.10.6>/dist/manifest-contract-keys-WtA6uWDt.mjs`,
- * `<2026.11.10>/dist/manifest-contract-keys-BTtgVkx2.mjs`, the same file in 2026.11.11). A family
- * only some of them count would make them report different surfaces, so a carried plugin may
- * declare no other.
+ * `<2026.11.10>/dist/manifest-contract-keys-BTtgVkx2.mjs`, the same file in 2026.11.11, 2026.11.12
+ * and 2026.11.13). A family only some of them count would make them report different surfaces, so a
+ * carried plugin may declare no other.
  */
 const CONTRACT_FAMILIES = new Set([
   "codeModeExecutors",
@@ -162,7 +162,8 @@ const sorted = (values: Iterable<string>) => [...new Set(values)].sort();
  * Every capability group a manifest declares, as each OpenClaw version's
  * `buildPluginCapabilitySummary` counts it for `plugins.inspect`'s `declared`
  * (`<2026.10.6>/dist/capability-summary-CFDZfvsK.mjs`; the same groups in
- * `<2026.11.10>/dist/capability-summary-D1Y-zikG.mjs`, the same file in 2026.11.11).
+ * `<2026.11.10>/dist/capability-summary-D1Y-zikG.mjs`, the same file in 2026.11.11, 2026.11.12 and
+ * 2026.11.13).
  */
 export function declaredSurface(manifest: Json): DeclaredSurface {
   const contracts = isObject(manifest.contracts) ? manifest.contracts : {};

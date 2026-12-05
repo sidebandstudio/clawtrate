@@ -3,6 +3,7 @@
 // log, which CI makes public. The check only prints them when a read fails there, so how they are
 // kept, written and gathered is proven here.
 
+import { once } from "node:events";
 import {
   appendFileSync,
   existsSync,
@@ -24,6 +25,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocket, WebSocketServer } from "ws";
+import { openInstance } from "../../../tools/dev-gateway/src/cli.ts";
 import {
   closeWithin,
   describeFrontRequests,
@@ -32,6 +35,7 @@ import {
   passToGateway,
   pictureFailure,
   pictureReasons,
+  saveDevLogs,
   screenText,
   serveFront,
   trackAnswer,
@@ -43,6 +47,55 @@ import {
   type PictureFailureReads,
 } from "../simulator/harness.ts";
 import { SENT_PICTURE_LINES } from "../src/presentation/sent-files.ts";
+
+it("F-034: New bot's relay reports replies and pending calls on their own sockets", async () => {
+  const gateway = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(gateway, "listening");
+  const front = await serveFront(
+    createServer(),
+    "127.0.0.1",
+    (gateway.address() as { port: number }).port,
+  );
+  const start = Date.now();
+  const url = `ws://127.0.0.1:${front.port}`;
+  const id = "correlation-id-to-keep-private";
+  const payload = "payload-to-keep-private";
+  try {
+    const firstUpstream = once(gateway, "connection");
+    const first = new WebSocket(url);
+    await once(first, "open");
+    const [before] = (await firstUpstream) as [WebSocket];
+    const gotPairing = once(before, "message");
+    first.send(JSON.stringify({ type: "req", id, method: "device.pair.request", params: payload }));
+    await gotPairing;
+    const gotReply = once(first, "message");
+    before.send(JSON.stringify({ type: "res", id, ok: true, payload }));
+    await gotReply;
+    const closed = once(first, "close");
+    first.close();
+    await closed;
+    await expect.poll(() => front.rpcReport(start)).toMatch(/TLS socket 1.*\(closed at \d+ ms\)/);
+
+    const secondUpstream = once(gateway, "connection");
+    const second = new WebSocket(url);
+    await once(second, "open");
+    const [after] = (await secondUpstream) as [WebSocket];
+    const gotWrite = once(after, "message");
+    second.send(JSON.stringify({ type: "req", id, method: "agents.create", params: payload }));
+    await gotWrite;
+
+    const report = front.rpcReport(start);
+    const [oldSocket, newSocket] = report.split("TLS socket 2");
+    expect(oldSocket).toMatch(/device\.pair\.request: ok reply header after \d+ ms/);
+    expect(newSocket).toMatch(/\(open\)/);
+    expect(newSocket).toMatch(/agents\.create: no reply header after \d+ ms/);
+    expect(report).not.toContain(id);
+    expect(report).not.toContain(payload);
+  } finally {
+    await front.close();
+    await new Promise<void>((resolve) => gateway.close(() => resolve()));
+  }
+});
 
 const SOURCE = "media://inbound/shot---0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.png";
 const TICKET = ["v1", "c2NvcGU", "c2lnbmF0dXJl"].join(".");
@@ -518,6 +571,36 @@ describe("F-557: the protected front keeps the gateway's side of what it passed 
     folders.push(dir);
     return dir;
   };
+
+  it("saves both development logs for the current run and redacts its gateway token", () => {
+    const instance = "ios-test";
+    const runRoot = logFolder();
+    const output = join(runRoot, "saved");
+    const paths = { runRoot, output };
+    const { connectionFile, runDir } = openInstance(instance, paths);
+    const token = "fixture-gateway-token";
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(connectionFile, JSON.stringify({ runId: "this-run", token }));
+    writeFileSync(join(runDir, "gateway.log"), "[diagnostic] session lane wait\n");
+
+    saveDevLogs(instance, "another-run", paths);
+    expect(existsSync(output)).toBe(false);
+    saveDevLogs(instance, "this-run", paths);
+    expect(readFileSync(join(output, "gateway.log"), "utf8")).toBe(
+      "[diagnostic] session lane wait\n",
+    );
+    expect(existsSync(join(output, "provider.log"))).toBe(false);
+
+    writeFileSync(join(runDir, "gateway.log"), `[agent/embedded] turn ended with ${token}\n`);
+    writeFileSync(join(runDir, "provider.log"), `completion last=assistant:"${token}"\n`);
+    saveDevLogs(instance, "this-run", paths);
+    expect(readFileSync(join(output, "gateway.log"), "utf8")).toBe(
+      "[agent/embedded] turn ended with [redacted]\n",
+    );
+    expect(readFileSync(join(output, "provider.log"), "utf8")).toBe(
+      'completion last=assistant:"[redacted]"\n',
+    );
+  });
 
   it("F-557: described as it was when the step failed, an answer the gateway gave afterwards is told as later, and its log is the one there was then", async () => {
     const start = Date.UTC(2026, 10, 28, 12, 0, 0);

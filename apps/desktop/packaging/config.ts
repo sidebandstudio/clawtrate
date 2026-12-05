@@ -7,7 +7,7 @@
 
 import { FuseV1Options, FuseVersion, type FuseV1Config } from "@electron/fuses";
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
 import {
@@ -66,6 +66,26 @@ export function localGatewayBuild(output: string): string[] {
   ];
 }
 
+/** The bot's hands and eyes on this Mac (mac/computer.swift), in Contents/Helpers. */
+export const COMPUTER_HELPER = "ClawtrateComputer";
+
+/**
+ * `xcrun`'s arguments that build it for one architecture. Fixed: no `-D` is ever passed here, so
+ * a build that ships never has the proof-only flag (mac/computer.swift, `parentRequirement`).
+ */
+export function computerBuild(output: string, arch: "arm64" | "x86_64"): string[] {
+  return [
+    "swiftc",
+    "-O",
+    "-warnings-as-errors",
+    "-target",
+    `${arch}-apple-macos13.0`,
+    join(import.meta.dirname, "mac", "computer.swift"),
+    "-o",
+    output,
+  ];
+}
+
 /** Flip the fuses, then, on an unsigned macOS build, sign ad hoc so the app runs on Apple silicon. */
 export function afterPack(env: Env) {
   return async (context: AfterPackContext): Promise<void> => {
@@ -95,6 +115,17 @@ export function afterPack(env: Env) {
         join(helpers, "ClawtrateUpdateInspection"),
       ]);
       execFileSync("/usr/bin/xcrun", localGatewayBuild(join(helpers, LOCAL_GATEWAY_HELPER)));
+      const computer = join(helpers, COMPUTER_HELPER);
+      for (const arch of ["arm64", "x86_64"] as const)
+        execFileSync("/usr/bin/xcrun", computerBuild(`${computer}-${arch}`, arch));
+      execFileSync("/usr/bin/lipo", [
+        "-create",
+        `${computer}-arm64`,
+        `${computer}-x86_64`,
+        "-output",
+        computer,
+      ]);
+      for (const arch of ["arm64", "x86_64"]) rmSync(`${computer}-${arch}`);
     }
     if (platform === "darwin" && !macSigningRequested(env)) {
       const app = join(context.appOutDir, `${PRODUCT_NAME}.app`);

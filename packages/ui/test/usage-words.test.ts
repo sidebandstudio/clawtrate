@@ -137,6 +137,38 @@ describe("every bot's bars", () => {
     )[0]!;
     expect(barText(settled)).toBe(`1,800 tokens, as of ${clock(Date.UTC(2026, 10, 19, 15, 7))}`);
   });
+
+  it("F-237: the largest comes first and bots with nothing last, ties in the gateway's order", () => {
+    const tokens = (total: number) => figure({ tokens: { ...figure({}).tokens, total } });
+    const report: UsageReport = {
+      botId: null,
+      period: "week",
+      range: { startDate: "2026-11-16", endDate: "2026-11-19", timeZone: NY },
+      figure: figure({}),
+      bots: [
+        { botId: "zero", figure: tokens(0), error: null },
+        { botId: "small", figure: tokens(10), error: null },
+        { botId: "largest", figure: tokens(900), error: null },
+        { botId: "unread", figure: null, error: "usage.cost timed out after 60 seconds." },
+        { botId: "middle", figure: tokens(400), error: null },
+        { botId: "tied", figure: tokens(10), error: null },
+      ],
+      tasks: null,
+      tasksOmitted: 0,
+      tasksCapped: false,
+      detailCounting: false,
+      sources: null,
+      detailError: null,
+    };
+    expect(botBars(report, (id) => id).map((bar) => bar.id)).toEqual([
+      "largest",
+      "middle",
+      "small",
+      "tied",
+      "zero",
+      "unread",
+    ]);
+  });
 });
 
 describe("a budget's time zone", () => {

@@ -20,11 +20,21 @@ const io = vi.hoisted(() => {
   type Result = { status: number | null; stdout: string; stderr: string };
   const ok = (stdout = ""): Result => ({ status: 0, stdout, stderr: "" });
   return {
+    saveDevLogs: vi.fn(),
     device,
     /** What the device answers for its own TZ, and whether its first command finds it shut down. */
-    simulator: { zone: ok("UTC\n"), shutDownOnce: false },
+    simulator: {
+      zone: ok("UTC\n"),
+      shutDownOnce: false,
+      titles: ["F-059: context use"],
+      failPictures: false,
+    },
     real: { spawnSync: null as unknown as (...args: unknown[]) => Result },
     execFileSync: vi.fn((_command: string, args: string[], _options?: object) => {
+      if (args[0] === "list")
+        return JSON.stringify(
+          io.simulator.titles.map((title) => ({ name: `the iOS app > ${title}` })),
+        );
       if (args[0] === "-o") return "Sat Nov 28 08:20:00 2026";
       if (args[1] === "list" && args[2] === "runtimes") return runtimes;
       if (args[1] === "list" && args[2] === "devices")
@@ -48,6 +58,8 @@ const io = vi.hoisted(() => {
       // The checks' side: Node itself, with the environment it was given.
       if (command === process.execPath && args[0] === "-e")
         return io.real.spawnSync(command, args, options);
+      if (io.simulator.failPictures && args.includes("--with-images"))
+        return { status: 1, stdout: "", stderr: "" };
       if (command !== "xcrun") return ok();
       if (args[1] === "getenv") return io.simulator.zone;
       if (args[1] === "spawn" && args[4] === "read") return ok("en_US\n");
@@ -90,6 +102,7 @@ vi.mock("node:net", () => ({
 vi.mock("../../desktop/src/host/runtime.ts", () => ({
   readDevConnection: () => ({ url: "ws://127.0.0.1:47001", token: "check-pin-token" }),
 }));
+vi.mock("../simulator/harness.ts", () => ({ saveDevLogs: io.saveDevLogs }));
 vi.mock("../scripts/build.ts", () => ({
   APP_PATH: "/check-pin/Clawtrate.app",
   BUILD_DIR: "/check-pin/build",
@@ -130,6 +143,8 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   let logged: MockInstance<typeof console.log>;
 
   beforeEach(() => {
+    io.simulator.titles = ["F-059: context use"];
+    io.simulator.failPictures = false;
     vi.clearAllMocks();
     io.simulator.zone = { status: 0, stdout: "UTC\n", stderr: "" };
     io.simulator.shutDownOnce = false;
@@ -167,6 +182,88 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
     expect(runs.map((run) => run.args[0])).toContain("boot");
     for (const run of runs) expect(run.env?.SIMCTL_CHILD_TZ, run.args.join(" ")).toBe("UTC");
   });
+
+  it.each([
+    { titles: ["F-037 F-038: profile"], flags: [["--with-plugin", "clawtrate-bots"]], filters: [] },
+    {
+      titles: [
+        "F-535: pictures",
+        "F-037 F-038: profile",
+        "F-059: context use",
+        "F-660 F-661: desktop",
+      ],
+      flags: [
+        [],
+        ["--with-plugin", "clawtrate-bots"],
+        ["--with-images", "--with-message-tool"],
+        ["--desktop", "none"],
+      ],
+      filters: [
+        "!bot-profile && !bot-pictures && !host-desktop",
+        "bot-profile",
+        "bot-pictures",
+        "host-desktop",
+      ],
+    },
+  ])(
+    "runs each selected check with its own gateway capabilities: $titles",
+    async ({ titles, flags, filters }) => {
+      io.simulator.titles = titles;
+      expect(await main([])).toBe(0);
+      const run = "45".repeat(24);
+      const owner = ["--instance", `ios-${run.slice(0, 12)}`, "--run-id", run];
+      const gateway = io.spawnSync.mock.calls
+        .filter(
+          ([command, args]) =>
+            command === process.execPath && args[0]?.endsWith("dev-gateway/src/cli.ts"),
+        )
+        .map(([, args]) => args.slice(1));
+      expect(gateway).toEqual(
+        flags.flatMap((extra) => [
+          ["start", ...owner, ...extra],
+          ["reset", ...owner],
+        ]),
+      );
+      expect(io.spawn.mock.calls).toHaveLength(flags.length);
+      expect(
+        io.spawn.mock.calls.flatMap(([, args]) =>
+          args.filter((arg) => arg.startsWith("--tagsFilter=")),
+        ),
+      ).toEqual(filters.map((filter) => `--tagsFilter=${filter}`));
+    },
+  );
+
+  it.each([false, true])(
+    "archives each gateway before resetting it, including when the picture gateway fails to start (%s)",
+    async (failPictures) => {
+      io.simulator.titles = ["F-059: context use", "F-037 F-038: profile", "F-535: pictures"];
+      io.simulator.failPictures = failPictures;
+      if (failPictures) await expect(main([])).rejects.toThrow("dev-gateway start failed");
+      else expect(await main([])).toBe(0);
+      const resets = io.spawnSync.mock.calls.flatMap(([, args], i) =>
+        args[1] === "reset" ? [io.spawnSync.mock.invocationCallOrder[i]!] : [],
+      );
+      expect(io.saveDevLogs.mock.calls).toEqual([
+        [
+          expect.any(String),
+          expect.any(String),
+          { output: "/check-pin/build/maestro/logs/ordinary" },
+        ],
+        [
+          expect.any(String),
+          expect.any(String),
+          { output: "/check-pin/build/maestro/logs/profile" },
+        ],
+        [expect.any(String), expect.any(String)],
+      ]);
+      expect(resets).toHaveLength(3);
+      resets.forEach((reset, i) => {
+        expect(io.saveDevLogs.mock.invocationCallOrder[i]).toBeLessThan(reset);
+        if (i > 0)
+          expect(io.saveDevLogs.mock.invocationCallOrder[i]).toBeGreaterThan(resets[i - 1]!);
+      });
+    },
+  );
 
   it("set the device's locale and compare both sides before the app is installed", async () => {
     expect(await main()).toBe(0);

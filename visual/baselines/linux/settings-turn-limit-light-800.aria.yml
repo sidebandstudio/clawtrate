@@ -3,31 +3,36 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
-    - button "Skills"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Conversation":
+    - paragraph: Clawtrate 0.1.0
+  - region "General":
     - button "Close settings"
-    - heading "Conversation" [level=3]
+    - heading "General" [level=3]
+    - heading "Conversation" [level=4]
+    - text: Show thinking
+    - button "About Show thinking"
+    - text: A bot's reasoning, when its model shares it.
+    - switch "Show thinking"
+    - text: Show commands
+    - button "About Show commands"
+    - text: Each action a bot takes, as its own card.
+    - switch "Show commands"
     - text: Turn time limit
     - button "About Turn time limit"
+    - text: Stops a turn started on this device when it runs this long.
     - spinbutton "Turn time limit minutes": "50"
-    - text: Bot voice
-    - button "About Bot voice"
-    - text: On, as the gateway reads it, by default.
+    - heading "Bots" [level=4]
+    - button "Other chats": Other chats Chats from channels and from other tools.
+    - button "Bot voice details": Bot voice
+    - text: Asks your bots to talk plainly and kindly.
     - switch "Bot voice" [checked]
-    - term: Prompt hook permitted
-    - definition: "Yes"
-    - link "Where the guide doesn't reach":
-      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach
-    - group: What the guide asks the bots to do
+    - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
+    - button "Skills": Skills Your gateway skill library, and importing SKILL.md files.
   - status
 - navigation "Bots":
   - button "Routines"
@@ -59,7 +64,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -67,6 +72,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

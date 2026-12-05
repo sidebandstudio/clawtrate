@@ -1,0 +1,347 @@
+{
+  "mitTemplate": "MIT License\n\n{copyright}\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.",
+  "portedCode": [
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "sourceUrl": "https://github.com/openclaw/openclaw",
+      "version": "versions 2026.10.6 and 2026.11.13",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 OpenClaw Foundation",
+      "shipsIn": ["desktop", "mobile"],
+      "files": [
+        {
+          "repoPath": "packages/core/src/desktop.ts",
+          "upstream": "src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)",
+          "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/core/src/computer-node.ts",
+          "upstream": "src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "apps/desktop/packaging/mac/computer.swift",
+          "upstream": "ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/core/test/task-actions.test.ts",
+          "upstream": "dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh",
+          "upstream": "scripts/install-cli.sh (install_node, v2026.11.13)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh",
+          "upstream": "scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)",
+          "shipsIn": []
+        }
+      ]
+    },
+    {
+      "id": "t3code",
+      "name": "T3 Code",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "version": "commit 18d1c4db and thread title logic",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2025-2026 T3 Tools Inc.",
+      "shipsIn": ["desktop", "mobile"],
+      "files": [
+        {
+          "repoPath": "packages/relay-protocol/src/register-proof.ts",
+          "upstream": "packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)",
+          "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/relay-protocol/test/register-proof.test.ts",
+          "upstream": "packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/core/src/task-names.ts",
+          "upstream": "ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)",
+          "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/core/src/thread-link.ts",
+          "upstream": "packages/shared/src/threadLinks.ts (a task's title as a link's text, commit e82da03f)",
+          "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/ui/src/ThreadLink.tsx",
+          "upstream": "apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a task as a chip, commit e82da03f)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/ui/src/Composer.tsx",
+          "upstream": "apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/core/src/composer-menus.ts",
+          "upstream": "apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)",
+          "shipsIn": ["desktop", "mobile"]
+        }
+      ]
+    },
+    {
+      "id": "t3code-mobile-layout",
+      "name": "T3 Code mobile layout",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "version": "commit 8ce78ccf427aa58ae0462bad9a3350eb79083af6",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 T3 Tools Inc.",
+      "shipsIn": ["mobile"],
+      "files": [
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx (retained split panes and sidebar visibility)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/workspace-pane-animation.ts (split pane motion timing)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/useSidebarToggle.ts (sidebar toggle availability and state)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatHeader.tsx",
+          "upstream": "apps/mobile/src/features/layout/useWorkspaceSidebarHeaderItem.ts (sidebar header action)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/ConversationList.tsx",
+          "upstream": "apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx (selected conversation and in-pane navigation)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/ConversationList.tsx",
+          "upstream": "apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/modules/clawtrate-layout/ios/ClawtrateChatBackdrop.swift",
+          "upstream": "apps/mobile/modules/t3-native-controls/ios/T3FrostedCutoutView.swift (masked UIKit blur)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatBackdrop.tsx",
+          "upstream": "apps/mobile/src/components/ui/FrostedCutout.tsx (noninteractive native backdrop wrapper)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatBackdrop.tsx",
+          "upstream": "apps/mobile/src/components/ui/GlassBackdrop.tsx (appearance-aware blur)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/Chat.tsx",
+          "upstream": "apps/mobile/src/native/glass-header-options.ts (transparent header above scrolling content)",
+          "shipsIn": ["mobile"]
+        }
+      ]
+    },
+    {
+      "id": "cacophony",
+      "name": "Cacophony test vectors",
+      "sourceUrl": "https://github.com/haskell-cryptography/cacophony",
+      "version": "commit 8ee9d41e",
+      "license": "Unlicense",
+      "note": "packages/relay-protocol/test/vectors/cacophony-ik.json holds the Noise_IK_25519_ChaChaPoly_SHA256 vectors from vectors/cacophony.txt. Cacophony is released into the public domain under the Unlicense; no notice is required, and the source is named as a courtesy.",
+      "shipsIn": [],
+      "files": [
+        {
+          "repoPath": "packages/relay-protocol/test/vectors/cacophony-ik.json",
+          "upstream": "vectors/cacophony.txt (commit 8ee9d41e)",
+          "shipsIn": []
+        }
+      ]
+    }
+  ],
+  "logos": [
+    {
+      "id": "t3code-logo",
+      "name": "T3 Code logo",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "sourceDetail": "assets/prod/logo.svg, commit d249e628eef2",
+      "repoPath": "packages/ui/src/cards/parts.tsx",
+      "marks": ["T3 Code"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 T3 Tools Inc.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "lobe-icons",
+      "name": "Lobe Icons",
+      "sourceUrl": "https://github.com/lobehub/lobe-icons",
+      "sourceDetail": "@lobehub/icons-static-svg 1.106.0 (icons/openai.svg, icons/xai.svg)",
+      "repoPath": "packages/ui/src/bots/logos/ProviderLogo.tsx",
+      "marks": ["OpenAI", "xAI"],
+      "license": "MIT",
+      "copyright": "Copyright (c) 2023-present LobeHub",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "github-primer",
+      "name": "GitHub Primer Octicons",
+      "sourceUrl": "https://primer.style/foundations/icons/copilot-24",
+      "sourceDetail": "Simple Icons 16.38.1 (icons/githubcopilot.svg, from primer.style copilot-24)",
+      "repoPath": "packages/ui/src/bots/logos/ProviderLogo.tsx",
+      "marks": ["GitHub Copilot"],
+      "license": "MIT",
+      "copyright": "Copyright (c) GitHub, Inc.",
+      "shipsIn": ["desktop"]
+    },
+    {
+      "id": "simple-icons",
+      "name": "Simple Icons",
+      "sourceUrl": "https://simpleicons.org",
+      "sourceDetail": "simple-icons 16.38.1 (icons/claude.svg, icons/minimax.svg, icons/openrouter.svg, icons/opencode.svg, icons/ollama.svg, icons/lmstudio.svg)",
+      "repoPath": "packages/ui/src/bots/logos/ProviderLogo.tsx",
+      "marks": ["Claude", "MiniMax", "OpenRouter", "OpenCode", "Ollama", "LM Studio"],
+      "license": "CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)",
+      "note": "Simple Icons distributes its icon paths under CC0 1.0, except where an upstream mark carries its own terms (MiniMax, recorded in simple-icons PR 13982). Brand marks remain trademarks of their respective owners.",
+      "shipsIn": ["desktop"]
+    }
+  ],
+  "runtimeNotes": [
+    {
+      "name": "Electron and Chromium",
+      "sourceUrl": "https://github.com/electron/electron",
+      "license": "MIT and Chromium open-source licenses",
+      "shipsIn": ["desktop"],
+      "text": "The desktop app runs on Electron (MIT, Copyright (c) Electron contributors) and Chromium, with Squirrel.Mac for macOS updates. Packaged builds include LICENSE.electron.txt and LICENSES.chromium.html beside the app binary."
+    }
+  ],
+  "creditsSections": [
+    {
+      "title": "Core upstream projects",
+      "items": [
+        {
+          "name": "OpenClaw",
+          "url": "https://github.com/openclaw/openclaw",
+          "license": "MIT",
+          "credit": "The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
+        },
+        {
+          "name": "T3 Code",
+          "url": "https://github.com/pingdotgg/t3code",
+          "license": "MIT",
+          "credit": "T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate."
+        }
+      ]
+    },
+    {
+      "title": "Viewers, parsers, and cryptography",
+      "items": [
+        {
+          "name": "noVNC",
+          "url": "https://github.com/novnc/noVNC",
+          "license": "MPL-2.0",
+          "credit": "The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
+        },
+        {
+          "name": "pdf.js",
+          "url": "https://github.com/mozilla/pdf.js",
+          "license": "Apache-2.0",
+          "credit": "Mozilla Foundation builds the PDF renderer used in the desktop and web Work pane."
+        },
+        {
+          "name": "highlight.js and lowlight",
+          "url": "https://github.com/highlightjs/highlight.js",
+          "license": "BSD-3-Clause / MIT",
+          "credit": "Ivan Sagalaev and highlight.js contributors, together with Titus Wormer's lowlight, provide syntax highlighting for code blocks and source files."
+        },
+        {
+          "name": "unified, remark, mdast, micromark, and react-markdown",
+          "url": "https://github.com/remarkjs/react-markdown",
+          "license": "MIT",
+          "credit": "Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy."
+        },
+        {
+          "name": "Noble cryptography",
+          "url": "https://github.com/paulmillr/noble-curves",
+          "license": "MIT",
+          "credit": "Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing."
+        },
+        {
+          "name": "Noise Protocol Framework and Cacophony",
+          "url": "https://noiseprotocol.org/",
+          "license": "Public domain / Unlicense",
+          "credit": "Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it."
+        }
+      ]
+    },
+    {
+      "title": "Fonts and third-party logos",
+      "items": [
+        {
+          "name": "Figtree",
+          "url": "https://github.com/erikdkennedy/figtree",
+          "license": "SIL OFL 1.1",
+          "credit": "Erik Kennedy and The Figtree Project Authors created Figtree, the primary UI typeface across the desktop app, iPhone app, and clawtrate.dev, packaged via Fontsource and Expo Google Fonts."
+        },
+        {
+          "name": "JetBrains Mono",
+          "url": "https://github.com/JetBrains/JetBrainsMono",
+          "license": "SIL OFL 1.1",
+          "credit": "JetBrains s.r.o. and The JetBrains Mono Project Authors created the monospace font used for code, commands, and notices."
+        },
+        {
+          "name": "Lobe Icons, Simple Icons, and GitHub Primer",
+          "url": "https://github.com/lobehub/lobe-icons",
+          "license": "MIT / CC0 1.0",
+          "credit": "LobeHub (Lobe Icons), Simple Icons contributors, and GitHub Primer supply the provider logo paths shown on Connect an account tiles, with provenance recorded in THIRD_PARTY_NOTICES.md and packages/ui/src/bots/logos/SOURCES.md."
+        }
+      ]
+    },
+    {
+      "title": "Runtimes and direct libraries",
+      "items": [
+        {
+          "name": "Electron, Chromium, and Squirrel.Mac",
+          "url": "https://github.com/electron/electron",
+          "license": "MIT / BSD",
+          "credit": "Electron contributors, the Chromium project, and Squirrel.Mac power the desktop application shell, browser engine, and macOS updates."
+        },
+        {
+          "name": "React and React Native",
+          "url": "https://github.com/facebook/react",
+          "license": "MIT",
+          "credit": "Meta Platforms, Inc. and contributors build the UI frameworks for desktop, web, and iPhone."
+        },
+        {
+          "name": "Expo and React Native community packages",
+          "url": "https://github.com/expo/expo",
+          "license": "MIT",
+          "credit": "Expo (650 Industries, Inc.) provides the iOS app runtime and native modules, alongside React Native WebView, react-native-svg (Software Mansion / Horcrux), and react-native-safe-area-context (Th3rd Wave / Janic Duplessis)."
+        },
+        {
+          "name": "Core JavaScript utilities",
+          "url": "https://github.com/websockets/ws",
+          "license": "MIT / ISC",
+          "credit": "ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi)."
+        }
+      ]
+    },
+    {
+      "title": "Contributors",
+      "items": [
+        {
+          "name": "Clawtrate contributors",
+          "url": "https://github.com/sidebandstudio/clawtrate/graphs/contributors",
+          "license": "MIT",
+          "credit": "Built by Ali Younes, Naman Rusia, Ali Tleis, and everyone who reports issues, reviews changes, or contributes code. Per-PR AI model and harness disclosures live in each pull request on GitHub."
+        }
+      ]
+    }
+  ]
+}

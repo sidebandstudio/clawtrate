@@ -1,4 +1,6 @@
 import {
+  botMainConversation,
+  gatewayStamp,
   isActive,
   listedTasks as listedTasksOf,
   mapSessionRow,
@@ -6,6 +8,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  type NoticeTarget,
   type Transcript,
 } from "@clawtrate/core";
 import { canWrite } from "./access.ts";
@@ -14,15 +17,37 @@ import { cardDomId } from "./cards/placement.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type RefObject,
 } from "react";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { DOCK_FROM, ONE_PANE_BELOW, useElementWidth } from "./layout.ts";
+import {
+  paneWidthNow,
+  readPanelWidth,
+  readReadingWidth,
+  writePanelWidth,
+  writeReadingWidth,
+} from "./panel-width.ts";
+import { ReadingContext } from "./work/reading.ts";
+import { EDGE_WIDTHS, PanelEdge, RailEdge } from "./RailEdge.tsx";
+import {
+  RAIL_PICTURES,
+  railDefault,
+  isFoldKey,
+  railFoldToggled,
+  railWidthShown,
+  readRailUnfolded,
+  readRailWidth,
+  writeRailUnfolded,
+  writeRailWidth,
+} from "./rail-width.ts";
 import {
   readPreference,
   writePreference,
@@ -31,8 +56,21 @@ import {
 } from "./preferences.ts";
 import { Rail } from "./Rail.tsx";
 import { summarize, useSelection } from "./selection.ts";
+import {
+  emptyVisits,
+  historyKeyStep,
+  holdsText,
+  onGateway,
+  scrollsSideways,
+  stepped,
+  swipeStep,
+  visited,
+  type Place,
+  type Swipe,
+} from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { unreadCount } from "./unread.ts";
+import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import {
   liveFlags,
   refreshNoteShown,
@@ -46,16 +84,30 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { BotComputer } from "./setup/BotComputer.tsx";
+import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
+import { askAnswered, askGoing } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
 import { FullControlOffer } from "./FullControl.tsx";
 import { DeleteBot } from "./bots/DeleteBot.tsx";
+import { copyOffer, copyUnavailable } from "./bots/copy-words.ts";
+import { importUnavailable } from "./bots/file-words.ts";
+import { DuplicateBot } from "./bots/DuplicateBot.tsx";
+import { ExportBot } from "./bots/ExportBot.tsx";
+import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
+import { shownStamp } from "./stamp.ts";
+import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
+import { listedThreads } from "./thread-links.ts";
+import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
+import { PanelBoundary } from "./PanelBoundary.tsx";
+import { onQuotes } from "./quotes.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -99,6 +151,7 @@ export function Shell({
   onOpenSettings,
   inert = false,
   routinesLinkRef,
+  botLinkRef,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -114,6 +167,8 @@ export function Shell({
   inert?: boolean;
   /** Set to what opens a bot's routines, for Settings, which is outside the shell. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
+  /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
+  botLinkRef?: RefObject<((botId: string) => void) | null>;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -165,10 +220,21 @@ export function Shell({
 
   const [routines, setRoutines] = useState<RoutinesNav | null>(null);
   const routinesOpen = routines !== null;
-  const conversationVisible = routines === null;
+  // A conversation that failed to draw shows none of the task: nothing is read while it does.
+  const [conversationFailed, setConversationFailed] = useState(false);
+  // Set as the boundary catches, before this render's effects run: a read the same render
+  // schedules sees it too.
+  const conversationFailedRef = useRef(false);
+  const onConversationFailed = useCallback((failed: boolean) => {
+    conversationFailedRef.current = failed;
+    setConversationFailed(failed);
+  }, []);
+  const conversationVisible = routines === null && !conversationFailed;
   const selection = useSelection(state, interactive, conversationVisible);
   const { bot, task } = selection;
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
+  // Whether the pane has the whole window (a handed-over file's view asks for it).
+  const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
   const shellRef = useRef<HTMLDivElement>(null);
@@ -180,12 +246,61 @@ export function Shell({
   const shellWidth = useElementWidth(shellRef);
   const mainWidth = useElementWidth(mainRef);
   const onePane = shellWidth !== null && shellWidth < ONE_PANE_BELOW;
+  // The sidebar's width (#792): the one this device keeps, else the default, fitted to the window.
+  // At phone width the sidebar is the list pane and has no width of its own.
+  const [railKept, setRailKept] = useState(readRailWidth);
+  // While a drag crosses into or out of the rail of pictures, the width it reached.
+  const [railLive, setRailLive] = useState<number | null>(null);
+  const railWidth =
+    shellWidth === null || onePane
+      ? null
+      : (railLive ?? railWidthShown(railKept ?? railDefault(shellWidth), shellWidth));
+  // The width kept before ⌘B folded the sidebar (F-626), kept beside the width itself.
+  const [railBefore, setRailBefore] = useState(readRailUnfolded);
+  const keepRailWidth = useCallback((width: number | null, before: number | null = null) => {
+    setRailLive(null);
+    setRailKept(width);
+    writeRailWidth(width);
+    setRailBefore(before);
+    writeRailUnfolded(before);
+  }, []);
+  // ⌘B (Ctrl+B) folds the sidebar to its rail of pictures and brings back the width it had, from
+  // anywhere in the window, a text field included, where it types nothing (F-626).
+  const foldKeys = useRef({ fold: () => {}, inert });
+  useLayoutEffect(() => {
+    foldKeys.current = {
+      fold: () => {
+        // While its edge is dragged, the pointer has the width, and letting go decides it.
+        if (railWidth === null || shellRef.current?.hasAttribute("data-resizing")) return;
+        const next = railFoldToggled(railWidth, railKept, railBefore);
+        keepRailWidth(next.kept, next.before);
+      },
+      inert,
+    };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    const onKey = (event: KeyboardEvent) => {
+      const keys = foldKeys.current;
+      if (keys.inert || !isFoldKey(event, mac)) return;
+      event.preventDefault();
+      if (!event.repeat) keys.fold();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   // Whether Work is a drawer is decided here, from the width of .main-pane, and
   // in the stylesheet by the same width (DOCK_FROM); nowhere else.
   const overlay = mainWidth !== null && mainWidth < DOCK_FROM;
   // The Routines view takes the main pane, Work included: no drawer, scrim or inert rail behind it.
   const drawerOpen = panelOpen && overlay && !routines;
+  // The Work pane's width (#1370): the one this device keeps, else the default, fitted to the main
+  // pane. Only docked: as a drawer, at phone width and in the whole window it has no width of its own.
+  const [panelKept, setPanelKept] = useState(readPanelWidth);
+  // While a file is open in a reader, the pane's reading width, kept apart from its own (#1370).
+  const [readingKept, setReadingKept] = useState(readReadingWidth);
+  const [readerOpen, setReaderOpen] = useState(false);
   // While the offer of full control or a waiting device's sheet is open, its dialog keeps the
   // keyboard, not the drawer behind.
   // Settings over the shell (`inert`) keeps it too.
@@ -197,6 +312,8 @@ export function Shell({
       openerRef.current = canFocus(active) ? active : null;
     }
     setPanelOpen(open);
+    // Closing the pane gives the window back: it opens beside the conversation next time.
+    if (!open) setWorkWide(false);
     writePreference("panel", open ? "open" : "closed");
   }, []);
   const togglePanel = useCallback(() => setPanel(!panelOpen), [panelOpen, setPanel]);
@@ -219,17 +336,29 @@ export function Shell({
       }),
     [setPanel, setWorkTab],
   );
-  // "Change model" and "Change account" under a message the gateway couldn't run (#663).
+  // "Change model" and "Change account" under a message the gateway couldn't run (#663), and Get
+  // help's repairs (#1649). From a failed routine run, Routines is left (Work shows only without
+  // it) and the run's bot selected, so its Settings tab is the one that opens.
+  const settingsBotId = bot?.id;
   useEffect(
     () =>
-      setBotSettingsOpener(() => {
+      setBotSettingsOpener((botId) => {
+        setRoutines(null);
+        if (botId !== settingsBotId) selection.selectBot(botId);
         setPanel(true);
         setWorkTab("settings");
       }),
-    [setPanel, setWorkTab],
+    // The selection's own functions change with it; the latest is the one registered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [setPanel, setWorkTab, settingsBotId, selection.selectBot],
   );
   // "Open file" on a step, the file the reader shows, and the way back after "Show in chat".
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
+  // A file a bot handed over, opened in the pane.
+  const [artifactRequest, setArtifactRequest] = useState<ArtifactRequest | null>(null);
+  // Its nonce only grows, across a file open that clears the request: a mounted Files tab skips
+  // a nonce it has handled, so a reused one would never open.
+  const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
   const [chatNote, setChatNote] = useState("");
@@ -268,6 +397,39 @@ export function Shell({
     botId: string;
     target: number;
   } | null>(null);
+  // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
+  // conversation is open, on the connection New bot was read on; or the line that it wasn't.
+  const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
+  const [botComputer, setBotComputer] = useState<string | null>(null);
+  const setupTaken = useRef<SetupAsk | null>(null);
+  const setupBridge = useBridge();
+  // An ask made in a bot's Settings: its main conversation opens, and sends it once loaded.
+  useEffect(
+    () =>
+      setSetupAskHandler((ask) => {
+        setSetupAsk(ask);
+        selection.selectBot(ask.botId);
+      }),
+    // The selection's own functions change with it; the latest is the one registered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selection.selectBot],
+  );
+  const askSetup = (key: string, ask: SetupAsk) => {
+    // Once per ask: a second call for the same one, or one already going, sends nothing.
+    if (setupTaken.current === ask || ask.state === "sending") return;
+    setupTaken.current = ask;
+    const sending: SetupAsk = { ...ask, state: "sending" };
+    setSetupAsk(sending);
+    askGoing(ask);
+    void sendSetup(ask, key, gatewayStamp(state.connection), (command) =>
+      setupBridge.invoke(command),
+    ).then((next) => {
+      // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
+      const kept = askAnswered(ask, next);
+      setSetupAsk((now) => (now === sending ? kept : now));
+    });
+  };
   const {
     target: firstTarget,
     connectedAt: firstHello,
@@ -292,10 +454,24 @@ export function Shell({
     null,
   );
   const deletingOpen = deleting !== null;
+  // Duplicate <Bot>: the bot as it was when chosen.
+  const [duplicating, setDuplicating] = useState<{ id: string; name: string } | null>(null);
+  // Export <Bot> and Import a bot.
+  const [exporting, setExporting] = useState<{ id: string; name: string } | null>(null);
+  const [importing, setImporting] = useState(false);
   // Every dialog the shell opens itself, a waiting device's sheet included: none opens over
   // another, by a shortcut or by itself.
   const shellDialogOpen =
-    offerOpen || shortcuts || searchOpen || newBot !== null || deletingOpen || deviceSheetOpen;
+    offerOpen ||
+    shortcuts ||
+    searchOpen ||
+    newBot !== null ||
+    deletingOpen ||
+    duplicating !== null ||
+    exporting !== null ||
+    importing ||
+    botComputer !== null ||
+    deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
       void send({ type: "refreshAccounts" }).catch(() => {});
@@ -382,10 +558,14 @@ export function Shell({
         setPanel(false);
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
-        // The drawer keeps focus inside itself.
+        // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
+        // (a select still loading) is never its first or last stop.
         const items = [
           ...panelRef.current.querySelectorAll<HTMLElement>("button, [tabindex]"),
-        ].filter((element) => element.tabIndex >= 0 && !element.closest("[hidden]"));
+        ].filter(
+          (element) =>
+            element.tabIndex >= 0 && !element.closest("[hidden]") && !element.matches(":disabled"),
+        );
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;
@@ -424,10 +604,13 @@ export function Shell({
   // Only the latest open of a task decides its refusal: a late answer to an earlier
   // one says nothing about now.
   const taskKey = task?.key ?? null;
+  const panelShows = `${bot?.id ?? ""}\n${taskKey ?? ""}`;
   useEffect(() => {
     const wanted = focusCreatedComposer.current;
     if (
       newBot ||
+      // First-run setup's last step comes first; the composer takes focus once it closes.
+      botComputer !== null ||
       !wanted ||
       !taskKey ||
       !interactive ||
@@ -441,7 +624,7 @@ export function Shell({
       if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [newBot, taskKey, bot?.id, interactive, firstTarget, view]);
+  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view]);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
@@ -528,7 +711,7 @@ export function Shell({
   useEffect(() => {
     // Covered by Routines, it is not open: coming back opens it again.
     if (!conversationVisible) openedKey.current = null;
-    if (!taskKey || !connectedNow || !conversationVisible) return;
+    if (!taskKey || !connectedNow || !conversationVisible || conversationFailedRef.current) return;
     if (openedKey.current !== taskKey) {
       openedKey.current = taskKey;
       readTask(taskKey, true);
@@ -591,6 +774,107 @@ export function Shell({
   );
   const showList = useCallback(() => setView("list"), []);
 
+  // Back and forward through the places opened in this window (F-625): a bot's conversation or a
+  // task, never Settings. In memory only, and the gateway's: emptied on another gateway.
+  const historyGateway = { target: state.connection.target, gatewayId: state.connection.gatewayId };
+  const [visitsHeld, setVisits] = useState(() => emptyVisits(historyGateway));
+  // The place shown now is the newest, unless it is the one gone back or forward to.
+  const onHere = onGateway(visitsHeld, historyGateway);
+  const visits = bot && task ? visited(onHere, { botId: bot.id, key: task.key }) : onHere;
+  if (visits !== visitsHeld) setVisits(visits);
+  /** Back (-1) or forward (1) to the nearest place that is still there. False when there is none. */
+  const goThrough = (direction: -1 | 1): boolean => {
+    const exists = ({ botId, key }: Place) => {
+      if (!selection.listed.some((each) => each.id === botId)) return false;
+      const tasks = state.tasksByBot[botId];
+      return (
+        botMainConversation(botId, tasks).key === key || (tasks ?? []).some((t) => t.key === key)
+      );
+    };
+    const next = stepped(visits, direction, exists);
+    if (!next) return false;
+    setVisits(next.visits);
+    const { botId, key } = next.place;
+    if (botMainConversation(botId, state.tasksByBot[botId]).key === key) selection.selectBot(botId);
+    else selection.selectTask(botId, key);
+    openDetail();
+    return true;
+  };
+  const historyKeys = useRef({ go: goThrough, blocked: false });
+  useLayoutEffect(() => {
+    historyKeys.current = { go: goThrough, blocked: inert || shellDialogOpen };
+  });
+  useEffect(() => {
+    const mac = isMac();
+    // ⌘[ ⌘] on a Mac, Alt+Left Alt+Right elsewhere. What takes the key first keeps it: Back in
+    // Files, Back to a file, the way back from "Open in <bot>".
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || historyKeys.current.blocked) return;
+      const step = historyKeyStep(event, mac, holdsText(document.activeElement));
+      if (step === 0) return;
+      // ⌘[ goes back to the file first while "Back to <file>" is offered (the handler above).
+      if (
+        mac &&
+        step === -1 &&
+        backLinkRef.current &&
+        !panelRef.current?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      historyKeys.current.go(step);
+    };
+    // A two-finger swipe sideways on a trackpad reaches the page as horizontal wheel events.
+    let swipe: Swipe | null = null;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      const next = swipeStep(swipe, event, event.timeStamp, () =>
+        scrollsSideways(target, document.body),
+      );
+      swipe = next.swipe;
+      if (next.step !== 0 && !historyKeys.current.blocked) historyKeys.current.go(next.step);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+
+  // System notifications (docs/design/notifications.md): the host is told which bot is on screen,
+  // so a focused window silences that bot alone, and a chosen notification opens its task here,
+  // on the gateway it came from, with its waiting card brought into view.
+  const notifyHost = useBridge().notifications;
+  const showingBot = botOnScreen({
+    botId: bot?.id ?? null,
+    conversationVisible,
+    covered: inert,
+    listShown: onePane && view === "list",
+  });
+  useEffect(() => {
+    notifyHost?.showing(showingBot);
+  }, [notifyHost, showingBot]);
+  useEffect(() => () => notifyHost?.showing(null), [notifyHost]);
+  const [, setNoticesChosen] = useState(0);
+  const openNotice = useRef<(target: NoticeTarget) => void>(() => {});
+  useLayoutEffect(() => {
+    openNotice.current = (target) => {
+      const opening = noticeOpening(target, state);
+      if (!opening) return;
+      // As a drawer Work closes, so the conversation and its card can take focus.
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+      }
+      if (opening.card) arriveAtCard(opening.taskKey);
+      selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
+      openDetail();
+      // Drawn again even when the task is already the one open, so its card is reached now.
+      setNoticesChosen((count) => count + 1);
+    };
+  });
+  useEffect(() => notifyHost?.onOpen((target) => openNotice.current(target)), [notifyHost]);
+
   // Entering Routines closes Work (automation.md section 1); leaving returns focus to what opened it.
   const routinesOpener = useRef<HTMLElement | null>(null);
   const openRoutines = (nav: RoutinesNav) => {
@@ -611,6 +895,16 @@ export function Shell({
     routinesLinkRef.current = (botId) => openRoutines({ ...ROUTINES_HOME, bot: botId });
     return () => {
       routinesLinkRef.current = null;
+    };
+  });
+  useEffect(() => {
+    if (!botLinkRef) return;
+    botLinkRef.current = (botId) => {
+      setRoutines(null);
+      selection.selectBot(botId);
+    };
+    return () => {
+      botLinkRef.current = null;
     };
   });
   const closeRoutines = () => {
@@ -800,6 +1094,51 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, notInChat],
   );
+  // "Ask about this" in the pane: as a drawer it closes, so the message field can take focus.
+  useEffect(
+    () =>
+      onQuotes((added) => {
+        if (!added || !drawerOpen) return;
+        keepFocus.current = true;
+        setPanel(false);
+      }),
+    [drawerOpen, setPanel],
+  );
+  // "Show in chat" on a handed-over file in the pane: its row, scrolled to and filled for 1.6 s.
+  const showArtifact = useCallback(
+    (rowId: string) => {
+      const fromDrawer = drawerOpen;
+      const reveal = () => {
+        const row = document.getElementById(rowId);
+        const found = row !== null && row.closest(".transcript") !== null;
+        if (found) {
+          row.scrollIntoView({ block: "center" });
+          row.dataset.flash = "true";
+          const clear = () => delete row.dataset.flash;
+          row.addEventListener("animationend", clear, { once: true });
+          row.addEventListener("focusout", clear, { once: true });
+          (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
+        } else if (fromDrawer) focusOpener();
+        setChatNote("");
+        requestAnimationFrame(() =>
+          setChatNote(
+            found
+              ? "Showing the file in the chat"
+              : "This file isn't in the chat: it is not loaded here, or not kept.",
+          ),
+        );
+      };
+      if (drawerOpen) {
+        keepFocus.current = true;
+        setPanel(false);
+        requestAnimationFrame(() => requestAnimationFrame(reveal));
+      } else {
+        setWorkWide(false);
+        requestAnimationFrame(reveal);
+      }
+    },
+    [drawerOpen, setPanel],
+  );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
     (questionId?: string) => {
@@ -842,6 +1181,22 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
+  // A thread's link opens it as its row does, from the list as the rail shows it: only the
+  // tasks of the bots the sidebar lists, each with its bot's face.
+  const tasksRead = state.discovery.tasksRead;
+  const { selectTask, listed } = selection;
+  const threadLinks = useMemo<ThreadLinks>(
+    () => ({
+      gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
+      tasks: listedThreads(listed, state.tasksByBot),
+      open: (botId, key) => {
+        selectTask(botId, key);
+        openDetail();
+      },
+      bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
+    }),
+    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
+  );
   const workLinks = useMemo<WorkLinks>(
     () => ({
       pathsOf: (callId) => {
@@ -859,13 +1214,24 @@ export function Shell({
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,
         }));
+        // The file is the newest ask: a handed-over file asked for earlier is not opened over it
+        // when the pane mounts again.
+        setArtifactRequest(null);
         setWorkTab("files");
         setPanel(true);
       },
       back: backShown,
       goBack: goBackToFile,
+      openArtifact: (request) => {
+        artifactNonce.current += 1;
+        // Stamped with the connection live at the press: the file stays only on that one.
+        const openedOn = shownStamp(bridge.getState().connection);
+        setArtifactRequest({ ...request, openedOn, nonce: artifactNonce.current });
+        setWorkTab("files");
+        setPanel(true);
+      },
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab],
+    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
@@ -947,6 +1313,41 @@ export function Shell({
       });
   }, [taskKey, open, send]);
 
+  // A handed-over file belongs to the gateway and the task it was opened from: once either
+  // changes, the request is cleared, and nothing of the file is drawn under another bot.
+  const artifactHere =
+    artifactRequest !== null && artifactBelongs(artifactRequest, state.connection, taskKey);
+  if (artifactRequest !== null && !artifactHere) setArtifactRequest(null);
+
+  // The whole window is the pane's only while it shows a handed-over file in Files.
+  const wideShown = workWide && panelOpen && !routines && workTab === "files";
+  const reading = readerOpen && workTab === "files";
+  const panelWidth =
+    mainWidth === null || onePane || overlay
+      ? null
+      : paneWidthNow(reading, { panel: panelKept, reading: readingKept }, mainWidth);
+  // The edge keeps whichever width shows: the reading width while a file is open, else the pane's.
+  const keepPanelWidth = (width: number | null) => {
+    if (reading) {
+      setReadingKept(width);
+      writeReadingWidth(width);
+    } else {
+      setPanelKept(width);
+      writePanelWidth(width);
+    }
+  };
+  // Escape anywhere gives the window back (the reader's own Escape comes first, and stops there).
+  useEffect(() => {
+    if (!wideShown) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setWorkWide(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wideShown]);
+
   return (
     <PlacementSavesProvider connection={state.connection}>
       <div
@@ -954,10 +1355,28 @@ export function Shell({
         ref={shellRef}
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
+        data-wide={wideShown || undefined}
+        data-covers-window={wideShown || undefined}
+        // The default width is the stylesheet's, which follows the window at once; a kept or
+        // dragged width is set here.
+        style={
+          {
+            ...(railWidth === null || (railKept === null && railLive === null)
+              ? {}
+              : { [EDGE_WIDTHS.rail.kept]: `${railWidth}px` }),
+            ...(panelWidth === null || (panelKept === null && !reading)
+              ? {}
+              : { [EDGE_WIDTHS.panel.kept]: `${panelWidth}px` }),
+          } as CSSProperties
+        }
         inert={inert}
       >
         <Rail
+          id="bots-rail"
+          pictures={railWidth === RAIL_PICTURES}
+          defaultWidth={railWidth === null ? null : railDefault(shellWidth)}
           bots={selection.listed}
+          knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
           discovery={state.discovery}
           connection={state.connection}
@@ -976,6 +1395,11 @@ export function Shell({
           updating={updating}
           settingsKeys={mac ? "⌘," : "Ctrl+,"}
           onNewBot={interactive ? openNewBot : null}
+          onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+          onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+          onImportBot={() => setImporting(true)}
+          importReason={importUnavailable(copyOffer(state.connection, info))}
+          duplicateReason={(name) => copyUnavailable(name, copyOffer(state.connection, info))}
           routines={state.routines.routines}
           showRoutineRuns={state.showOtherToolSessions === true}
           routinesOpen={routinesOpen}
@@ -985,70 +1409,100 @@ export function Shell({
           }
           onOpenPalette={openPalette}
           paletteKeys={mac ? "⌘K" : "Ctrl+K"}
-          inert={drawerOpen || inert || searchOpen}
+          inert={drawerOpen || inert || searchOpen || wideShown}
           interactive={interactive}
           sidebar={state.sidebar}
           newTaskHint={info.kind === "desktop" ? "⌘T" : "⌥T"}
         />
+        {/* Under the whole window the sidebar is covered and inert: so is its edge, by not being there. */}
+        {railWidth !== null && !wideShown && (
+          <RailEdge
+            width={railWidth}
+            windowWidth={shellWidth}
+            shellRef={shellRef}
+            controls="bots-rail"
+            onLive={setRailLive}
+            onChange={keepRailWidth}
+          />
+        )}
         <div className="main-pane" ref={mainRef}>
           {routines ? (
-            <RoutinesView
-              state={state}
-              info={info}
-              nav={routines}
-              onNav={setRoutines}
-              onClose={closeRoutines}
-              onOpenTask={(botId, key) => {
-                selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
-                openDetail();
-              }}
-              narrow={onePane || (mainWidth !== null && mainWidth < 520)}
-              phone={onePane}
-            />
+            <PanelBoundary
+              key="routines"
+              back={{ label: "Close Routines", onClick: closeRoutines }}
+            >
+              <RoutinesView
+                state={state}
+                info={info}
+                nav={routines}
+                onNav={setRoutines}
+                onClose={closeRoutines}
+                onOpenTask={(botId, key) => {
+                  selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
+                  openDetail();
+                }}
+                narrow={onePane || (mainWidth !== null && mainWidth < 520)}
+                phone={onePane}
+              />
+            </PanelBoundary>
           ) : (
-            <OpenTaskContext.Provider value={selection.selectTask}>
-              <WorkLinksContext.Provider value={workLinks}>
-                <Conversation
-                  task={task}
-                  bot={bot}
-                  taskCount={selection.tasks.length}
-                  discovery={state.discovery}
-                  transcript={transcript}
-                  openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                  panelOpen={panelOpen}
-                  onTogglePanel={togglePanel}
-                  onOpenPanel={() => setPanel(true)}
-                  onBack={backToList}
-                  onReload={reload}
-                  strip={
-                    strip && (
-                      <StatusStrip
-                        strip={strip}
-                        retryAt={state.connection.retryAt}
-                        onRetry={() => void send({ type: "retry" })}
-                        onReload={reload}
-                      />
-                    )
-                  }
-                  refreshNote={refreshNoteShown(state, phase, transcript)}
-                  interactive={interactive}
-                  connection={state.connection}
-                  info={info}
-                  granted={granted}
-                  online={online}
-                  current={current}
-                  toggleRef={toggleRef}
-                  inert={drawerOpen || inert}
-                  onShowComputer={showComputer}
-                  updatingWords={updating ? updatingStripWords(updating).text : null}
-                  onFirstBot={firstBotSetup ? openNewBot : null}
-                  firstConversation={
-                    firstConversation?.botId === bot?.id &&
-                    firstConversation?.target === firstTarget
-                  }
-                />
-              </WorkLinksContext.Provider>
-            </OpenTaskContext.Provider>
+            <PanelBoundary
+              key="conversation"
+              shows={panelShows}
+              onFailed={onConversationFailed}
+              {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
+            >
+              <OpenTaskContext.Provider value={selection.selectTask}>
+                <ThreadLinksContext.Provider value={threadLinks}>
+                  <WorkLinksContext.Provider value={workLinks}>
+                    <Conversation
+                      task={task}
+                      bot={bot}
+                      taskCount={selection.tasks.length}
+                      discovery={state.discovery}
+                      transcript={transcript}
+                      openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                      panelOpen={panelOpen}
+                      onTogglePanel={togglePanel}
+                      onOpenPanel={() => setPanel(true)}
+                      onBack={backToList}
+                      onReload={reload}
+                      strip={
+                        strip && (
+                          <StatusStrip
+                            strip={strip}
+                            retryAt={state.connection.retryAt}
+                            onRetry={() => void send({ type: "retry" })}
+                            onReload={reload}
+                          />
+                        )
+                      }
+                      refreshNote={refreshNoteShown(state, phase, transcript)}
+                      interactive={interactive}
+                      connection={state.connection}
+                      info={info}
+                      granted={granted}
+                      online={online}
+                      current={current}
+                      toggleRef={toggleRef}
+                      inert={drawerOpen || inert || wideShown}
+                      onShowComputer={showComputer}
+                      updatingWords={updating ? updatingStripWords(updating).text : null}
+                      onFirstBot={firstBotSetup ? openNewBot : null}
+                      firstConversation={
+                        firstConversation?.botId === bot?.id &&
+                        firstConversation?.target === firstTarget
+                      }
+                      setupAsk={
+                        setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                          ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
+                          : null
+                      }
+                    />
+                  </WorkLinksContext.Provider>
+                </ThreadLinksContext.Provider>
+              </OpenTaskContext.Provider>
+            </PanelBoundary>
           )}
           <button
             type="button"
@@ -1058,41 +1512,71 @@ export function Shell({
             onClick={() => setPanel(false)}
           />
           {panelOpen && !routines && (
-            <WorkPanel
-              bot={bot}
-              task={task}
-              transcript={transcript}
-              tab={workTab}
-              onTab={setWorkTab}
-              online={state.connection.status === "connected"}
-              connectedAt={state.connection.connectedAt}
-              fileRequest={fileRequest}
-              onShowInChat={showInChat}
-              onFilePath={setOpenFilePath}
-              computer={state.computer}
-              connection={state.connection}
-              interactive={interactive}
-              onShowStep={showStep}
-              onShowQuestion={showQuestion}
-              onRequestAccess={
-                info.readOnly || state.connection.fullPairing
-                  ? null
-                  : () => void send({ type: "requestAccess" }).catch(() => {})
-              }
-              onOpenMachines={() => onOpenSettings("machines")}
-              onDeleteBot={(each) =>
-                setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
-              }
-              drawer={drawerOpen}
-              onClose={() => setPanel(false)}
-              closeRef={closeRef}
-              panelRef={panelRef}
-              accounts={state.accounts}
-              bots={state.bots}
-              tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
-              transcripts={state.transcripts}
-              info={info}
-            />
+            <PanelBoundary
+              key="work"
+              className="work-panel"
+              rootRef={panelRef}
+              shows={panelShows}
+              back={{ label: "Close work panel", onClick: () => setPanel(false) }}
+              {...(drawerOpen ? { dialog: "Work" } : {})}
+            >
+              <ReadingContext.Provider value={setReaderOpen}>
+                <WorkPanel
+                  bot={bot}
+                  task={task}
+                  transcript={transcript}
+                  tab={workTab}
+                  onTab={setWorkTab}
+                  online={state.connection.status === "connected"}
+                  connectedAt={state.connection.connectedAt}
+                  fileRequest={fileRequest}
+                  artifactRequest={artifactHere ? artifactRequest : null}
+                  onShowInChat={showInChat}
+                  onShowArtifact={showArtifact}
+                  wide={wideShown}
+                  onWide={setWorkWide}
+                  onFilePath={setOpenFilePath}
+                  computer={state.computer}
+                  connection={state.connection}
+                  interactive={interactive}
+                  onShowStep={showStep}
+                  onShowQuestion={showQuestion}
+                  onRequestAccess={
+                    info.readOnly || state.connection.fullPairing
+                      ? null
+                      : () => void send({ type: "requestAccess" }).catch(() => {})
+                  }
+                  onOpenMachines={() => onOpenSettings("computer")}
+                  onDeleteBot={(each) =>
+                    setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
+                  }
+                  onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
+                  onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  drawer={drawerOpen}
+                  edge={
+                    panelWidth !== null &&
+                    !wideShown && (
+                      <PanelEdge
+                        width={panelWidth}
+                        mainWidth={mainWidth}
+                        docked
+                        shellRef={shellRef}
+                        controls="work-panel"
+                        onChange={keepPanelWidth}
+                      />
+                    )
+                  }
+                  onClose={() => setPanel(false)}
+                  closeRef={closeRef}
+                  panelRef={panelRef}
+                  accounts={state.accounts}
+                  bots={state.bots}
+                  tasks={bot ? (state.tasksByBot[bot.id] ?? []) : []}
+                  transcripts={state.transcripts}
+                  info={info}
+                />
+              </ReadingContext.Provider>
+            </PanelBoundary>
           )}
         </div>
         {offerOpen && (
@@ -1112,7 +1596,6 @@ export function Shell({
         {searchOpen && (
           <SearchPalette
             state={state}
-            kept={selection.kept}
             mac={mac}
             onOpen={openFromSearch}
             onClose={() => closePalette(true)}
@@ -1126,13 +1609,59 @@ export function Shell({
             info={info}
             first={newBot === "first"}
             onClose={() => setNewBot(null)}
-            onCreated={(id, key) => {
+            // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
+            onDeleteBot={(each) => {
+              setNewBot(null);
+              setDeleting(each);
+            }}
+            onCreated={(id, key, setup) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
+              // On the gateway's own computer, this Mac not set up yet: the step that offers it.
+              if (newBot === "first" && state.computer?.thisMac.status === "off")
+                setBotComputer(id);
+              setSetupAsk(setup ?? null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);
               else selection.selectBot(id);
               openDetail({ composer: true });
+            }}
+          />
+        )}
+        {botComputer !== null && (
+          <BotComputer
+            bridge={bridge}
+            bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
+            onClose={() => setBotComputer(null)}
+          />
+        )}
+        {exporting && (
+          <ExportBot
+            bot={exporting}
+            accounts={state.accounts.accounts}
+            version={info.version}
+            onClose={() => setExporting(null)}
+          />
+        )}
+        {importing && (
+          <ImportBot
+            connection={state.connection}
+            info={info}
+            onClose={(open) => {
+              setImporting(false);
+              if (open) selection.selectBot(open);
+            }}
+          />
+        )}
+        {duplicating && (
+          <DuplicateBot
+            bot={duplicating}
+            connection={state.connection}
+            info={info}
+            accounts={state.accounts.accounts}
+            onClose={(open) => {
+              setDuplicating(null);
+              if (open) selection.selectBot(open);
             }}
           />
         )}

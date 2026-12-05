@@ -1,10 +1,10 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - button "Johnny, Main. Show details.": Johnny
+  - button "Johnny. Show details.": Johnny
   - button "Show work panel"
   - region "Transcript":
-    - heading "Main" [level=1]
+    - heading "Johnny" [level=1]
     - text: Today 5:35 PM
     - paragraph: can i name u
     - toolbar "Message actions":
@@ -31,6 +31,10 @@
   - region "Johnny's name":
     - status: Renamed to Johnny
     - 'button "Undo: back to New bot"'
+    - button "Close"
+  - region "What Johnny is for":
+    - paragraph: Johnny has no job yet.
+    - button "Set what it's for"
     - button "Close"
   - button "Attach files"
   - textbox "Message Johnny"

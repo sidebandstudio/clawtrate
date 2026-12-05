@@ -1,4 +1,4 @@
-// Settings → Skills (F-361): importing a local SKILL.md into the gateway skill library.
+// Settings → General → Skills (F-361): importing a local SKILL.md into the gateway skill library.
 // Visual baselines for the bounded plain-text preview and the slug conflict in the gateway's
 // exact words at desktop (1440 px) and phone (390 px) widths, plus behavioural checks for
 // plain-text rendering, invalid files, gateway refusals and saving.
@@ -36,6 +36,7 @@ async function openSkills(page: Page, query: string, theme: "light" | "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await settings.getByRole("button", { name: "Skills", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Skills", level: 3 })).toBeVisible();
   await expect(settings.getByTestId("skills-list")).toBeVisible();

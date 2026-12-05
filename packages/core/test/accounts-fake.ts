@@ -71,6 +71,10 @@ export const IDENTITY_TEMPLATE =
 
 const sha256 = (text: string) => sha256Hex(utf8Bytes(text));
 
+/** OpenClaw 2026.12.1's words for a bot's status read refused while it rebuilds its catalogue. */
+export const supersededWords = (agentId: string) =>
+  `Error: prepared model runtime catalog generation was superseded for /s/agents/${agentId}/agent`;
+
 export class AccountsGateway {
   readonly gateway = new FakeGateway();
   admin = true;
@@ -124,13 +128,13 @@ export class AccountsGateway {
   readonly typed: unknown[] = [];
   /** Fail the next `config.patch` with this message. */
   failPatch: string | null = null;
-  /** Answer `agents.update` but list the bot without the picture, as a gateway that dropped it. */
+  /** Take a picture but list the bot without it, as a gateway that dropped it. */
   keepNoPicture = false;
   /** The gateway's identity (`gateway.identity.get`); empty for a gateway that names none. */
   identity = "gateway-a";
   /** An answer to `gateway.identity.get` the test settles when it chooses. */
   identityReply: Promise<unknown> | null = null;
-  /** Fail `agents.list` once an `agents.update` has been taken. */
+  /** Fail `agents.list` once an `agents.update` or a picture has been taken. */
   failListAfterUpdate = false;
   /** The default bot's picker (`models.list {agentId}`) is answered once this settles. */
   holdPicker: Promise<void> | null = null;
@@ -180,6 +184,11 @@ export class AccountsGateway {
   refuseCancel = false;
   /** Fail `models.authStatus` for this bot. */
   failStatusFor: string | null = null;
+  /**
+   * Refuse this many of a bot's next `models.authStatus` reads, as OpenClaw 2026.12.1 does while
+   * its worker rebuilds the model catalogue after a sign-in.
+   */
+  supersede: Record<string, number> = {};
   /**
    * Answer `models.authStatus` for this bot with `answer` in place of its status: no payload at
    * all (`undefined`), or a record with no `providers` list.
@@ -272,6 +281,33 @@ export class AccountsGateway {
       this.updated = true;
       return { ok: true, agentId };
     };
+    // The bots plugin's picture method (plugins/clawtrate-bots/lib/picture.js): the picture in the
+    // bot's settings only, while they hold the one the person saw (`expected`). No file is touched.
+    g.handlers["clawtrate-bots.picture.set"] = (params) => {
+      const {
+        bot: botId,
+        expected,
+        avatar,
+      } = params as {
+        bot: string;
+        expected: string | null;
+        avatar: string;
+      };
+      const refused = (reason: string) =>
+        new GatewayError({
+          code: "INVALID_REQUEST",
+          message: `refused: ${reason}`,
+          details: { reason },
+        });
+      const bot = this.bots.find((each) => each.id === botId);
+      if (!bot) throw refused("bot");
+      const now = bot.avatar?.trim() || null;
+      if ((now === null ? null : sha256Hex(utf8Bytes(now))) !== expected)
+        throw refused("picture-changed");
+      if (!this.keepNoPicture) bot.avatar = avatar;
+      this.updated = true;
+      return { bot: bot.id, avatar: sha256Hex(utf8Bytes(avatar)) };
+    };
     g.handlers["config.get"] = () => ({
       config: JSON.parse(JSON.stringify(this.config)) as Json,
       hash: `h${this.revision}`,
@@ -338,6 +374,10 @@ export class AccountsGateway {
       const { agentId } = params as { agentId: string };
       if (agentId === this.failStatusFor)
         throw new GatewayError({ code: "UNAVAILABLE", message: "status unavailable" });
+      if ((this.supersede[agentId] ?? 0) > 0) {
+        this.supersede[agentId]! -= 1;
+        throw new GatewayError({ code: "UNAVAILABLE", message: supersededWords(agentId) });
+      }
       if (agentId === this.blankStatus?.agentId) return this.blankStatus.answer;
       if (this.unavailable)
         return { providers: [], unavailable: { code: "PREPARED_MODEL_AUTH_UNAVAILABLE" } };
@@ -679,6 +719,12 @@ export async function accountsClient(
     read?: boolean;
     /** Leave the bots' guides on, as a new device has them (`guidesOff`). */
     guides?: boolean;
+    /** The first wait before a read is asked again (`FAST`'s unless set). */
+    readAgainMs?: number;
+    /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), shortened. */
+    settingsWaits?: { restartMs: number; pauseMs: number };
+    /** Whether the host asks the account finder at all (`ClientOptions.findAccounts`). */
+    findAccounts?: boolean;
   } = {},
 ) {
   const fake = options.gateway ?? new AccountsGateway();
@@ -695,6 +741,9 @@ export async function accountsClient(
   const storage = options.guides ? stored : guidesOff(stored);
   const client = new ClawtrateClient(testHost(fake.gateway, storage), {
     ...FAST,
+    ...(options.readAgainMs === undefined ? {} : { readAgainMs: options.readAgainMs }),
+    ...(options.settingsWaits ? { settingsWaits: options.settingsWaits } : {}),
+    ...(options.findAccounts === undefined ? {} : { findAccounts: options.findAccounts }),
     ...(options.setupTokenSignIn === undefined
       ? {}
       : { setupTokenSignIn: options.setupTokenSignIn }),

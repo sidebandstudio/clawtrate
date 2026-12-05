@@ -5,7 +5,12 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, symlinkSync, writeFileSy
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { status } from "../src/cli.ts";
-import { assertDevStateDir, devStateDir, OpenclawRunner, SpawnRefusedError } from "../src/env.ts";
+import {
+  assertInstanceStateDir,
+  devStateDir,
+  OpenclawRunner,
+  SpawnRefusedError,
+} from "../src/env.ts";
 import {
   forgetStoppedProcess,
   ForeignStateError,
@@ -86,8 +91,8 @@ describe("preparing fresh state", () => {
   it("resolves to .openclaw-dev under the given home and nowhere else", () => {
     const home = tempHome();
     expect(devStateDir(home)).toBe(join(home, ".openclaw-dev"));
-    expect(() => assertDevStateDir(devStateDir(home), home)).not.toThrow();
-    expect(() => assertDevStateDir(join(home, ".openclaw"), home)).toThrow(
+    expect(() => assertInstanceStateDir(devStateDir(home), null, home)).not.toThrow();
+    expect(() => assertInstanceStateDir(join(home, ".openclaw"), null, home)).toThrow(
       /lives only in ~\/\.openclaw-dev/,
     );
   });

@@ -1,9 +1,9 @@
 // Importing a local SKILL.md into the gateway skill library (F-361) against a real development
 // gateway (works on both OpenClaw 2026.10.6 and 2026.11.10):
-// 1. Opens Settings → Skills and picks a local SKILL.md file, verifying the plain-text preview
+// 1. Opens Settings → General → Skills and picks a local SKILL.md file, verifying the plain-text preview
 //    without sending anything yet.
 // 2. Explicitly saves a copy to the gateway library (`skills.library.save`, `operator.write`) and
-//    verifies it appears in Settings → Skills and in `skills.library.list`.
+//    verifies it appears in Settings → General → Skills and in `skills.library.list`.
 // 3. Re-importing the same slug shows the gateway's own conflict words and preserves the existing
 //    skill without overwriting.
 // 4. A task started before the import keeps its pinned skills unchanged; a task started after sees
@@ -95,6 +95,7 @@ test("F-361: importing a local SKILL.md previews it, saves a copy to the gateway
     await openShell(page);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     await settings.getByRole("button", { name: "Skills", exact: true }).click();
     await expect(settings.getByRole("heading", { name: "Skills", level: 3 })).toBeVisible();
 

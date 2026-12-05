@@ -6,7 +6,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_ID, builderConfig, fuses, macSigningRequested } from "../packaging/config.ts";
+import { execFileSync } from "node:child_process";
+import {
+  APP_ID,
+  builderConfig,
+  computerBuild,
+  fuses,
+  macSigningRequested,
+} from "../packaging/config.ts";
 import { fuseMismatches } from "../packaging/fuse-check.ts";
 
 const APP = join(import.meta.dirname, "..");
@@ -226,4 +233,105 @@ it("manual NSIS setup leaves app-close handling to the stock template", () => {
   expect(include).not.toMatch(
     /customCheckAppRunning|getProcessInfo\.nsh|CLAWTRATE_EXITED_INSTALL_DIR/,
   );
+});
+
+describe("the computer helper", () => {
+  it("is built for shipping with fixed arguments that never define the proof-only flag", () => {
+    for (const arch of ["arm64", "x86_64"] as const) {
+      const args = computerBuild("/out/ClawtrateComputer", arch);
+      expect(args.some((arg) => arg.startsWith("-D"))).toBe(false);
+      expect(args).toContain(`${arch}-apple-macos13.0`);
+    }
+  });
+
+  it("is asked for its proof-only build in the helper and the two hosted proofs only", () => {
+    const root = join(APP, "..", "..");
+    const files = execFileSync("git", ["grep", "-l", "CLAWTRATE_COMPUTER_PROOF"], {
+      cwd: root,
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .filter((file) => file !== "apps/desktop/test/packaging.test.ts");
+    expect(files.sort()).toEqual([
+      ".github/workflows/computer.yml",
+      ".github/workflows/first-run.yml",
+      "apps/desktop/packaging/mac/computer.swift",
+    ]);
+  });
+
+  it("serves the app whose id the packaging gives it", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    expect(source).toContain(`let appIdentifier = "${APP_ID}"`);
+  });
+
+  it("refuses a pointer event by the element under it too, and lets go ahead of queued work", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const point = /func pointRefusal\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    // A window that lets the mouse through can't hide one of the app's under it.
+    expect(point).toContain("windowRefusal(point, exclude: exclude)");
+    expect(point).toContain('guard let owner = elementOwner(point) else { return "unchecked" }');
+    expect(point).toContain('exclude.contains(owner) ? "own-window" : nil');
+    const refusal = /func refusal\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(refusal.match(/pointRefusal\(point, exclude: exclude\)/g)).toHaveLength(2);
+    expect(refusal).not.toContain("windowRefusal");
+    // The release is answered on the reading thread, before anything queued behind it.
+    const reader = /Thread\.detachNewThread \{[\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(reader.indexOf('"release"')).toBeGreaterThan(-1);
+    expect(reader.indexOf("try release(request)")).toBeLessThan(
+      reader.indexOf("queue.yield(request)"),
+    );
+  });
+
+  it("takes a screenshot of other processes' windows only, as listed before the frame", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const capture = /func capture\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    // Built from what may be in it: a window of the app's shown after the list is in none.
+    expect(capture).toContain("SCContentFilter(display: display, including: shown)");
+    expect(capture).not.toContain("excludingApplications");
+    expect(capture).toMatch(/return !exclude\.contains\(Int\(owner\.processID\)\)/);
+    // A window whose owner can't be told could be the app's: it is left out.
+    expect(capture).toContain("guard let owner = window.owningApplication else { return false }");
+  });
+
+  it("lets a key go only where its press went, never across the machine", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const release = /func release\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(release).toMatch(
+      /if type == "keyup" \|\| type == "text" \{[^}]*if let pid = keyTargets\.take\(keyName\(event\)\) \{ made\.postToPid\(pid\) \}\s*\} else \{\s*made\.post\(tap: \.cghidEventTap\)/,
+    );
+    expect(release.match(/\.post\(tap: \.cghidEventTap\)/g)).toHaveLength(1);
+  });
+
+  it("sends a key only to the process it checked, asked of Accessibility for each event", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const code = source
+      .split("\n")
+      .filter((line) => !/^\s*\/\//.test(line))
+      .join("\n");
+    // The helper runs no main run loop, so NSWorkspace's frontmost app keeps its first reading: a
+    // bot typed into Clawtrate's own window while it named another app (the packaged walk).
+    expect(code).not.toContain("frontmostApplication");
+    const post = /func post\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+    // A press goes to the process it was checked for, and only that one: posted to its pid.
+    expect(post).toMatch(
+      /guard let target = keyTarget\(\) else \{ return \["refused": "unchecked"\] \}\s*if exclude\.contains\(target\) \{ return \["refused": "own-focus"\] \}\s*pid = pid_t\(target\)/,
+    );
+    // Stop wins over a read in flight: looked at again after the read, before the key is posted.
+    const keys = post.slice(post.indexOf("keyTarget()"));
+    expect(keys.indexOf("stoppedUses.contains(use)")).toBeGreaterThan(-1);
+    expect(keys.indexOf("stoppedUses.contains(use)")).toBeLessThan(
+      keys.indexOf("made.postToPid(pid)"),
+    );
+    // No key or character reaches the global stream from a post: only pointer events do.
+    expect(post.match(/\.post\(tap: \.cghidEventTap\)/g)).toHaveLength(1);
+    expect(post.lastIndexOf("made.post(tap: .cghidEventTap)")).toBeGreaterThan(
+      post.lastIndexOf("made.postToPid(pid)"),
+    );
+    const target = /func keyTarget\(\)[\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+    expect(target).toContain("AXUIElementCreateSystemWide()");
+    expect(target).toContain("kAXFocusedApplicationAttribute");
+    // A reading it cannot make is no answer: the guard refuses then.
+    expect(target).toMatch(/else \{ return nil \}/);
+  });
 });

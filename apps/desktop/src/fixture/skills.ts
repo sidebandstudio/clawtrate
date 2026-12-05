@@ -1,4 +1,4 @@
-// Fixture state for Settings → Skills (F-361): library listing, SKILL.md import preview,
+// Fixture state for Settings → General → Skills (F-361): library listing, SKILL.md import preview,
 // slug conflict in the gateway's exact words, and gateway refusals.
 //
 // URL params:

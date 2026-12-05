@@ -7,7 +7,7 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
@@ -15,17 +15,9 @@ import { CONVERSATION_WORDS } from "./conversation-words.ts";
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
  * connection is not connected until the gateway's bots and tasks (and the open
- * task) have loaded again, then "synced" for four seconds. Only a drop leads
- * to "Synced"; a first load never does.
+ * task) have loaded again.
  */
-export type SyncPhase = "none" | "dropped" | "synced";
-
-export const SYNCED_FOR_MS = 4000;
-
-/** The open task failed to reload but still shows what was loaded before. */
-export function refreshFailed(transcript: Transcript | undefined): boolean {
-  return transcript?.status === "error" && transcript.items.length > 0;
-}
+export type SyncPhase = "none" | "dropped";
 
 /**
  * Whether the chat itself says the open task failed and offers its Try again: always without a
@@ -79,8 +71,38 @@ export function taskInSync(state: ClawtrateState, taskKey: string | null): boole
   );
 }
 
+type TaskSync = {
+  target: ClawtrateState["connection"]["target"];
+  connectedAt: number | null;
+  dropped: ReadonlySet<string>;
+};
+
+/** The tasks still catching up, including any chat covered by another screen. */
+export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState): TaskSync {
+  const { target, connectedAt, status } = state.connection;
+  const sameTarget = previous?.target === target;
+  const before = sameTarget ? previous : null;
+  const dropped =
+    status !== "connected" || (before?.connectedAt != null && before.connectedAt !== connectedAt)
+      ? Object.keys(state.transcripts)
+      : [...(before?.dropped ?? [])];
+  const pending = dropped.filter(
+    (key) =>
+      state.transcripts[key] !== undefined &&
+      (status !== "connected" || state.discovery.status !== "ready" || !taskInSync(state, key)),
+  );
+  if (
+    before &&
+    connectedAt === before.connectedAt &&
+    pending.length === before.dropped.size &&
+    pending.every((key) => before.dropped.has(key))
+  )
+    return before;
+  return { target, connectedAt, dropped: new Set(pending) };
+}
+
 export type Strip = {
-  tone: "warn" | "danger" | "ok" | "off";
+  tone: "warn" | "danger" | "off";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
   text: string;
   /** The state in fewer words, for the one-pane layout. */
@@ -114,7 +136,7 @@ export function stripFor(
     case "connecting":
       return {
         tone: "warn",
-        text: "Reconnecting",
+        text: connection.gatewayName ? `Reconnecting to ${connection.gatewayName}` : "Reconnecting",
         more: "showing saved messages",
         action: "retry",
         countdown: true,
@@ -122,8 +144,8 @@ export function stripFor(
     case "error":
       return {
         tone: "danger",
-        text: `Can't reach ${gatewayLabel(connection.gatewayUrl)}`,
-        short: "Can't reach the gateway",
+        text: `Can't reach ${gatewayTitle(connection)}`,
+        ...(!connection.gatewayName && { short: "Can't reach the gateway" }),
         more: connection.error?.message ?? "showing saved messages",
         action: "retry",
         countdown: false,
@@ -131,7 +153,9 @@ export function stripFor(
     case "disconnected":
       return {
         tone: "off",
-        text: "Disconnected",
+        text: connection.gatewayName
+          ? `Disconnected from ${connection.gatewayName}`
+          : "Disconnected",
         more: "showing saved messages",
         action: "reconnect",
         countdown: false,
@@ -152,22 +176,14 @@ export function stripFor(
       countdown: false,
     };
   }
-  if (phase === "dropped") {
-    if (transcript?.status === "error") {
-      return {
-        tone: "danger",
-        text: "Couldn't sync this task",
-        // Its history loaded, but nothing live reaches it: that is the news (#592).
-        more: transcript.error === LIVE_UPDATES_NOT_STARTED ? LIVE_UPDATES_NOT_STARTED : null,
-        action: "reload",
-        countdown: false,
-      };
-    }
-    // Back, but bots, tasks or the open task have not loaded again yet.
-    return { tone: "warn", text: "Connected", more: "catching up", action: null, countdown: false };
-  }
-  if (phase === "synced") {
-    return { tone: "ok", text: "Synced", more: null, action: null, countdown: false };
+  if (phase === "dropped" && transcript?.status === "error") {
+    return {
+      tone: "danger",
+      text: "Couldn't sync this task",
+      more: transcript.error === LIVE_UPDATES_NOT_STARTED ? LIVE_UPDATES_NOT_STARTED : null,
+      action: "reload",
+      countdown: false,
+    };
   }
   return null;
 }
@@ -175,7 +191,7 @@ export function stripFor(
 /** The strip's words for its state, with the host's retry countdown when it shows one. */
 export function stripText(strip: Strip, seconds: number | null): string {
   if (!strip.countdown) return strip.text;
-  return seconds ? `Reconnecting in ${seconds}s` : "Reconnecting…";
+  return seconds ? `${strip.text} in ${seconds}s` : `${strip.text}…`;
 }
 
 /**

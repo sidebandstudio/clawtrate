@@ -23,10 +23,36 @@ import {
 import { clockTime } from "../format.ts";
 import { BackIcon, FileIcon, FolderIcon, RefreshIcon, SortIcon, WarnIcon } from "../icons.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
+import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys } from "./FileRow.tsx";
-import { folderOf } from "./files-format.ts";
+import { shownFolder } from "./files-format.ts";
 import type { FileRequest } from "./links.tsx";
+import { ArtifactReader, artifactBelongs, type ArtifactRequest } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
+import {
+  handedFiles,
+  opens,
+  placeIn,
+  placeOf,
+  placeWords,
+  rowOf,
+  sameFile,
+  steppedRequest,
+  type ReaderPlace,
+} from "./reader-steps.ts";
+import { comparableName } from "./artifact.ts";
+import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
+import {
+  gatewayOf,
+  keepOpen,
+  keptOpen,
+  placesOn,
+  sameGateway,
+  whenEmptied,
+} from "./read-places.ts";
+import { sentRowKey, type SentList, type SentRow } from "./sent-in-chat.ts";
+import { SentInChat } from "./SentInChat.tsx";
+import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder } from "./useFiles.ts";
 
 export type Level =
@@ -40,7 +66,8 @@ export type Level =
       view: View | null;
       stepId: string | null;
       from: string | null;
-    };
+    }
+  | { kind: "artifact"; request: ArtifactRequest; from: string | null };
 
 /** Where Files was for a task, kept while the app runs (section 1): at most this many tasks. */
 const MAX_PLACES = 16;
@@ -51,11 +78,45 @@ function rememberPlace(key: string, place: Place) {
   places.set(key, place);
   while (places.size > MAX_PLACES) places.delete(places.keys().next().value!);
 }
+// Another gateway's places are never used here (F-634).
+whenEmptied(() => places.clear());
+/** Requests already applied: each opens its file once, so a file closed on purpose stays closed. */
+const applied = new WeakSet<object>();
+
+/** The file a request moved to with Previous and Next: Files shows it again when it opens again. */
+const stepped = new WeakMap<ArtifactRequest, ArtifactRequest>();
+
+/**
+ * The levels of `stack` that stand: a handed-over file's only while it is `current`, or the one
+ * kept open in the task when the person left it (`reopened`, F-634).
+ */
+export function shownLevels(
+  stack: Level[],
+  current: ArtifactRequest | null,
+  reopened: ArtifactRequest | null = null,
+  /** A file "Sent in chat" opened, while it belongs to the connection and task live now (F-635). */
+  opensHere: (request: ArtifactRequest) => boolean = () => false,
+): Level[] {
+  const kept = stack.filter(
+    (level) =>
+      level.kind !== "artifact" ||
+      level.request.nonce === current?.nonce ||
+      // The kept-open file, or the file a move from it landed on: the same request number.
+      (reopened !== null && level.request.nonce === reopened.nonce) ||
+      opensHere(level.request),
+  );
+  return kept.length > 0 ? kept : [{ kind: "task" }];
+}
+
+/** The requests "Sent in chat" makes: numbered below zero, apart from the conversation's. */
+let sentNonce = 0;
 
 const levelKey = (level: Level) =>
   level.kind === "task"
     ? "task"
-    : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
+    : level.kind === "artifact"
+      ? `artifact:${level.request.rowId}`
+      : `${level.kind}:${level.kind === "file" ? level.source : ""}:${level.path}`;
 
 /** Markers show in the workspace only when the task's folder is established as it. */
 const NO_MARKS = new Map<string, FileMark>();
@@ -73,11 +134,15 @@ export function FilesTab({
   online,
   connectedAt,
   request,
+  artifactRequest = null,
   drawer,
   now,
   announce,
   onShowInChat,
+  onShowArtifact = () => {},
   onPathChange,
+  wide = false,
+  onWide = () => {},
 }: {
   bridge: ClawtrateBridge;
   botId: string;
@@ -88,17 +153,49 @@ export function FilesTab({
   online: boolean;
   connectedAt: number | null;
   request: FileRequest | null;
+  /** A file a bot handed over in this task, to open (section 13). */
+  artifactRequest?: ArtifactRequest | null | undefined;
   drawer: boolean;
   now: number;
   announce: (text: string) => void;
   onShowInChat: (stepId: string, from: { path: string }) => void;
+  /** "Show in chat" on a handed-over file: its row in the conversation. */
+  onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
   onPathChange: (path: string | null) => void;
+  /** The pane has the whole window (a handed-over file's view asks for it). */
+  wide?: boolean | undefined;
+  onWide?: ((wide: boolean) => void) | undefined;
 }) {
-  const [stack, setStack] = useState<Level[]>(
-    () => places.get(taskKey)?.stack ?? [{ kind: "task" }],
+  // What this task had open, kept only for this gateway once it is known (F-634).
+  const connection = bridge.getState().connection;
+  const gateway = gatewayOf(connection);
+  const known = placesOn(gateway);
+  const kept = known ? keptOpen(gateway, taskKey) : null;
+  const reopened = kept && artifactBelongs(kept, connection, taskKey) ? kept : null;
+  const [rawStack, setStack] = useState<Level[]>(() => {
+    const stack = (known && places.get(taskKey)?.stack) || [{ kind: "task" }];
+    return reopened ? [...stack, { kind: "artifact", request: reopened, from: null }] : stack;
+  });
+  // The stack belongs to the gateway it was made on: under another, it is the task's list again.
+  const [stackOn, setStackOn] = useState(gateway);
+  if (!sameGateway(stackOn, gateway)) {
+    setStackOn(gateway);
+    setStack([{ kind: "task" }]);
+  } else if (stackOn.gatewayId === null && gateway.gatewayId !== null) setStackOn(gateway);
+  // A handed-over file's level stands only while it is the request the pane holds now: one
+  // cleared because the gateway or the task changed is never drawn, name and facts included.
+  const stack = useMemo(
+    () =>
+      shownLevels(
+        rawStack,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      ),
+    [rawStack, artifactRequest, reopened, connection, taskKey],
   );
-  const scrolls = useRef<Record<string, number>>(places.get(taskKey)?.scroll ?? {});
+  const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -106,9 +203,19 @@ export function FilesTab({
 
   // Remember the place for the task, and the open file for the conversation's links.
   useEffect(() => {
-    rememberPlace(taskKey, { stack, scroll: scrolls.current });
+    // A handed-over file is never part of the remembered place: it belongs to one gateway.
+    rememberPlace(taskKey, {
+      stack: stack.filter((each) => each.kind !== "artifact"),
+      scroll: scrolls.current,
+    });
     onPathChange(level.kind === "file" && level.source === "task" ? level.path : null);
-  }, [stack, taskKey, level, onPathChange]);
+    // The handed-over file open now is the one to reopen; none once it is closed (F-634).
+    keepOpen(
+      gatewayOf(bridge.getState().connection),
+      taskKey,
+      level.kind === "artifact" ? level.request : null,
+    );
+  }, [stack, taskKey, level, onPathChange, bridge]);
 
   const scroller = () => rootRef.current?.closest<HTMLElement>(".work-sections") ?? null;
   const push = (next: Level, from: string | null) => {
@@ -118,19 +225,27 @@ export function FilesTab({
     setStack((previous) => [...previous, { ...next, from } as Level]);
   };
   const back = useCallback(() => {
-    setStack((previous) => {
+    setStack((raw) => {
+      const previous = shownLevels(
+        raw,
+        artifactRequest,
+        reopened,
+        (opened) => opened.nonce < 0 && artifactBelongs(opened, connection, taskKey),
+      );
       if (previous.length <= 1) return previous;
       const leaving = previous.at(-1)!;
       focusNext.current = "from" in leaving && leaving.from ? { row: leaving.from } : null;
       return previous.slice(0, -1);
     });
-  }, []);
+  }, [artifactRequest, reopened, connection, taskKey]);
 
   // "Open file" from a step: Files with that file in the reader.
+  // A request opens its file once, even in a Files tab made again: closed, it stays closed.
   const handled = useRef<number | null>(null);
   useEffect(() => {
-    if (!request || handled.current === request.nonce) return;
+    if (!request || handled.current === request.nonce || applied.has(request)) return;
     handled.current = request.nonce;
+    applied.add(request);
     focusNext.current = "heading";
     setStack([
       { kind: "task" },
@@ -145,6 +260,88 @@ export function FilesTab({
       },
     ]);
   }, [request]);
+
+  // "Open in the Work pane" on a file the bot handed over in this task: Files with it open.
+  const handledArtifact = useRef<number | null>(null);
+  useEffect(() => {
+    // The pane reads only from the task the conversation belongs to.
+    if (
+      !artifactRequest ||
+      handledArtifact.current === artifactRequest.nonce ||
+      applied.has(artifactRequest) ||
+      artifactRequest.taskKey !== taskKey
+    )
+      return;
+    handledArtifact.current = artifactRequest.nonce;
+    applied.add(artifactRequest);
+    focusNext.current = "heading";
+    setStack([
+      { kind: "task" },
+      {
+        kind: "artifact",
+        request: stepped.get(artifactRequest) ?? artifactRequest,
+        // Opened from "Sent in chat": Back comes back to its row.
+        from: artifactRequest.list === "files" ? sentRowKey(artifactRequest.file) : null,
+      },
+    ]);
+  }, [artifactRequest, taskKey]);
+
+  // The whole window ends when the handed-over file is closed; Previous and Next keep it.
+  const reading = level.kind === "artifact";
+  useEffect(() => {
+    if (reading) return () => onWide(false);
+  }, [reading, onWide]);
+
+  // "Sent in chat": the files the bot handed over in this task, newest first (F-635).
+  const sent = useSentInChat({ bridge, taskKey, transcript, visible, online, connectedAt });
+  // A row opens the reader here, as the conversation's row does, on the connection live now.
+  const openSent = (row: SentRow) => {
+    const stamp = shownStamp(bridge.getState().connection);
+    sentNonce -= 1;
+    const opened: ArtifactRequest = {
+      taskKey,
+      file: row.file,
+      sentAt: row.sentAt,
+      shown: stamp,
+      rowId: rowOf(row.file),
+      openedOn: stamp,
+      nonce: sentNonce,
+      list: "files",
+    };
+    push({ kind: "artifact", request: opened, from: null }, sentRowKey(row.file));
+  };
+
+  // Previous and Next move through the files of the list the file was opened from (F-633): the
+  // conversation, or "Sent in chat" (F-635).
+  const place =
+    level.kind === "artifact" && level.request.taskKey === taskKey
+      ? level.request.list === "files"
+        ? placeIn(sent.rows, level.request.file)
+        : placeOf(transcript, level.request)
+      : null;
+  // The other text files handed over in this task, to compare the open one with (F-638).
+  const others =
+    level.kind === "artifact" && level.request.taskKey === taskKey && transcript
+      ? handedFiles(transcript).filter(
+          (each) =>
+            !sameFile(each.file, level.request.file) &&
+            opens(each.file) &&
+            comparableName(each.file.name, each.file.mimeType),
+        )
+      : [];
+  const stepFocus = useRef<Step | null>(null);
+  const step = (from: ReaderPlace, to: Step) => {
+    const target = to === "previous" ? from.previous : from.next;
+    // A file the group opened, or one restored with its task, has no request in the pane.
+    if (!target || level.kind !== "artifact") return;
+    const moved = steppedRequest(level.request, target);
+    if (artifactRequest) stepped.set(artifactRequest, moved);
+    stepFocus.current = to;
+    focusNext.current = null;
+    setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
+    const at = from.at + (to === "previous" ? -1 : 1);
+    announce(`${target.file.name}, ${placeWords({ at, count: from.count })}`);
+  };
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -196,6 +393,8 @@ export function FilesTab({
           online={online}
           transcript={transcript}
           now={now}
+          sent={sent}
+          onOpenSent={openSent}
           onOpen={(file) =>
             push(
               {
@@ -267,9 +466,34 @@ export function FilesTab({
           headingRef={headingRef}
         />
       )}
+      {level.kind === "artifact" && (
+        <ArtifactReader
+          key={`${level.request.rowId}:${level.request.nonce}:${fileKey(level.request.file)}`}
+          bridge={bridge}
+          request={level.request}
+          bot={bot}
+          backLabel={backLabel(stack)}
+          onBack={back}
+          onShowInChat={onShowArtifact}
+          announce={announce}
+          headingRef={headingRef}
+          wide={wide}
+          onWide={onWide}
+          others={others}
+          steps={
+            place && (
+              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+            )
+          }
+        />
+      )}
     </div>
   );
 }
+
+/** One handed-over file among the others: the reader opens afresh for each. */
+const fileKey = (file: ArtifactRequest["file"]) =>
+  `${file.messageId ?? ""}:${file.artifactId ?? ""}:${file.name}`;
 
 function backLabel(stack: Level[]): string {
   const above = stack.at(-2);
@@ -341,6 +565,8 @@ function TaskLevel({
   online,
   transcript,
   now,
+  sent,
+  onOpenSent,
   onOpen,
   onWorkspace,
 }: {
@@ -350,6 +576,8 @@ function TaskLevel({
   online: boolean;
   transcript: Transcript | undefined;
   now: number;
+  sent: SentList;
+  onOpenSent: (row: SentRow) => void;
   onOpen: (file: TaskFile) => void;
   onWorkspace: () => void;
 }) {
@@ -379,38 +607,45 @@ function TaskLevel({
     .filter((file) => file.kind === "read")
     .sort(newest)
     .filter(matches);
-  const total = all.length + writingNew.length;
+  const sentRows = sent.rows.filter((row) => !query || row.file.name.toLowerCase().includes(query));
+  const total = all.length + writingNew.length + sent.rows.length;
+  // The first group: what the bot handed over in this task (F-635).
+  const sentGroup = <SentInChat list={sent} rows={sentRows} now={now} onOpen={onOpenSent} />;
   const commands =
     list && transcript && commandsSince(transcript, list.checkedAt)
       ? `${bot} ran commands since then. A refresh shows what they changed in the files listed here; a file only a command created isn't listed here, but is in ${bot}'s workspace.`
       : null;
 
   const workspaceRow = (
-    <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
-      <li>
-        <button
-          type="button"
-          className="file-row"
-          data-row="workspace"
-          onClick={onWorkspace}
-          aria-label={`${bot}'s workspace, all files, by folder`}
-        >
-          <span className="file-icon" aria-hidden="true">
-            <FolderIcon />
-          </span>
-          <span className="file-name">{bot}'s workspace</span>
-          <span className="file-time" />
-          <span className="file-sub">All files, by folder</span>
-          <BackIcon className="chevron forward" />
-        </button>
-      </li>
-    </ul>
+    <>
+      <h3>Workspace</h3>
+      <ul className="file-list files-workspace" onKeyDown={onRowKeys}>
+        <li>
+          <button
+            type="button"
+            className="file-row"
+            data-row="workspace"
+            onClick={onWorkspace}
+            aria-label={`${bot}'s workspace, all files, by folder`}
+          >
+            <span className="file-icon" aria-hidden="true">
+              <FolderIcon />
+            </span>
+            <span className="file-name">{bot}'s workspace</span>
+            <span className="file-time" />
+            <span className="file-sub">All files, by folder</span>
+            <BackIcon className="chevron forward" />
+          </button>
+        </li>
+      </ul>
+    </>
   );
 
   if (!list && loading) {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <Skeleton />
         {workspaceRow}
       </>
@@ -419,6 +654,7 @@ function TaskLevel({
   if (!list && error) {
     return (
       <>
+        {sentRows.length > 0 && <div onKeyDown={onRowKeys}>{sentGroup}</div>}
         <div className="work-empty" data-tone="danger" data-testid="files-failed">
           <span className="empty-mark" data-tone="danger">
             <WarnIcon />
@@ -471,7 +707,7 @@ function TaskLevel({
           />
           {query && (
             <p role="status">
-              {changed.length + read.length} of {total} files
+              {changed.length + read.length + sentRows.length} of {total} files
             </p>
           )}
         </div>
@@ -486,6 +722,7 @@ function TaskLevel({
         </div>
       ) : (
         <div onKeyDown={onRowKeys} aria-busy={loading || undefined}>
+          {sentGroup}
           {changed.length > 0 && (
             <FileGroup
               title="Changed"
@@ -543,7 +780,7 @@ function FileGroup({
             key={file.path}
             rowKey={`task:${file.path}`}
             name={file.name}
-            folder={folderOf(file.path) || null}
+            folder={shownFolder(file.path, file.workspacePath) || null}
             size={file.size}
             updatedAt={file.updatedAt}
             mark={marks.get(file.path)}

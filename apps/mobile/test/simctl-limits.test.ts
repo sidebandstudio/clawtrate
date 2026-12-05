@@ -10,10 +10,13 @@ import {
   appLog,
   quit,
   runWithin,
+  setPasteboard,
   simctlOnce,
   simctlRead,
   timedAppLog,
+  withSetupCode,
   type SimctlResult,
+  type SimctlRunner,
 } from "../simulator/harness.ts";
 
 // A program that never answers. It ignores SIGTERM, as a hung one may, and ends by itself only
@@ -119,6 +122,102 @@ describe("a read our limit stopped", () => {
       new Error("simctl pbpaste booted: stopped after 60 s with no answer\n"),
     );
     expect(simctl.runs).toHaveLength(3);
+  });
+});
+
+describe("setPasteboard", () => {
+  beforeEach(() => vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("retries a CoreSimulator timeout when the clipboard still holds the previous text", () => {
+    const text = "new clipboard text\n";
+    const simctl = standIn(failure(TIMED_OUT), answer("old text"), answer(""), answer(text));
+    const run = vi.fn<SimctlRunner>(simctl.run);
+    setPasteboard("paste-code", text, run, simctl.pause);
+    expect(run.mock.calls).toEqual([
+      [["pbcopy", "booted"], 15_000, text],
+      [["pbpaste", "booted"], 15_000],
+      [["pbcopy", "booted"], 15_000, text],
+      [["pbpaste", "booted"], 15_000],
+    ]);
+    expect(simctl.pauses).toEqual([1_000]);
+  });
+
+  it("accepts a verified clear even if the write timed out", () => {
+    const simctl = standIn(stopped(), answer(""));
+    setPasteboard("clear paste-code", "", simctl.run, simctl.pause);
+    expect(simctl.runs).toEqual([
+      ["pbcopy", "booted"],
+      ["pbpaste", "booted"],
+    ]);
+    expect(simctl.pauses).toEqual([]);
+  });
+
+  it("fails after three unconfirmed writes without including clipboard data or command output", () => {
+    const text = "setup code to keep private";
+    const simctl = standIn(
+      answer(text),
+      answer("stale clipboard data"),
+      failure(text),
+      stopped(0, text),
+      answer(""),
+      failure("read diagnostic with clipboard data"),
+    );
+    expect(() => setPasteboard("add-gateway-code", text, simctl.run, simctl.pause)).toThrow(
+      new Error(
+        'Clipboard step "add-gateway-code": simctl pbpaste could not confirm the write after 3 attempts.',
+      ),
+    );
+    expect(simctl.runs).toHaveLength(6);
+    expect(simctl.pauses).toEqual([1_000, 1_000]);
+  });
+});
+
+describe("withSetupCode", () => {
+  it("clears after a failed verification and keeps that error if the clear also fails", async () => {
+    const first = new Error("could not verify the setup code");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw first;
+      })
+      .mockImplementationOnce(() => {
+        throw new Error("could not clear the pasteboard");
+      });
+    const use = vi.fn().mockResolvedValue(undefined);
+    await expect(withSetupCode("paste-code", "fixture", use, write)).rejects.toBe(first);
+    expect(use).not.toHaveBeenCalled();
+    expect(write.mock.calls).toEqual([
+      ["paste-code", "fixture"],
+      ["clear paste-code", ""],
+    ]);
+  });
+
+  it("keeps the paste failure if the clear also fails", async () => {
+    const first = new Error("the paste failed");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error("could not clear the pasteboard");
+      });
+    await expect(
+      withSetupCode("paste-code", "fixture", () => Promise.reject(first), write),
+    ).rejects.toBe(first);
+    expect(write).toHaveBeenLastCalledWith("clear paste-code", "");
+  });
+
+  it("reports a clear failure after a successful paste", async () => {
+    const clearFailed = new Error("could not clear the pasteboard");
+    const write = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw clearFailed;
+      });
+    const use = vi.fn().mockResolvedValue(undefined);
+    await expect(withSetupCode("paste-code", "fixture", use, write)).rejects.toBe(clearFailed);
+    expect(use).toHaveBeenCalledOnce();
   });
 });
 
@@ -289,13 +388,11 @@ describe("a read with a time limit in all (#1048)", () => {
     expect(simctl.limits).toEqual([60_000, 39_000, 18_000]);
   });
 
-  it("notes how long a timed read of the app's log took and how many attempts it made", () => {
+  it("notes how long a timed read of the app's log took, how many attempts it made and how much it gave", () => {
     vi.stubEnv("CLAWTRATE_IOS_DEVICE", "booted");
-    const simctl = clocked(20_000, [
-      failure(TIMED_OUT),
-      failure(TIMED_OUT),
-      answer("the app's lines\n"),
-    ]);
+    // A megabyte and a half: 16 bytes a line.
+    const lines = "the app's lines\n".repeat(98_304);
+    const simctl = clocked(20_000, [failure(TIMED_OUT), failure(TIMED_OUT), answer(lines)]);
     const notes: string[] = [];
     const log = timedAppLog(
       45,
@@ -305,8 +402,10 @@ describe("a read with a time limit in all (#1048)", () => {
       simctl.pause,
       simctl.now,
     );
-    expect(log).toBe("the app's lines\n");
-    expect(notes).toEqual(["The app's log was read in 62.0 s of its 300 s, in 3 attempts."]);
+    expect(log).toBe(lines);
+    expect(notes).toEqual([
+      "The app's log was read in 62.0 s of its 300 s, in 3 attempts: 1.5 MB of its 64 MB.",
+    ]);
   });
 
   it("notes a timed read of the app's log that failed, too", () => {

@@ -19,7 +19,6 @@ import {
   type ReadingContext,
   type RunLine,
   type Step,
-  type StepRaw,
   type Thought,
 } from "@clawtrate/core";
 import {
@@ -39,17 +38,15 @@ import {
   Fields,
   Glyph,
   RawView,
-  formatJson,
-  timeOf,
-  tookOf as tookText,
   useRawDisclosure,
 } from "../cards/parts.tsx";
-import type { RawContent } from "../cards/raw.ts";
+import { RAW_WORDS } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { useStepHandover } from "../cards/context.tsx";
 import { ChevronIcon, FileIcon } from "../icons.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { KindIcon } from "./icons.tsx";
+import { rawContentOf, thoughtRaw } from "./raw-content.ts";
 import { readView, useView, viewKeys, writeView } from "./view-state.ts";
 import "./actions.css";
 
@@ -70,6 +67,8 @@ export type ActionEnv = {
   readOnly: boolean;
   /** The reasoning effort the task asks for, when its row records one. */
   effort: string | null;
+  /** The effort each run asked for, as recorded when it was first seen under way (F-044). */
+  runEfforts?: ReadonlyMap<string, string | null>;
   /** The feed has been drawn once: a card or row drawn now arrived live, and rises in (7.4). */
   arriving: () => boolean;
 };
@@ -197,153 +196,6 @@ function LineSummary({
 
 // Opened: Readable and Raw ------------------------------------------------------------
 
-const rec = (value: unknown) =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-/** What the gateway sent for one call, as section 9 lays it out. */
-function rawContentOf(call: ActionCall, env: ActionEnv): { content: RawContent; load: () => void } {
-  const found = env.stepOf(call.id);
-  const open = call.status === "running" || call.status === "waiting" || call.status === "review";
-  const timing = [
-    { label: "Started", value: timeOf(call.startedAt) },
-    { label: "Ended", value: open ? "not reported" : timeOf(call.endedAt) },
-    { label: "Took", value: open ? "not reported" : tookText(call.startedAt, call.endedAt) },
-  ];
-  const ids = [
-    { label: "Tool call", value: call.id },
-    ...(found ? [{ label: "Run", value: found.runId }] : []),
-    { label: "Session", value: env.sessionKey },
-  ];
-  // Only what was received, each part under its own heading; a part that was not received or
-  // not kept says so in words, and nothing is drawn from an absent value (section 9).
-  const missing: Array<{ label: string; text: string }> = [];
-  const parts: Partial<Pick<Loaded, "args" | "argsLabel" | "result" | "error" | "resultLabel">> =
-    {};
-  if (!found) {
-    // Only the history item's row is here: its arguments and result text as the page kept them,
-    // an explicit null as null, and no arguments where the row had none.
-    const row = call.rowArgs;
-    if (row && !row.kept) missing.push({ label: "Arguments", text: "Arguments weren't kept." });
-    else {
-      parts.args = row ? row.value : call.args;
-      parts.argsLabel = "Arguments, from the history the gateway returned";
-    }
-    if (call.text !== null) {
-      if (call.isError) parts.error = call.text;
-      else parts.result = call.text;
-      parts.resultLabel = call.isError
-        ? "Error text, from the history the gateway returned"
-        : "Result text, from the history the gateway returned";
-    } else if (!open)
-      missing.push({
-        label: "Result",
-        text: "The gateway's history holds no result for this call.",
-      });
-    return {
-      load: () => {},
-      content: {
-        state: "loaded",
-        tool: call.name,
-        ...parts,
-        ...(missing.length ? { missing } : {}),
-        running: open,
-        timing,
-        ids,
-        notes: ["From the history the gateway returned; this app keeps no more of this call."],
-      },
-    };
-  }
-  const state = env.rawState(found.step.id);
-  if (state.state === "pending") return { content: state.content, load: state.load };
-  const raw: StepRaw | null = state.raw;
-  const notes: string[] = [];
-  if (state.cut) notes.push(state.cut);
-  if (raw) {
-    // The call's start as received: its arguments under the key the gateway sent them in.
-    const callRec = rec(raw.call);
-    const argsKey =
-      raw.source === "live"
-        ? callRec && "args" in callRec
-          ? "args"
-          : null
-        : callRec && "arguments" in callRec
-          ? "arguments"
-          : callRec && "input" in callRec
-            ? "input"
-            : null;
-    if (argsKey) parts.args = callRec![argsKey];
-    else
-      missing.push({
-        label: "Arguments",
-        text: callRec
-          ? "The call's start as received names no arguments."
-          : "This app received no start for this call, so its arguments are not here.",
-      });
-    // Its result as received, if one was.
-    const resultRec = rec(raw.result);
-    const received =
-      raw.result === null || raw.result === undefined
-        ? undefined
-        : raw.source === "live" && resultRec && "result" in resultRec
-          ? resultRec.result
-          : raw.result;
-    if (received !== undefined) {
-      if (call.isError) parts.error = formatJson(received);
-      else parts.result = received;
-    } else if (!open)
-      missing.push({
-        label: "Result",
-        text:
-          raw.source === "history"
-            ? "The gateway's history holds no result for this call."
-            : "No result for this call was received.",
-      });
-  } else {
-    notes.push(
-      "This app no longer holds what the gateway sent; only the texts it keeps of the call are here.",
-    );
-    const argsText = found.step.argsText?.text;
-    if (argsText !== undefined) {
-      parts.args = argsText;
-      parts.argsLabel = "Arguments, as this app keeps them";
-    } else missing.push({ label: "Arguments", text: "This app keeps no arguments for this call." });
-    if (call.text !== null && !open) {
-      if (call.isError) parts.error = call.text;
-      else parts.result = call.text;
-      parts.resultLabel = call.isError
-        ? "Error text, as this app keeps it"
-        : "Result text, as this app keeps it";
-    } else if (!open)
-      missing.push({ label: "Result", text: "This app keeps no result for this call." });
-  }
-  if (!("args" in parts) && !("result" in parts) && !("error" in parts) && !open)
-    return {
-      load: state.load,
-      content: {
-        state: "unavailable",
-        reason: "Neither this call's arguments nor its result were received or kept.",
-      },
-    };
-  return {
-    load: state.load,
-    content: {
-      state: "loaded",
-      tool: call.name,
-      ...parts,
-      ...(missing.length ? { missing } : {}),
-      running: open,
-      truncated: found.step.truncated || Boolean(state.cut),
-      timing,
-      ids,
-      ...(notes.length ? { notes } : {}),
-    },
-  };
-}
-
-type Loaded = Extract<RawContent, { state: "loaded" }>;
-
 function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const view = readableOf(call, env.ctx);
   const truncated = env.stepOf(call.id)?.step.truncated ? "text" : undefined;
@@ -412,7 +264,7 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
       )}
       {view.empty && <p className="action-note">{view.empty}</p>}
       {view.exitCode !== null && (
-        <Fields rows={[{ label: "Exit code", value: String(view.exitCode) }]} />
+        <Fields rows={[{ label: RAW_WORDS.exitCode, value: String(view.exitCode) }]} />
       )}
     </>
   );
@@ -477,9 +329,9 @@ function ActionDetail({ call }: { call: ActionCall }) {
   return (
     <div className="step-body">
       <div className="step-tools">
-        <div className="seg" role="tablist" aria-label="Detail view" onKeyDown={onKey}>
-          {tab("readable", "Readable")}
-          {tab("raw", "Raw")}
+        <div className="seg" role="tablist" aria-label={RAW_WORDS.views} onKeyDown={onKey}>
+          {tab("readable", RAW_WORDS.readable)}
+          {tab("raw", RAW_WORDS.raw)}
         </div>
       </div>
       <div
@@ -501,7 +353,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
         hidden={view !== "raw"}
       >
         {view === "raw" && (
-          <div className="raw-panel" role="region" aria-label="What the gateway sent">
+          <div className="raw-panel" role="region" aria-label={RAW_WORDS.region}>
             <RawView raw={raw.content} />
           </div>
         )}
@@ -792,35 +644,6 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
 
 // Reasoning ----------------------------------------------------------------------------
 
-/** What the gateway sent for reasoning: each segment's event as received. */
-function thoughtRaw(thought: Thought, env: ActionEnv): { content: RawContent; load: () => void } {
-  const states = thought.segments.map((segment) => env.rawState(segment.id));
-  const pending = states.find((s) => s.state === "pending");
-  const load = () => states.forEach((s) => s.load());
-  if (pending && pending.state === "pending") return { content: pending.content, load };
-  const events: Array<[string, unknown]> = [];
-  states.forEach((s, i) => {
-    if (s.state !== "available" || !s.raw) return;
-    const label =
-      s.raw.source === "live"
-        ? `Reasoning event as received${states.length > 1 ? ` (${i + 1})` : ""}`
-        : `Reasoning as the gateway's history returned it${states.length > 1 ? ` (${i + 1})` : ""}`;
-    events.push([label, s.raw.call]);
-  });
-  return {
-    load,
-    content: {
-      state: "loaded",
-      events,
-      ids: [
-        { label: "Reasoning", value: thought.id },
-        { label: "Session", value: env.sessionKey },
-      ],
-      ...(events.length ? {} : { notes: ["The gateway did not keep this event."] }),
-    },
-  };
-}
-
 /**
  * "Thought for 4s": inside the card it led to, over the reply, or at the end
  * of a run. Folded always until opened; its open state lasts only while its
@@ -924,7 +747,9 @@ export function RunLineView({
 }) {
   const env = useActionEnv();
   const [open, setOpen] = useView<boolean>(env.taskKey, viewKeys.run(runId), false);
-  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(env.effort)}`;
+  // A turn's own record where the view keeps them, never the task's level now; elsewhere the task's.
+  const effort = env.runEfforts ? (env.runEfforts.get(runId) ?? null) : env.effort;
+  const record = `${model ?? actionWords.RUN_LINE.modelNotReported} · ${actionWords.RUN_LINE.effort(effort)}`;
   const named = notes ? `${line.text} · ${notes.words}` : line.text;
   return (
     <details

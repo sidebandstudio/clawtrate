@@ -24,6 +24,14 @@ import type { WebSocketLike } from "../src/host.ts";
 import { utf8Bytes } from "../src/bytes.ts";
 import type { QuestionCard, Run } from "../src/runs.ts";
 
+/** A development instance's plugin: watching and taking control. */
+const PLUGIN_METHODS = [
+  "clawtrate-computer.tabs",
+  "clawtrate-computer.control.take",
+  "clawtrate-computer.control.release",
+  "clawtrate-computer.input",
+];
+
 const KEY = "agent:pip:trip";
 const TAB = "TAB0000000000000000000000000000A";
 const OTHER = "TAB0000000000000000000000000000B";
@@ -150,12 +158,20 @@ function question(overrides: Partial<QuestionCard> = {}): QuestionCard {
 /** Every engine a test made: their viewers are disposed after it, before real timers return. */
 const harnesses: Array<{ views: ComputerViews; state: () => ComputerState }> = [];
 
-function harness(handlers: Record<string, Handler> = {}, options: { write?: boolean } = {}) {
+function harness(
+  handlers: Record<string, Handler> = {},
+  options: { write?: boolean; admin?: boolean } = {},
+) {
   let state: ComputerState = initialComputerState;
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const streams: Stream[] = [];
   const logs: string[] = [];
-  const env = { write: options.write ?? true, online: true, question: null as QuestionCard | null };
+  const env = {
+    write: options.write ?? true,
+    admin: options.admin ?? false,
+    online: true,
+    question: null as QuestionCard | null,
+  };
   const answered: Array<{ key: string; id: string; answers: unknown }> = [];
   const all: Record<string, Handler> = {
     "clawtrate-computer.tabs": () => tabsAnswer(),
@@ -202,6 +218,7 @@ function harness(handlers: Record<string, Handler> = {}, options: { write?: bool
     },
     gatewayUrl: () => "ws://127.0.0.1:19999",
     canWrite: () => env.online && env.write,
+    canAdmin: () => env.online && env.admin,
     online: () => env.online,
     now: () => Date.now(),
     get: () => state,
@@ -215,6 +232,8 @@ function harness(handlers: Record<string, Handler> = {}, options: { write?: bool
     },
     withdraw: () => {},
     stopTask: vi.fn(async () => ({ runIds: [], aborted: false })),
+    sameComputer: () => false,
+    signIns: { load: async () => null, save: async () => {}, clear: async () => {} },
     log: (_level, message) => logs.push(message),
   };
   const views = new ComputerViews(ctx);
@@ -240,7 +259,7 @@ function harness(handlers: Record<string, Handler> = {}, options: { write?: bool
 }
 
 async function ready(h: ReturnType<typeof harness>) {
-  h.views.hello(["clawtrate-computer.tabs"]);
+  h.views.hello(PLUGIN_METHODS);
   h.views.show(h.viewer, KEY);
   await flush();
   expect(h.pane().availability).toBe("ready");
@@ -283,7 +302,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw refused("UNAVAILABLE", "bot_not_configured");
       },
     });
-    await (h.views.hello(["clawtrate-computer.tabs"]), h.views.show(h.viewer, KEY), flush());
+    await (h.views.hello(PLUGIN_METHODS), h.views.show(h.viewer, KEY), flush());
     expect(h.pane().availability).toBe("not-configured");
 
     const p = harness({
@@ -291,7 +310,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw policy();
       },
     });
-    p.views.hello(["clawtrate-computer.tabs"]);
+    p.views.hello(PLUGIN_METHODS);
     p.views.show(p.viewer, KEY);
     await flush();
     expect(p.pane().availability).toBe("not-allowed");
@@ -301,7 +320,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
         throw refused("FORBIDDEN", "session_access_required");
       },
     });
-    e.views.hello(["clawtrate-computer.tabs"]);
+    e.views.hello(PLUGIN_METHODS);
     e.views.show(e.viewer, KEY);
     await flush();
     expect(e.pane().availability).toBe("error");
@@ -325,7 +344,7 @@ describe("what the plugin answers for the task's bot (F-141, section 19)", () =>
 
   it("a read-only connection asks for none of the plugin's methods and is never shown a view", async () => {
     const h = harness({}, { write: false });
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     h.views.show(h.viewer, KEY);
     await flush();
     expect(h.pane().availability).toBe("read-only");
@@ -502,6 +521,31 @@ describe("a view from start to end (F-142, section 17)", () => {
 });
 
 describe("taking control (F-142, F-144, section 18)", () => {
+  it("a plugin that watches only, whose hello lists no take: the tab watches, and a take asks the gateway nothing", async () => {
+    const h = harness();
+    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.show(h.viewer, KEY);
+    await flush();
+    expect([h.state().plugin, h.state().takeable, h.pane().availability]).toEqual([
+      true,
+      false,
+      "ready",
+    ]);
+    await h.views.watch(h.viewer);
+    h.streams.at(-1)!.frame();
+    expect(h.pane().view?.status).toBe("live");
+    await h.views.take(h.viewer);
+    await flush();
+    expect(h.calls("clawtrate-computer.control.take")).toEqual([]);
+    expect(h.pane().control.status).toBe("none");
+    // The same gateway with the take listed (a development instance) is asked.
+    h.views.hello(PLUGIN_METHODS);
+    await flush();
+    expect(h.state().takeable).toBe(true);
+    await h.views.take(h.viewer);
+    expect(h.calls("clawtrate-computer.control.take")).toHaveLength(1);
+  });
+
   it("F-142: says it waits while the take drains, then You have control only once the gateway grants it", async () => {
     let grant!: (value: unknown) => void;
     const h = harness({
@@ -643,7 +687,7 @@ describe("taking control (F-142, F-144, section 18)", () => {
         throw refused("UNAVAILABLE", "control_held");
       },
     });
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     h.views.show(h.viewer, KEY);
     read();
     await flush();
@@ -1085,7 +1129,7 @@ describe("handing back (F-145, section 18)", () => {
     lease = { state: "granted", mine: false };
     h.views.reconnected();
     expect(h.pane().control.status).toBe("checking");
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().control.status).toBe("maybe-held");
     lease = null;
@@ -1103,7 +1147,7 @@ describe("handing back (F-145, section 18)", () => {
     answer = { ...tabsAnswer(), browser: "not-running", reason: "discovery_timeout", tabs: [] };
     h.env.online = true;
     h.views.reconnected();
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().browser).toBe("unknown");
     expect(h.pane().control.status).toBe("checking");
@@ -1502,6 +1546,38 @@ describe("renewing within the plugin's own deadline", () => {
     expect(Math.max(...gaps)).toBeLessThanOrEqual(1_500);
     expect(h.pane().view?.status).toBe("live");
   });
+});
+
+describe("a tab that is no longer the task's (#1737)", () => {
+  it.each(["view.renew", "view.open"])(
+    "a %s answered tab_not_in_task ends the view and reads the tabs again",
+    async (method) => {
+      vi.useFakeTimers();
+      const h = harness({
+        ...(method === "view.open"
+          ? {
+              "clawtrate-computer.view.open": () => {
+                throw refused("FORBIDDEN", "tab_not_in_task");
+              },
+            }
+          : {
+              "clawtrate-computer.view.renew": () => {
+                throw refused("FORBIDDEN", "tab_not_in_task");
+              },
+            }),
+      });
+      await ready(h);
+      const reads = h.calls("clawtrate-computer.tabs").length;
+      await h.views.watch(h.viewer);
+      if (method === "view.renew") {
+        h.streams.at(-1)!.frame();
+        await vi.advanceTimersByTimeAsync(6_000);
+      }
+      expect(h.pane().view?.status).toBe("ended");
+      expect(h.pane().view?.error ?? null).toBeNull();
+      expect(h.calls("clawtrate-computer.tabs").length).toBeGreaterThan(reads);
+    },
+  );
 });
 
 describe("Live only while a usable picture is recent (F-142, section 17)", () => {
@@ -2035,7 +2111,7 @@ describe("lease recovery across a task switch (F-150, section 18)", () => {
     h.env.online = true;
     h.views.reconnected();
     hold = true;
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().control.status).toBe("checking");
     // Another task before the old task's read answers: the new task's list says nothing of it.
@@ -2202,7 +2278,7 @@ describe("bounds at the engine and what a settled state says", () => {
     h.env.online = true;
     lease = { state: "granted", mine: false };
     h.views.reconnected();
-    h.views.hello(["clawtrate-computer.tabs"]);
+    h.views.hello(PLUGIN_METHODS);
     await flush();
     expect(h.pane().tabs).toHaveLength(16);
     expect(h.pane().control.status).toBe("maybe-held");
@@ -2220,5 +2296,235 @@ describe("bounds at the engine and what a settled state says", () => {
     expect(words.outcomeLine("Pip", "already-closed")).toBe(
       "Pip's question is no longer open. Your answer wasn't sent.",
     );
+  });
+});
+
+describe("the gateway's own browser route: watch only, without the plugin", () => {
+  // An invented ticket of the gateway's shape (48 hex), built here so no literal looks like a secret.
+  const NATIVE = "c0ffee00".repeat(6);
+  /** A frame as the gateway's screencast sends it: a JPEG whose own header says `px` by `py`. */
+  function nativeFrame(px: number, py: number, header: Record<string, unknown> = {}): ArrayBuffer {
+    const head = utf8Bytes(
+      JSON.stringify({
+        url: "http://127.0.0.1:1/p",
+        cssWidth: 756,
+        cssHeight: 413,
+        scrollX: 0,
+        scrollY: 0,
+        ts: 1,
+        ...header,
+      }),
+    );
+    const jpeg = new Uint8Array(64).fill(7);
+    jpeg.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, py >> 8, py & 255, px >> 8, px & 255]);
+    const out = new Uint8Array(4 + head.length + jpeg.length);
+    new DataView(out.buffer).setUint32(0, head.length);
+    out.set(head, 4);
+    out.set(jpeg, 4 + head.length);
+    return out.buffer;
+  }
+  const browser =
+    (
+      ticket: (body: Record<string, unknown>) => unknown = (body) => ({
+        token: NATIVE,
+        wsPath: `/browser/screencast?token=${NATIVE}`,
+        expiresAtMs: Date.now() + 60_000,
+        targetId: body.targetId,
+        url: "http://127.0.0.1:1/sign-in",
+      }),
+    ): Handler =>
+    (p) => {
+      if (p.method === "GET" && p.path === "/tabs")
+        return {
+          running: true,
+          tabs: [
+            {
+              targetId: TAB,
+              title: "Sign in",
+              url: "http://127.0.0.1:1/sign-in",
+              wsUrl: "ws://127.0.0.1:9/devtools/page/secret-debugging-address",
+              type: "page",
+            },
+          ],
+          canAutoResizeViewport: true,
+        };
+      if (p.method === "POST" && p.path === "/screencast")
+        return ticket(p.body as Record<string, unknown>);
+      throw new Error(`unscripted browser ${String(p.method)} ${String(p.path)}`);
+    };
+  async function nativeShown(h: ReturnType<typeof harness>) {
+    h.views.hello(["browser.request"]);
+    h.views.show(h.viewer, KEY);
+    await flush();
+  }
+  async function nativeLive(h: ReturnType<typeof harness>) {
+    await nativeShown(h);
+    expect(h.pane().availability).toBe("ready");
+    await h.views.watch(h.viewer);
+    await flush();
+    expect(h.streams).toHaveLength(1);
+    return h.streams[0]!;
+  }
+
+  it("without admin already held, the tile says so and nothing is asked", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: false });
+    await nativeShown(h);
+    expect(h.pane()).toMatchObject({ availability: "needs-admin", route: "native", tabs: [] });
+    expect(h.requests).toEqual([]);
+    expect(words.needsAdminLine("Pip")).toBe(
+      "Watching Pip's browser needs full control on this gateway, which this device doesn't have.",
+    );
+  });
+
+  it("a pane told it needs admin reads again once the connection holds admin", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: false });
+    await nativeShown(h);
+    expect(h.pane().availability).toBe("needs-admin");
+    h.env.admin = true;
+    h.views.adminGained();
+    await flush();
+    expect(h.pane()).toMatchObject({ availability: "ready", route: "native", shown: TAB });
+  });
+
+  it("with admin, only the task's own tabs, on the gateway's host; their debugging address is never kept", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    await nativeShown(h);
+    expect(h.calls("browser.request")).toEqual([
+      { method: "GET", path: "/tabs", target: "host", tabScope: { sessionKey: KEY } },
+    ]);
+    expect(h.pane()).toMatchObject({ availability: "ready", route: "native", shown: TAB });
+    expect(h.pane().tabs).toEqual([
+      { targetId: TAB, title: "Sign in", url: "http://127.0.0.1:1/sign-in", lease: null },
+    ]);
+    expect(JSON.stringify(h.state())).not.toContain("devtools");
+  });
+
+  it("with the plugin loaded, the plugin's route is used as before", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    h.views.hello(["clawtrate-computer.tabs", "browser.request"]);
+    h.views.show(h.viewer, KEY);
+    await flush();
+    expect(h.pane()).toMatchObject({ availability: "ready", route: "plugin" });
+    expect(h.calls("browser.request")).toEqual([]);
+  });
+
+  it("Watch mints one ticket for the shown tab and opens only the gateway's screencast; the ticket stays out of the state", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    const stream = await nativeLive(h);
+    expect(h.calls("browser.request")[1]).toEqual({
+      method: "POST",
+      path: "/screencast",
+      target: "host",
+      body: { targetId: TAB, maxWidth: 960, maxHeight: 540, quality: 60 },
+    });
+    expect(stream.url).toBe(`ws://127.0.0.1:19999/browser/screencast?token=${NATIVE}`);
+    // Nothing else of the browser: no start, no new tab, no focus, no size, no input.
+    expect(h.calls("browser.request").map((p) => p.path)).toEqual(["/tabs", "/screencast"]);
+    expect(JSON.stringify(h.state())).not.toContain(NATIVE);
+    expect(h.logs.join("\n")).not.toContain(NATIVE);
+  });
+
+  for (const [what, answer] of [
+    ["another tab's", { targetId: OTHER }],
+    ["another path's", { wsPath: `/clawtrate-computer/stream?ticket=${NATIVE}` }],
+    ["one with more after the token", { wsPath: `/browser/screencast?token=${NATIVE}&x=1` }],
+    [
+      "a token that isn't 48 hex digits",
+      { token: "x".repeat(48), wsPath: "/browser/screencast?token=" + "x".repeat(48) },
+    ],
+    ["an expired", { expiresAtMs: Date.now() - 1 }],
+  ] as const) {
+    it(`${what} ticket opens nothing`, async () => {
+      const h = harness(
+        {
+          "browser.request": browser((body) => ({
+            token: NATIVE,
+            wsPath: `/browser/screencast?token=${NATIVE}`,
+            expiresAtMs: Date.now() + 60_000,
+            targetId: body.targetId,
+            ...answer,
+          })),
+        },
+        { admin: true },
+      );
+      await nativeShown(h);
+      await h.views.watch(h.viewer);
+      await flush();
+      expect(h.streams).toEqual([]);
+      expect(h.pane().view).toMatchObject({ status: "ended", end: "failed" });
+    });
+  }
+
+  it("a frame with a header past 4 KiB, or a picture larger than asked for, is never handed over; one within is", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    const stream = await nativeLive(h);
+    stream.onmessage?.({ data: nativeFrame(640, 360, { pad: "p".repeat(5000) }) });
+    expect(h.pane().view?.frame).toBe(0);
+    stream.onmessage?.({ data: nativeFrame(961, 360) });
+    stream.onmessage?.({ data: nativeFrame(640, 541) });
+    expect(h.pane().view).toMatchObject({ frame: 0, framesTooLarge: 2 });
+    stream.onmessage?.({ data: nativeFrame(960, 540) });
+    expect(h.pane().view).toMatchObject({ frame: 1, status: "live" });
+    const n = h.pane().view!.n;
+    expect(await h.views.frame(h.viewer, n, 0)).toMatchObject({ seq: 1 });
+  });
+
+  it("the viewer is handed at most ten frames a second", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    const stream = await nativeLive(h);
+    const n = () => h.pane().view!.n;
+    stream.onmessage?.({ data: nativeFrame(640, 360) });
+    const first = await h.views.frame(h.viewer, n(), 0);
+    const asked = Date.now();
+    const next = h.views.frame(h.viewer, n(), first!.seq);
+    stream.onmessage?.({ data: nativeFrame(640, 360) });
+    expect((await next)?.seq).toBe(2);
+    expect(Date.now() - asked).toBeGreaterThanOrEqual(90);
+  });
+
+  it("a stream that sends nothing within its start ends, with Try again", async () => {
+    vi.useFakeTimers();
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    await nativeLive(h);
+    vi.advanceTimersByTime(10_001);
+    expect(h.pane().view).toMatchObject({ status: "ended", end: "failed" });
+    expect(h.streams[0]!.closed).toBe(1000);
+  });
+
+  it("the gateway's navigation rules and an unsupported browser end the view with their own words", async () => {
+    for (const [code, end] of [
+      [4003, "blocked"],
+      [4005, "unsupported"],
+    ] as const) {
+      const h = harness({ "browser.request": browser() }, { admin: true });
+      const stream = await nativeLive(h);
+      stream.end(code);
+      expect(h.pane().view).toMatchObject({ status: "ended", end });
+    }
+    expect(words.viewEndLine("Pip", "blocked", null)).toBe(
+      "The view ended: the gateway's browser rules don't allow the page this tab went to.",
+    );
+    expect(words.viewEndLine("Pip", "unsupported", null)).toBe(
+      "The gateway can't show Pip's browser live.",
+    );
+  });
+
+  it("Take control and input never reach the plugin's control on this route", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    await nativeLive(h);
+    await h.views.take(h.viewer);
+    await flush();
+    expect(h.requests.filter((r) => r.method.startsWith("clawtrate-computer."))).toEqual([]);
+    expect(h.views.input(h.viewer, { kind: "click", x: 1, y: 1 })).toBe(false);
+  });
+
+  it("leaving the tab closes the stream and keeps no frame", async () => {
+    const h = harness({ "browser.request": browser() }, { admin: true });
+    const stream = await nativeLive(h);
+    stream.onmessage?.({ data: nativeFrame(640, 360) });
+    const n = h.pane().view!.n;
+    h.views.leave(h.viewer);
+    expect(stream.closed).toBe(1000);
+    expect(await h.views.frame(h.viewer, n, 0)).toBeNull();
   });
 });

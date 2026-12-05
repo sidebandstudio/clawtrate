@@ -7,6 +7,7 @@ import { MAX_FIRST_MESSAGE_TITLES } from "../src/client.ts";
 import { groupTasks, isPlaceholderName, mapSessionRow, taskTitle } from "../src/mapping.ts";
 import { readMessageSearch } from "../src/search.ts";
 import { mapArchivedRow } from "../src/task-actions.ts";
+import { plainTaskName } from "../src/task-names.ts";
 import { grantingGateway, openTask, URL_B } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
@@ -141,6 +142,7 @@ describe("the gateway's placeholder name", () => {
       "From the message",
       "Main",
       "What I asked",
+      // A key with its own name keeps it: the floor is for a task the gateway titles itself.
       "garden",
     ]);
   });
@@ -227,7 +229,7 @@ describe("a task titled from its first message", () => {
       await until(() => client.state.tasksByBot.main?.some((task) => task.key === KEY) === true);
       await sleep(30);
       const task = client.state.tasksByBot.main!.find((each) => each.key === KEY)!;
-      expect(task.title).toBe("Plan the spring garden beds with raised boxes");
+      expect(task.title).toBe(plainTaskName("Plan the **spring** garden beds\nwith raised boxes"));
       // Another gateway's task under the same key is not this one: its placeholder is no title.
       gateway.handlers["sessions.subscribe"] = () => ({
         subscribed: true,
@@ -284,11 +286,11 @@ describe("a task titled from its first message", () => {
       client.closeSession(KEY);
       hasMore = false;
       client.openSession(KEY);
-      await until(() => shown() === "Find a quiet café near the office");
+      await until(() => shown() === plainTaskName("Find a quiet café near the office"));
       // Kept once the task is closed.
       client.closeSession(KEY);
       await sleep(20);
-      expect(shown()).toBe("Find a quiet café near the office");
+      expect(shown()).toBe(plainTaskName("Find a quiet café near the office"));
     } finally {
       client.stop();
     }
@@ -718,6 +720,57 @@ describe("a task titled from its first message", () => {
     try {
       // Read again in the row's session, which titles it.
       await until(() => shownIn(client) === "Water the beds");
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("#1175: a read asked again for its title stays the conversation on screen: what is written there after a reconnect to another gateway goes nowhere", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions: [], hasMore: false },
+    });
+    const answer = deferred<void>();
+    let asks = 0;
+    gateway.handlers["chat.history"] = async (params) => {
+      if ((params as { sessionKey: string }).sessionKey !== KEY)
+        return historyOf("Plan the garden")(params);
+      asks += 1;
+      if (asks === 1) {
+        await answer.promise;
+        return historyOf("Plan the garden")(params);
+      }
+      // Asked again in the row's session, it is still out when the connection ends.
+      return new Promise(() => {});
+    };
+    const { client } = await openTask({ gateway });
+    try {
+      await until(() => client.state.connection.gatewayId === "gateway-test");
+      client.openSession(KEY);
+      await until(() => asks === 1);
+      gateway.handlers["sessions.list"] = () => ({ sessions: [ROW_1110], hasMore: false });
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        reason: "create",
+        ...ROW_1110,
+        session: ROW_1110,
+      });
+      await until(() => shownIn(client) !== undefined);
+      answer.resolve();
+      await until(() => asks === 2);
+      gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-x" });
+      gateway.dropAll();
+      await until(() => client.state.connection.gatewayId === "gateway-x", 4_000);
+      client.sendMessage(KEY, "Written for the first gateway");
+      await until(
+        () =>
+          client.state.transcripts[KEY]?.outbox[0]?.status === "failed" ||
+          gateway.calls("chat.send").length > 0,
+        4_000,
+      );
+      expect(gateway.calls("chat.send")).toEqual([]);
+      expect(client.state.transcripts[KEY]?.outbox[0]?.gatewayId).toBe("gateway-test");
     } finally {
       client.stop();
     }
@@ -1219,9 +1272,9 @@ describe("a task titled from its first message", () => {
       expect(kept.get(`agent:main:dashboard:${MAX_FIRST_MESSAGE_TITLES}`)?.title).toBe(
         `Message ${MAX_FIRST_MESSAGE_TITLES}`,
       );
-      // Cut to a title's length, as one line.
-      note("agent:main:dashboard:long", `Plan\n${"x".repeat(400)}`);
-      expect([...kept.get("agent:main:dashboard:long")!.title]).toHaveLength(256);
+      // The floor: a few words, never past its bound.
+      note("agent:main:dashboard:long", `Plan the trip ${"x".repeat(400)}`);
+      expect(kept.get("agent:main:dashboard:long")!.title).toBe("Plan the trip");
       expect(kept.size).toBe(MAX_FIRST_MESSAGE_TITLES);
     } finally {
       client.stop();

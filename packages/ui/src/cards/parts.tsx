@@ -17,8 +17,18 @@ import { copyText, selectContents } from "../clipboard.ts";
 import { useShowCommands } from "../preferences.ts";
 import type { Row } from "./model.ts";
 import type { RawContent } from "./raw.ts";
+import {
+  CLIP_LINES,
+  copiedWords,
+  countLines,
+  formatJson,
+  moreWords,
+  RAW_WORDS,
+  truncatedWords,
+} from "./raw-format.ts";
 
 export type { RawContent };
+export { timeOf, tookOf } from "./raw-format.ts";
 
 // Icons, drawn for Clawtrate on the app's 16px grid ---------------------------------
 
@@ -168,12 +178,12 @@ export function CopyButton({
     const outcome = await copyText(text);
     if (outcome === "copied") {
       setResult("copied");
-      announce(note ? `Copied ${note}` : `Copied ${what}`);
+      announce(copiedWords(what, note));
     } else {
       setResult("failed");
       const target = selectTarget?.() ?? null;
       if (target) selectContents(target);
-      announce(target ? "Couldn't copy. The text is selected." : "Couldn't copy.");
+      announce(target ? RAW_WORDS.notCopiedSelected : RAW_WORDS.notCopied);
     }
   };
   return (
@@ -191,12 +201,6 @@ export function CopyButton({
 }
 
 // Code and rows ---------------------------------------------------------------------
-
-const CLIP_LINES = 8;
-
-function countLines(text: string): number {
-  return text.replace(/\n$/, "").split("\n").length;
-}
 
 /**
  * A labelled block of code. Long text shows eight whole lines, then "Show all
@@ -245,9 +249,7 @@ export function CodeBlock({
       {truncated && (
         <p className="code-truncated">
           <WarningIcon />
-          {truncated === "text"
-            ? `Truncated by the gateway. ${text.length.toLocaleString("en-US")} characters were received; the rest was not sent.`
-            : "Truncated by the gateway. The rest was not sent."}
+          {truncatedWords(truncated, text)}
         </p>
       )}
       {lines > CLIP_LINES && (
@@ -258,7 +260,7 @@ export function CodeBlock({
             aria-expanded={all}
             onClick={() => setAll((open) => !open)}
           >
-            {all ? "Show fewer" : `Show all ${lines} lines`}
+            {moreWords(all, lines)}
           </button>
         </p>
       )}
@@ -284,21 +286,12 @@ export function Fields({ rows }: { rows: Row[] }) {
 
 // Raw -------------------------------------------------------------------------------
 
-export function formatJson(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2) ?? String(value);
-  } catch {
-    return String(value);
-  }
-}
-
 /** What the gateway sent, as it sent it. Nothing is invented to fill a part. */
 export function RawView({ raw }: { raw: RawContent }) {
   if (raw.state === "loading") {
     return (
       <p className="raw-state" aria-busy="true">
-        Loading what the gateway sent…
+        {RAW_WORDS.loading}
       </p>
     );
   }
@@ -306,9 +299,9 @@ export function RawView({ raw }: { raw: RawContent }) {
   if (raw.state === "failed") {
     return (
       <p className="raw-state" data-tone="danger">
-        Couldn't load what the gateway sent.{" "}
+        {RAW_WORDS.failed}{" "}
         <button type="button" className="link-button" onClick={raw.retry}>
-          Try again
+          {RAW_WORDS.tryAgain}
         </button>
       </p>
     );
@@ -333,7 +326,7 @@ export function RawView({ raw }: { raw: RawContent }) {
       {raw.tool && (
         <dl className="fields">
           <div className="fields-row">
-            <dt>Tool</dt>
+            <dt>{RAW_WORDS.tool}</dt>
             <dd>
               <span className="tool-name">{raw.tool}</span>
               <CopyButton what="tool name" text={raw.tool} />
@@ -344,22 +337,28 @@ export function RawView({ raw }: { raw: RawContent }) {
       {missing("Arguments")}
       {raw.args !== undefined && (
         <CodeBlock
-          label={raw.argsLabel ?? "Arguments"}
+          label={raw.argsLabel ?? RAW_WORDS.arguments}
           text={formatJson(raw.args)}
           copy="arguments"
         />
       )}
       {raw.error ? (
-        <CodeBlock label={raw.resultLabel ?? "Error"} text={raw.error} copy="error" tone="danger" />
+        <CodeBlock
+          label={raw.resultLabel ?? RAW_WORDS.error}
+          text={raw.error}
+          copy="error"
+          tone="danger"
+          {...(raw.truncated ? { truncated: "structured" as const } : {})}
+        />
       ) : raw.result !== undefined && raw.result !== null ? (
         <CodeBlock
-          label={raw.resultLabel ?? "Result"}
+          label={raw.resultLabel ?? RAW_WORDS.result}
           text={formatJson(raw.result)}
           copy="result"
           {...(raw.truncated ? { truncated: "structured" as const } : {})}
         />
       ) : raw.running ? (
-        <p className="exchange-note raw-running">No result yet. This call is still running.</p>
+        <p className="exchange-note raw-running">{RAW_WORDS.running}</p>
       ) : null}
       {missing("Result")}
       {(raw.events ?? []).map(([label, value]) => (
@@ -367,13 +366,13 @@ export function RawView({ raw }: { raw: RawContent }) {
       ))}
       {raw.timing && raw.timing.length > 0 && (
         <>
-          <p className="code-label">Timing</p>
+          <p className="code-label">{RAW_WORDS.timing}</p>
           <CopyRows rows={raw.timing} suffix="time" />
         </>
       )}
       {raw.ids.length > 0 && (
         <>
-          <p className="code-label">Identifiers</p>
+          <p className="code-label">{RAW_WORDS.identifiers}</p>
           <CopyRows rows={raw.ids} suffix="id" />
         </>
       )}
@@ -389,7 +388,7 @@ function CopyRows({ rows, suffix }: { rows: Row[]; suffix: string }) {
           <dt>{row.label}</dt>
           <dd>
             <span className="mono">{row.value}</span>
-            {row.value !== "not reported" && (
+            {row.value !== RAW_WORDS.notReported && (
               <CopyButton what={`${row.label.toLowerCase()} ${suffix}`} text={row.value} />
             )}
           </dd>
@@ -464,7 +463,7 @@ export function CardFoot({
           aria-controls={disclosure.id}
           onClick={disclosure.toggle}
         >
-          Raw
+          {RAW_WORDS.raw}
         </button>
       </div>
       {disclosure.open && (
@@ -472,7 +471,7 @@ export function CardFoot({
           className="raw-panel"
           id={disclosure.id}
           role="region"
-          aria-label="What the gateway sent"
+          aria-label={RAW_WORDS.region}
           onKeyDown={disclosure.onPanelKey}
         >
           <RawView raw={raw} />
@@ -480,20 +479,4 @@ export function CardFoot({
       )}
     </>
   );
-}
-
-/** A time for Timing and the cards, "5:25:41 PM", or "not reported". */
-export function timeOf(at: number | null): string {
-  return at === null
-    ? "not reported"
-    : new Date(at).toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-}
-
-export function tookOf(start: number | null, end: number | null): string {
-  if (start === null || end === null || end < start) return "not reported";
-  return `${((end - start) / 1000).toFixed(1)} s`;
 }

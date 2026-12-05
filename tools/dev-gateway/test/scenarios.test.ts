@@ -13,13 +13,15 @@ import type { OperatorSession } from "../src/operator.ts";
 import {
   lastStartedTask,
   resolveRound,
+  SAME_CALL_REPLY_SECONDS,
   scenarioRounds,
   SCENARIOS,
   selectScenarios,
   SHELL_COMMANDS,
-  SHELL_SCENARIOS,
+  T3_SEND_MESSAGE,
   type PlanContext,
 } from "../src/scenarios.ts";
+import { T3_THREADS } from "../src/t3-code-mcp.ts";
 import {
   DELIVERY_FAILED_SECONDS,
   isSessionStateNotice,
@@ -60,6 +62,20 @@ describe("scenario selection", () => {
     ]);
     expect(selectScenarios("#slow 99999")[0]!.arg).toBe(300);
     expect(selectScenarios("#slow 0")[0]!.arg).toBe(1);
+  });
+
+  it.each([
+    ["#ask-text", 600],
+    ["#ask-text 2700", 2700],
+  ])("keeps the typed-answer question from %s pending for %d seconds", (directive, seconds) => {
+    const [round] = scenarioRounds(selectScenarios(directive));
+    expect(resolveRound(round!, ctx(), "seed")).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "ask_user",
+        arguments: expect.objectContaining({ timeoutSeconds: seconds }),
+      }),
+    );
   });
 
   it("selects the seeded examples by their phrases", () => {
@@ -105,6 +121,60 @@ describe("scenario selection", () => {
     expect(resolveRound(none!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
       { kind: "text", text: "I need a file path." },
     ]);
+  });
+
+  it("a directive name with digits is read whole, and a word that isn't one still selects the name it starts with (#1684)", () => {
+    const names = (prompt: string) => selectScenarios(prompt).map((s) => s.scenario.name);
+    expect(names("#t3-send")).toEqual(["t3-send"]);
+    // As before digits could be part of a name: `#steps2` is `#steps`, with no number after it.
+    expect(names("#steps2")).toEqual(["steps"]);
+    expect(selectScenarios("#mcp-slow2 7")[0]).toMatchObject({ scenario: { name: "mcp-slow" } });
+    expect(selectScenarios("#mcp-slow2 7")[0]!.arg).toBe(20);
+    // And a path's text still ends at it.
+    const prompt = "#edit-path notes #steps2";
+    const [read] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes" } },
+    ]);
+  });
+
+  it("#t3-send goes to the stand-in's first thread, or to the thread and word after it", () => {
+    const send = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    expect(send("#t3-send")).toMatchObject({
+      arguments: { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE },
+    });
+    expect(send("#t3-send thread-1 marker-2")).toMatchObject({
+      arguments: { threadId: "thread-1", message: "marker-2", mode: "queue" },
+    });
+  });
+
+  it("#read-thread reads the key in a thread link's last part, its escapes read as the guide says", () => {
+    const read = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    const link = (key: string) => `[Trip](clawtrate://thread/${"0".repeat(64)}/${key})`;
+    expect(read(`#read-thread ${link("agent:pip:trip%20notes")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:trip notes", limit: 3 },
+    });
+    expect(read(`#read-thread ${link("agent:pip:caf%C3%A9")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:café" },
+    });
+    // The link after its own occurrence; by its phrase, the message's.
+    expect(
+      read(`${link("agent:pip:before")} #read-thread ${link("agent:pip:after")}`),
+    ).toMatchObject({
+      arguments: { sessionKey: "agent:pip:after" },
+    });
+    expect(read(`What happened in this thread? ${link("agent:pip:asked")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:asked" },
+    });
+    // No link, or escapes that aren't UTF-8: an empty key, which the gateway refuses.
+    for (const prompt of ["#read-thread", `#read-thread ${link("agent:pip:%FF")}`])
+      expect(read(prompt)).toMatchObject({ arguments: { sessionKey: "" } });
   });
 
   it("reads and edits each path when #edit-path names two", () => {
@@ -194,6 +264,17 @@ describe("scenario selection", () => {
 });
 
 describe("shell commands", () => {
+  /** The scenarios that emit a shell command. They are meant for the shell bot only. */
+  const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
+    scenario.steps(scenario.defaultArg ?? 1).some(
+      (step) =>
+        typeof step !== "function" &&
+        step.kind === "tool" &&
+        step.name === "exec" &&
+        // A Code Mode cell is `exec` with JavaScript, not a command.
+        "command" in step.arguments,
+    ),
+  ).map((scenario) => scenario.name);
   const shellSteps = (name: string): ReplyStep[] =>
     scenarioRounds(selectScenarios(`#${name}`)).flatMap((round) =>
       resolveRound(round, ctx("otto"), "x"),
@@ -319,6 +400,26 @@ describe("the planner", () => {
     expect(target("pip")).toBe("marlow");
     expect(target("marlow")).toBe("pip");
     expect(target("main")).toBe("marlow");
+  });
+
+  it("messages the other bot's task the directive names, and its main conversation without one", () => {
+    const args = (text: string) =>
+      (
+        planReply([user(text, "pip")], ALL_TOOLS).find((s) => s.kind === "tool") as {
+          arguments: Record<string, unknown>;
+        }
+      ).arguments;
+    expect(args("#message agent:marlow:ios-messaged-here-1a2b")).toEqual({
+      agentId: "marlow",
+      sessionKey: "agent:marlow:ios-messaged-here-1a2b",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
+    expect(args("#message")).toEqual({
+      agentId: "marlow",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
   });
 
   it("echoes the answers to a question", () => {
@@ -564,7 +665,14 @@ describe("the stand-in coding agent", () => {
     const tools = await agent.handle({ id: 1, method: "tools/list" });
     expect(
       ((tools!.result as { tools: { name: string }[] }).tools ?? []).map((t) => t.name),
-    ).toEqual(["send_message", "run_checks", "slow_task", "long_output", "received_notifications"]);
+    ).toEqual([
+      "send_message",
+      "run_checks",
+      "slow_task",
+      "long_output",
+      "received_notifications",
+      "show_board",
+    ]);
     const sent = await agent.handle({
       id: 2,
       method: "tools/call",

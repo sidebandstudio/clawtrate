@@ -27,7 +27,6 @@ export {
   CredentialRecordInvalidError,
   type CredentialStatus,
   DEVICE_KEY_FILE,
-  isCredentialKey,
   SavedSettingsInvalidError,
   SecureStorageUnavailableError,
   STATE_FILE,
@@ -196,5 +195,42 @@ export function createNodeHost(options: NodeHostOptions): ClawtrateHost {
         signal: init.signal,
         ...(init.headers ? { headers: { authorization: init.headers.authorization } } : {}),
       }) as unknown as Promise<HttpResponseLike>,
+  };
+}
+export { helperHands, type HelperHands } from "./computer-hands.ts";
+
+/**
+ * A device key kept as a credential in `storage`, made on first use; `reset` makes a new one. The
+ * computer node's own key (this-mac.ts), apart from the operator's: under a `deviceToken:` key, so
+ * the host's secure store seals it with the device tokens. That store holds only a record with a
+ * string `token` under such a key (secure.ts), so the key is kept as one: `{"token": <PEM>}`.
+ */
+export function storedKeySigner(
+  storage: KeyValueStore,
+  key: string,
+): DeviceSigner & { reset(): Promise<void> } {
+  const load = async () => {
+    const saved = await storage.get(key);
+    if (saved) {
+      try {
+        const { token } = JSON.parse(saved) as { token?: unknown };
+        if (typeof token === "string") return token;
+      } catch {
+        // A key saved bare, as before it was kept as a record.
+        return saved;
+      }
+    }
+    const made = newDeviceKeyPem();
+    await storage.set(key, JSON.stringify({ token: made }));
+    return made;
+  };
+  let signer = createPemSigner(load);
+  return {
+    loadIdentity: () => signer.loadIdentity(),
+    sign: (payload) => signer.sign(payload),
+    reset: async () => {
+      await storage.delete(key);
+      signer = createPemSigner(load);
+    },
   };
 }

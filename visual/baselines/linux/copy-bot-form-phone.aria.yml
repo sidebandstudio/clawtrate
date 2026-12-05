@@ -1,0 +1,87 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
+    - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
+    - 'button "Effort: Low"': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
+    - heading "Memory" [level=3]
+    - button "Memory"
+    - heading "Usage" [level=3]
+    - 'button "Usage: This week: 379,000 tokens · about $0.74, as of 5:39 PM. Open."': "Usage This week: 379,000 tokens · about $0.74, as of 5:39 PM"
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Duplicate Pip":
+  - banner:
+    - heading "Duplicate Pip" [level=2]
+    - button "Close"
+  - text: Name of the copy
+  - textbox "Name of the copy": Pip copy
+  - text: What is it for?
+  - textbox "What is it for?":
+    - /placeholder: "For example: keeps my reading list and tells me what to read next"
+    - text: Plans the week with the household and keeps the lists short.
+  - heading "Copied to it About copies" [level=3]:
+    - text: Copied to it
+    - button "About copies"
+  - list:
+    - listitem:
+      - checkbox "Picture and label The picture the gateway has for it, and its label." [checked]
+      - text: Picture and label The picture the gateway has for it, and its label.
+    - listitem:
+      - checkbox "Model, account and effort Home, openai/gpt-5.5-mini, effort low." [checked]
+      - text: Model, account and effort Home, openai/gpt-5.5-mini, effort low.
+      - button "About Model, account and effort"
+    - listitem:
+      - checkbox "Instructions and personality AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file." [checked]
+      - text: Instructions and personality AGENTS.md and SOUL.md, as they are now. A file the source doesn't have leaves the copy's starting file.
+    - listitem:
+      - checkbox "Tool permissions and skills What it may do with its tools, and which skills it has." [checked]
+      - text: Tool permissions and skills What it may do with its tools, and which skills it has.
+  - heading "Not copied" [level=3]
+  - list:
+    - listitem: "Its memory: MEMORY.md, its notes, and About you (USER.md)"
+    - listitem: Its tasks and their history
+    - listitem: "Its routines: Weekly plan, Sunday reminder. A copy would run them twice."
+    - listitem: The other files in its workspace folder
+    - listitem: Its own sign-ins (Pip's key), which only Pip can use
+    - listitem: Approvals saved for its commands, and rules kept by Clawtrate's rules plugin
+  - contentinfo:
+    - button "Cancel"
+    - button "Duplicate"
+  - status
+- status

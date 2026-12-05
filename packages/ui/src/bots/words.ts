@@ -15,6 +15,7 @@ import {
   type GatewayAccount,
   type HostInfo,
   type SignInFlow,
+  type SignInResult,
   type SignInState,
 } from "@clawtrate/core";
 
@@ -333,6 +334,54 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   return null;
 }
 
+/**
+ * The line under a connected sign-in saying where its account landed: from the read after the
+ * sign-in when it has one (`landing`), else from the account list. Not known, because the read that
+ * tells where couldn't be had (#1008), it is left unsaid (null): never guessed from the account
+ * list, whose reads of the other bots may have failed the same way.
+ */
+export function landedLine(
+  landing: SignInResult | null,
+  account: GatewayAccount | null,
+  bots: ReadonlyArray<Pick<Bot, "id" | "name">>,
+): string | null {
+  if (landing?.landed === "unknown") return null;
+  const keeper = landing ? landing.keptBy : (account?.keptBy ?? null);
+  const keptBy = keeper ? (bots.find((bot) => bot.id === keeper)?.name ?? keeper) : null;
+  if (keptBy) return `Saved for ${keptBy} only. Other bots can't use it.`;
+  if (landing?.landed === "shared" || (!landing && account))
+    return "Every bot can use it: the gateway shows it to other bots as shared.";
+  return "Clawtrate hasn't seen it in the gateway's lists yet, so it can't say which bots can use it.";
+}
+
+/**
+ * Above the account list, when some bots' account reads failed (#1292): who, so the rows aren't taken
+ * for all of them. One bot by name, two as "A and B", more as "A, B and 4 more", in the bots' own
+ * order. Null when no bot's read failed. True of any failed read: it says nothing of why.
+ */
+export function failedReadsNote(
+  accounts: Pick<AccountsState, "bindings">,
+  bots: ReadonlyArray<Pick<Bot, "id" | "name">>,
+): string | null {
+  const place = (id: string) => {
+    const at = bots.findIndex((bot) => bot.id === id);
+    return at < 0 ? bots.length : at;
+  };
+  const names = accounts.bindings
+    .filter((binding) => binding.evidence.status === "failed")
+    .map((binding) => binding.botId)
+    .sort((a, b) => place(a) - place(b))
+    .map((id) => bots.find((bot) => bot.id === id)?.name ?? id);
+  if (names.length === 0) return null;
+  const who =
+    names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} and ${names[1]}`
+        : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  return `Couldn't load the gateway's accounts for ${who}. The accounts below may not be all of them.`;
+}
+
 /** The refreshed read after an interruption can still confirm a single new shared account. */
 export function recoveredSignInAccount(
   signIn: Pick<SignInState, "stage" | "method" | "result"> | null,
@@ -381,3 +430,34 @@ export function levelWord(level: string | null): string {
 }
 
 export { retainedOrder };
+
+/** The one line of "Let the gateway choose" (section 4). */
+export function gatewayLine(
+  accounts: AccountsState,
+  provider: string | null,
+  model: string | null,
+  own: { bot: string } | null,
+): string {
+  if (!provider || !model)
+    return "No fixed account. The gateway picks an account for each run, as its account order allows.";
+  const who = providerName(provider);
+  const which = own ? `${own.bot}'s own model, ${model}` : `its default model, ${model}`;
+  const any = accounts.accounts.some((a) => a.provider === provider && a.keptBy === null);
+  return any
+    ? `No fixed account. The gateway picks one of ${who}'s accounts for each run, as its account order allows, with ${which}.`
+    : `No fixed account. The gateway uses what it has for ${who}, with ${which}.`;
+}
+
+export const GATEWAY_CHOICE = "__gateway";
+
+export function sharedAccounts(accounts: AccountsState): GatewayAccount[] {
+  return accounts.accounts.filter((account) => account.keptBy === null);
+}
+
+export function firstNewBotAccount(
+  accounts: AccountsState,
+  shared: readonly GatewayAccount[],
+): string | null {
+  const named = defaultAccount(accounts);
+  return named && shared.some((account) => account.id === named) ? named : null;
+}

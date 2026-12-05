@@ -21,11 +21,12 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type * as ReactModule from "react";
-import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
+import { panesFor, statusPane } from "../src/navigation.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { GATEWAY_APPEARANCE, gatewayState } from "../src/presentation/gateway-state.ts";
 import {
@@ -41,6 +42,7 @@ import {
   STRIP_HEIGHT,
   stripDetail,
   stripFor,
+  taskSyncAfter,
   type Strip,
   type SyncPhase,
 } from "../src/presentation/strip.ts";
@@ -50,10 +52,20 @@ import { SIZE_TOKENS } from "../src/theme/tokens.ts";
 // Every state and ref a component asks for, kept by the order it asks in, so a later draw shows
 // what a press or a layout set. `phase` is the strip's phase as the chat reads it. A layout effect
 // runs as the draw does, before any layout is reported.
-const state = vi.hoisted(() => ({ slots: [] as unknown[], next: 0, phase: "none" as string }));
+const state = vi.hoisted(() => ({
+  slots: [] as unknown[],
+  next: 0,
+  phase: "none" as SyncPhase,
+  announceEffects: false,
+  announcement: null as ((problem: string | null) => void) | null,
+  keyboardHeight: 0,
+}));
 const send = vi.hoisted(() => vi.fn<(command: unknown) => Promise<unknown>>());
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
 const announce = vi.hoisted(() => vi.fn<(words: string) => void>());
+const announceProblem = vi.hoisted(() =>
+  vi.fn<(words: string, options: { queue: boolean }) => void>(),
+);
 const WINDOW = vi.hoisted(() => ({ width: 402, height: 874, scale: 3, fontScale: 1 }));
 vi.mock("react", async (load) => {
   const slot = (initial: unknown) => {
@@ -74,35 +86,67 @@ vi.mock("react", async (load) => {
       ];
     },
     useRef: (initial: unknown) => state.slots[slot(() => ({ current: initial }))],
-    useEffect: () => {},
+    useContext: () => state.announcement,
+    useEffect: (effect: () => (() => void) | undefined) => {
+      if (state.announceEffects) effect()?.();
+    },
+    useCallback: (callback: unknown) => callback,
+    useMemo: (factory: () => unknown) => factory(),
+    useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });
-vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: announce },
+vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
+vi.mock("react-native", async () => ({
+  ...(await import("./animated-native.ts")).animatedNative(),
+  AccessibilityInfo: {
+    announceForAccessibility: announce,
+    announceForAccessibilityWithOptions: announceProblem,
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+  },
+  Keyboard: {
+    dismiss: () => {},
+    metrics: () => ({ height: state.keyboardHeight }),
+    addListener: () => ({ remove: () => {} }),
+  },
   Pressable: "Pressable",
   Text: "Text",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   View: "View",
   ScrollView: "ScrollView",
   KeyboardAvoidingView: "KeyboardAvoidingView",
   useWindowDimensions: () => WINDOW,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/system-sheet.ts", () => ({
+  dismissSheet: () => {},
+  showSheet: () => {},
+}));
+vi.mock("../src/components/ChatMenuButton.tsx", () => ({
+  ChatMenuButton: (props: object) => createElement("View", { ...props, testID: "chat-more" }),
+}));
+vi.mock("../src/screens/TaskInfo.tsx", () => ({
+  TaskInfo: ({ status }: { status: ReactNode }) =>
+    createElement("View", { testID: "task-info" }, status),
+}));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/ChatBackdrop.tsx", () => ({ ChatBackdrop: "ChatBackdrop" }));
 vi.mock("../src/components/icons.tsx", () => ({
   BackIcon: "BackIcon",
   ChevronIcon: "ChevronIcon",
   EyeIcon: "EyeIcon",
+  MoreIcon: "MoreIcon",
   SettingsIcon: "SettingsIcon",
 }));
-// The chat reads the strip's phase from the test; the strip keeps its own. Untyped: the module's
-// types would bring Expo's globals into the Node project.
+// Leave the strip in the chat's tree so tests can inspect which pane owns it.
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
-  useSyncPhase: () => state.phase,
+  StatusStrip: "StatusStrip",
 }));
 // Its reads on the gateway are checked in access.test.ts.
 vi.mock("../src/gateway-read.ts", async () => ({
@@ -110,7 +154,12 @@ vi.mock("../src/gateway-read.ts", async () => ({
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
 vi.mock("../src/runtime.ts", () => ({
-  useRuntime: () => ({ send, redact, readOn: () => null }),
+  useRuntime: () => ({
+    send,
+    redact,
+    readOn: () => null,
+    client: { store: { get: () => withTask(connected(), transcript()) } },
+  }),
 }));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
@@ -126,28 +175,38 @@ const { Chat } = await vi.importActual<{
     state: ClawtrateState;
     bot: Bot;
     task: Task;
+    duo?: boolean;
     now: number;
+    syncPhase: SyncPhase;
     onBack: () => void;
     onRead: (task: Task) => void;
   }): Element;
 }>("../src/screens/Chat.tsx");
 type Retry = { pending: boolean; shown: Transcript | undefined; retry: () => void };
 const Strip = await vi.importActual<{
+  createStatusAnnouncement(): (problem: string | null) => void;
   StatusStrip(props: {
     state: ClawtrateState;
     taskKey: string | null;
     retry?: Retry;
+    phase?: SyncPhase;
   }): Element | null;
   useTaskRetry(key: string, transcript: Transcript | undefined, connected: boolean): Retry;
 }>("../src/components/Strip.tsx");
 const { SettingsButton, Top } = await vi.importActual<{
   SettingsButton(props: { state: ClawtrateState; onPress: () => void }): Element;
-  Top: unknown;
+  Top(props: { state: ClawtrateState; showStatus: boolean }): Element;
 }>("../src/components/Top.tsx");
 
 beforeEach(() => {
   state.slots.length = 0;
   state.phase = "none";
+  state.announceEffects = false;
+  state.announcement = Strip.createStatusAnnouncement();
+  state.keyboardHeight = 0;
+  announceProblem.mockReset();
+  WINDOW.width = 402;
+  WINDOW.height = 874;
   WINDOW.fontScale = 1;
   send.mockReset();
   send.mockResolvedValue(undefined);
@@ -160,11 +219,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** `node` with every component drawn but the top band, down to the native elements. */
+/** `node` with each component drawn down to the native elements. */
 function drawn(node: ReactNode): ReactNode {
   if (Array.isArray(node)) return node.map(drawn);
   if (!isValidElement<Props>(node)) return node;
-  if (typeof node.type === "function" && node.type !== Top) {
+  if (typeof node.type === "function") {
     return drawn((node.type as (props: Props) => ReactNode)(node.props));
   }
   return { ...node, props: { ...node.props, children: drawn(node.props.children) } } as Element;
@@ -209,7 +268,7 @@ function strings(node: ReactNode): string[] {
 
 const press = (element: Element | undefined) => {
   expect(element?.props.onPress).toBeTypeOf("function");
-  (element!.props.onPress as () => void)();
+  (element!.props.onPress as (event: unknown) => void)({ nativeEvent: {} });
 };
 
 /** A style as one object, however it was given. */
@@ -317,20 +376,32 @@ const withTask = (base: ClawtrateState, task: Transcript | undefined) => ({
   transcripts: task ? { [KEY]: task } : {},
 });
 
-const chat = (shown: ClawtrateState) => () =>
-  Chat({ state: shown, bot: BOT, task: TASK, now: 0, onBack: () => {}, onRead: () => {} });
-const strip =
-  (shown: ClawtrateState, taskKey: string | null = null) =>
+const chat =
+  (shown: ClawtrateState, duo = false) =>
   () =>
-    Strip.StatusStrip({ state: shown, taskKey });
+    Chat({
+      state: shown,
+      bot: BOT,
+      task: TASK,
+      duo,
+      now: 0,
+      syncPhase: state.phase,
+      onBack: () => {},
+      onRead: () => {},
+    });
+const strip =
+  (shown: ClawtrateState, taskKey: string | null = null, phase: SyncPhase = "none") =>
+  () =>
+    Strip.StatusStrip({ state: shown, taskKey, phase });
 /** The strip as the chat draws it: with the chat's Try again for the open task. */
 const stripWithRetry = (shown: ClawtrateState) => () =>
   Strip.StatusStrip({
     state: shown,
     taskKey: KEY,
+    phase: state.phase,
     retry: Strip.useTaskRetry(KEY, shown.transcripts[KEY], shown.connection.status === "connected"),
   });
-/** A connection that dropped: drawn first, the strip's phase is "dropped" from then on. */
+/** A connection that dropped while the gateway is trying to reconnect. */
 const reconnecting = () => ({
   ...connected(),
   connection: { ...connected().connection, status: "reconnecting" as const },
@@ -346,6 +417,129 @@ const restStyle = (element: Element) => {
     number
   >;
 };
+
+describe("F-665: iPhone connection notices keep the conversation readable", () => {
+  it("shows no strip on a healthy connection, including after reconnecting", () => {
+    const loaded = withTask(connected(), transcript());
+    expect(draw(strip(loaded, KEY))).toBeNull();
+    expect(byId(draw(strip(reconnecting(), KEY)), "status-strip")).toBeDefined();
+    expect(draw(strip(loaded, KEY))).toBeNull();
+    expect(draw(strip(loaded, KEY))).toBeNull();
+  });
+
+  it("shows one strip above the transcript when the task list and chat are side by side", () => {
+    const show = panesFor({ name: "new", botId: BOT.id, key: KEY }, true);
+    expect(show).toEqual({ list: "bot", chat: "task" });
+    const shown = reconnecting();
+    const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(show) === "list" }));
+    const conversation = draw(chat(shown));
+    const isStrip = (element: Element) => element.type === "StatusStrip";
+    expect(all(listHeader, isStrip)).toHaveLength(0);
+    expect(all(conversation, isStrip)).toHaveLength(1);
+    const [container] = all(conversation, (element) =>
+      Children.toArray(element.props.children).some(
+        (child) => isValidElement<Props>(child) && child.props.testID === "transcript",
+      ),
+    );
+    const children = Children.toArray(container?.props.children) as Element[];
+    expect(children.slice(0, 3).map((child) => child.props.testID)).toEqual([
+      "chat-notice",
+      "chat-header-overlay",
+      "transcript",
+    ]);
+    expect(all(children[0], isStrip)).toHaveLength(1);
+    const noticeLayout = children[0]!.props.onLayout as (event: {
+      nativeEvent: { layout: { height: number } };
+    }) => void;
+    noticeLayout({ nativeEvent: { layout: { height: STRIP_HEIGHT } } });
+    const withNotice = draw(chat(shown));
+    expect(byId(withNotice, "chat-header-overlay")?.props.style).toMatchObject({
+      top: STRIP_HEIGHT,
+    });
+  });
+
+  it("keeps a compact notice and name pill when the AX5 keyboard is up on the wide Duo", () => {
+    WINDOW.width = 951;
+    WINDOW.height = 669;
+    WINDOW.fontScale = 3.12;
+    state.keyboardHeight = 267;
+    const conversation = draw(chat(reconnecting(), true));
+    expect(byId(conversation, "chat-header-compact")).toBeDefined();
+    const notice = byId(conversation, "chat-notice");
+    expect(notice?.props.style).toMatchObject({ flexShrink: 0 });
+    expect(all(notice, (element) => element.type === "StatusStrip")).toMatchObject([
+      { props: { compact: true } },
+    ]);
+  });
+
+  it("keeps the failure and Try again when returning to a covered chat after a drop", () => {
+    const other = "agent:otto:other";
+    const before = connected({ transcripts: { [KEY]: transcript(), [other]: transcript() } });
+    const dropped = { ...before, connection: reconnecting().connection };
+    const known = taskSyncAfter(taskSyncAfter(null, before), dropped);
+    const after = connected({
+      connection: { ...before.connection, connectedAt: 2 },
+      transcripts: {
+        [KEY]: unsubscribed(),
+        [other]: transcript({ loadedAt: 2 }),
+      },
+    });
+    const sync = taskSyncAfter(known, after);
+    expect([...sync.dropped]).toEqual([KEY]);
+    state.phase = sync.dropped.has(KEY) ? "dropped" : "none";
+    const returned = draw(chat(after));
+    expect(byId(returned, "refresh-note")).toBeUndefined();
+    const [owner] = all(returned, (element) => element.type === "StatusStrip");
+    expect(owner?.props.phase).toBe("dropped");
+    state.slots.length = 0;
+    const notice = draw(strip(after, KEY, owner?.props.phase as SyncPhase));
+    press(byId(notice, "status-strip-action"));
+    expect(send).toHaveBeenCalledExactlyOnceWith(reloadCommand(KEY, unsubscribed()));
+    expect(taskSyncAfter(sync, withTask(after, transcript({ loadedAt: 2 }))).dropped.size).toBe(0);
+  });
+
+  it("puts the one notice and its retry in Task info beside the task list", () => {
+    const split = panesFor({ name: "new", botId: BOT.id, key: KEY }, true);
+    const shown = withTask(connected(), unsubscribed());
+    const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(split) === "list" }));
+    state.slots.length = 0;
+    const more = byId(draw(chat(withTask(connected(), transcript()))), "chat-more");
+    (more?.props.onChoose as (event: unknown) => void)({
+      nativeEvent: { id: "details", offer: (more?.props.menu as { offer: number }).offer },
+    });
+    state.phase = "dropped";
+    const screen = draw(chat(shown));
+    const isStrip = (element: Element) => element.type === "StatusStrip";
+    expect(all(listHeader, isStrip)).toHaveLength(0);
+    expect(all(screen, isStrip)).toHaveLength(1);
+    const [owner] = all(byId(screen, "task-info"), isStrip);
+    expect(owner?.props.phase).toBe("dropped");
+    expect(owner?.props.retry).toMatchObject({ retry: expect.any(Function) });
+    state.slots.length = 0;
+    const notice = draw(strip(shown, KEY, owner?.props.phase as SyncPhase));
+    expect(strings(stripRow(notice))).toContain("Try again");
+  });
+
+  it("announces a new problem once and omits the countdown", () => {
+    state.announceEffects = true;
+    const problem = reconnecting();
+    draw(strip(problem, KEY));
+    state.slots.length = 0;
+    draw(
+      strip(
+        { ...problem, connection: { ...problem.connection, retryAt: Date.now() + 3_000 } },
+        KEY,
+      ),
+    );
+    expect(announceProblem.mock.calls).toEqual([["Reconnecting", { queue: true }]]);
+    draw(strip(withTask(connected(), transcript()), KEY));
+    draw(strip(problem, KEY));
+    expect(announceProblem.mock.calls).toEqual([
+      ["Reconnecting", { queue: true }],
+      ["Reconnecting", { queue: true }],
+    ]);
+  });
+});
 
 describe("#652: a task whose live updates couldn't be started, on iPhone", () => {
   it("says the desktop's words above what was loaded, with Try again, the request core offers the desktop", () => {
@@ -418,17 +612,14 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
       false,
     );
     expect(refreshNoteShown(both, "dropped", unsubscribed())).toBe(true);
-    for (const phase of ["none", "synced"] as SyncPhase[])
-      expect(refreshNoteShown(withTask(connected(), unsubscribed()), phase, unsubscribed())).toBe(
-        true,
-      );
+    expect(refreshNoteShown(withTask(connected(), unsubscribed()), "none", unsubscribed())).toBe(
+      true,
+    );
   });
 
   it("in the strip after a drop, says the task couldn't sync and why, and Try again asks as the chat does", () => {
     const task = unsubscribed();
-    // The strip was there for the drop; back on the connection the task's live updates failed.
-    draw(strip(reconnecting(), KEY));
-    const after = draw(strip(withTask(connected(), task), KEY));
+    const after = draw(strip(withTask(connected(), task), KEY, "dropped"));
     expect(strings(stripRow(after))).toEqual([
       "Couldn't sync this task",
       ` · ${LIVE_UPDATES_NOT_STARTED}`,
@@ -461,7 +652,7 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     expect(byId(screen, "refresh-note")).toBeUndefined();
     expect(strings(screen).join(" ")).not.toContain(LIVE_UPDATES_NOT_STARTED);
     expect(stripFor(live, "none", KEY)).toBeNull();
-    // A run going on now is said in live words, with the live dot.
+    // A run going on now is said in live words, beside the avatar of a live connection.
     const running = withTask(
       connected(),
       transcript({
@@ -470,7 +661,17 @@ describe("#652: a task whose live updates couldn't be started, on iPhone", () =>
     );
     const runningScreen = draw(chat(running));
     expect(strings(byId(runningScreen, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
-    expect(byId(runningScreen, "running-dot-live")).toBeDefined();
+    expect(byId(runningScreen, "running-avatar-live")).toBeDefined();
+  });
+
+  it("#1180: a run going on while its live updates didn't start is said as last seen, its avatar not live, until they start", () => {
+    const run = newRun("run-1", { state: "running", origin: "local", bound: true }, 1);
+    const screen = draw(chat(withTask(connected(), unsubscribed({ runs: [run] }))));
+    expect(strings(byId(screen, "running-text"))).toEqual(["Last seen thinking"]);
+    expect(byId(screen, "running-avatar-lost")).toBeDefined();
+    expect(byId(screen, "running-avatar-live")).toBeUndefined();
+    const live = draw(chat(withTask(connected(), transcript({ runs: [run] }))));
+    expect(strings(byId(live, "running-text"))).toEqual([actionWords.PHRASES.thinking]);
   });
 
   it("asks for a task that hasn't failed without naming a failure", () => {
@@ -636,13 +837,13 @@ describe("#652: on iPhone, only the connection says offline", () => {
     let checked = 0;
     for (const [, load] of loads)
       for (const [, task] of tasks)
-        for (const phase of ["none", "dropped", "synced"] as SyncPhase[]) {
+        for (const phase of ["none", "dropped"] as SyncPhase[]) {
           const shown = stripFor(withTask(load, task), phase, task ? KEY : null);
           for (const words of [shown?.text, shown?.short, shown?.more])
             expect(words ?? "").not.toMatch(OFFLINE);
           checked += 1;
         }
-    expect(checked).toBe(48);
+    expect(checked).toBe(32);
   });
 
   it("on the Settings button, on Home's rows and in a running task's line", () => {
@@ -774,8 +975,8 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
     // With messages, no note either.
     expect(byId(draw(chat(withTask(connected(), unsubscribed()))), "refresh-note")).toBeUndefined();
     // The strip, given the chat's Try again, offers it.
-    const top = all(screen, (e) => e.type === Top)[0];
-    expect(top?.props.retry).toMatchObject({ pending: false, retry: expect.any(Function) });
+    const strip = all(screen, (e) => e.type === "StatusStrip")[0];
+    expect(strip?.props.retry).toMatchObject({ pending: false, retry: expect.any(Function) });
     expect(failureInChat(withTask(connected(), failed), "dropped")).toBe(false);
     state.slots.length = 0;
     draw(stripWithRetry(reconnecting()));
@@ -805,12 +1006,9 @@ describe("#652: Try again on iPhone, in one place at a time", () => {
     expect(action.props.accessibilityState).toEqual({ busy: true });
     press(action);
     expect(send).toHaveBeenCalledTimes(1);
-    // Read again since the connection came back: the strip says the task is synced. React draws
-    // again at once when a draw sets the phase; so does this.
     const loadedEmpty = withTask(connected(), transcript({ items: [] }));
-    draw(stripWithRetry(loadedEmpty));
-    const synced = draw(stripWithRetry(loadedEmpty));
-    expect(strings(stripRow(synced))).toEqual(["Synced"]);
+    expect(draw(stripWithRetry(loadedEmpty))).toBeNull();
+    expect(draw(stripWithRetry(loadedEmpty))).toBeNull();
   });
 });
 
@@ -888,12 +1086,29 @@ describe("#652: the reader's place on iPhone when the note comes or goes", () =>
       scroll,
       scrollTo,
       scrollToEnd,
+      layout: (top: number, height: number) =>
+        (view().props.onLayout as Handler<Layout>)(layout(top, height)),
       drag: () => (view().props.onScrollBeginDrag as () => void)(),
     };
   }
 
   const failed = withTask(connected(), unsubscribed({ items: MESSAGES }));
   const loaded = withTask(connected(), transcript({ items: MESSAGES }));
+
+  it("keeps a message in place as the connection strip appears and clears", () => {
+    const chatShown = onScreen();
+    chatShown.show(loaded);
+    chatShown.scroll(700);
+    chatShown.scrollTo.mockClear();
+    chatShown.scrollToEnd.mockClear();
+    chatShown.show(withTask(reconnecting(), transcript({ items: MESSAGES })));
+    chatShown.layout(STRIP_HEIGHT, VIEW - STRIP_HEIGHT);
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700 + STRIP_HEIGHT, animated: false });
+    chatShown.show(loaded);
+    chatShown.layout(0, VIEW);
+    expect(chatShown.scrollTo).toHaveBeenLastCalledWith({ y: 700, animated: false });
+    expect(chatShown.scrollToEnd).not.toHaveBeenCalled();
+  });
 
   it("keeps the message being read where it was when the note goes after a retry", () => {
     const chatShown = onScreen();

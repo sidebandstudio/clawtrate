@@ -22,6 +22,8 @@ export type WindowShape = {
   sizeClass: "compact" | "regular";
   /** The edge where the system keeps a vertical bar, if it keeps one. */
   verticalBarEdge: "none" | "left" | "right";
+  /** The native navigation controller is installed for this window. */
+  nativeBar?: boolean;
   safeArea: { top: number; bottom: number; left: number; right: number };
   regions: Region[];
 };
@@ -38,6 +40,11 @@ export type Panes =
       /** The panes meet at the fold, which lies between them; otherwise they share an edge. */
       atFold: boolean;
     };
+
+/** The chat can use the whole display while the conversation list is tucked away. */
+export function chatPane(layout: Extract<Panes, { kind: "split" }>, listHidden: boolean): Pane {
+  return listHidden ? { x: 0, width: layout.chat.x + layout.chat.width } : layout.chat;
+}
 
 /** The narrowest the list's content may be: a bot row's avatar, name and time. */
 export const LIST_MIN = 280;

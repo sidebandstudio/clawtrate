@@ -122,6 +122,32 @@
   font-size: 0.92em;
 }
 
+/* What a bot on Claude Code does differently (#1657): a short list, said before it is chosen. */
+.b-changes {
+  margin: 0 0 var(--space-4);
+  padding-left: 1.2em;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* The person's Claude plan offered where they are stuck (#1657): one choice beside the others,
+   set apart by its own heading; its link's address said after it, in the hint's grey. */
+.b-plan-offer {
+  margin-top: var(--space-4);
+}
+/* Found first, above the providers: it opens the page, with room before what follows. */
+.b-plan-offer[data-placed="first"] {
+  margin: 0 0 var(--space-4);
+}
+.b-plan-offer > .b-hint {
+  margin: 0 2px var(--space-3);
+}
+.b-plan-offer .b-actions .b-hint {
+  align-self: center;
+  margin: 0;
+}
+
 /* A small grey word above a group, as in the rail and the Work pane. */
 .b-group {
   margin: 18px 2px 8px;
@@ -210,6 +236,77 @@
   text-align: center;
 }
 
+/* new: a bot's job in its Settings: one row whose text wraps, changed in place. */
+.b-job-fact > div {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding-block: 11px;
+}
+
+.b-job-fact dd {
+  flex: 1;
+  white-space: normal;
+  text-align: right;
+}
+
+.b-job-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+button.b-job-text {
+  cursor: text;
+}
+
+.b-job-text[data-empty] {
+  color: var(--text-faint);
+}
+
+/* The offer under a first job (#1743): its own line, Ask and a quiet Not now at its end. */
+.b-job-fact dd.b-job-offer-row {
+  flex-basis: 100%;
+  overflow: visible;
+}
+
+.b-job-offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.b-job-offer-note {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* new: what the bot is for, in a sentence or two, under its name. */
+.b-job-label {
+  display: block;
+  margin-top: 16px;
+}
+
+.b-job {
+  display: block;
+  height: auto;
+  min-height: 72px;
+  padding: 12px 18px;
+  border-radius: var(--radius-lg, 18px);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  resize: none;
+}
+
 .b-label {
   margin: 20px 2px 8px;
   font-size: var(--text-sm);
@@ -296,9 +393,10 @@
   object-fit: cover;
 }
 
+/* Two rows of seven. */
 .b-colors {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
   justify-content: center;
   gap: 6px;
 }
@@ -336,11 +434,14 @@
   border: 0;
   border-radius: 50%;
   background: var(--swatch);
+  /* Black and white carry their creature's edge, so neither vanishes into the page. */
+  box-shadow: inset 0 0 0 1.5px var(--swatch-edge, transparent);
   cursor: pointer;
 }
 
 .b-color[aria-checked="true"] {
   box-shadow:
+    inset 0 0 0 1.5px var(--swatch-edge, transparent),
     0 0 0 3px var(--bg-pane),
     0 0 0 4.5px var(--text-muted);
 }
@@ -505,21 +606,6 @@ button.b-choice:hover {
   cursor: default;
 }
 
-.b-choice-with {
-  display: flex;
-  align-items: center;
-  padding-right: 10px;
-}
-
-.b-choice-with > .b-choice {
-  flex: 1;
-  min-width: 0;
-}
-
-.b-choice-with > .button {
-  flex: none;
-}
-
 .b-choice-text {
   display: grid;
   flex: 1;
@@ -646,6 +732,11 @@ button.b-choice:hover {
 .b-select small {
   font-size: var(--text-xs);
   color: var(--text-faint);
+}
+
+/* A select whose name a heading above gives shows its value alone, in the middle of its height. */
+.b-select[data-label="hidden"] {
+  align-content: center;
 }
 
 .b-select span {
@@ -892,23 +983,6 @@ button.b-choice:hover {
 }
 
 /* Settings → Advanced: a switch kept on this device and its name on one line. */
-.device-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-}
-
-.b-field > .device-switch-row {
-  color: var(--text);
-  font-size: var(--text-md);
-}
-
-.device-switch .b-hint {
-  margin: 0;
-}
-
 .b-field-error {
   margin: 0;
   padding: 0 4px;
@@ -947,6 +1021,11 @@ select.input {
 /* The secondary path: a disclosure, closed until it is chosen. */
 .b-disclosure {
   margin: 18px 0 0;
+}
+
+/* The key's field, scrolled into view or focused, keeps its focus ring clear of the sheet's edge. */
+.b-disclosure .input {
+  scroll-margin-block: 12px;
 }
 
 .b-disclosure > summary {
@@ -1221,6 +1300,55 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* The list's foot: the app's version, quiet, at the end of the list. */
+.b-nav-foot {
+  margin: auto 12px 0;
+  padding-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* What the pane shows: a section's first level, or a page one level down. A page slides in a few
+   points and fades, and back; a section cross-fades. Nothing else in Settings moves. */
+.b-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.b-view[data-move="in"] {
+  animation: b-view-in var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="back"] {
+  animation: b-view-back var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="cross"] {
+  animation: b-view-cross var(--dur-quick) var(--ease-out);
+}
+
+@keyframes b-view-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@keyframes b-view-back {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+
+@keyframes b-view-cross {
+  from {
+    opacity: 0;
+  }
+}
+
 .b-section {
   position: relative;
   display: flex;
@@ -1432,6 +1560,267 @@ button.b-open > .icon {
 
 .b-delete-open {
   margin: 0 2px;
+}
+
+/* new: Duplicate <Bot> (section 24): the checklist with a line under each box, what is never
+   copied, then one row per write with the word its read-back gave. Rows wrap; nothing is cut. */
+.b-dialog[data-kind="copy"] .b-head h2 {
+  padding: 8px 0;
+  line-height: 1.35;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.b-copy-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.b-copy-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.b-copy-checks > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 4px;
+}
+
+.b-copy-checks > li > .b-copy-check {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-copy-checks > li + li .b-copy-check {
+  margin-top: 12px;
+}
+
+.b-copy-checks > li > .info-card {
+  flex-basis: 100%;
+}
+
+.b-copy-check input {
+  accent-color: var(--text);
+}
+
+.b-copy-line {
+  display: block;
+  margin: 2px 0 0;
+}
+
+.b-copy-leftout {
+  flex-basis: 100%;
+  margin: 2px 0 0 28px;
+}
+
+.b-copy-accounts {
+  flex-basis: 100%;
+  margin: 4px 0 0 28px;
+}
+
+.b-copy-accounts .b-copy-check {
+  margin-top: 8px;
+}
+
+.b-dialog[data-kind="copy"] .b-list,
+.b-copy-rows,
+.b-copy-check {
+  overflow-wrap: anywhere;
+}
+
+.b-copy-lead {
+  margin: 8px 0 0;
+}
+
+.b-copy-rows {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+
+.b-copy-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+/* The label keeps its width: what follows it wraps to the next line rather than splitting it. */
+.b-copy-row-label {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.b-copy-row-word {
+  color: var(--text-muted);
+}
+
+.b-copy-rows li[data-status="written"] .b-copy-row-word,
+.b-copy-rows li[data-status="no-source"] .b-copy-row-word {
+  color: var(--text-faint);
+}
+
+.b-copy-rows li[data-status="changed"] .b-copy-row-word,
+.b-copy-rows li[data-status="unchecked"] .b-copy-row-word {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.b-copy-review {
+  margin-left: auto;
+}
+
+.b-copy-review-lines {
+  display: grid;
+  flex-basis: 100%;
+  gap: 2px;
+  color: var(--text-muted);
+}
+
+.b-copy-after {
+  margin: 12px 0 0;
+}
+
+.b-manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+
+/* new: Export <Bot> and Import a bot (section 26): the facts the file holds, a chosen file's text
+   in full, the drop area, and the review's rows that open to what each will create. */
+.b-export-intro {
+  margin: 0 0 8px;
+}
+
+.b-export-facts {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.b-export-facts > div {
+  display: grid;
+  grid-template-columns: 88px 1fr;
+  gap: 12px;
+}
+
+.b-export-facts dt {
+  color: var(--text-muted);
+}
+
+.b-export-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.b-export-picture {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.b-export-text {
+  max-height: 240px;
+  margin: 8px 0 0 28px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b-import-row .b-export-text {
+  margin-left: 0;
+}
+
+/* new: the drop area, the one outline here, because it marks where a file can go. */
+.b-drop {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 24px 16px;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+
+.b-drop[data-over] {
+  background: var(--bg-selected);
+}
+
+.b-drop p {
+  margin: 0;
+}
+
+.b-import-picture {
+  display: block;
+  width: var(--avatar-create, 104px);
+  height: var(--avatar-create, 104px);
+  margin: 0 auto;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.b-import-line {
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.b-import-rows {
+  display: grid;
+  margin: 12px 0 0;
+}
+
+.b-import-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.b-import-row summary {
+  cursor: pointer;
+}
+.b-import-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.b-import-file .link-button {
+  margin-left: auto;
+}
+.b-export-job {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.b-import-row .b-list {
+  margin-top: 8px;
 }
 
 /* A bot's settings, in the Work pane ------------------------------------------- */
@@ -1702,17 +2091,39 @@ button.b-open > .icon {
   height: 48px;
 }
 
+/* Accounts the gateway found arrive after the screen is up: they fade in, and only that. */
+.b-found {
+  margin-bottom: 14px;
+  animation: b-found-in 160ms ease-out;
+}
+
+@keyframes b-found-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Motion: nothing here loops except the waiting dot, which the shell already stops. */
 @media (prefers-reduced-motion: reduce) {
   .b-switch::after,
   .b-disclosure > summary .icon {
     transition: none;
   }
+
+  .b-found,
+  .b-view[data-move] {
+    animation: none;
+  }
 }
 
 [data-motion="reduce"] .b-switch::after,
 [data-motion="reduce"] .b-disclosure > summary .icon {
   transition: none;
+}
+
+[data-motion="reduce"] .b-found,
+[data-motion="reduce"] .b-view {
+  animation: none;
 }
 
 /* The connect component inside a bot's Settings tab: its actions under its content. */
@@ -1933,6 +2344,9 @@ button.b-open > .icon {
   line-height: 1.45;
   color: var(--text-muted);
   text-align: left;
+  /* A long unbroken name wraps, and the card shrinks with its column, at any width. */
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .info-tip-card[hidden] {
@@ -1948,8 +2362,7 @@ button.b-open > .icon {
   max-width: 420px;
 }
 
-.b-models-backups,
-.b-models-bots {
+.b-models-backups {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1958,8 +2371,7 @@ button.b-open > .icon {
   list-style: none;
 }
 
-.b-models-backups li,
-.b-models-bots li {
+.b-models-backups li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1968,8 +2380,28 @@ button.b-open > .icon {
   min-height: 32px;
 }
 
+/* Each bot's model: a card of rows, the bot's name and its model on one line. */
+.b-models-bots {
+  list-style: none;
+}
+
+.b-models-bots > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  font-size: var(--text-md);
+}
+
+.b-models-bots > li + li {
+  border-top: 1px solid var(--border);
+}
+
 .b-models-bot {
-  font-weight: var(--weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .b-models-line {
@@ -1998,32 +2430,307 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
-/* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
-.b-parts {
+/* Settings › OpenClaw's foot: changes waiting for one Save and restart (gateway-settings.md
+   sections 5 and 7). */
+.b-settings-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+
+.b-settings-foot-line,
+.b-settings-since {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  overflow-wrap: anywhere;
+}
+
+.b-settings-foot-line:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+.b-settings-foot-row,
+.b-settings-since {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 12px;
+  align-items: center;
+  gap: 8px 12px;
 }
 
-.b-part {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
+.b-settings-foot-row > span,
+.b-settings-since > span {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.b-settings-issue {
+  margin: 0;
+  color: var(--danger);
+}
+
+/* Settings › OpenClaw › All OpenClaw settings (gateway-settings.md section 5). */
+.b-all {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.b-all-search .input {
+  width: 100%;
+}
+
+.b-all-group .b-group {
+  margin-bottom: 6px;
+}
+
+.b-all-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.b-all-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.b-all-row:first-child {
+  border-top: 0;
+}
+
+.b-all-main {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.b-all-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.b-all-tag {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+
+.b-all-waiting,
+.b-all-value {
   color: var(--text-muted);
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
+  font-size: var(--text-sm);
 }
 
-.b-part[aria-selected="true"] {
-  background: var(--bg-selected);
+.b-all-value {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.b-all-control {
+  flex: none;
+  max-width: 100%;
+}
+
+.b-all-control .input {
+  max-width: 100%;
+}
+
+.b-all-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.b-all-number .input {
+  width: 7em;
+  height: 36px;
+  padding: 0 12px;
+  text-align: right;
+}
+
+.b-all-range {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.b-all-problem {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.b-all-row > .info-tip-card {
+  flex-basis: 100%;
+}
+
+.b-all-help,
+.b-all-key {
+  display: block;
+}
+
+.b-all-key {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* A bot's Notifications switch (docs/design/notifications.md, section 5): its name, a mark while
+   the system has notifications off, the "i", and the switch on one row. */
+.b-notify > div {
+  min-height: 48px;
   color: var(--text);
 }
 
-.b-part:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
+.b-notify-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.b-notify-warn {
+  color: var(--warn);
+}
+
+/* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
+.b-fast {
+  margin-top: 8px;
+}
+
+.b-fast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.b-fast-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+/* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
+   each with its name before it, under the switch. */
+.quiet-hours-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-top: 8px;
+  padding: 0 4px;
+}
+
+.quiet-hours-time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Wide enough for a 12-hour clock's "10:00 PM" and the field's own clock mark. */
+.quiet-hours-time .input {
+  width: 168px;
+  height: 44px;
+}
+
+/* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
+   as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
+   inside its block. */
+.instructions-file {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.instructions-file > label.b-group {
+  display: block;
+}
+
+.instructions-text {
+  width: 100%;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+textarea.instructions-text {
+  height: auto;
+  min-height: 96px;
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  resize: vertical;
+}
+
+pre.instructions-text {
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.b-note pre.instructions-text {
+  margin: 8px 0;
+  max-height: 200px;
+}
+
+/* OpenClaw's offer as a card row: what is out on the left, the one filled button on the right. */
+.b-update-place > .b-update {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.b-update.b-update-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+.b-update-row > .settings-card-text {
+  font-size: var(--text-md);
+}
+
+.b-update-row > .button {
+  flex: none;
+}
+
+.settings-cards > .b-update-section {
+  margin-top: 0;
+}
+
+/* On a card too narrow for the offer beside its button, the button goes under it. */
+@container (max-width: 400px) {
+  .b-update.b-update-row {
+    flex-wrap: wrap;
+  }
+
+  .b-update-row > .settings-card-text {
+    flex-basis: 100%;
+  }
 }

@@ -1,0 +1,48 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Connect an account":
+  - banner:
+    - heading "Connect an account" [level=2]
+    - button "Close"
+  - list "Providers":
+    - listitem:
+      - button "OpenAI"
+    - listitem:
+      - button "GitHub Copilot"
+    - listitem:
+      - button "xAI"
+    - listitem:
+      - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
+  - button "Show more"
+  - group: Use an API key instead
+  - region "Use an existing sign-in":
+    - heading "Use an existing sign-in" [level=4]
+    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - paragraph: Claude Code on this Mac isn't signed in.
+    - paragraph: To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.
+    - link "Signing in to Claude Code":
+      - /url: https://code.claude.com/docs/en/authentication
+    - text: (code.claude.com, opens in your browser)
+    - button "Check again"
+  - status
+- status

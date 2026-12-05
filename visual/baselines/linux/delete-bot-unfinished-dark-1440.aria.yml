@@ -1,0 +1,91 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research" [expanded]: Juniper research
+      - list "Juniper's tasks":
+        - listitem:
+          - button "Heat pump vs. gas furnace"
+        - listitem:
+          - button "Library e-book apps compared, unread": Library e-book apps compared
+        - listitem:
+          - button "Caffeine cutoff time"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Juniper. Show details.": Juniper
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Juniper anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - button "Change Juniper's picture"
+  - heading "Juniper" [level=2]:
+    - button "Juniper. Rename": Juniper
+  - button "Change Juniper's label, research": research
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Helps me find things out and keeps the other bots on track.. Change"': Helps me find things out and keeps the other bots on track.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI, Gateway chooses. Open."': Account OpenAI Gateway chooses
+    - 'button "Model: gpt-5.5"': Model gpt-5.5
+    - 'button "Effort: Medium"': Effort Medium
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones an account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
+    - heading "Memory" [level=3]
+    - button "Memory"
+    - heading "Usage" [level=3]
+    - 'button "Usage: This week: 2,239,000 tokens · about $5.92, as of 5:39 PM. Open."': "Usage This week: 2,239,000 tokens · about $5.92, as of 5:39 PM"
+    - heading "Runs on" [level=3]
+    - 'button "Where Juniper runs: Command setting: not set. Open."': "Where Juniper runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Pip was deleted":
+  - banner:
+    - heading "Pip was deleted" [level=2]
+    - button "Close"
+  - list:
+    - listitem: The gateway couldn't finish removing Pip's stored conversations.
+    - listitem: Finish removing asks the gateway to try once more.
+    - listitem:
+      - text: The gateway's message
+      - button "About the gateway's message"
+  - contentinfo:
+    - button "Close"
+    - button "Finish removing"
+  - status: Pip was deleted
+- status

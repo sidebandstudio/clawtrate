@@ -72,8 +72,9 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
@@ -82,8 +83,14 @@
   - tabpanel "Settings":
     - button "Back to settings"
     - heading "Otto's memory" [level=3]
-    - paragraph: Root memory and About you can load into new private tasks within the gateway's prompt limits. Tasks already open may keep their earlier copy. Routines, helpers, group and channel tasks can have different memory, and your own profile can take precedence over About you.
-    - heading "Root memory" [level=4]
+    - button "About Otto's memory"
+    - heading "What Otto knows about you" [level=4]
+    - list:
+      - listitem:
+        - paragraph: Prefers weekly summaries on Friday.
+        - button "Edit" [disabled]
+        - button "Delete" [disabled]
+    - heading "What Otto remembers" [level=4]
     - list:
       - listitem:
         - text: Memory text
@@ -92,19 +99,8 @@
         - button "Save memory"
       - listitem:
         - paragraph: Keep meeting notes in Markdown.
-        - text: MEMORY.md · Otto only Revision 1c7e9a4, changed Nov 16, 5:40 PM. Who saved this revision isn't recorded. Loads into Otto's new private tasks, within the conditions above. Search for this revision is unconfirmed.
         - button "Edit" [disabled]
         - button "Delete" [disabled]
-    - heading "About you" [level=4]
-    - list:
-      - listitem:
-        - paragraph: Prefers weekly summaries on Friday.
-        - text: USER.md · Otto only Revision 2c7e9a4, changed Nov 16, 5:40 PM. Who saved this revision isn't recorded. Loads into Otto's new private tasks, within the conditions above. Search for this revision is unconfirmed.
-        - button "Edit" [disabled]
-        - button "Delete" [disabled]
-    - heading "Notes" [level=4]
-    - paragraph: Notes are stored separately and don't load into new tasks. Search can lag behind stored changes.
-    - paragraph: Notes are read-only here until the memory plugin's security review is recorded.
-    - button "memory/meeting-notes.md" [disabled]
+    - button "Saved Nov 16, 5:40 PM" [disabled]
   - status
 - status

@@ -4,10 +4,16 @@
 
 import { cutText, jsonTextLength } from "./bounds.ts";
 import { utf8Length } from "./encoding.ts";
-import { channelChatTitle, externalChannelOf, stripChannelMetadata } from "./channels.ts";
+import {
+  channelChatTitle,
+  externalChannelOf,
+  isMainSession,
+  stripChannelMetadata,
+} from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
-import { skillNoteOf } from "./skill-notes.ts";
+import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
+import { taskFastOf } from "./fast-mode.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
@@ -184,6 +190,49 @@ export function plainPreview(text: string | null): string | null {
   return previewWithoutMarker(plain, atLimit) || null;
 }
 
+/**
+ * The gateway failed a task's first message because the task was still being set up: a write of
+ * its own to the new task landed while that message was dispatched, and the check it makes then
+ * fails (OpenClaw 2026.11.11 and 2026.11.12, `sessions.create`'s first turn of a task a bot
+ * started under another bot; #1314). Known only by the creation's own phrase at the start of the
+ * reason, after the error's class name the gateway puts in front of it, from the run's error or the
+ * row's `lastRunError`. The class alone is not enough: the gateway also throws it for a change
+ * during an ordinary `chat.send` ("session changed before chat.send"), which is not this.
+ */
+export function stillSettingUp(error: unknown): boolean {
+  return (
+    typeof error === "string" &&
+    /^(?:SessionMutationAuthorizationChangedError:\s*)?session changed before sessions\.create(?:[;:,.]|\s|$)/.test(
+      error.trim(),
+    )
+  );
+}
+
+/**
+ * The run a session row (a task's row, or `chat.history`'s `sessionInfo`) says failed because its
+ * task was still being set up (`stillSettingUp`); null when the row says it is active, or anything
+ * else.
+ */
+export function settingUpRun(row: unknown): string | null {
+  const record = asRecord(row);
+  const run = record ? str(record.lastRunId) : null;
+  return record && run && taskStatus(record) === "failed" && stillSettingUp(record.lastRunError)
+    ? run
+    : null;
+}
+
+/** The run the row says failed because its task was still being set up (`settingUpRun`). */
+function settingUpOf(row: RawRecord): { stillSettingUp?: string } {
+  const run = settingUpRun(row);
+  return run ? { stillSettingUp: run } : {};
+}
+
+/** The row says its latest run failed (`status`, or a `lastRunError` with nothing active). */
+export function rowSaysFailed(row: unknown): boolean {
+  const record = asRecord(row);
+  return record !== null && taskStatus(record) === "failed";
+}
+
 function taskStatus(row: RawRecord): TaskStatus {
   const status = str(row.status);
   if (status === "running") return "running";
@@ -239,7 +288,7 @@ export function titledByGateway(key: string): boolean {
 export type TaskTitleNames = {
   /** A name a model wrote for the task, when the client has one the row doesn't carry. */
   generated?: string | null;
-  /** The title the client made from the task's first message (`firstMessageTitles`). */
+  /** The floor: the name made from the task's first message (`firstMessageTitles`, `plainTaskName`). */
   firstMessage?: string | null;
 };
 
@@ -253,7 +302,9 @@ export type TaskTitleNames = {
  * 3. A real title the gateway supplied: its derived title, else its display name, each without
  *    the marker on a message from Clawtrate; never its placeholder (`isPlaceholderName`), which
  *    its derived title then repeats.
- * 4. The name made from the task's first message, on a task the gateway titles itself.
+ * 4. The floor: the name the task's first message makes with no model (`plainTaskName`), when
+ *    the client knows that message, on a task the gateway titles itself. It is made when the row
+ *    is drawn and stored nowhere.
  * 5. The key's own: Main, New task.
  */
 export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {}): string {
@@ -266,6 +317,7 @@ export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {
     generatedName(row, key) ??
     supplied(row.derivedTitle) ??
     supplied(row.displayName) ??
+    // Only where the key's own name would be "New task" or the gateway's: elsewhere the key names it.
     (titledByGateway(key) ? str(names.firstMessage) : null) ??
     fallbackTitle(key)
   );
@@ -301,7 +353,12 @@ export function isExcludedSessionKey(key: string): boolean {
  * which the gateway already shows below its own title.
  */
 export function generatedName(row: RawRecord, key: string): string | null {
-  return /^agent:[^:]+:dashboard:/u.test(key) ? str(row.autoLabel) : null;
+  return namedInAutoLabel(key) ? str(row.autoLabel) : null;
+}
+
+/** Whether a task's `autoLabel` is its name (`generatedName`): only then does Clawtrate write it. */
+export function namedInAutoLabel(key: string): boolean {
+  return /^agent:[^:]+:dashboard:/u.test(key);
 }
 
 /** The bot a session row belongs to: its own `agentId`, else the one its key names. */
@@ -319,6 +376,11 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
   const botId = rowBotOf(key, row);
   if (!botId) return null;
   const channel = externalChannelOf(row);
+  const lastInteractionAt = num(row.lastInteractionAt);
+  const runStartedAt = num(row.startedAt);
+  const model = str(row.model);
+  const provider = str(row.modelProvider);
+  const modelRef = model && provider ? `${provider}/${model}` : null;
   return {
     key,
     botId,
@@ -326,15 +388,24 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     title: channel ? channelChatTitle(row, channel) : taskTitle(row, key, names),
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
+    ...(lastInteractionAt !== null ? { lastInteractionAt } : {}),
+    ...(runStartedAt !== null ? { runStartedAt } : {}),
     status: taskStatus(row),
+    ...settingUpOf(row),
     unread: row.unread === true,
-    ...((typeof row.isMain === "boolean" ? row.isMain : /^agent:[^:]+:main$/.test(key))
-      ? { isMain: true }
-      : {}),
+    // The gateway's own word first (`isMain`, `classification: "main"`), then the key, as
+    // `isMainSession` decides for channels: a bot's main conversation is never one of its tasks.
+    ...(isMainSession(row) ? { isMain: true } : {}),
     ...(row.pinned === true ? { pinned: true } : {}),
     ...(row.markedUnreadAt !== undefined ? { unreadMarker: num(row.markedUnreadAt) } : {}),
     ...contextOf(row),
+    ...(modelRef
+      ? str(row.modelOverrideSource)
+        ? { modelOverride: modelRef }
+        : { inheritedModel: modelRef }
+      : {}),
     ...(str(row.thinkingLevel) ? { effort: str(row.thinkingLevel)! } : {}),
+    ...taskFastOf(row),
     ...(isOtherToolSession(row) ? { otherTool: true as const } : {}),
     ...(channel ? { channel } : {}),
     ...startedByOf(row),
@@ -488,19 +559,109 @@ function fitBytes(text: string, bytes: number): string {
   return out;
 }
 
+/** Control, format and separator characters and lone surrogates: never part of a name. */
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
 /**
- * A file name a gateway gave, safe to show and to offer for saving: its last
- * path part only, with control, format (zero-width, direction, soft hyphen,
- * tag) and separator characters and lone surrogates taken out, at most
- * `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its extension
- * kept, so the name shown is the name saved. "File" when nothing is left.
+ * The most characters of a name a gateway gave that are read: a longer one is cut to this many
+ * first, then read, so no step runs over more.
+ */
+export const MAX_RAW_FILE_NAME_CHARS = 8_192;
+
+/** Schemes read as links whatever their slashes (`https:host/…` included), as the URL standard does. */
+const RECOGNISED = "|http|https|ftp|ws|wss|file|";
+
+/** The scheme `text` starts with, lower-cased (`https`, `s3`, `c`), or null. */
+function schemeOf(text: string): string | null {
+  const colon = text.indexOf(":");
+  if (colon < 1 || colon > 32) return null;
+  const scheme = text.slice(0, colon);
+  return /^[a-z][a-z\d+.-]*$/i.test(scheme) ? scheme.toLowerCase() : null;
+}
+
+/** How a name is read: the cases of `cleanFileName`, in its order. */
+function shapeOf(text: string): "network" | "drive" | "link" | "plain" {
+  if (text.startsWith("\\\\")) return "network";
+  const scheme = schemeOf(text);
+  if (scheme?.length === 1) return "drive";
+  if (scheme && RECOGNISED.includes(`|${scheme}|`)) return "link";
+  const after = scheme ? text[scheme.length + 1] : undefined;
+  if (after === "/" || after === "\\") return "link";
+  if (text.startsWith("//")) return "link";
+  return "plain";
+}
+
+/** The last segment of a path, split on `/` and `\`. */
+const lastSegment = (path: string) => path.split(/[/\\]/).at(-1) ?? "";
+
+/**
+ * A link's file name, as the URL standard parses the link: "" when it doesn't parse, names no file,
+ * or names an address. An embedded link, in its path or in what its last segment decodes to,
+ * gives its own file name, read once more the same way, or "".
+ */
+function linkFileName(link: string, nested: boolean): string {
+  let url: URL;
+  try {
+    url = link.startsWith("//") ? new URL(link, "https://link.invalid") : new URL(link);
+  } catch {
+    return "";
+  }
+  const segments = url.pathname.split(/[/\\]/);
+  // An embedded link in the path, found while the whole path is there: its own file name, or none.
+  for (let at = 0; at < segments.length - 1; at += 1) {
+    if (!segments[at]!.endsWith(":")) continue;
+    const embedded = segments.slice(at).join("/");
+    if (shapeOf(embedded) === "link") return nested ? "" : linkFileName(embedded, true);
+  }
+  const raw = segments.at(-1) ?? "";
+  if (!raw) return "";
+  // A user part before a host (`user:pass@host`), written as it is in the path: an address.
+  const at = raw.indexOf("@");
+  const colon = raw.indexOf(":");
+  if (at > 0 && colon >= 0 && colon < at) return "";
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    // Kept as it came.
+  }
+  // What decoding gives, read by the same test: a link gives its own file name, or none.
+  if (decoded !== raw && shapeOf(decoded) === "link")
+    return nested ? "" : linkFileName(decoded, true);
+  return /[/\\]/.test(decoded) ? raw : decoded;
+}
+
+/**
+ * A file name a gateway gave, safe to show and to offer for saving. Its first
+ * `MAX_RAW_FILE_NAME_CHARS` characters are read, with control, format (zero-width,
+ * direction, soft hyphen, tag) and separator characters and lone surrogates taken out,
+ * and then by the first of these that fits:
+ *
+ * (a) A network path (`\\server\share\budget#final.pdf`): its last segment, split on `\`
+ *     and `/`, as it is: `budget#final.pdf`.
+ * (b) A drive path, a one-letter scheme (`C:\notes\plan.txt`, `C:/notes/plan.txt`,
+ *     `C:plan.txt`): its last segment the same way: `plan.txt`, `plan.txt`, `C:plan.txt`.
+ * (c) A link with a recognised scheme (`http`, `https`, `ftp`, `ws`, `wss`, `file`, any
+ *     letter case), with any slashes or none (`https:host/a.pdf?t=x`): parsed.
+ * (d) Another scheme of two or more characters, `:` and a `/` or `\` (`s3://bucket/a.txt`):
+ *     parsed.
+ * (e) A leading `//` (`//host/a.txt`): parsed.
+ * (f) Any other name: its last segment, split on `/` and `\`, as it is (`what? notes.txt`,
+ *     `notes: draft.txt`, a name with an at sign, `trail%20report.pdf` keep every character).
+ *
+ * Parsed, (c) to (e) give an embedded link's own file name, or "File" when it has none;
+ * else the path's last segment, decoded unless that makes a `/` or `\` (`Report%3A%20drafts.pdf`
+ * gives `Report: drafts.pdf`); "File" when the link doesn't parse, its last segment is
+ * empty, or that segment is a user part before a host. Never the host, a user part, a query
+ * or a fragment. At most `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its
+ * extension kept, so the name shown is the name saved; "File" when nothing is left.
  */
 export function cleanFileName(raw: unknown): string {
-  const last = (typeof raw === "string" ? raw : "").split(/[/\\]/).at(-1) ?? "";
-  const name = last
-    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, "")
-    .trim()
-    .replace(/^\.+$/, "");
+  const text = (typeof raw === "string" ? raw.slice(0, MAX_RAW_FILE_NAME_CHARS) : "")
+    .replace(HIDDEN, "")
+    .trim();
+  const last = shapeOf(text) === "link" ? linkFileName(text, false) : lastSegment(text);
+  const name = last.replace(HIDDEN, "").trim().replace(/^\.+$/, "");
   if (!name) return "File";
   if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
   const dot = name.lastIndexOf(".");
@@ -637,6 +798,24 @@ export function sentSources(messages: unknown): Map<string, string> {
   return sources;
 }
 
+/**
+ * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
+ * `truncateChatHistoryText`), on a row it flags `truncated`.
+ */
+export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
+
+/**
+ * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
+ * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
+ */
+function markClipped(blocks: TranscriptBlock[], info: RawRecord | null): void {
+  if (info?.truncated !== true) return;
+  const placeholder = info.reason === "oversized";
+  for (const block of blocks)
+    if (block.kind === "text" && (placeholder || block.text.endsWith(GATEWAY_CUT_NOTE)))
+      block.clipped = true;
+}
+
 function assistantBlocks(content: unknown): TranscriptBlock[] {
   if (typeof content === "string") return content.trim() ? [{ kind: "text", text: content }] : [];
   const blocks: TranscriptBlock[] = [];
@@ -718,10 +897,51 @@ function meta(message: RawRecord): RawRecord {
   return asRecord(message.__openclaw) ?? {};
 }
 
+/**
+ * The run a message from another session started, when the row is that message: `provenance.kind:
+ * "inter_session"` on a row that isn't a user row and, like a user row, the key `${runId}:user` of
+ * the run it started. OpenClaw 2026.10.6 names no run on that row. 2026.11.10 names the run it
+ * started there too when the bot's runtime mirrors its rows (`mirrorOrigin: "codex-app-server"`),
+ * so the row is told by its key, never by naming no run: read as a row of that run, the run's
+ * whole turn, its reply too, joins the message's own item, where the "Message from" card is drawn
+ * in its place and the reply is never shown. Null for any other row, and for a row that names
+ * another run than its key does.
+ */
+export function interSessionStart(message: RawRecord): string | null {
+  if (message.role === "user") return null;
+  const info = meta(message);
+  const provenance = asRecord(message.provenance) ?? asRecord(info.provenance);
+  if (provenance?.kind !== "inter_session") return null;
+  const key = rowIdempotencyKey(message);
+  if (!key?.endsWith(":user")) return null;
+  const started = key.slice(0, -":user".length);
+  const named = str(info.runId);
+  return started && (named === null || named === started) ? started : null;
+}
+
 const SYSTEM_ROW_TEXT: Record<string, string> = {
   compaction: "Earlier messages were compacted",
   reset: "Session was reset",
 };
+
+/**
+ * The system item of a compaction: the gateway compacts a session's earlier messages when its
+ * context fills, during a run as well as between runs, so it starts no turn of its own. A reset's
+ * item and a turn the gateway started itself do.
+ */
+export function compactionItem(item: TranscriptItem): boolean {
+  if (item.role !== "system") return false;
+  const first = item.blocks[0];
+  return first?.kind === "text" && first.text === SYSTEM_ROW_TEXT.compaction;
+}
+
+/**
+ * The `customType` of the row the gateway keeps in history for a message it failed before any run
+ * of it started (OpenClaw 2026.10.6 and 2026.11.10): `content` says so, with the reason on
+ * 2026.10.6; 2026.11.10 also sends it as `openclawRunError.summary`, often without the reason.
+ * 2026.11.10 also writes it for a run that failed after a steer joined it (#1244).
+ */
+export const RUN_FAILED_BEFORE_REPLY = "run-failed-before-reply";
 
 /** The system line and disclosure copy for a turn the gateway started. */
 export const GATEWAY_EVENT_WORDS = {
@@ -841,6 +1061,11 @@ export function mapHistory(
      * by its reported version): a row without the mark is then never the note (`skillNoteOf`).
      */
     skillNotesMarked?: boolean;
+    /**
+     * Whether the gateway's list of skill changes confirms a skill note (`skillNoteOf`'s
+     * `confirmed`). Left out, none is confirmed: a row in the note's form is a message.
+     */
+    skillNoteConfirmed?: (note: SkillNote, text: string) => boolean;
   } = {},
 ): TranscriptItem[] {
   const items: TranscriptItem[] = [];
@@ -930,11 +1155,13 @@ export function mapHistory(
           first &&
           idempotencyKey?.endsWith(":user") === true &&
           num(message.timestamp)! - startedAt! <= BRIEF_WINDOW_MS;
+        const userBlocks: TranscriptBlock[] = text.trim() ? [{ kind: "text", text }] : [];
+        markClipped(userBlocks, info);
         const user: TranscriptItem = {
           id,
           role: "user",
           timestamp,
-          blocks: text.trim() ? [{ kind: "text", text }] : [],
+          blocks: userBlocks,
           model: null,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(cutByGateway ? { truncated: true } : {}),
@@ -950,10 +1177,13 @@ export function mapHistory(
       }
       case "assistant": {
         const blocks = assistantBlocks(message.content);
+        markClipped(blocks, info);
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
-        const runId = str(info.runId);
+        // A message from another session that started a run is that run's start, never one of
+        // its rows, whether or not the gateway names the run on it (`interSessionStart`).
+        const runId = interSessionStart(message) === null ? str(info.runId) : null;
         const pictures = assistantPictures(message.content);
         const files = assistantFiles(message.content);
         const prompt =
@@ -974,13 +1204,18 @@ export function mapHistory(
           if (blocks.length === 0 && pictures.length === 0 && files.length === 0) return;
           currentRun = runId;
           item = { id, role: "assistant", timestamp, blocks, model: str(message.model) };
+          if (runId !== null) item.runId = runId;
           if (runId?.startsWith(REPORT_RUN_PREFIX)) item.reportRunId = runId;
           // A row that names no run, not even as a reply kept after an abort, is no run's reply.
           if (runId === null && str(asRecord(message.openclawAbort)?.runId) === null) {
             item.runless = true;
           }
           // Perhaps the gateway's skill note, folded into the line of the run it follows.
-          const skillNote = skillNoteOf(message, options.skillNotesMarked === true);
+          const skillNote = skillNoteOf(
+            message,
+            options.skillNotesMarked === true,
+            options.skillNoteConfirmed ?? (() => false),
+          );
           if (skillNote)
             item.skillNote = before !== null ? { ...skillNote, after: before } : skillNote;
           // Perhaps the gateway's update notice: the first row with its key, never a later one.
@@ -1003,6 +1238,7 @@ export function mapHistory(
           if (held.has(picture.artifactId)) return false;
           held.add(picture.artifactId);
           if (rowId) picture.messageId = rowId;
+          if (timestamp !== null) picture.sentAt = timestamp;
           return true;
         });
         if (added.length > 0) item.pictures = [...(item.pictures ?? []), ...added];
@@ -1012,6 +1248,7 @@ export function mapHistory(
           if (file.artifactId !== null && handed.has(file.artifactId)) return false;
           handed.add(file.artifactId);
           if (rowId) file.messageId = rowId;
+          if (timestamp !== null) file.sentAt = timestamp;
           return true;
         });
         if (more.length > 0) item.files = [...(item.files ?? []), ...more];
@@ -1066,8 +1303,20 @@ export function mapHistory(
         if (cutByGateway && holder) holder.truncated = true;
         return;
       }
-      default:
+      default: {
+        // The gateway's record of the run's failure is the run's too: the person's rows before it
+        // joined that run (#1244). Only that record: no other row is known to be written there.
+        const runId = str(info.runId);
+        if (
+          message.role === "custom" &&
+          message.customType === RUN_FAILED_BEFORE_REPLY &&
+          runId !== null &&
+          runId === precedingRun
+        ) {
+          for (const user of pendingUsers) user.steered = true;
+        }
         return;
+      }
     }
   });
   return items;
@@ -1099,8 +1348,8 @@ export function liveTextFromChatMessage(message: unknown): string {
 
 /**
  * The detail keys of a history row the reading reads: those the gateway's
- * chat display projection keeps that say how a call ended, and a diff's line
- * counts (the diff itself is in the step's raw payload).
+ * chat display projection keeps that say how a call ended, a diff's line
+ * counts (the diff itself is in the step's raw payload), and the MCP App it names.
  */
 function historyFacts(details: unknown): Record<string, unknown> | null {
   const d = asRecord(details);
@@ -1116,7 +1365,39 @@ function historyFacts(details: unknown): Record<string, unknown> | null {
       removed: rows.filter((l) => l.startsWith("-") && !l.startsWith("---")).length,
     };
   }
+  const app = mcpAppOf(d);
+  if (app) out.mcpApp = app;
   return Object.keys(out).length ? out : null;
+}
+
+/** An MCP App's server and tool names, and its view id, in JSON characters. */
+export const MAX_MCP_APP_NAME_CHARS = 64;
+export const MAX_MCP_APP_VIEW_ID_CHARS = 130;
+
+/**
+ * The MCP App a tool result's `details` name (`mcpAppPreview.mcpApp`, OpenClaw 2026.10.6), as its
+ * server, its tool and its view, each cut to its bound (a cut name ends in "…"). A view id past its
+ * bound is left out, since cut it would name another view; the gateway's own limit (128
+ * characters) keeps it within.
+ */
+export function mcpAppOf(
+  details: unknown,
+): { serverName: string; toolName: string; viewId?: string } | null {
+  const app = asRecord(asRecord(asRecord(details)?.mcpAppPreview)?.mcpApp);
+  const serverName = str(app?.serverName);
+  const toolName = str(app?.toolName);
+  if (!serverName || !toolName) return null;
+  const viewId = str(app?.viewId);
+  // A name cut to its bound ends in "…", so it doesn't read as the whole name.
+  const name = (whole: string) =>
+    cutText(whole, MAX_MCP_APP_NAME_CHARS) === whole
+      ? whole
+      : `${cutText(whole, MAX_MCP_APP_NAME_CHARS - 1)}…`;
+  return {
+    serverName: name(serverName),
+    toolName: name(toolName),
+    ...(viewId && jsonTextLength(viewId) <= MAX_MCP_APP_VIEW_ID_CHARS ? { viewId } : {}),
+  };
 }
 
 /**

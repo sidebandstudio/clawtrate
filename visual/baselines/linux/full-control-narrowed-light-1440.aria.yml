@@ -3,23 +3,19 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
-    - button "Skills"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Gateway":
+    - paragraph: Clawtrate 0.1.0
+  - region "Details":
     - button "Close settings"
-    - heading "Gateway" [level=3]
+    - button "Back to Gateway"
+    - heading "Details" [level=3]
     - term: Address
     - definition: wss://gateway.example
-    - term: State
-    - definition: Connected
     - term: This device
     - definition: Clawtrate Web · a41c9e02
     - term: Granted scopes
@@ -29,8 +25,6 @@
     - term: Gateway
     - definition: OpenClaw 2026.10.6 · protocol 4
     - paragraph: "OpenClaw granted less than full control. Not granted: sending and stopping, deciding approvals, answering questions, changing gateway settings, approving devices. This device keeps what was granted."
-    - button "Disconnect"
-    - button "Use another gateway"
     - paragraph: gateway.example keeps this device's pairing while it is disconnected.
   - status
 - navigation "Bots":
@@ -58,7 +52,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -66,6 +60,7 @@
   - status
   - button "gateway.example, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

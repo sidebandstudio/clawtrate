@@ -30,13 +30,14 @@ import { tokenKey } from "../../../packages/core/test/fake-gateway.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
 import { homeModel, taskRows, unreadSeenOnPhone } from "../src/lists.ts";
 import {
+  createReadsForget,
   hasRead,
-  MAX_READ_GATEWAYS,
   READS_KEY,
   readsOn,
   readTask,
   usePhoneReads,
   type Reads,
+  type ReadsForget,
   type ReadsStore,
 } from "../src/reads.ts";
 
@@ -76,7 +77,7 @@ const MAIN = "agent:pip:main";
 const REPLY = "The trail is open.";
 
 /** The phone: its client, its settings, and the screens its state draws. */
-function phone(client: ClawtrateClient, store: ReadsStore) {
+function phone(client: ClawtrateClient, store: ReadsStore, forgets?: ReadsForget) {
   hooks.cells = [];
   const render = () => {
     let out: ReturnType<typeof usePhoneReads>;
@@ -85,7 +86,7 @@ function phone(client: ClawtrateClient, store: ReadsStore) {
       hooks.changed = false;
       hooks.cursor = 0;
       hooks.effects = [];
-      out = usePhoneReads(client.state, store);
+      out = usePhoneReads(client.state, store, forgets);
       for (const effect of hooks.effects) effect();
     } while (hooks.changed && (rounds += 1) < 10);
     return out;
@@ -330,6 +331,40 @@ describe("the iPhone's Home after a quiet line", () => {
     client.stop();
   });
 
+  it("F-560: a note the bot's skill changes don't show, or whose list is refused, is unread, as the open chat shows it a message", async () => {
+    for (const skillChanges of [[], "refused" as const]) {
+      const gateway = replied();
+      gateway.skillChanges = skillChanges;
+      const { client, store } = await onPhone(gateway);
+      const iphone = phone(client, store);
+      await iphone.open();
+      iphone.leave();
+      await noteArrives(gateway, client);
+      await until(() => client.state.quietTails?.[KEY] !== undefined);
+      expect(gateway.fake.calls("skills.workshop.changes")).toEqual([
+        { agentId: "pip", limit: 500 },
+      ]);
+      expect(iphone.home()).toEqual({ botUnread: true, preview: NOTE_LISTED, taskUnread: true });
+      await iphone.open();
+      expect(client.state.transcripts[KEY]!.items.at(-1)!.skillNote).toBeUndefined();
+      client.stop();
+    }
+  });
+
+  it("F-560: a note whose list doesn't answer in time is unread", async () => {
+    const gateway = replied();
+    gateway.skillChanges = "slow";
+    const { client, store } = await onPhone(gateway);
+    const iphone = phone(client, store);
+    await iphone.open();
+    iphone.leave();
+    await noteArrives(gateway, client);
+    await until(() => client.state.quietTails?.[KEY] !== undefined);
+    expect(iphone.home()).toEqual({ botUnread: true, preview: NOTE_LISTED, taskUnread: true });
+    client.stop();
+    // It waits out the list's two seconds.
+  }, 15_000);
+
   it("F-560: an ordinary reply after the note, a note the gateway doesn't mark, and a reply not read before the note are unread", async () => {
     const gateway = replied();
     const { client, store } = await onPhone(gateway);
@@ -406,17 +441,49 @@ describe("the phone's reads while its connection writes", () => {
 });
 
 describe("the phone's reads, by gateway", () => {
-  it("keeps the gateways read on last, a read that adds nothing included, and what the lists reach doesn't count as one", () => {
+  it("#1200: forgetting a gateway lets go of what this phone read there, kept and shown, and of no other gateway's", async () => {
+    const a = replied("gw-a");
+    const b = replied("gw-b");
+    const { client, store } = await onPhone(a, { b });
+    const forgets = createReadsForget(store);
+    const iphone = phone(client, store, forgets);
+    await iphone.open();
+    iphone.leave();
+    await client.connect({ url: URL_B });
+    await until(
+      () =>
+        client.state.connection.gatewayId === "gw-b" && client.state.discovery.status === "ready",
+    );
+    await iphone.open();
+    iphone.leave();
+    expect(iphone.home()).toMatchObject({ botUnread: false, taskUnread: false });
+    const kept = () => Object.keys(JSON.parse(store.data.get(READS_KEY)!)).sort();
+    expect(kept()).toEqual(["gw-a", "gw-b"]);
+    forgets.forget("gw-b");
+    // Gone from the phone's settings, and from what the lists show: B's reply is unread again.
+    expect(kept()).toEqual(["gw-a"]);
+    expect(iphone.home()).toMatchObject({ botUnread: true, taskUnread: true });
+    expect(kept()).toEqual(["gw-a"]);
+    await client.connect({ url: URL_A });
+    await until(
+      () =>
+        client.state.connection.gatewayId === "gw-a" && client.state.discovery.status === "ready",
+    );
+    expect(iphone.home()).toEqual({ botUnread: false, preview: REPLY, taskUnread: false });
+    client.stop();
+  });
+
+  it("keeps reads from every gateway, and what the lists reach does not count as a use", () => {
     const task = { key: KEY, updatedAt: T } as Task;
     let reads: Reads = {};
     ["gw-a", "gw-b", "gw-c", "gw-d"].forEach((id, index) => {
       reads = readTask(reads, id, task, index + 1);
     });
-    expect(Object.keys(reads)).toHaveLength(MAX_READ_GATEWAYS);
-    // Read again on the first, with nothing new, then on a fifth: the second goes.
+    expect(Object.keys(reads)).toHaveLength(4);
+    // Read again on the first, with nothing new, then on a fifth.
     reads = readTask(reads, "gw-a", task, 5);
     reads = readTask(reads, "gw-e", task, 6);
-    expect(Object.keys(reads).sort()).toEqual(["gw-a", "gw-c", "gw-d", "gw-e"]);
+    expect(Object.keys(reads).sort()).toEqual(["gw-a", "gw-b", "gw-c", "gw-d", "gw-e"]);
     expect(readsOn(reads, "gw-a")).toEqual({ [KEY]: T });
     // Nothing is kept for a gateway that isn't named.
     expect(readTask(reads, null, task, 7)).toBe(reads);

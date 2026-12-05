@@ -6,8 +6,10 @@
 
 import {
   MAX_INTER_SESSION,
+  selectLateQuestions,
   selectStartedTasks,
   tasksShownHere,
+  type LateQuestion,
   type Run,
   type StartedTaskCard,
   type Task,
@@ -47,6 +49,7 @@ import {
 import { botMessageKey, mayDispatch, nameOf, sentToTask, sentVerb } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, codingCalls, placeCards, type CardRef } from "./placement.ts";
+import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
 import { useCards } from "./useCards.ts";
@@ -57,6 +60,10 @@ type Scope = {
   cards: ReturnType<typeof useCards>;
   /** The tasks the bot started from this conversation (F-587), against this connection's list. */
   startedTasks: StartedTaskCard[];
+  /** Questions past the gateway's wait, drawn from the conversation's record (`late-questions.ts`). */
+  lateQuestions: LateQuestion[];
+  /** The session the conversation's record is of: what a late card's press names. */
+  sessionId: string | null;
   /** The task list of the connection this conversation is shown from (`tasksShownHere`). */
   listed: Record<string, Task[]>;
 };
@@ -95,6 +102,23 @@ export function CardScope({
       ),
     [transcript.runs, transcript.items, taskKey, listed, cards.rawOf],
   );
+  const lateQuestions = useMemo(
+    () =>
+      selectLateQuestions({
+        sessionKey: transcript.sessionKey,
+        runs: transcript.runs,
+        items: transcript.items,
+        outbox: transcript.outbox,
+        questions: transcript.questions,
+      }),
+    [
+      transcript.sessionKey,
+      transcript.runs,
+      transcript.items,
+      transcript.outbox,
+      transcript.questions,
+    ],
+  );
   const placement = useMemo(
     () =>
       placeCards(
@@ -107,8 +131,9 @@ export function CardScope({
         },
         cards.selected,
         startedTasks,
+        lateQuestions,
       ),
-    [transcript, cards.selected, startedTasks],
+    [transcript, cards.selected, startedTasks, lateQuestions],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -232,6 +257,8 @@ export function CardScope({
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // Back through the places opened (F-625) may have taken the key first.
+      if (event.defaultPrevented) return;
       if ((event.metaKey || event.ctrlKey) && event.key === "[" && openTask) {
         if (goBack(taskKey, openTask)) event.preventDefault();
       }
@@ -241,7 +268,16 @@ export function CardScope({
   }, [taskKey, openTask]);
 
   return (
-    <ScopeContext.Provider value={{ placement, cards, startedTasks, listed }}>
+    <ScopeContext.Provider
+      value={{
+        placement,
+        cards,
+        startedTasks,
+        lateQuestions,
+        sessionId: transcript.sessionId ?? null,
+        listed,
+      }}
+    >
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -274,15 +310,14 @@ export function useScopeCards(): Scope {
 
 /**
  * Cards the transcript has placed itself, inside a run's column of action
- * cards, at their call (`kind:id`): CardSlot, RunCardList and TrailingCards
- * leave them out.
+ * cards, at their call (`kind:id`): CardSlot and TrailingCards leave them out.
  */
 export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 
 export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
-  const { cards, startedTasks, listed } = useScope();
+  const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
   switch (cardRef.kind) {
@@ -311,6 +346,10 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       const card = codingCalls(cards.selected).find((each) => each.id === cardRef.id);
       if (!card || !cards.settledRaw(card.stepId)) return null;
       return <T3CodeCardView card={card} read={cards.rawState(card.stepId)} />;
+    }
+    case "late-question": {
+      const card = lateQuestions.find((each) => each.id === cardRef.id);
+      return card ? <LateQuestionCard card={card} sessionId={sessionId} domId={domId} /> : null;
     }
     case "started-task": {
       // Drawn from what the step keeps of the call and its result, so it never waits on a read of
@@ -431,26 +470,8 @@ export function CardSlot({ item, children }: { item: TranscriptItem; children: R
 }
 
 /**
- * One run's cards, in order, for a transcript that draws each run itself.
- * Use it or CardSlot's cards for a run, not both.
- */
-export function RunCardList({ runId }: { runId: string }) {
-  const { placement } = useScope();
-  const placed = useContext(PlacedCardsContext);
-  return (
-    <>
-      {(placement.byRun.get(runId) ?? [])
-        .filter((ref) => !placed.has(refKey(ref)))
-        .map((ref) => (
-          <CardFor key={`${ref.kind}:${ref.id}`} cardRef={ref} />
-        ))}
-    </>
-  );
-}
-
-/**
  * Cards whose run the transcript does not show yet, before the streaming reply.
- * `except` names runs the transcript draws itself with RunCardList.
+ * `except` names runs the transcript draws itself, from `placement.byRun`.
  */
 export function TrailingCards({ except }: { except?: ReadonlySet<string> }) {
   const { placement } = useScope();

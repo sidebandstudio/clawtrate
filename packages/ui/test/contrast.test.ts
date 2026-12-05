@@ -1,6 +1,7 @@
 // C6: secondary text must reach 4.5:1 on every surface it is drawn on, in both themes.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AVATAR_COLORS, AVATAR_EDGE } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "../src/styles/tokens.css"), "utf8");
@@ -95,7 +96,52 @@ describe("text contrast (C6)", () => {
     });
   }
 
+  // A chart's series (F-640) are marks, not text: each reaches 3:1 on the chart's own surface and
+  // on the pane its legend sits on, in each theme, the system's light included; and no two are one.
+  // Past four (a pie's slices, F-639), the same four a lightness step apart: each of the second
+  // four is told from its own first by a contrast of 1.5:1 or more, besides its number.
+  const charts = { ...themes, system: block(':root[data-theme="system"]') };
+  for (const [name, tokens] of Object.entries(charts)) {
+    it(`${name} chart series reach 3:1 on the chart and the pane, and are eight colours, the second four a step from the first`, () => {
+      const series = [1, 2, 3, 4, 5, 6, 7, 8].map((at) => tokens[`chart-${at}`]!);
+      expect(new Set(series).size).toBe(8);
+      for (let at = 0; at < 4; at += 1)
+        expect(
+          contrast(parse(series[at]!, [0, 0, 0]), parse(series[at + 4]!, [0, 0, 0])),
+          `chart-${at + 5} from chart-${at + 1}`,
+        ).toBeGreaterThanOrEqual(1.5);
+      for (const surface of ["bg-bubble", "bg-pane"]) {
+        const ground = parse(tokens[surface]!, [0, 0, 0]);
+        for (const [at, color] of series.entries())
+          expect(
+            contrast(parse(color, ground), ground),
+            `chart-${at + 1} on ${surface}`,
+          ).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+
   it("keeps the smallest text size at 12px", () => {
     expect(block(":root {")["text-xs"]).toBe("12px");
   });
+});
+
+describe("creature colours on the pages they are drawn on", () => {
+  // A creature's body, or the edge drawn round it, reaches 1.5:1 on the sidebar and the pane in
+  // both themes: lime, the faintest of the first eight on the light sidebar, is at 1.53.
+  for (const [name, tokens] of Object.entries(themes))
+    it(`every body, or its edge, reaches 1.5:1 on the ${name} pages`, () => {
+      const low: string[] = [];
+      for (const [color, hex] of Object.entries(AVATAR_COLORS))
+        for (const surface of ["bg-rail", "bg-pane"]) {
+          const page = parse(tokens[surface]!, [0, 0, 0]);
+          const edge = AVATAR_EDGE[color as keyof typeof AVATAR_COLORS];
+          const best = Math.max(
+            contrast(parse(hex, page), page),
+            edge ? contrast(parse(edge, page), page) : 0,
+          );
+          if (best < 1.5) low.push(`${color} on --${surface}: ${best.toFixed(2)}`);
+        }
+      expect(low).toEqual([]);
+    });
 });

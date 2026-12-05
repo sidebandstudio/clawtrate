@@ -25,9 +25,34 @@ function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory())
-      return NOT_SOURCE.has(name) || name.startsWith(".") ? [] : sources(path);
-    return /\.(ts|tsx|mts|js|mjs)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+      return NOT_SOURCE.has(name) || name.startsWith(".") || FIXTURE.test(path)
+        ? []
+        : sources(path);
+    return /\.(ts|tsx|mts|cts|js|mjs|cjs)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
   });
+}
+
+/** The fixture mode has no gateway: what it names is never sent (#1131). */
+const FIXTURE = /[/\\]apps[/\\]desktop[/\\]src[/\\]fixture$/;
+
+/** The text a constant expression spells: `"chat." + "send"` spells `chat.send`. */
+function spelled(node: ts.Node): string | undefined {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isParenthesizedExpression(node)) return spelled(node.expression);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const [left, right] = [spelled(node.left), spelled(node.right)];
+    return left === undefined || right === undefined ? undefined : left + right;
+  }
+  if (ts.isTemplateExpression(node)) {
+    let text = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = spelled(span.expression);
+      if (part === undefined) return undefined;
+      text += part + span.literal.text;
+    }
+    return text;
+  }
+  return undefined;
 }
 
 /**
@@ -35,8 +60,18 @@ function sources(dir: string): string[] {
  * string count.
  */
 function site(node: ts.Node): string | undefined {
-  // The method's name wherever it is: sent straight or through a constant, as `voice.ts` sends one.
-  if (ts.isStringLiteralLike(node)) return node.text === "chat.send" ? "chat.send" : undefined;
+  // The method's name wherever it is: sent straight or through a constant, as `voice.ts` sends one,
+  // or spelled in parts. The field's name as a string is the field, as a quoted key or an index.
+  // A type names either without sending it.
+  if (
+    ts.isStringLiteralLike(node) ||
+    ts.isBinaryExpression(node) ||
+    ts.isTemplateExpression(node)
+  ) {
+    if (ts.isLiteralTypeNode(node.parent)) return undefined;
+    const text = spelled(node);
+    return text === "chat.send" ? "chat.send" : text === "workContext" ? "workContext" : undefined;
+  }
   if (ts.isCallExpression(node)) {
     let callee: ts.Expression = node.expression;
     while (ts.isParenthesizedExpression(callee)) callee = callee.expression;
@@ -65,6 +100,8 @@ function sites(dir: string): Record<string, number> {
     const visit = (node: ts.Node): void => {
       const kind = site(node);
       if (kind) found[`${name}: ${kind}`] = (found[`${name}: ${kind}`] ?? 0) + 1;
+      // A name spelled in parts counts once, not again for a part that spells it alone.
+      if (kind && !ts.isStringLiteralLike(node) && !ts.isCallExpression(node)) return;
       ts.forEachChild(node, visit);
     };
     visit(ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true));
@@ -75,6 +112,10 @@ function sites(dir: string): Record<string, number> {
 describe("what isn't a person's message never carries the mark", () => {
   it("the mark enters a frame only in chat.send's parameters, which only deliver sends", () => {
     expect(sites(root)).toEqual({
+      // The Simulator checks' proxy names the method among the replies it times; it sends nothing.
+      "apps/mobile/simulator/harness.ts: chat.send": 1,
+      // The F-520 relay records the idempotency key of each setup message it observes.
+      "apps/mobile/simulator/new-bot-identity.ts: chat.send": 1,
       // `sendParams`, and the one `chat.send`: `deliver`'s.
       "packages/core/src/client.ts: chatSendParams": 1,
       "packages/core/src/client.ts: chat.send": 1,
@@ -156,7 +197,61 @@ describe("what isn't a person's message never carries the mark", () => {
       mkdirSync(join(dir, "apps"));
       writeFileSync(
         join(dir, "packages/core/src/client.ts"),
-        'throw new Error("Invalid workContext: expected an object");\n',
+        [
+          'throw new Error("Invalid workContext: expected an object");',
+          'log("CLAWTRATE_WORK_CONTEXT is set");',
+          'log("call chatSendParams(params) first");',
+          'log("a chat.send failed");',
+          "",
+        ].join("\n"),
+      );
+      expect(sites(dir)).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts a quoted field, a method spelled in parts, and .cts and .cjs files (#1131)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "send-marker-sources-"));
+    try {
+      mkdirSync(join(dir, "packages/core/src"), { recursive: true });
+      mkdirSync(join(dir, "apps"));
+      const write = (file: string, lines: string[]) =>
+        writeFileSync(join(dir, "packages/core/src", file), [...lines, ""].join("\n"));
+      write("client.ts", [
+        'this.request("chat." + "send", { "workContext": 1 });',
+        'this.request(`chat.${"send"}`, {});',
+        'delete params["workContext"];',
+      ]);
+      write("relay.cts", ['request("chat.send", {});']);
+      write("relay.cjs", ['request("chat.send", {});']);
+      expect(sites(dir)).toEqual({
+        "packages/core/src/client.ts: chat.send": 2,
+        "packages/core/src/client.ts: workContext": 2,
+        "packages/core/src/relay.cjs: chat.send": 1,
+        "packages/core/src/relay.cts: chat.send": 1,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("doesn't count a name a type gives, or the fixture mode's, which sends nothing (#1131)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "send-marker-sources-"));
+    try {
+      mkdirSync(join(dir, "packages/core/src"), { recursive: true });
+      mkdirSync(join(dir, "apps/desktop/src/fixture"), { recursive: true });
+      writeFileSync(
+        join(dir, "packages/core/src/types.d.ts"),
+        [
+          'export type ChatMethod = "chat.send";',
+          'export type Unmarked = Omit<Params, "workContext">;',
+          "",
+        ].join("\n"),
+      );
+      writeFileSync(
+        join(dir, "apps/desktop/src/fixture/live.ts"),
+        'export const mockMethod = "chat.send";\n',
       );
       expect(sites(dir)).toEqual({});
     } finally {

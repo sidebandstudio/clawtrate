@@ -3,13 +3,20 @@
 // One tab stop: the chosen row, or the first when none is; arrows move and
 // choose; Home and End go to the ends; Space or Enter chooses.
 
-import type { AccountsState, Bot, GatewayAccount } from "@clawtrate/core";
+import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
-import { accountGroups, accountLine, accountName, accountParts, providerName } from "./words.ts";
+import {
+  accountGroups,
+  accountLine,
+  accountName,
+  accountParts,
+  GATEWAY_CHOICE,
+  providerName,
+  stateWord,
+} from "./words.ts";
 
-/** The value of the "Let the gateway choose" row. */
-export const GATEWAY_CHOICE = "__gateway";
+export { GATEWAY_CHOICE } from "./words.ts";
 
 export function AccountTitle({
   account,
@@ -179,70 +186,60 @@ export function AccountChoices({
   );
 }
 
-/** A row that opens something: the account's page in Settings. */
+/** A row that opens the account's page in Settings: its name, its state, and a chevron. */
 export function AccountRow({
   account,
   accounts,
   bots,
   now,
   onOpen,
-  onLabel,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On admin, an account without a label offers to label it (section 6). */
-  onLabel?: () => void;
 }) {
-  const offer = onLabel && accounts.labels && !account.label;
+  const state = stateWord(account, now);
+  const { label } = accountParts(account, accounts);
+  // Two rows that would read alike are told apart by the plain end of the id ("home" of
+  // "openai:home"), in the name; the whole id stays on the account's page, seen or spoken.
+  const reads = (each: GatewayAccount) => {
+    const own = accountParts(each, accounts).label;
+    return `${each.provider} ${own ? labelKey(own) : ""}`;
+  };
+  const twin = accounts.accounts.some(
+    (other) => other.id !== account.id && reads(other) === reads(account),
+  );
+  const end = twin ? account.id.slice(account.id.indexOf(":") + 1) : null;
+  const part = label && end ? `${label} · ${end}` : (label ?? end);
+  const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
+  // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);
-  const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
-    .filter(Boolean)
-    .join(", ");
+  const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
   return (
-    <li className={offer ? "b-choice-with" : undefined}>
+    <li>
       <button
         type="button"
         className="b-choice"
         data-account={account.id}
-        aria-label={`${name}. Open.`}
+        aria-label={`${spoken}. Open.`}
         onClick={onOpen}
       >
-        <AccountText account={account} accounts={accounts} bots={bots} now={now} />
-        {!offer && <ChevronIcon />}
+        {/* Its provider and label: the id is on its page, not on the list (no machine words). */}
+        <span className="b-choice-text">
+          <span className="b-choice-title" title={name}>
+            <span className="b-choice-name">
+              {providerName(account.provider)}
+              {part && <span> · {part}</span>}
+            </span>
+          </span>
+        </span>
+        <span className="b-open-value">
+          <span data-tone={state.tone ?? undefined}>{state.word}</span>
+        </span>
+        <ChevronIcon />
       </button>
-      {offer && (
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          data-size="sm"
-          data-label-offer={account.id}
-          aria-label={`Add a label to ${accountName(account, accounts)}`}
-          onClick={onLabel}
-        >
-          Add a label
-        </button>
-      )}
     </li>
   );
-}
-
-/** The one line of "Let the gateway choose" (section 4). */
-export function gatewayLine(
-  accounts: AccountsState,
-  provider: string | null,
-  model: string | null,
-  own: { bot: string } | null,
-): string {
-  if (!provider || !model)
-    return "No fixed account. The gateway picks an account for each run, as its account order allows.";
-  const who = providerName(provider);
-  const which = own ? `${own.bot}'s own model, ${model}` : `its default model, ${model}`;
-  const any = accounts.accounts.some((a) => a.provider === provider && a.keptBy === null);
-  return any
-    ? `No fixed account. The gateway picks one of ${who}'s accounts for each run, as its account order allows, with ${which}.`
-    : `No fixed account. The gateway uses what it has for ${who}, with ${which}.`;
 }

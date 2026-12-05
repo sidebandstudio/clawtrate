@@ -3,14 +3,14 @@
 // packages/core/test/turn-limit.test.ts; the card it leads to is checked in
 // live.behaviour.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
 async function openPane(
   page: Page,
   theme: "light" | "dark" = "light",
-  section: "Conversation" | "Advanced" = "Conversation",
+  section: "General" = "General",
 ) {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, theme);
   await page.keyboard.press("ControlOrMeta+,");
@@ -66,17 +66,12 @@ test.describe("the turn time limit", () => {
     ).toHaveValue("20");
   });
 
-  test("F-519: Settings → Advanced has Show external channel chats, off by default, and a change reaches the host", async ({
+  test("F-519: Settings › General › Other chats has Chats from channels, off by default, and a change reaches the host", async ({
     page,
   }) => {
-    const settings = await openPane(page, "light", "Advanced");
-    // Not in Conversation any more.
-    await settings.getByRole("button", { name: "Conversation", exact: true }).click();
-    await expect(settings.getByRole("switch", { name: "Show external channel chats" })).toHaveCount(
-      0,
-    );
-    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-    const toggle = settings.getByRole("switch", { name: "Show external channel chats" });
+    const settings = await openPane(page, "light");
+    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+    const toggle = settings.getByRole("switch", { name: "Chats from channels" });
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     await expect(toggle).toHaveAccessibleDescription(/main conversation always shows/);
     await toggle.click();
@@ -100,10 +95,9 @@ for (const size of SIZES) {
   for (const theme of THEMES) {
     test.describe(`turn limit ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
-      test("F-100: the Conversation settings", async ({ page }) => {
+      test("F-100: the General settings", async ({ page }) => {
         await openPane(page, theme);
-        await settle(page);
-        await expect(page).toHaveScreenshot(`settings-turn-limit-${theme}-${size.name}.png`);
+        await picture(page, `settings-turn-limit-${theme}-${size.name}.png`);
       });
     });
   }

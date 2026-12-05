@@ -30,9 +30,38 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
-import { messageOf } from "../Messages.tsx";
+import { withoutSaidErrors } from "../live.ts";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../Settings.tsx";
-import { findIn, indexLinks, plural } from "./match.ts";
+import { findIn, indexLinks } from "./match.ts";
+import {
+  announcement,
+  botRowName,
+  Deadline,
+  FIRST_ROWS,
+  goneLine as goneLineIn,
+  GROUP_WORD,
+  hitTitle,
+  isDrawn,
+  linkRefusedLine,
+  linkRowName,
+  messageRowName,
+  messagesGroup as messagesGroupOf,
+  newestFirst,
+  openedSaid,
+  openingOutcome,
+  PAUSE_MS,
+  POOL,
+  reason,
+  SAY_AFTER_MS,
+  SEARCH_WORDS,
+  searchStatus,
+  snippetText,
+  taskRowName,
+  unheldLine,
+  withDeadline,
+  type EachBot,
+  type MessagesState,
+} from "./rules.ts";
 import "./search.css";
 
 /** Where an opened result goes; the shell takes it there. */
@@ -43,81 +72,10 @@ export type SearchTarget =
   | { kind: "routine"; botId: string; id: string }
   | { kind: "setting"; section: SettingsSection };
 
-/** Asked after typing pauses (search.md §6). */
-export const PAUSE_MS = 250;
-/** A request not answered in this long is given up. */
-export const DEADLINE_MS = 8_000;
-/** Rows a group shows before "Show all". */
-const FIRST_ROWS = 5;
-/** Bots one "Search each bot for more" asks. */
-const EACH_BOTS = 24;
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
-/** Requests one lane keeps in flight. */
-const POOL = 4;
-/** Tasks the device's list keeps (`MAX_LISTED_TASKS`). */
-const LISTED = 500;
-/** The live region speaks this long after the last source in view answers. */
-const SAY_AFTER_MS = 400;
-/** The gateway's message search reported its index still catching up (`indexing`). */
-const INDEXING = "Some messages are still being indexed.";
 
-/**
- * What a message reply says it left out, as lines: they change what its results mean, so they
- * stay. `archivedTranscriptsExcluded` counts listed tasks whose older transcript content is in
- * the gateway's cold archive (research §4), not archived tasks.
- */
-function replyFlags(reply: Pick<MessageSearch, "indexing" | "archivedExcluded">): string[] {
-  return [
-    ...(reply.indexing ? [INDEXING] : []),
-    ...(reply.archivedExcluded > 0
-      ? [`Older messages in ${plural(reply.archivedExcluded, "task")} weren't searched.`]
-      : []),
-  ];
-}
-
-class Deadline extends Error {
-  constructor() {
-    super("the gateway didn't answer in 8 seconds");
-  }
-}
-
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-function withDeadline<T>(promise: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Deadline()), DEADLINE_MS);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
-  });
-}
-
-type EachBot = {
-  botId: string;
-  state: "queued" | "pending" | "done" | "failed";
-  reply?: MessageSearch;
-  error?: string;
-};
 type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
-type MessagesState =
-  | Idle
-  | { status: "failed"; error: string }
-  | {
-      status: "done";
-      reply: MessageSearch;
-      /** Keys in the task list when the results came. */
-      listed: ReadonlySet<string>;
-      /** Every bot asked so far, batch after batch, in the order asked. */
-      each: { bots: EachBot[] } | null;
-    };
 type RoutinesState =
   | Idle
   | { status: "failed"; error: string }
@@ -141,19 +99,6 @@ type FilesState =
   | { status: "short" }
   | { status: "unloaded" }
   | { status: "run"; bots: FileBot[]; roster: string[] };
-
-/** For a task the list doesn't hold whose history lacks the message, why it can't open. */
-function unheldLine(state: ClawtrateState, key: string, wasListed: boolean): string | null {
-  if (
-    Object.values(state.tasksByBot)
-      .flat()
-      .some((each) => each.key === key)
-  )
-    return null;
-  return wasListed
-    ? "This task is no longer in this device's task list."
-    : `This task isn't in this device's task list, which keeps up to ${LISTED} tasks.`;
-}
 
 type Opening = {
   rowKey: string;
@@ -197,16 +142,6 @@ type Group = {
   searching: boolean;
 };
 
-const GROUP_WORD: Record<Group["id"], [string, string]> = {
-  bots: ["bot", "bots"],
-  tasks: ["task", "tasks"],
-  messages: ["message", "messages"],
-  files: ["file", "files"],
-  links: ["link", "links"],
-  routines: ["routine", "routines"],
-  settings: ["setting", "settings"],
-};
-
 /** A name with the characters the device found drawn in medium weight. */
 function Marked({ text, query }: { text: string; query: string }) {
   const at = findIn(text, query);
@@ -226,13 +161,6 @@ function middleCut(name: string, max = 48): string {
   const dot = name.lastIndexOf(".");
   const tail = dot > 0 && name.length - dot <= 12 ? name.slice(dot - 6) : name.slice(-12);
   return `${name.slice(0, max - tail.length - 1)}…${tail}`;
-}
-
-const snippetText = (snippet: string) => snippet.replace(/\s+/g, " ").trim();
-
-function dayAndTime(timestamp: number | null): string {
-  if (timestamp === null) return "";
-  return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function SearchPalette({
@@ -572,23 +500,10 @@ export function SearchPalette({
     [bridge],
   );
 
-  /**
-   * The place a result names, checked against what the app keeps now; the line when it can't open.
-   * A task the list doesn't hold, such as one a switch in Settings hides (F-563), is not refused
-   * here: its history is read, and it opens only if that history holds the message (`unheldLine`).
-   */
+  /** The place a result names, checked against what the app keeps now (`goneLineIn`). */
   const goneLine = useCallback(
-    (botId: string, key: string, sessionId: string | null): string | null => {
-      const now = latest.current.state;
-      if (!now.bots.some((bot) => bot.id === botId))
-        return `${botName(botId)} is no longer in this connection's list of bots.`;
-      const task = Object.values(now.tasksByBot)
-        .flat()
-        .find((each) => each.key === key);
-      if (task && sessionId !== null && task.sessionId !== null && task.sessionId !== sessionId)
-        return "This task's conversation was replaced since the search. Search again.";
-      return null;
-    },
+    (botId: string, key: string, sessionId: string | null): string | null =>
+      goneLineIn(latest.current.state, botName, botId, key, sessionId),
     [botName],
   );
 
@@ -598,23 +513,21 @@ export function SearchPalette({
     (open: Opening) => {
       // A restart in the same commit leaves this effect the previous render's opening.
       if (open.gen !== generation.current || open.reread) return;
-      const transcript = latest.current.state.transcripts[open.key];
-      if (!transcript || transcript.status === "loading") return;
-      const gone = goneLine(open.hit.botId, open.key, open.sessionId);
-      if (gone) {
-        setOpening({ ...open, status: "gone", line: gone });
-        return;
-      }
-      if (transcript.status === "error") {
-        setOpening({
-          ...open,
-          status: "failed",
-          line: `Couldn't load this conversation: ${transcript.error ?? "the gateway refused"}.`,
-        });
-        return;
-      }
-      // The history read for this hit's own task, holding the message: only then does it open.
-      if (transcript.sessionKey === open.key && messageOf(transcript, open.hit.messageId)) {
+      const outcome = openingOutcome(
+        latest.current.state,
+        botName,
+        {
+          key: open.key,
+          botId: open.hit.botId,
+          messageId: open.hit.messageId,
+          timestamp: open.hit.timestamp,
+          sessionId: open.sessionId,
+          wasListed: open.wasListed,
+        },
+        withoutSaidErrors,
+      );
+      if (outcome === null) return;
+      if (outcome.status === "open") {
         if (opened.current === open.key) opened.current = null;
         onOpen({
           kind: "message",
@@ -625,26 +538,9 @@ export function SearchPalette({
         });
         return;
       }
-      const unheld = unheldLine(latest.current.state, open.key, open.wasListed);
-      if (unheld) {
-        setOpening({ ...open, status: "gone", line: unheld });
-        return;
-      }
-      const oldest = transcript.items.find((item) => item.timestamp !== null)?.timestamp ?? null;
-      const earlier =
-        transcript.hasMore &&
-        open.hit.timestamp !== null &&
-        oldest !== null &&
-        open.hit.timestamp < oldest;
-      setOpening({
-        ...open,
-        status: earlier ? "earlier" : "missing",
-        line: earlier
-          ? "This message is earlier than the 200 messages this conversation shows, so it can't be shown in place."
-          : "This message isn't in the conversation's loaded messages.",
-      });
+      setOpening({ ...open, status: outcome.status, line: outcome.line });
     },
-    [onOpen, goneLine],
+    [onOpen, botName],
   );
   useEffect(() => {
     if (opening?.status === "loading") finishOpening(opening);
@@ -713,7 +609,7 @@ export function SearchPalette({
       title: string,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
-      const said = `Opened ${title}, at ${hit.role === "user" ? "the user message" : `${botName(hit.botId)}'s reply`}${hit.timestamp !== null ? ` of ${dayAndTime(hit.timestamp)}` : ""}`;
+      const said = openedSaid(title, hit.role, botName(hit.botId), hit.timestamp);
       const open: Opening = {
         rowKey,
         key: hit.sessionKey,
@@ -767,7 +663,7 @@ export function SearchPalette({
       .map((bot: Bot) => ({
         key: `bot:${bot.id}`,
         kind: "bot",
-        name: `Bot ${bot.name}${bot.theme ? `, ${bot.theme}` : ""}`,
+        name: botRowName(bot),
         lead: <Avatar bot={bot} />,
         first: <Marked text={bot.name} query={query} />,
         second: bot.theme ?? undefined,
@@ -778,9 +674,7 @@ export function SearchPalette({
       id: "bots",
       name: "Bots",
       count: botRows.length,
-      lines: discoveryFailed
-        ? ["Couldn't load the gateway's bots. Showing the bots loaded before."]
-        : [],
+      lines: discoveryFailed ? [SEARCH_WORDS.botsStale] : [],
       sections: [{ line: null, rows: botRows }],
       actions: [],
       searching: false,
@@ -793,7 +687,7 @@ export function SearchPalette({
         return {
           key: `task:${task.key}`,
           kind: "task",
-          name: `Task ${task.title}, ${botName(task.botId)}${when ? `, ${when}` : ""}`,
+          name: taskRowName(task.title, botName(task.botId), when),
           lead: avatar(task.botId),
           first: <Marked text={task.title} query={query} />,
           second: `${botName(task.botId)}${when ? ` · ${when}` : ""}`,
@@ -805,9 +699,7 @@ export function SearchPalette({
       id: "tasks",
       name: "Tasks",
       count: taskRows.length,
-      lines: discoveryFailed
-        ? ["Couldn't load the task list. Titles in the tasks loaded before."]
-        : [],
+      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
       sections: [{ line: null, rows: taskRows }],
       actions: [],
       searching: false,
@@ -826,9 +718,7 @@ export function SearchPalette({
         return {
           key: rowKey,
           kind: "link",
-          name: link.refused
-            ? `Address ${link.address}, in ${title}. It can't be opened from Clawtrate: ${link.refused}.`
-            : `Link ${link.address}, in ${title}.`,
+          name: linkRowName(link, title),
           lead: (
             <span className="s-icon">
               <LinkIcon />
@@ -838,9 +728,7 @@ export function SearchPalette({
           address: { text: link.address, refused: link.refused !== null },
           second: `${title} · ${botName(botId)}`,
           hint: "Go to message",
-          ...(link.refused
-            ? { note: { text: `It can't be opened from Clawtrate: ${link.refused}.` } }
-            : {}),
+          ...(link.refused ? { note: { text: linkRefusedLine(link.refused) } } : {}),
           open: () =>
             openMessage(
               rowKey,
@@ -910,143 +798,59 @@ export function SearchPalette({
       reply: MessageSearch,
       wasListed: ReadonlySet<string>,
     ): Row[] {
-      return [...hits]
-        .sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0))
-        .map((hit) => {
-          const task = taskByKey.get(hit.sessionKey);
-          const title = task?.title ?? reply.titles[hit.sessionKey] ?? hit.sessionKey;
-          const who = hit.role === "user" ? "User" : botName(hit.botId);
-          const when = rowTime(hit.timestamp);
-          const snippet = snippetText(hit.snippet);
-          const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
-          return {
-            key: rowKey,
-            kind: "message" as const,
-            name: `Message in ${title}, from ${hit.role === "user" ? "a user" : botName(hit.botId)}${hit.timestamp !== null ? `, ${dayAndTime(hit.timestamp)}` : ""}: ${snippet}`,
-            lead: avatar(hit.botId),
-            first: (
-              <>
-                {title} · {who}
-                {when && <span className="s-time"> · {when}</span>}
-              </>
-            ),
-            second: <span className="s-clamp">{snippet}</span>,
-            hint: "Go to message",
-            open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
-          };
-        });
+      return newestFirst(hits).map((hit) => {
+        const task = taskByKey.get(hit.sessionKey);
+        const title = hitTitle(task, reply, hit.sessionKey);
+        const who = hit.role === "user" ? "User" : botName(hit.botId);
+        const when = rowTime(hit.timestamp);
+        const snippet = snippetText(hit.snippet);
+        const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
+        return {
+          key: rowKey,
+          kind: "message" as const,
+          name: messageRowName(title, hit.role, botName(hit.botId), hit.timestamp, snippet),
+          lead: avatar(hit.botId),
+          first: (
+            <>
+              {title} · {who}
+              {when && <span className="s-time"> · {when}</span>}
+            </>
+          ),
+          second: <span className="s-clamp">{snippet}</span>,
+          hint: "Go to message",
+          open: () => openMessage(rowKey, hit, wasListed.has(hit.sessionKey), title),
+        };
+      });
     }
 
     function messagesGroup(): Group {
       const base = { id: "messages" as const, name: "Messages" };
-      if (messages.status === "offline") return notDrawn(base);
-      if (messages.status === "idle" || messages.status === "searching") return searching(base);
-      if (messages.status === "failed")
-        return {
-          ...base,
-          count: 0,
-          lines: [`Couldn't search messages: ${messages.error}.`],
-          tone: "danger",
-          sections: [],
-          actions: [action("messages:retry", "Try again", () => void searchMessages(gen, query))],
-          searching: false,
-        };
-      const { reply, each } = messages;
-      const incomplete = reply.truncated || reply.indexing || reply.archivedExcluded > 0;
-      // Offered whenever the reply is incomplete and a bot is listed to ask, with or without
-      // matches: with none, Messages is drawn as its heading and this action under the
-      // nothing-found line.
-      const eachAction =
-        incomplete && !each && listedBotsNow.length > 0
-          ? [
-              action("messages:each", "Search each bot for more", () =>
-                searchEach(
-                  gen,
-                  query,
-                  listedBotsNow.slice(0, EACH_BOTS).map((bot) => bot.id),
-                ),
-              ),
-            ]
-          : [];
-      if (each) {
-        const notAsked = listedBotsNow
-          .map((bot) => bot.id)
-          .filter((id) => !each.bots.some((bot) => bot.botId === id));
-        const failed = each.bots.filter((bot) => bot.state === "failed");
-        const running = each.bots.some((bot) => bot.state === "pending" || bot.state === "queued");
-        if (running)
-          return {
-            ...base,
-            count: reply.hits.length,
-            lines: [],
-            sections: [{ line: null, rows: messageRows(reply.hits, reply, messages.listed) }],
-            actions: [],
-            searching: true,
-          };
-        // A bot's rows carry no line of their own, except a failure (with its Try again below)
-        // and a bot whose index is still catching up. A bot that found nothing isn't named.
-        const sections: Section[] = each.bots.flatMap((bot): Section[] => {
-          const name = botName(bot.botId);
-          if (bot.state === "failed")
-            return [
-              {
-                line: `${name} · couldn't search: ${bot.error ?? ""}`,
-                tone: "danger" as const,
-                rows: [],
-              },
-            ];
-          const r = bot.reply!;
-          const flags = replyFlags(r);
-          // A bot that found nothing isn't named, unless its reply says what it left out: then it
-          // has its line and no rows, since its matches may be among what was left out.
-          if (r.hits.length === 0 && flags.length === 0) return [];
-          return [
-            {
-              line: flags.length ? `${name} · ${flags.join(" ")}` : null,
-              rows: messageRows(r.hits, r, messages.listed),
-            },
-          ];
-        });
-        // A message already found never vanishes for asking more: the first search's hits in
-        // bots this pass did not ask (one out of view, F-562, or not asked yet) stay.
-        const asked = new Set(each.bots.map((bot) => bot.botId));
-        const earlier = reply.hits.filter((hit) => !asked.has(hit.botId));
-        if (earlier.length)
-          sections.push({ line: null, rows: messageRows(earlier, reply, messages.listed) });
-        const actions = [
-          ...failed.map((bot) =>
-            action(`messages:retry:${bot.botId}`, `Try again for ${botName(bot.botId)}`, () =>
-              retryEachBot(gen, query, bot.botId),
-            ),
-          ),
-          ...(notAsked.length
-            ? [
-                action(
-                  "messages:each-next",
-                  `Search the next ${plural(Math.min(EACH_BOTS, notAsked.length), "bot")}`,
-                  () => searchEach(gen, query, notAsked.slice(0, EACH_BOTS)),
-                ),
-              ]
-            : []),
-        ];
-        return {
-          ...base,
-          count: sections.reduce((sum, section) => sum + section.rows.length, 0),
-          lines: [],
-          sections,
-          actions,
-          searching: false,
-        };
-      }
+      const group = messagesGroupOf(
+        messages,
+        listedBotsNow.map((bot) => bot.id),
+        botName,
+      );
+      if (group.drawn === "no") return notDrawn(base);
+      if (group.drawn === "searching") return searching(base);
+      const listed = messages.status === "done" ? messages.listed : new Set<string>();
       return {
         ...base,
-        count: reply.hits.length,
-        // "No results" or a short list can be untrue while the gateway is still indexing.
-        // With no match these are the search's own status lines instead (`unshown` below).
-        lines: reply.hits.length ? replyFlags(reply) : [],
-        sections: [{ line: null, rows: messageRows(reply.hits, reply, messages.listed) }],
-        actions: eachAction,
-        searching: false,
+        count: group.count,
+        lines: group.lines,
+        ...(group.tone ? { tone: group.tone } : {}),
+        sections: group.sections.map((section) => ({
+          line: section.line,
+          ...(section.tone ? { tone: section.tone } : {}),
+          rows: messageRows(section.hits, section.reply, listed),
+        })),
+        actions: group.actions.map((each) =>
+          action(each.key, each.label, () => {
+            if (each.kind === "retry") void searchMessages(gen, query);
+            else if (each.kind === "retry-bot") retryEachBot(gen, query, each.botId);
+            else searchEach(gen, query, each.bots);
+          }),
+        ),
+        searching: group.searching,
       };
     }
 
@@ -1241,51 +1045,22 @@ export function SearchPalette({
   ]);
 
   // Only a group that found something is drawn, or one that failed or has more to search on
-  // request. Without a result it shows no lines: it is there for its error or its action.
-  // A group drawn without results carries only failures and what a reply left out: a bot's file
-  // search that failed, with its retry; a bot whose own message search is still indexing.
-  const drawn = groups.filter(
-    (group) =>
-      group.count > 0 ||
-      group.tone === "danger" ||
-      group.actions.length > 0 ||
-      group.sections.some((section) => section.line !== null),
-  );
+  // request (`isDrawn`).
+  const drawn = groups.filter(isDrawn);
   const pending = groups.some((group) => group.searching);
   const found = groups.reduce((sum, group) => sum + group.count, 0);
-  // The quiet lines of the search itself: a source still answering, nothing found, what the
-  // message search left out when it found nothing (beside matches they are Messages' own lines),
-  // or offline. A group still searching isn't drawn until it finds something.
-  // After "Search each bot for more" each bot's own line says it, under Messages.
-  const unshown =
-    messages.status === "done" && messages.each === null && messages.reply.hits.length === 0
-      ? replyFlags(messages.reply)
-      : [];
-  // A list that couldn't be read is still said where none of its rows matched, as a status line
-  // in its own words: what was searched is the list loaded before. Beside a match it is the
-  // group's own line.
-  const stale =
-    state.discovery.status === "error"
-      ? groups.flatMap((group) =>
-          group.count > 0
-            ? []
-            : group.id === "bots"
-              ? ["Couldn't load the gateway's bots. Searched the bots loaded before."]
-              : group.id === "tasks"
-                ? ["Couldn't load the task list. Searched the titles of the tasks loaded before."]
-                : [],
-        )
-      : [];
-  const status = !query
-    ? []
-    : [
-        pending ? "Searching…" : found === 0 ? `No results for “${query}”.` : "",
-        ...(pending ? [] : unshown),
-        ...stale,
-        connected
-          ? ""
-          : `Messages, files and routines weren't searched: ${gatewayName} isn't connected.`,
-      ].filter(Boolean);
+  // The quiet lines of the search itself (`searchStatus`). After "Search each bot for more" each
+  // bot's own line says what its reply left out, under Messages.
+  const status = searchStatus({
+    query,
+    pending,
+    groups,
+    firstReply: messages.status === "done" && messages.each === null ? messages.reply : null,
+    discoveryFailed: state.discovery.status === "error",
+    connected,
+    notSearched: "Messages, files and routines",
+    gatewayName,
+  });
 
   /** The rows and actions shown, in order, with the opening line and its action under its row. */
   const view = useMemo(() => {
@@ -1301,7 +1076,7 @@ export function SearchPalette({
           if (opening?.rowKey !== row.key) return [row];
           const note =
             opening.status === "loading"
-              ? { text: "Opening…" }
+              ? { text: SEARCH_WORDS.opening }
               : opening.line
                 ? {
                     text: opening.line,
@@ -1315,8 +1090,8 @@ export function SearchPalette({
                   {
                     key: `${row.key}:latest`,
                     kind: "action",
-                    name: "Open the task at its latest",
-                    first: "Open the task at its latest",
+                    name: SEARCH_WORDS.openLatest,
+                    first: SEARCH_WORDS.openLatest,
                     open: () => {
                       const gone =
                         goneLine(opening.hit.botId, opening.key, null) ??
@@ -1334,8 +1109,8 @@ export function SearchPalette({
                     {
                       key: `${row.key}:retry`,
                       kind: "action",
-                      name: "Try again",
-                      first: "Try again",
+                      name: SEARCH_WORDS.tryAgain,
+                      first: SEARCH_WORDS.tryAgain,
                       open: () => {
                         // A refused first open left this view without the task. Ask for it again.
                         if (!latest.current.state.transcripts[opening.key]) return row.open();
@@ -1629,29 +1404,4 @@ function Option({
       )}
     </div>
   );
-}
-
-/** The live region's words, drawn from the same groups and lines as the list (search.md §12). */
-function announcement(drawn: Group[], status: string[]): string {
-  const found = drawn.filter((group) => group.count > 0);
-  const total = found.reduce((sum, group) => sum + group.count, 0);
-  const counts = found.map((group) =>
-    plural(group.count, GROUP_WORD[group.id][0], GROUP_WORD[group.id][1]),
-  );
-  // Then each drawn group's own lines, as the screen shows them: a source that failed, a bot
-  // that failed (Files' lines, Messages' per-bot lines), and what a reply left out.
-  return [
-    total > 0 ? `${plural(total, "result")}: ${counts.join(", ")}.` : "",
-    ...drawn.flatMap((group) =>
-      group.tone === "danger"
-        ? [`${group.name} couldn't be searched.`]
-        : [
-            ...group.lines,
-            ...group.sections.flatMap((section) => (section.line ? [section.line] : [])),
-          ],
-    ),
-    ...status,
-  ]
-    .filter(Boolean)
-    .join(" ");
 }

@@ -68,16 +68,48 @@ const welcomePage = () => `<!doctype html>
 <body><h1>Welcome to the scripted library</h1><p>This page is served by the development gateway's scripted side.</p></body></html>
 `;
 
+/** A page that repaints on every animation frame, for as long as it is open (#1737, 4). */
+export const BUSY_TITLE = "Scripted busy page";
+const busyPage = () => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${BUSY_TITLE}</title></head>
+<body><h1 id="n">0</h1><script>
+  let n = 0;
+  const paint = () => {
+    n += 1;
+    document.body.style.background = "hsl(" + (n % 360) + ", 60%, 70%)";
+    document.getElementById("n").textContent = String(n);
+    requestAnimationFrame(paint);
+  };
+  requestAnimationFrame(paint);
+</script></body></html>
+`;
+
+/** The cookie the account's sign-in sets: kept by the browser profile that signed in (F-275). */
+export const ACCOUNT_COOKIE = "scripted-account=signed-in";
+export const SIGNED_IN_TITLE = "Scripted account: signed in";
+export const SIGNED_OUT_TITLE = "Scripted account: signed out";
+const accountPage = (signedIn: boolean) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${signedIn ? SIGNED_IN_TITLE : SIGNED_OUT_TITLE}</title></head>
+<body><h1>${signedIn ? "Signed in to" : "Signed out of"} the scripted library</h1></body></html>
+`;
+
 const refusedPage = (what: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${REFUSED_TITLE}</title></head>
 <body><h1>${REFUSED_TITLE}</h1><p>The development browser opens only the scripted pages. ${what} was not opened.</p></body></html>
 `;
 
-function send(res: ServerResponse, status: number, type: string, body: string): void {
+function send(
+  res: ServerResponse,
+  status: number,
+  type: string,
+  body: string,
+  headers: Record<string, string> = {},
+): void {
   res.writeHead(status, {
     "content-type": type,
     "cache-control": "no-store",
     "content-length": Buffer.byteLength(body),
+    ...headers,
   });
   res.end(body);
 }
@@ -196,6 +228,22 @@ export function startScriptedPages(options: { port: number; log?: (line: string)
           }
         }, SLOW_DOWNLOAD_MS / 16);
         req.socket.once("close", () => clearInterval(timer));
+        return;
+      }
+      if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}busy`) {
+        send(res, 200, "text/html; charset=utf-8", busyPage());
+        return;
+      }
+      if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}account/sign-in`) {
+        // Signed in from now on, in the browser profile that opened it.
+        send(res, 200, "text/html; charset=utf-8", accountPage(true), {
+          "set-cookie": `${ACCOUNT_COOKIE}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600`,
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}account`) {
+        const cookies = String(req.headers.cookie ?? "").split(/;\s*/);
+        send(res, 200, "text/html; charset=utf-8", accountPage(cookies.includes(ACCOUNT_COOKIE)));
         return;
       }
       if (req.method === "GET" && url.pathname === `${PAGES_PREFIX}welcome`) {

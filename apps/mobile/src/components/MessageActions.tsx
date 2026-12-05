@@ -1,0 +1,1083 @@
+// Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's own
+// sheet, headed by when the message was stored, with Reply, React, Copy and Select Text as
+// presentation/message-actions.ts orders them; React opens a second sheet with the desktop's
+// reactions. Under the message, its reactions as small badges with their counts: pressing one
+// adds yours or takes yours away, and a refused one goes back, with the gateway's words. Above
+// a reply, the line naming what it answers, from any device; above the composer, the bar naming
+// the message being replied to, with Clear. Your messages read their ">" lines as block quotes
+// (F-260). VoiceOver has the menu's choices as custom actions on the message. A hold opens the
+// sheet only when the conversation stayed still under the finger, and never moves it; the hold
+// is on the bubble alone, and a link in it takes its own touch first, so links and file rows
+// keep their own presses. A sheet acts only where it was opened: a choice made once the chat has
+// gone or left the front, or one that writes once the connection no longer does or isn't known to
+// be with the gateway it was opened on, does nothing, and leaving the chat or its gateway puts an
+// open sheet away. Copy and Select Text read a shortened message on request. A reply names
+// the same bubble, with the excerpt the composer already shows.
+
+import {
+  DRAFT_DISCARD_EMOJI,
+  draftDiscarded,
+  GATEWAY_CUT_NOTE,
+  gatewayStamp,
+  sameStamp,
+  WHOLE_READ_TASK_CHANGED,
+  type ConnectionState,
+  type GatewayStamp,
+  type Transcript,
+} from "@clawtrate/core";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  AccessibilityInfo,
+  AppState,
+  Keyboard,
+  Pressable,
+  View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
+import { draftKey } from "../drafts.ts";
+import type { ChatShownRow } from "../presentation/questions.ts";
+import {
+  CUT_WORDS,
+  messageOf,
+  REACTIONS,
+  reactionName,
+  reactionRefused,
+  reactionSaid,
+  replyQuoteWords,
+  wholeMessageText,
+} from "../../../../packages/ui/src/message-words.ts";
+import { elsewhere, refusalWords } from "../presentation/composer.ts";
+import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
+import { createLast, useCurrent } from "../presentation/kept.ts";
+import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
+import { ThreadLine } from "./ThreadLink.tsx";
+import { ThreadLinksContext } from "../thread-links.ts";
+import {
+  MESSAGE_ACTION_WORDS as W,
+  messageActions,
+  messageTime,
+  outboxQuoteWords,
+  quoteParts,
+  reactsIn,
+  replyingTo,
+  replyTarget,
+  shownReactions,
+  withQuote,
+  type MessageAction,
+  type PendingReaction,
+  type ReplyTarget,
+} from "../presentation/message-actions.ts";
+import { reactionBadges } from "../presentation/draft-card.ts";
+import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
+import { ReplyThread } from "../screens/ReplyThread.tsx";
+import { useRuntime } from "../runtime.ts";
+import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
+import type { ColorToken } from "../theme/tokens.ts";
+import { ChevronIcon, CloseIcon } from "./icons.tsx";
+import { Txt } from "./ui.tsx";
+
+/** How long a finger holds a message before its menu opens, as iOS's own long press. */
+export const HOLD_MS = 500;
+
+/**
+ * What the messages of a task's chat act in (`useMessageActions`): one object while the chat is
+ * open, whose fields are the chat's last draw (`createCurrent`), so a message kept from an earlier
+ * draw reads, and acts on, the chat as it is now, and holds nothing of it as it was.
+ */
+export type MessageEnv = {
+  taskKey: string;
+  transcript: Transcript;
+  botName: string;
+  /** The connection writes: Reply, React and Add to Chat can be offered. */
+  writes: boolean;
+  /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
+  scrolls: () => number;
+  reply: (target: ReplyTarget) => void;
+  openThread: (messageId: string) => void;
+  threads: ReturnType<typeof replyThreads>;
+  /**
+   * What each reply sent from here names, by its message's id in the outbox: the bubble it was
+   * chosen on as Send was pressed, of a row that shows several, for the line above it there.
+   */
+  quoted: ReadonlyMap<string, ReplyTarget>;
+  copy: (messageId: string, text: string, bubbleKey?: string) => void;
+  canReadWhole: boolean;
+  select: (messageId: string, text: string, bubbleKey?: string) => void;
+  selectIncoming: (itemId: string, text: string) => void;
+  /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
+  sheet: (title: string, choices: SheetChoice[]) => void;
+  /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
+  writable: () => boolean;
+  /**
+   * The same object while what a message draws from this is the same: the bot's name, whether
+   * the connection writes, the reactions, and the replies chosen here. A message is drawn again
+   * only when this or its row changes (`Chat`).
+   */
+  drawn: object;
+};
+
+/** A choice in a sheet: its words, whether it writes, and what it does. */
+type SheetChoice = { label: string; writes: boolean; act: () => void };
+
+type ReadResult = { text: string; failure?: string };
+type MessageRead = {
+  visit: object;
+  current: () => boolean;
+  shownStart: () => string;
+  read: () => Promise<ReadResult | null>;
+};
+type Selection = {
+  draft: string;
+  messageId: string;
+  bubbleKey?: string | undefined;
+  incoming?: boolean;
+  result: ReadResult | null;
+  whole?: MessageRead;
+};
+
+const say = (words: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+
+/**
+ * A task's chat's message actions: what its messages act in, the message being replied to, and
+ * the Select Text sheet. Both belong to the composer's draft (`Drafts.place`), one task on one
+ * gateway: chosen for another, they are not this one's, so moving to another task or gateway
+ * drops them, as leaving the chat does, and Add to Chat writes only into the draft it was opened
+ * for. The words of a draft stay (`drafts.ts`).
+ */
+export function useMessageActions({
+  taskKey,
+  transcript,
+  botName,
+  writes,
+  connection,
+  opened,
+  covered,
+}: {
+  taskKey: string;
+  transcript: Transcript | undefined;
+  botName: string;
+  writes: boolean;
+  /** The connection, whose gateway the composer's draft belongs to. */
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
+  /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
+  opened: GatewayStamp;
+  covered: boolean;
+}) {
+  const { client, drafts, redact, redactExcerpt, send } = useRuntime();
+  const { scheme } = useTheme();
+  const scrolls = useRef(0);
+  // Where the chat is now, for a sheet whose choice comes later; whether it is still here; and
+  // whether a sheet is open.
+  const [lastVisit] = useState(() => createLast<object>());
+  const visit = lastVisit(
+    [taskKey, covered, connection.target, connection.gatewayId, transcript?.sessionId],
+    () => ({}),
+  );
+  const where = { taskKey, connection, transcript, opened, writes, scheme, covered, visit };
+  const latest = useRef(where);
+  const [selecting, setSelecting] = useState<Selection | null>(null);
+  const mounted = useRef(false);
+  // The owner of this chat's sheets: putting them away never closes the task list's.
+  const owner = useRef({});
+  const dismiss = () => dismissSheet(owner.current);
+  // During the commit, so a sheet's choice made before the passive effects run sees this one.
+  useLayoutEffect(() => {
+    latest.current = where;
+  });
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      dismiss();
+    };
+  }, []);
+  // Another gateway is named than the one the chat was opened on, or the transcript is gone and
+  // with it what a choice acts in (`useCurrent`): an open sheet goes. A reconnect whose gateway
+  // hasn't said who it is yet closes nothing.
+  const left = elsewhere(opened, gatewayStamp(connection)) || !transcript;
+  useEffect(() => {
+    if (left) dismiss();
+  }, [left]);
+  /**
+   * The chat is still here and in front; a choice that writes also needs the gateway the sheet
+   * opened on, named, and write still held. Copy and Select Text only take words on screen.
+   */
+  const still = (at: { taskKey: string; stamp: GatewayStamp }, write: boolean) => {
+    const now = latest.current;
+    return (
+      mounted.current &&
+      AppState.currentState === "active" &&
+      now.taskKey === at.taskKey &&
+      (!write ||
+        (now.writes &&
+          sameStamp(at.stamp, now.opened) &&
+          sameStamp(at.stamp, gatewayStamp(now.connection))))
+    );
+  };
+  const sheet = (title: string, choices: SheetChoice[]) => {
+    const now = latest.current;
+    const at = { taskKey: now.taskKey, stamp: now.opened };
+    showSheet(
+      owner.current,
+      {
+        ...(title ? { title } : {}),
+        options: [...choices.map((choice) => choice.label), W.cancel],
+        cancelButtonIndex: choices.length,
+        userInterfaceStyle: now.scheme,
+      },
+      (index) => {
+        const choice = choices[index];
+        if (choice && still(at, choice.writes)) choice.act();
+      },
+    );
+  };
+  const items = transcript?.items;
+  const outbox = transcript?.outbox;
+  const [lastThreads] = useState(() => createLast<ReturnType<typeof replyThreads>>());
+  const threads = lastThreads([items, outbox], () => replyThreads(items ?? [], outbox ?? []));
+  const [thread, setThread] = useState<{
+    id: string;
+    taskKey: string;
+    sessionId: Transcript["sessionId"];
+  } | null>(null);
+  // The loaded thread stays readable while the same target identifies itself again.
+  const openThread =
+    thread?.taskKey === taskKey && thread.sessionId === transcript?.sessionId && !left && !covered
+      ? thread
+      : null;
+  if (thread && !openThread) setThread(null);
+  const sameGateway = sameStamp(opened, gatewayStamp(connection));
+  const [replying, setReplying] = useState<{ draft: string; target: ReplyTarget } | null>(null);
+  const copyInFlight = useRef<object | null>(null);
+  const [copying, setCopying] = useState<object | null>(null);
+  const [quoted, setQuoted] = useState<ReadonlyMap<string, ReplyTarget>>(() => new Map());
+  // A reply's chosen bubble goes with its message, once that has left the outbox.
+  const wanted = (id: string) => !!transcript?.outbox.some((each) => each.id === id);
+  if (![...quoted.keys()].every(wanted))
+    setQuoted(new Map([...quoted].filter(([id]) => wanted(id))));
+  // The composer's draft, where the chat is now; asked only while a reply or the sheet is open.
+  const here = (at = { connection, taskKey }) => drafts.place(at.connection, at.taskKey).key;
+  const staleSelection =
+    selecting !== null &&
+    (!transcript ||
+      !(selecting.incoming
+        ? incomingMessageOf(transcript, selecting.messageId)
+        : messageOf(transcript, selecting.messageId, selecting.bubbleKey)) ||
+      (selecting.whole !== undefined && selecting.whole.visit !== visit));
+  if (staleSelection) setSelecting(null);
+  const open = selecting && !staleSelection && selecting.draft === here() ? selecting : null;
+  const retry = open?.whole;
+
+  const messageAtPress = (
+    messageId: string,
+    bubbleKey: string | undefined,
+    lookup: typeof messageOf | typeof incomingMessageOf = messageOf,
+  ) => {
+    const at = latest.current;
+    const state = client.store.get();
+    const live = state.transcripts[at.taskKey];
+    if (
+      !at.transcript ||
+      !live ||
+      live.sessionId !== at.transcript.sessionId ||
+      elsewhere(at.opened, gatewayStamp(state.connection)) ||
+      !lookup(live, messageId, bubbleKey)
+    )
+      return null;
+    return lookup(at.transcript, messageId, bubbleKey);
+  };
+
+  const prepareRead = (
+    messageId: string,
+    bubbleText: string,
+    bubbleKey: string | undefined,
+    priority?: "low",
+    incoming?: boolean,
+  ): MessageRead | { text: string } | null => {
+    const at = latest.current;
+    const lookup = incoming ? incomingMessageOf : messageOf;
+    const message = messageAtPress(messageId, bubbleKey, lookup);
+    if (!message) return null;
+    if (!message.cut) return { text: shownSource(bubbleText, redact) };
+    const cut = message.cut;
+    const shownStart = () => {
+      const marker = cut.clipped && bubbleText.endsWith(GATEWAY_CUT_NOTE) ? GATEWAY_CUT_NOTE : "";
+      const text = bubbleText.slice(0, bubbleText.length - marker.length);
+      return shownSource(redactExcerpt(text) + marker, redact);
+    };
+    const matches = (transcript: Transcript | undefined) => {
+      if (transcript === undefined || transcript.sessionId !== at.transcript?.sessionId)
+        return false;
+      if (transcript === at.transcript) return true;
+      const shown = lookup(transcript, messageId, bubbleKey);
+      return (
+        shown?.role === message.role &&
+        shown.text === message.text &&
+        shown.cut?.itemId === cut.itemId &&
+        shown.cut.messageId === cut.messageId &&
+        shown.cut.clipped === cut.clipped
+      );
+    };
+    const current = () => {
+      const now = latest.current;
+      // The store can move before the chat draws its next snapshot.
+      const state = client.store.get();
+      return (
+        still({ taskKey: at.taskKey, stamp: at.opened }, false) &&
+        now.visit === at.visit &&
+        !now.covered &&
+        sameStamp(at.opened, gatewayStamp(now.connection)) &&
+        sameStamp(at.opened, gatewayStamp(state.connection)) &&
+        matches(now.transcript) &&
+        matches(state.transcripts[at.taskKey])
+      );
+    };
+    return {
+      visit: at.visit,
+      current,
+      shownStart,
+      read: async () => {
+        if (!current()) return null;
+        try {
+          const reads = {
+            read: (itemId: string) =>
+              send({
+                type: "readHistoryItem",
+                key: at.taskKey,
+                itemId,
+                ...(priority ? { priority } : {}),
+              }),
+          };
+          const text =
+            message.role === "incoming"
+              ? await wholeIncomingText(message, reads)
+              : await wholeMessageText(message, reads);
+          return current() ? { text: shownSource(text, redact) } : null;
+        } catch (error: unknown) {
+          const reason = error instanceof Error ? error.message : String(error);
+          if (!current() || reason === WHOLE_READ_TASK_CHANGED) return null;
+          return { text: shownStart(), failure: refusalWords(reason, redact) };
+        }
+      },
+    };
+  };
+
+  const copy = async (messageId: string, text: string, bubbleKey?: string) => {
+    const whole = prepareRead(messageId, text, bubbleKey);
+    if (!whole) return;
+    if ("text" in whole) return copyAndSay(whole.text);
+    if (copyInFlight.current === whole.visit) return;
+    if (!whole.current()) {
+      if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
+      return;
+    }
+    copyInFlight.current = whole.visit;
+    setCopying(whole.visit);
+    say(W.reading);
+    try {
+      const result = await whole.read();
+      if (!result || !whole.current()) return;
+      if (result.failure === undefined) {
+        await copyAndSay(result.text);
+      } else {
+        const failure = `${CUT_WORDS.copyFailed} ${result.failure} ${CUT_WORDS.notice}`;
+        say(failure);
+        sheet(failure, [
+          {
+            label: W.copyShown,
+            writes: false,
+            act: () => {
+              if (whole.current()) void copyAndSay(whole.shownStart(), W.copiedShown);
+            },
+          },
+        ]);
+      }
+    } finally {
+      if (copyInFlight.current === whole.visit) {
+        copyInFlight.current = null;
+        if (mounted.current) setCopying(null);
+      }
+    }
+  };
+
+  const readSelection = (selection: Selection, whole: MessageRead) => {
+    const pending = { ...selection, result: null, whole };
+    setSelecting(pending);
+    void whole.read().then((result) => {
+      if (mounted.current)
+        setSelecting((now) => (now === pending ? (result ? { ...now, result } : null) : now));
+    });
+  };
+  const select = (messageId: string, text: string, bubbleKey?: string, incoming = false) => {
+    const draft = here(latest.current);
+    const whole = prepareRead(messageId, text, bubbleKey, undefined, incoming);
+    if (!whole) return;
+    const selection = { draft, messageId, bubbleKey, incoming, result: null };
+    if ("text" in whole) setSelecting({ ...selection, result: whole });
+    else if (whole.current()) readSelection(selection, whole);
+  };
+  const [last] = useState(() => createLast<object>());
+  const canReadWhole = sameGateway && connection.status === "connected";
+  const drawn = last([botName, writes, canReadWhole, transcript?.reactions, quoted], () => ({}));
+  const env = useCurrent<MessageEnv>(
+    transcript
+      ? {
+          taskKey,
+          transcript,
+          botName,
+          writes,
+          scrolls: () => scrolls.current,
+          reply: (target) => setReplying({ draft: here(latest.current), target }),
+          threads,
+          openThread: (id) => {
+            if (covered || left || !threads.has(id)) return;
+            Keyboard.dismiss();
+            setThread({ id, taskKey, sessionId: transcript.sessionId });
+          },
+          quoted,
+          copy: (id, text, key) => void copy(id, text, key),
+          canReadWhole,
+          select,
+          selectIncoming: (id, text) => select(id, text, undefined, true),
+          sheet,
+          writable: () => still({ taskKey, stamp: opened }, true),
+          drawn,
+        }
+      : null,
+  );
+  return {
+    env,
+    threads,
+    renderThread: (rows: readonly ChatShownRow[]) =>
+      openThread && (
+        <ReplyThread
+          chatRows={rows}
+          taskReadKey={draftKey(opened, taskKey)}
+          messageId={openThread.id}
+          thread={threads.get(openThread.id)}
+          botName={botName}
+          connected={connection.status === "connected"}
+          hasMore={transcript?.hasMore ?? false}
+          prepareRead={
+            sameGateway && connection.status === "connected"
+              ? (id, text, key) => {
+                  const read = prepareRead(id, text, key, "low");
+                  return read && "read" in read ? read : null;
+                }
+              : null
+          }
+          onClose={() => setThread(null)}
+          onReply={
+            sameGateway && writes
+              ? (target) => {
+                  if (
+                    latest.current.visit !== visit ||
+                    !env?.writable() ||
+                    !messageAtPress(target.messageId, undefined)
+                  )
+                    return;
+                  env.reply(target);
+                  setThread(null);
+                }
+              : null
+          }
+        />
+      ),
+    /** The message the composer replies to, where the connection writes. */
+    replying: writes && replying && replying.draft === here() ? replying.target : null,
+    /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
+    sent: (messageId: string, target: ReplyTarget) =>
+      setQuoted((all) => new Map(all).set(messageId, target)),
+    /** The conversation scrolled, by the reader or by itself. */
+    scrolled: () => {
+      scrolls.current += 1;
+    },
+    /** Clear the reply; with an id, only if it still names that message. */
+    clearReply: (messageId?: string) =>
+      setReplying((now) =>
+        messageId === undefined || now?.target.messageId === messageId ? null : now,
+      ),
+    copying: copying === visit && !left,
+    sheet: open && (!open.whole || !left) && (
+      <SelectText
+        result={open.result}
+        whole={open.whole !== undefined}
+        canUse={open.whole?.current ?? (() => !!messageAtPress(open.messageId, open.bubbleKey))}
+        onRetry={retry && (() => readSelection(open, retry))}
+        onAddToChat={
+          writes
+            ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
+            : null
+        }
+        onClose={() => setSelecting(null)}
+      />
+    ),
+  };
+}
+
+/** A message's choices as VoiceOver offers them on the message, and what each does. */
+type Spoken = {
+  accessibilityActions: AccessibilityActionInfo[];
+  onAccessibilityAction: (event: AccessibilityActionEvent) => void;
+};
+
+/**
+ * Inside a bot's bubble that can be held: VoiceOver's custom actions for each part it reads, so
+ * its links stay parts of their own (`Markdown`).
+ */
+const HeldText = createContext<Spoken | null>(null);
+
+export const useHeldText = () => useContext(HeldText);
+
+/** A held bubble's press: how long, and what the finger going down and staying does. */
+type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
+const HeldPress = createContext<Press | null>(null);
+
+/** Inside a message of files alone that can be held: the hold, for a picture's own press. */
+export const useHeldPress = () => useContext(HeldPress);
+
+/**
+ * The content of a sideways scroller in a bot's bubble that can be held (a table, a code block):
+ * it takes the hold itself. React Native's iOS scroll view doesn't scroll while a view above it
+ * holds the touch (`_shouldDisableScrollInteraction`), so the touch is held below the scroller: a
+ * sideways drag scrolls it and cancels the hold, and a hold there opens the menu. Elsewhere it is
+ * a plain view.
+ */
+export function HeldContent({ style, children }: { style?: ViewStyle; children: ReactNode }) {
+  const press = useContext(HeldPress);
+  return press ? (
+    <Pressable accessible={false} {...press} style={style}>
+      {children}
+    </Pressable>
+  ) : (
+    <View style={style}>{children}</View>
+  );
+}
+
+/**
+ * A bubble that can be held, drawn with `style`: a message with the gateway's id of its row, in
+ * a chat with its transcript. Its reactions come under it. Any other bubble is drawn as it is.
+ * `text` is what this bubble shows, which Copy, Select Text and Reply take.
+ */
+export function HeldMessage(
+  props: Omit<Held, "env" | "messageId"> & {
+    env: MessageEnv | null | undefined;
+    messageId: string | undefined;
+  },
+) {
+  const { env, messageId, testID, style, children } = props;
+  if (!env || !messageId)
+    return (
+      <View testID={testID} style={style}>
+        {children}
+      </View>
+    );
+  return <HeldBubble {...props} env={env} messageId={messageId} />;
+}
+
+type DraftControls = {
+  discarded: boolean;
+  busy: boolean;
+  change?: ((remove: boolean) => void) | undefined;
+};
+
+export const DraftReaction = createContext<DraftControls | undefined>(undefined);
+
+type Held = {
+  env: MessageEnv;
+  messageId: string;
+  bubbleKey?: string;
+  text: string;
+  /** What a reply names when the message has no words: its files' names. */
+  quote?: string;
+  /** Its parts keep their own presses and VoiceOver elements, each with the actions: a bot's. */
+  parts?: boolean;
+  side: "user" | "bot";
+  testID: string;
+  style: StyleProp<ViewStyle>;
+  children: ReactNode;
+  hasDraft?: boolean;
+};
+
+function HeldBubble(props: Held) {
+  const {
+    env,
+    messageId,
+    bubbleKey,
+    text: bubbleText,
+    quote,
+    side,
+    testID,
+    style,
+    children,
+    hasDraft = false,
+  } = props;
+  const parts = props.parts ?? side === "bot";
+  const { send, redact } = useRuntime();
+  const [pending, setPending] = useState<PendingReaction[]>([]);
+  const [refused, setRefused] = useState<string | null>(null);
+  const counter = useRef(0);
+  const writingDraft = useRef(false);
+  // How many times the conversation had scrolled when the finger went down.
+  const heldAt = useRef<number | null>(null);
+  // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
+  // taken away by what the message shows then, the words Copy takes then.
+  const live = useRef<{ act: (action: MessageAction) => void; react: (emoji: string) => void }>(
+    null,
+  );
+  // The task's own entry only: a row id such as "constructor" names none.
+  const reactions = env.transcript.reactions;
+  const listed =
+    reactions && Object.hasOwn(reactions, messageId) ? reactions[messageId] : undefined;
+  const shown = shownReactions(listed, pending);
+  const reacts = env.writes && reactsIn(env.transcript);
+  const actions = messageActions({
+    writes: env.writes,
+    reacts: reactsIn(env.transcript),
+    words: bubbleText.trim() !== "",
+  });
+  const text = () => shownSource(bubbleText, redact);
+
+  const react = (
+    emoji: string,
+    remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine),
+    done?: () => void,
+  ) => {
+    const id = (counter.current += 1);
+    setRefused(null);
+    setPending((all) => [...all, { id, emoji, remove }]);
+    const settled = () => {
+      done?.();
+      setPending((all) => all.filter((each) => each.id !== id));
+    };
+    send({ type: "setReaction", key: env.taskKey, messageId, emoji, remove }).then(
+      () => {
+        settled();
+        say(reactionSaid(emoji, remove));
+      },
+      (error: unknown) => {
+        settled();
+        const words = redact(reactionRefused(error));
+        setRefused(words);
+        say(words);
+      },
+    );
+  };
+  const chooseReaction = () =>
+    env.sheet(
+      "",
+      REACTIONS.map(({ emoji, name }) => ({
+        label: `${emoji} ${name}`,
+        writes: true,
+        act: () => live.current?.react(emoji),
+      })),
+    );
+  const changeDraft = (remove: boolean) => {
+    if (writingDraft.current || !env.writable()) return;
+    writingDraft.current = true;
+    react(DRAFT_DISCARD_EMOJI, remove, () => {
+      writingDraft.current = false;
+    });
+  };
+  const act = (action: MessageAction) => {
+    if (action === "reply") {
+      const target = replyTarget(env.transcript, messageId, env.botName);
+      if (target)
+        env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
+    } else if (action === "react") chooseReaction();
+    else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
+    else env.select(messageId, bubbleText, bubbleKey);
+  };
+  const openMenu = () =>
+    env.sheet(
+      messageTime(env.transcript, messageId),
+      actions.map((action) => ({
+        label: W[action],
+        writes: action === "reply" || action === "react",
+        act: () => live.current?.act(action),
+      })),
+    );
+  useLayoutEffect(() => {
+    live.current = { act, react };
+  });
+  const press: Press = {
+    delayLongPress: HOLD_MS,
+    onPressIn: () => {
+      heldAt.current = env.scrolls();
+    },
+    onLongPress: () => {
+      // The conversation moved under the finger: no menu, and it stays where it went.
+      if (heldAt.current === env.scrolls()) openMenu();
+    },
+  };
+  const spoken: Spoken = {
+    accessibilityActions: actions.map((action) => ({ name: action, label: W[action] })),
+    onAccessibilityAction: ({ nativeEvent }) => {
+      const action = actions.find((each) => each === nativeEvent.actionName);
+      if (action) act(action);
+    },
+  };
+
+  return (
+    <>
+      <Pressable
+        testID={testID}
+        // Your words are one element; a bot's message, or your files, keep their parts, each with
+        // the same actions.
+        accessible={!parts}
+        {...(parts ? {} : spoken)}
+        {...press}
+        style={style}
+      >
+        <HeldText.Provider value={parts ? spoken : null}>
+          <HeldPress.Provider value={parts ? press : null}>
+            {hasDraft ? (
+              <DraftReaction.Provider
+                value={{
+                  discarded: draftDiscarded(listed),
+                  busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
+                  change: reacts ? changeDraft : undefined,
+                }}
+              >
+                {children}
+              </DraftReaction.Provider>
+            ) : (
+              children
+            )}
+          </HeldPress.Provider>
+        </HeldText.Provider>
+      </Pressable>
+      <Reactions
+        shown={reactionBadges(shown, hasDraft)}
+        side={side}
+        reacts={reacts}
+        onPress={(emoji) => env.writable() && react(emoji)}
+      />
+      {refused && (
+        <Txt
+          testID="reaction-refused"
+          accessibilityLabel={`${W.reactionFailed}. ${refused}`}
+          size={S["text-sm"]}
+          color="danger"
+          style={{ alignSelf: side === "user" ? "flex-end" : "flex-start", paddingHorizontal: 14 }}
+        >
+          {refused}
+        </Txt>
+      )}
+    </>
+  );
+}
+
+/**
+ * The reactions on a message, as small badges under it: its emoji and its count, yours on the
+ * accent's soft fill, 28 points tall. Where the connection writes and the gateway takes
+ * reactions, each is a button 44 points each way around its badge that adds yours or takes yours
+ * away.
+ */
+function Reactions({
+  shown,
+  side,
+  reacts,
+  onPress,
+}: {
+  shown: ReturnType<typeof shownReactions>;
+  side: "user" | "bot";
+  reacts: boolean;
+  onPress: (emoji: string) => void;
+}) {
+  const { c } = useTheme();
+  if (shown.length === 0) return null;
+  return (
+    <View
+      testID="reactions"
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: side === "user" ? "flex-end" : "flex-start",
+        columnGap: S["space-1"],
+        // A button's own bounds hold the room around its badge.
+        marginTop: reacts ? 0 : S["space-1"],
+      }}
+    >
+      {shown.map((reaction) => {
+        const pill: ViewStyle = {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: S["space-1"],
+          minHeight: 28,
+          minWidth: TOUCH.taskRow,
+          paddingHorizontal: S["space-2"],
+          borderRadius: 999,
+          borderWidth: 1,
+          borderColor: reaction.mine ? c["accent-line"] : c.border,
+          backgroundColor: reaction.mine ? c["accent-soft"] : c["bg-bubble"],
+        };
+        const inside = (
+          <>
+            <Txt size={S["text-sm"]}>{reaction.emoji}</Txt>
+            <Txt size={S["text-sm"]} color={reaction.mine ? "text" : "text-muted"}>
+              {String(reaction.count)}
+            </Txt>
+          </>
+        );
+        return reacts ? (
+          <Pressable
+            key={reaction.emoji}
+            testID="reaction"
+            accessibilityRole="button"
+            accessibilityLabel={reactionName(reaction, true)}
+            accessibilityState={{ selected: reaction.mine }}
+            onPress={() => onPress(reaction.emoji)}
+            style={{ minHeight: TOUCH.taskRow, minWidth: TOUCH.taskRow, justifyContent: "center" }}
+          >
+            <View style={pill}>{inside}</View>
+          </Pressable>
+        ) : (
+          <View
+            key={reaction.emoji}
+            testID="reaction"
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={reactionName(reaction, false)}
+            style={pill}
+          >
+            {inside}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Above a reply: what it answers, in the desktop's words. */
+export function ReplyQuote({
+  reference,
+  env,
+}: {
+  reference: { id: string; text: string | null; sender: string | null };
+  env: MessageEnv | null | undefined;
+}) {
+  const { redact, redactExcerpt = redact } = useRuntime();
+  const parent = reference.text === null ? env?.threads.get(reference.id)?.parent[0] : undefined;
+  let text = reference.text === null ? null : shownSource(redactExcerpt(reference.text), redact);
+  let sender = reference.sender;
+  if (parent && env) {
+    const words = threadRowWords(parent, redact, redactExcerpt);
+    text = words.text || words.files.join(", ") || null;
+    sender ??= parent.item.role === "user" ? "You" : env.botName;
+  }
+  const words = replyQuoteWords({ text, sender: sender && redactExcerpt(sender) });
+  return <QuoteLine words={words} onPress={() => env?.openThread(reference.id)} />;
+}
+
+/** Above a reply still in the outbox: what it answers, as this device shows that message. */
+export function OutboxQuote({
+  env,
+  messageId,
+}: {
+  env: MessageEnv | null | undefined;
+  messageId: string;
+}) {
+  const { redact } = useRuntime();
+  const replyToId = env?.transcript.outbox.find((each) => each.id === messageId)?.replyToId;
+  if (!env || !replyToId) return null;
+  const shown = (text: string) => shownSource(text, redact);
+  const chosen = env.quoted.get(messageId);
+  return (
+    <QuoteLine
+      onPress={() => env.openThread(replyToId)}
+      words={redact(
+        chosen
+          ? replyQuoteWords(chosen)
+          : outboxQuoteWords(env.transcript, replyToId, env.botName, shown),
+      )}
+    />
+  );
+}
+
+function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      testID="reply-quote"
+      accessibilityRole="button"
+      accessibilityLabel={`Replying to ${words}`}
+      accessibilityHint="Opens the thread"
+      onPress={() => onPress()}
+      style={{
+        alignSelf: "flex-end",
+        flexDirection: "row",
+        alignItems: "center",
+        gap: S["space-1"],
+        minHeight: TOUCH.taskRow,
+        maxWidth: "78%",
+      }}
+    >
+      <View
+        style={{
+          flexShrink: 1,
+          borderLeftWidth: 2,
+          borderLeftColor: c["border-strong"],
+          paddingLeft: S["space-2"],
+        }}
+      >
+        <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+          {words}
+        </Txt>
+      </View>
+      <ChevronIcon size={14} color={c["text-muted"]} />
+    </Pressable>
+  );
+}
+
+/** Above the composer while a reply is written: the message it answers, and Clear. */
+export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: () => void }) {
+  const { c } = useTheme();
+  return (
+    <View
+      testID="reply-bar"
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: S["space-2"],
+        marginHorizontal: S["space-4"],
+        marginBottom: S["space-2"],
+      }}
+    >
+      <View
+        accessible
+        accessibilityLabel={`${replyingTo(target)}: ${target.text}`}
+        style={{
+          flex: 1,
+          borderLeftWidth: 2,
+          borderLeftColor: c["accent-line"],
+          paddingLeft: S["space-2"],
+        }}
+      >
+        <Txt size={S["text-sm"]} weight="medium" color="text-muted">
+          {replyingTo(target)}
+        </Txt>
+        <Txt testID="reply-bar-text" size={S["text-sm"]} color="text-faint" numberOfLines={2}>
+          {target.text}
+        </Txt>
+      </View>
+      <Pressable
+        testID="reply-clear"
+        accessibilityRole="button"
+        accessibilityLabel={W.clearReply}
+        hitSlop={(TOUCH.taskRow - 32) / 2}
+        onPress={() => onClear()}
+        style={({ pressed }) => ({
+          width: 32,
+          height: 32,
+          borderRadius: 16,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+        })}
+      >
+        <CloseIcon color={c["text-muted"]} />
+      </Pressable>
+    </View>
+  );
+}
+
+/** Your words as they read: lines that start with ">" as block quotes, the rest as written. */
+export function SentText({
+  text,
+  color,
+  selectable = false,
+}: {
+  text: string;
+  color: ColorToken;
+  selectable?: boolean;
+}) {
+  const parts = quoteParts(text);
+  if (parts.length === 1 && !parts[0]!.quote)
+    return <SentTextBody text={text} color={color} selectable={selectable} />;
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      {parts.map((part, index) =>
+        part.quote ? (
+          <View key={index} testID="sent-quote">
+            <QuotedBody text={part.text} color={color} selectable={selectable} />
+          </View>
+        ) : (
+          <SentTextBody key={index} text={part.text} color={color} selectable={selectable} />
+        ),
+      )}
+    </View>
+  );
+}
+
+/** A block quote inside your bubble: a rule in the bubble's text colour, the words beside it. */
+function QuotedBody({
+  text,
+  color,
+  selectable,
+}: {
+  text: string;
+  color: ColorToken;
+  selectable: boolean;
+}) {
+  const { c } = useTheme();
+  return (
+    <View
+      style={{
+        borderLeftWidth: 2,
+        borderLeftColor: c[color],
+        paddingLeft: S["space-3"],
+        opacity: 0.85,
+      }}
+    >
+      <SentTextBody text={text} color={color} selectable={selectable} />
+    </View>
+  );
+}
+
+function SentTextBody({
+  text,
+  color,
+  selectable,
+}: {
+  text: string;
+  color: ColorToken;
+  selectable: boolean;
+}) {
+  const links = useContext(ThreadLinksContext);
+  const held = useHeldText();
+  const nodes = links && color === "bubble-user-text" ? sentThreadLinks(text) : null;
+  return nodes ? (
+    <ThreadLine
+      nodes={nodes}
+      mine
+      spoken={held}
+      renderText={(nodes) => (
+        <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+          {inlineText(nodes)}
+        </Txt>
+      )}
+    />
+  ) : (
+    <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+      {text}
+    </Txt>
+  );
+}

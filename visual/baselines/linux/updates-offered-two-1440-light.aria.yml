@@ -1,33 +1,28 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
-    - button "Skills"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - heading "Clawtrate on this device" [level=4]
+    - group "Update status":
+      - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is available.
+      - button "Download"
+    - text: Update track
     - radiogroup "Update track":
-      - text: Update track
       - radio "Stable" [checked]
       - text: Stable
       - radio "Beta"
       - text: Beta
-    - group "Update status":
-      - term: Updates
-      - definition: Clawtrate 0.2.0 is offered by the update source.
-      - button "Download"
-      - paragraph: Downloads Clawtrate 0.2.0, only when you choose to.
-    - status: Clawtrate 0.2.0 is offered by the update source.
+    - text: Download updates in the background Downloads Clawtrate 0.2.0, only when you choose to.
+    - switch "Download updates in the background"
+    - group: Build details
+    - button "Credits and licenses"
+    - status: Clawtrate 0.2.0 is available.

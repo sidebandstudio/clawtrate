@@ -48,7 +48,7 @@ async function openMemory(page: Page) {
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const memory = page.getByTestId("memory-page");
-  await expect(memory.getByRole("heading", { name: "Root memory" })).toBeVisible();
+  await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();
   return memory;
 }
 
@@ -89,28 +89,29 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => gateway?.close());
 
-test("F-211: reads a bot's stored memory, scope, and revision without requesting admin", async ({
+test("F-211: reads a bot's stored memory as plain items, with no controls and no ask for access", async ({
   page,
 }) => {
   const memory = await openMemory(page);
   const item = memory.getByRole("listitem").filter({ hasText: original });
-  await expect(item).toContainText("MEMORY.md · Otto only");
-  await expect(item).toContainText(`Revision ${(await root()).hash?.slice(0, 7)}, changed `);
-  await expect(item).toContainText("Who saved this revision isn't recorded.");
-  await expect(item).toContainText("Search for this revision is unconfirmed.");
-  await expect(memory.getByRole("button", { name: "Request admin access" })).toBeVisible();
+  await expect(item).toHaveText(original);
+  await expect(memory.getByText(/\.md\b/)).toHaveCount(0);
+  await expect(memory.getByRole("button", { name: "Request admin access" })).toHaveCount(0);
   await expect(memory.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
 });
 
-test("F-212: edits a root item after an explicit admin request", async ({ page }) => {
-  const memory = await openMemory(page);
-  const access = memory.getByRole("button", { name: "Request admin access" });
-  await access.click();
-  await expect(memory.getByText("Waiting for the gateway's owner.")).toBeVisible();
+test("F-212: edits a root item after an explicit admin request in the bot's settings", async ({
+  page,
+}) => {
+  let memory = await openMemory(page);
+  await memory.getByRole("button", { name: "Back to settings" }).click();
+  await page.getByRole("button", { name: "Request admin access" }).first().click();
   await approve();
   await expect(page.getByTestId("admin-bar")).toContainText("Admin access granted.", {
     timeout: 30_000,
   });
+  await page.getByRole("button", { name: "Memory", exact: true }).click();
+  memory = page.getByTestId("memory-page");
   const item = memory.getByRole("listitem").filter({ hasText: original });
   await item.getByRole("button", { name: "Edit", exact: true }).click();
   await memory.getByLabel("Memory text").fill(revised);
@@ -135,11 +136,9 @@ test("F-212: edits a root item after an explicit admin request", async ({ page }
   expect(await askMemory()).toBe(revised);
 });
 
-test("F-377: adds root memory; note writes wait on the plugin's recorded review", async ({
-  page,
-}) => {
+test("F-377: adds to what the bot remembers", async ({ page }) => {
   const memory = await openMemory(page);
-  await memory.getByRole("button", { name: "Add memory" }).click();
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
   await memory.getByLabel("Memory text").fill(added);
   await memory.getByRole("button", { name: "Save memory" }).click();
   await expect(memory.getByRole("listitem").filter({ hasText: added })).toBeVisible({
@@ -147,20 +146,9 @@ test("F-377: adds root memory; note writes wait on the plugin's recorded review"
   });
   expect((await root()).content).toContain(added);
   expect(await askMemory()).toContain(added);
-
-  await memory.getByRole("button", { name: "Add memory" }).click();
-  const saveIn = memory.getByLabel("Save in");
-  await expect(saveIn).toBeVisible();
-  await expect(saveIn.locator("option")).toHaveCount(2);
-  await expect(
-    memory.getByText(
-      "Notes are read-only here until the memory plugin's security review is recorded.",
-    ),
-  ).toBeVisible();
-  await memory.getByRole("button", { name: "Cancel" }).click();
 });
 
-test("F-377: About you stays a destination for an empty file while note writes are held", async ({
+test("F-377: what the bot knows about you can be added to when it holds nothing", async ({
   page,
 }) => {
   const user = await gateway.request<{ file: { hash?: string } }>("agents.files.get", {
@@ -174,9 +162,8 @@ test("F-377: About you stays a destination for an empty file while note writes a
     ...(user.file.hash ? { expectedHash: user.file.hash } : { expectedMissing: true }),
   });
   const memory = await openMemory(page);
-  await expect(memory.getByText("No text stored in USER.md.")).toBeVisible();
-  await memory.getByRole("button", { name: "Add memory" }).click();
-  await memory.getByLabel("Save in").selectOption("USER.md");
+  await expect(memory.getByText("Nothing saved yet.")).toBeVisible();
+  await memory.getByRole("button", { name: "Add something Otto knows about you" }).click();
   await memory.getByLabel("Memory text").fill("Prefers plain summaries on Friday.");
   await memory.getByRole("button", { name: "Save memory" }).click();
   await expect(
@@ -260,15 +247,14 @@ test("F-211: a root file that fails its first load stands alone beside itself", 
   });
   const memory = await openMemory(page);
   const alert = memory.getByRole("alert");
-  await expect(alert).toContainText("MEMORY.md", { timeout: 15_000 });
-  await expect(alert).toContainText("too large");
+  await expect(alert).toContainText("too large", { timeout: 15_000 });
   // The other root file and the notes list stayed usable.
   await expect(
     memory.getByRole("listitem").filter({ hasText: "Prefers plain summaries" }),
   ).toBeVisible();
-  await expect(memory.getByRole("heading", { name: "Notes" })).toBeVisible();
-  await expect(memory.getByText("No notes.")).toBeVisible();
-  await expect(memory.getByRole("button", { name: "Add memory" })).toBeVisible();
+  await expect(
+    memory.getByRole("button", { name: "Add something Otto knows about you" }),
+  ).toBeVisible();
   const { hash: restoredHash } = await root();
   await gateway.request("agents.files.set", {
     agentId,

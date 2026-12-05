@@ -917,16 +917,17 @@ describe("a return after the launch that brought the app back found no process",
   function inFront(
     home: ReturnType<typeof maestro>,
     device: ReturnType<typeof simctl>,
-    ...dirs: string[]
+    dir: string,
+    before: AppProcess = { pid: "4242" },
   ) {
     const notices: string[] = [];
     const done = backInFront(home.wait, {
       since: SINCE,
-      before: { pid: "4242" },
+      before,
       noProcess: true,
       annotate: async (message, type) => notices.push(`${type}: ${message}`),
       run: device.run,
-      reports: dirs,
+      reports: [dir],
     });
     return { done, notices };
   }
@@ -1006,19 +1007,26 @@ describe("a return after the launch that brought the app back found no process",
       expect(device.runs).toHaveLength(1);
     });
 
-    it("fails at once when the app has no process, and names the launch", async () => {
+    it("fails at once when the app has no process, with why it ended, and names the launch", async () => {
       const home = maestro(false, true);
-      const device = simctl(processes());
+      const device = simctl(processes(), deviceLog(launchd(4242, 2, 9)));
       const { done, notices } = inFront(home, device, reports());
+      const gone = `the app's process isn't running, and ${NO_CRASH}. ${logSays("domain signal (2), code 9")}`;
       expect(await failure(done)).toBe(
-        [
-          MISSED,
-          LAUNCH_NO_PROCESS,
-          `When Home didn't show, the app's process isn't running, and ${NO_CRASH}.`,
-        ].join("\n"),
+        [MISSED, LAUNCH_NO_PROCESS, `When Home didn't show, ${gone}`].join("\n"),
+      );
+      expect(device.runs).toHaveLength(2);
+      expect(notices[0]).toBe(NOTICE);
+      expect(notices[1]).toBe(`notice: Home didn't show after the app was brought back: ${gone}`);
+    });
+
+    it("looks for no exit record when the app had no process when it left", async () => {
+      const device = simctl(processes());
+      const { done } = inFront(maestro(false, true), device, reports(), { pid: null });
+      expect(await failure(done)).toContain(
+        `When Home didn't show, the app's process isn't running, and ${NO_CRASH}.`,
       );
       expect(device.runs).toHaveLength(1);
-      expect(notices[0]).toBe(NOTICE);
     });
 
     it("fails at once when the launch once more finds no process too, names both, and doesn't launch it a third time", async () => {

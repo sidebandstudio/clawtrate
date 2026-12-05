@@ -1,0 +1,172 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Write up the garden plan, with the plant index and the watering note.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here they are, with the script and a sketch of the beds.
+    - button "garden-plan.md, Markdown, 3.5 KB. Open in the Work pane.": garden-plan.md Markdown · 3.5 KB
+    - button "Save garden-plan.md": Save
+    - status
+    - button "plant-index.md, Markdown, 7.2 KB. Open in the Work pane.": plant-index.md Markdown · 7.2 KB
+    - button "Save plant-index.md": Save
+    - status
+    - button "watering-note.md, Markdown, 51 B. Open in the Work pane.": watering-note.md Markdown · 51 B
+    - button "Save watering-note.md": Save
+    - status
+    - button "water_beds.py, Code, 104 B. Open in the Work pane.": water_beds.py Code · 104 B
+    - button "Save water_beds.py": Save
+    - status
+    - text: "# Water each bed # Twice in a dry week BEDS = 4 for bed in range(BEDS): print('water bed', bed + 1)"
+    - button "Copy the text of water_beds.py": Copy
+    - button "Open water_beds.py in the Work pane": Open in the pane
+    - button "bed-sketch.png, Picture, 127 B. Open in the Work pane.": bed-sketch.png Picture · 127 B
+    - button "Save bed-sketch.png": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "garden-plan.md" [level=3]
+    - button "About garden-plan.md"
+    - button "Outline" [expanded]
+    - button "Find in this file"
+    - button "Compare garden-plan.md with another file"
+    - button "Download garden-plan.md"
+    - button "Copy the text of garden-plan.md"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 9
+    - button "Next file"
+    - tablist "View":
+      - tab "Preview" [selected]
+      - tab "Source"
+    - menu "Outline":
+      - menuitem "Garden plan, level 1": Garden plan
+      - menuitem "Beds, level 2": Beds
+      - menuitem "North bed, level 3": North bed
+      - menuitem "South bed, level 3": South bed
+      - menuitem "Soil, level 2": Soil
+      - menuitem "Seed list, level 2": Seed list
+      - menuitem "Watering <b>schedule</b>, level 2": Watering <b>schedule</b>
+      - menuitem "Rain barrel, level 3": Rain barrel
+      - menuitem "Costs, level 2": Costs
+      - menuitem "What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the…, level 2": What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the…
+    - heading "Garden plan" [level=1]
+    - paragraph: Four raised beds, a herb strip and a compost corner, planned over two weekends.
+    - heading "Beds" [level=2]
+    - paragraph: The layout of the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - paragraph: The path between the beds took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "North bed" [level=3]
+    - paragraph: The north bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "South bed" [level=3]
+    - paragraph: The south bed took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "Soil" [level=2]
+    - paragraph: The soil test took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - paragraph: The compost order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "Seed list" [level=2]:
+      - link "Seed list":
+        - /url: https://seeds.example/list
+    - list:
+      - listitem: Beans, two rows
+      - listitem: Lettuce, every three weeks
+      - listitem: Carrots, in the south bed
+    - paragraph: The seed order took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "Watering <b>schedule</b>" [level=2]
+    - paragraph: The watering took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - code: print("water", 2, "litres")
+    - button "Copy the code"
+    - status
+    - heading "Rain barrel" [level=3]
+    - paragraph: The rain barrel took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "Costs" [level=2]
+    - paragraph: The costs took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - heading "What we would change next year if the spring is as wet as this one was, the shed is still where it stands now, and the hedge along the lane is finally cut back" [level=2]
+    - paragraph: The list of changes took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+    - paragraph: The last walk round took most of the weekend. We measured each bed twice, wrote the numbers on the shed door, and checked them again on Sunday morning before anything went into the ground. Next season we will start a week earlier and keep the same notebook.
+  - status
+- status

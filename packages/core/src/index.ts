@@ -1,8 +1,10 @@
+export { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 export * from "./types.ts";
 export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
 export * from "./mapping.ts";
+export * from "./fast-mode.ts";
 export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
@@ -12,7 +14,8 @@ export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
 export * from "./runs.ts";
 export * from "./not-run.ts";
-export { failedByRow } from "./quiet-end.ts";
+export * from "./no-reply.ts";
+export { failedByRow, OVERSIZED_PLACEHOLDER } from "./quiet-end.ts";
 export { MAX_QUIET_TAIL_READS, QUIET_TAIL_CHARS, QUIET_TAIL_ROWS } from "./quiet-tails.ts";
 export * from "./approvals.ts";
 export * from "./approval-refusals.ts";
@@ -20,27 +23,44 @@ export * from "./cards.ts";
 export * from "./started-task-card.ts";
 export * from "./actions.ts";
 export * from "./action-feed.ts";
+export * from "./late-questions.ts";
+export * from "./open-questions.ts";
 export * as actionWords from "./action-words.ts";
 export * from "./attachments.ts";
 export * from "./files.ts";
 export * from "./pictures.ts";
 export * from "./chat-files.ts";
+export * from "./handed-files.ts";
 export * from "./bot-names.ts";
+export * from "./diagnostics.ts";
+export * from "./diagnostics-bot.ts";
+export * from "./bot-label.ts";
+export * from "./bot-picture.ts";
+export * from "./instructions.ts";
+export * from "./bot-job.ts";
+export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
+export * from "./desktop.ts";
+export * from "./this-mac.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";
+export * from "./found-accounts.ts";
 export * from "./routines.ts";
 export * from "./search.ts";
 export {
   AdminNeededError,
+  PictureSaveRefused,
   isActive as isSignInActive,
   type CreateBotInput,
   type CreatedBot,
 } from "./accounts-engine.ts";
 export * from "./sidebar.ts";
+export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./gateway-settings.ts";
+export * from "./gateway-schema.ts";
 export {
   COUNT_AFTER_RUN_MS,
   COUNT_COUNTING_MS,
@@ -52,62 +72,59 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export { plainTaskName, REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
+export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
+export * from "./phone-code.ts";
 export * from "./device-approval.ts";
+export * from "./bot-copy.ts";
+export * from "./bot-file.ts";
 export * from "./bot-delete.ts";
-export * from "./sidebar.ts";
-export * from "./task-actions.ts";
-export * from "./waiting.ts";
 export * from "./file-paths.ts";
 export * from "./check-ins.ts";
 export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
+export * from "./quotes.ts";
 export * from "./chat-link.ts";
+export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
-export { fromBase64, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
-export { worstCase, type Bound, type Digest } from "./bounds.ts";
+export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
+export { jsonTextLength, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
 export * from "./owners.ts";
 export * from "./remote-bridge.ts";
-export { utf8Length } from "./encoding.ts";
 export * from "./scopes.ts";
 export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
+export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
 export {
   AccessRequestError,
-  APPROVAL_CAPS,
-  capsFor,
-  MAX_GRANT_DAYS,
-  CLIENT_CAPS,
-  CLIENT_ID,
-  CLIENT_MODE,
   ClawtrateClient,
-  DEFAULT_MAX_PAYLOAD_BYTES,
   DEFAULT_TURN_LIMIT_MS,
-  MAX_TURN_LIMIT_MINUTES,
-  MIN_TURN_LIMIT_MINUTES,
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
+  MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
-  CONNECT_REFUSED,
   DISCOVERY_NOT_READY,
   GATEWAY_CHANGED_MESSAGE,
+  GATEWAY_SWITCH_WAITING,
   GatewayChangedError,
   LIVE_UPDATES_NOT_STARTED,
-  MAX_SESSION_PAGES,
+  WHOLE_READ_TASK_CHANGED,
+  ADMIN_NEEDS_PROTECTED,
+  ADMIN_NEEDS_WRITE,
+  CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
-  REQUESTED_SCOPES,
-  ROUTE_IDENTITY_CHANGED,
   SendTooLargeError,
-  SESSION_PAGE_SIZE,
   SETUP_ENDPOINT_CHANGED,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
+  TASK_TURN_UNREAD,
   validateGatewayUrl,
   hasUnsettledWork,
   type ProvedRoute,
@@ -130,8 +147,22 @@ export {
   type MemoryFile,
   type MemoryList,
 } from "./memory.ts";
+export {
+  addMemoryItem,
+  changeMemoryItem,
+  memoryItems,
+  memoryItemSource,
+  USER_TEMPLATES,
+  type MemoryItem,
+} from "./memory-items.ts";
 export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./nothing-new.ts";
+export * from "./notifications.ts";
+export * from "./claude-code.ts";
+export * from "./t3-code.ts";
+export * from "./t3-sign-in.ts";
+export * from "./drafts.ts";

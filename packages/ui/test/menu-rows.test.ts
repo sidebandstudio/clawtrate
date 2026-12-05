@@ -1,0 +1,74 @@
+// The composer menus' rules the desktop and the iPhone share (`menu-rows.ts`).
+import type { MenuRow } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { chosenText, matches, menuAt, sentText, shown } from "../src/menu-rows.ts";
+
+const weather: MenuRow = {
+  kind: "command",
+  name: "weather",
+  description: null,
+  insert: "/weather",
+};
+const tide: MenuRow = {
+  kind: "your-skill",
+  name: "tide-table",
+  description: null,
+  insert: "/skill s_tide_tabl_5ace",
+};
+const otto: MenuRow = { kind: "bot", name: "Otto", description: null, insert: "@Otto" };
+
+describe("the composer menus' rules (F-071, F-070)", () => {
+  it('opens "/" only at the start of the message and with no chip, "@" after a space anywhere', () => {
+    expect(menuAt("/wea", false)).toEqual({ trigger: "/", query: "wea", start: 0 });
+    expect(menuAt("  /", false)).toEqual({ trigger: "/", query: "", start: 2 });
+    expect(menuAt("look /wea", false)).toBeNull();
+    expect(menuAt("/wea", true)).toBeNull();
+    expect(menuAt("ask @ot", true)).toEqual({ trigger: "@", query: "ot", start: 4 });
+    expect(menuAt("mail@ot", false)).toBeNull();
+    expect(menuAt("@ot now", false)).toBeNull();
+  });
+
+  it("matches a row by what it shows or inserts, and shows a library skill by its name", () => {
+    expect(matches(tide, "TIDE")).toBe(true);
+    expect(matches(tide, "s_tide")).toBe(true);
+    expect(matches(weather, "tide")).toBe(false);
+    expect(shown(tide)).toBe("tide-table");
+    expect(shown(weather)).toBe("/weather");
+  });
+
+  it("leaves a mention where it was typed with the caret after it, and takes a chip's trigger out", () => {
+    expect(chosenText("ask @ot  later", menuAt("ask @ot", false)!, 7, otto)).toEqual({
+      text: "ask @Otto later",
+      caret: 10,
+    });
+    // Before a line break, the break stays where it was.
+    expect(chosenText("ask @ot\nlater", menuAt("ask @ot", false)!, 7, otto)).toEqual({
+      text: "ask @Otto \nlater",
+      caret: 10,
+    });
+    expect(chosenText("/wea and then", menuAt("/wea", false)!, 4, weather)).toEqual({
+      text: "and then",
+      caret: null,
+    });
+    expect(sentText([weather], "  and then ")).toBe("/weather and then");
+    expect(sentText([weather], "")).toBe("/weather");
+  });
+
+  it("shows a thread by its title, never its link, and takes its trigger out where it was typed", () => {
+    const trip: MenuRow = {
+      kind: "thread",
+      name: "Trip notes",
+      description: "Pip",
+      insert: `[Trip notes](clawtrate://thread/${"0".repeat(64)}/agent:pip:trip)`,
+    };
+    expect(shown(trip)).toBe("Trip notes");
+    expect(matches(trip, "notes")).toBe(true);
+    expect(matches(trip, "agent:pip"), "never by its key").toBe(false);
+    // The words around it stay as typed; the caret goes where "@" was.
+    expect(chosenText("compare @tri with", menuAt("compare @tri", false)!, 12, trip)).toEqual({
+      text: "compare  with",
+      caret: 8,
+    });
+    expect(chosenText("@tri", menuAt("@tri", false)!, 4, trip)).toEqual({ text: "", caret: 0 });
+  });
+});

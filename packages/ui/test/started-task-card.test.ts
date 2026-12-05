@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../src/cards/context.tsx";
 import { StartedTaskCardView } from "../src/cards/StartedTaskCard.tsx";
-import { CardScope, RunCardList } from "../src/cards/TranscriptCards.tsx";
+import { CardFor, CardScope, refKey, useScopeCards } from "../src/cards/TranscriptCards.tsx";
 import { isCardCall } from "../src/cards/useCards.ts";
 
 // The "Show commands" switch reads the device's storage, which a markup render has none of: off,
@@ -479,6 +479,11 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
     targetDisposition: "queued",
     delivery: { status: "pending" },
   };
+  /** The follow-up's run's cards, as the feed draws them: each of its refs through CardFor. */
+  const RunCards = () =>
+    (useScopeCards().placement.byRun.get("run-2") ?? []).map((ref) =>
+      createElement(CardFor, { key: refKey(ref), cardRef: ref }),
+    );
   /** The follow-up's card, drawn by the conversation's own card scope, against this list. */
   const messaged = (
     tasks: Task[],
@@ -504,7 +509,7 @@ describe("F-587: a follow-up to the bot's own task on the Messaged card", () => 
           children: createElement(CardScope, {
             taskKey: HERE,
             transcript,
-            children: createElement(RunCardList, { runId: "run-2" }),
+            children: createElement(RunCards),
           }),
         }),
       }),

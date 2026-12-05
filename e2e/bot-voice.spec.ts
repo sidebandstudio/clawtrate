@@ -232,6 +232,7 @@ test.afterAll(async () => {
     }
   } finally {
     await gateway?.close().catch(() => {});
+    await page?.context().close();
     if (host) {
       await stopChild(host.child).catch(() => host!.child.kill("SIGKILL"));
       rmSync(host.data, { recursive: true, force: true });
@@ -264,7 +265,12 @@ async function promptOf(key: string): Promise<string> {
 async function openVoice() {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  // Its page, with the hook: General's row has only the switch.
+  await settings
+    .getByRole("button", { name: /^Bot voice/ })
+    .first()
+    .click();
   return settings.getByRole("switch", { name: "Bot voice" });
 }
 

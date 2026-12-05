@@ -32,9 +32,16 @@ import { ChevronIcon, ExternalIcon, LockIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
+import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
-import { accountName, flowWords, providerName, recoveredSignInAccount } from "./words.ts";
+import { planFirst, providerTiles, tileLine, type ProviderTile } from "./provider-tiles.ts";
+import {
+  accountName,
+  flowWords,
+  landedLine,
+  providerName,
+  recoveredSignInAccount,
+} from "./words.ts";
 
 /** An id for a sign-in this screen starts: the gateway's sign-in carries it back (`request`). */
 const requestId = () =>
@@ -62,6 +69,8 @@ export type ConnectView = {
   foot: ReactNode;
   /** Back: what it does depends on the view. */
   onBack: () => void;
+  /** The providers' tiles, where a person chooses how to connect: nothing begun yet. */
+  top?: boolean;
 };
 
 type Where =
@@ -92,6 +101,7 @@ export function useConnect({
   onDone,
   onLeave,
   startWith,
+  startFound,
   skipLabel = false,
   waitingForGateway = false,
   onRetryGateway,
@@ -113,6 +123,8 @@ export function useConnect({
   onLeave: () => void;
   /** "Sign in again": start this method at once. */
   startWith?: string;
+  /** A found account pressed in Accounts: open on the way it connects. */
+  startFound?: FoundPath;
   /** First setup goes straight to the bot once the account reads back. */
   skipLabel?: boolean;
   /** First setup keeps the same sign-in open while its gateway reconnects. */
@@ -125,6 +137,7 @@ export function useConnect({
 }): ConnectView {
   const bridge = useBridge();
   const admin = connection.canAdmin;
+  useFindAccounts(connection);
   // Where Connect opened: a key typed here goes only to that gateway.
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
   // Done: the sign-in that finished is let go, so the component opens afresh next time.
@@ -140,6 +153,8 @@ export function useConnect({
     ownSignIn === undefined || (!!each && each.request !== undefined && each.request === ownSignIn);
   const [where, setWhereState] = useState<Where>(() => {
     if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
+    if (startFound && "tile" in startFound && connection.canAdmin)
+      return { view: "provider", tile: startFound.tile.key };
     // First setup opens again on an ending of its own sign-in that leaves the account to the
     // person; one under way is shown whoever started it.
     const unsure =
@@ -167,8 +182,11 @@ export function useConnect({
   };
   const [label, setLabel] = useState("");
   const [labelError, setLabelError] = useState<string | null>(null);
-  const [keyProvider, setKeyProvider] = useState(accounts.keyProviders[0]?.provider ?? "");
-  const [keyOpen, setKeyOpen] = useState(false);
+  const foundKey = startFound && "key" in startFound && admin ? startFound.key : null;
+  const [keyProvider, setKeyProvider] = useState(
+    foundKey ?? accounts.keyProviders[0]?.provider ?? "",
+  );
+  const [keyOpen, setKeyOpen] = useState(foundKey !== null);
   const [keyAgain, setKeyAgain] = useState(0);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -204,6 +222,9 @@ export function useConnect({
   const [moreTiles, setMoreTiles] = useState(false);
   const [leftTile, setLeftTile] = useState<string | null>(null);
   const firstMoreRef = useRef<HTMLButtonElement>(null);
+  // A plan's tile shows its listed ways first, the rest behind its own "Show more": for this tile.
+  const [moreWays, setMoreWays] = useState<string | null>(null);
+  const firstMoreWayRef = useRef<HTMLButtonElement>(null);
   // Why the last Disconnect of a sign-in's account was refused, said under it.
   const [dropError, setDropError] = useState<string | null>(null);
   // Put back of the model a setup sign-in gave the bot (#932).
@@ -369,6 +390,17 @@ export function useConnect({
   // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
     const tile = tiles.find((each) => each.key === where.tile);
+    // A plan's tile: its listed ways first, every other behind "Show more", as on the first
+    // screen. Any other tile shows all its ways.
+    const ways = tile?.methods ?? [];
+    const planWays = tile?.plan ? ways.filter((each) => each.method.billing === "plan") : ways;
+    const hiddenWays =
+      ways.length - planWays.length + (tile?.keyProvider && planWays !== ways ? 1 : 0);
+    const showWays = hiddenWays === 0 || moreWays === where.tile;
+    const listedWays = showWays
+      ? [...planWays, ...ways.filter((each) => !planWays.includes(each))]
+      : planWays;
+    const firstHiddenWay = planWays.length;
     const back = () => {
       setLeftTile(where.tile);
       setWhere({ view: "methods" });
@@ -380,9 +412,10 @@ export function useConnect({
         <>
           <p className="b-lead">Choose how to sign in.</p>
           <ul className="b-choices" aria-label={`Ways to sign in to ${tile?.name ?? ""}`}>
-            {(tile?.methods ?? []).map(({ method: m, name }) => (
+            {listedWays.map(({ method: m, name }, index) => (
               <li key={m.id}>
                 <button
+                  ref={index === firstHiddenWay ? firstMoreWayRef : undefined}
                   type="button"
                   className="b-choice"
                   data-method={m.id}
@@ -401,9 +434,10 @@ export function useConnect({
                 </button>
               </li>
             ))}
-            {tile?.keyProvider && (
+            {tile?.keyProvider && showWays && (
               <li>
                 <button
+                  ref={listedWays.length === firstHiddenWay ? firstMoreWayRef : undefined}
                   type="button"
                   className="b-choice"
                   data-method="api-key"
@@ -422,6 +456,20 @@ export function useConnect({
               </li>
             )}
           </ul>
+          {!showWays && (
+            <button
+              type="button"
+              className="b-more"
+              onClick={() => {
+                setMoreWays(where.tile);
+                // The button goes once pressed: focus moves to the first way it showed.
+                requestAnimationFrame(() => firstMoreWayRef.current?.focus());
+              }}
+            >
+              Show more
+              <ChevronIcon />
+            </button>
+          )}
         </>
       ),
       foot: admin ? null : (
@@ -436,11 +484,12 @@ export function useConnect({
   }
 
   if (where.view === "methods") {
-    // The first few tiles, the rest behind "Show more"; all of them when the tile last left is
-    // among the rest, so that it can take focus again.
-    const hidden = tiles.slice(FIRST_TILES);
-    const showAll = moreTiles || hidden.some((tile) => tile.key === leftTile);
-    const shown = showAll ? tiles : tiles.slice(0, FIRST_TILES);
+    // The tiles of a plan the person already pays for, the rest behind "Show more"; all of them
+    // when there is no plan's tile, or the tile last left is among the rest, so that it can take
+    // focus again.
+    const { first, rest: hidden } = planFirst(tiles);
+    const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
+    const shown = showAll ? [...first, ...hidden] : first;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -455,15 +504,12 @@ export function useConnect({
       else setWhere({ view: "provider", tile: tile.key });
     };
     const tileButton = (tile: ProviderTile, index: number) => {
-      const notes = [
-        tile.connected ? "Connected" : null,
-        tile.keyProvider && tile.methods.length === 0 ? "API key" : null,
-        tile.perToken ? "Billed per token" : null,
-      ].filter((note) => note !== null);
+      const line = tileLine(tile);
+      const notes = line === null ? [] : [line];
       return (
         <li key={tile.key}>
           <button
-            ref={index === FIRST_TILES ? firstMoreRef : undefined}
+            ref={index === first.length ? firstMoreRef : undefined}
             type="button"
             className="b-tile"
             data-tile={tile.key}
@@ -490,6 +536,8 @@ export function useConnect({
         </li>
       );
     };
+    // What the gateway's finder found, first: each goes on the way its account connects.
+    const found = admin ? foundChoices(accounts, connection) : [];
     const kp = accounts.keyProviders.find((each) => each.provider === keyProvider);
     const saveKey = async () => {
       const key = keyRef.current?.value ?? "";
@@ -545,10 +593,12 @@ export function useConnect({
             )}
           </Note>
         )}
-        <p className="b-lead">
-          Sign in with a subscription you already pay for. Your gateway does the sign-in and keeps
-          it; Clawtrate never sees your password and never keeps the sign-in.
-        </p>
+        <FoundRows
+          choices={found}
+          connection={connection}
+          onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
+        />
+        {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
         {tiles.length > 0 && (
           <ul className="b-tiles" aria-label="Providers">
             {shown.map(tileButton)}
@@ -568,7 +618,7 @@ export function useConnect({
             <ChevronIcon />
           </button>
         )}
-        {tiles.length === 0 && (
+        {tiles.length === 0 && found.length === 0 && (
           <p className="b-hint">
             This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's machine.
           </p>
@@ -658,6 +708,7 @@ export function useConnect({
     return {
       title: "Connect an account",
       backLabel: "Back to accounts",
+      top: true,
       body,
       foot: admin ? null : (
         <AdminBar
@@ -760,16 +811,9 @@ export function useConnect({
     const typed = normalizeLabel(label);
     const problem = typed ? labelProblem(accounts.accounts, where.account, typed) : null;
     const needed = others.length > 0;
-    // Where it landed, from the read after the sign-in when it has one, else from the account list.
     const landing =
       signIn?.result && signIn.result.added.includes(where.account) ? signIn.result : null;
-    const keeper = landing ? landing.keptBy : (account?.keptBy ?? null);
-    const keptBy = keeper ? (bots.find((bot) => bot.id === keeper)?.name ?? keeper) : null;
-    const landedText = keptBy
-      ? `Saved for ${keptBy} only. Other bots can't use it.`
-      : landing?.landed === "shared" || (!landing && account)
-        ? "Every bot can use it: the gateway shows it to other bots as shared."
-        : "Clawtrate hasn't seen it in the gateway's lists yet, so it can't say which bots can use it.";
+    const landedText = landedLine(landing, account, bots);
     const locks = signIn?.result?.locks ?? [];
     // What the setup sign-in changed on the bot besides the account, with Put back (#932).
     const ownPutBack = putBack?.signInId === signIn?.id ? putBack : null;
@@ -835,9 +879,16 @@ export function useConnect({
               {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
             </Result>
           )}
-          <p className="b-hint" role="status" style={{ textAlign: "center" }} data-testid="landed">
-            {landedText}
-          </p>
+          {landedText && (
+            <p
+              className="b-hint"
+              role="status"
+              style={{ textAlign: "center" }}
+              data-testid="landed"
+            >
+              {landedText}
+            </p>
+          )}
           {change && (
             <p
               className="b-hint"

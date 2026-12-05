@@ -1,6 +1,8 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
+import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
@@ -15,8 +17,12 @@ import type { SetupState } from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
+import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
+import type { GatewaySettingsState } from "./gateway-settings.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -138,6 +144,16 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
+  /**
+   * Hellos this client has had, raised at every one and never a clock value: the identity of
+   * the connection, which two connections never share. 0 before the first.
+   */
+  hello: number;
+  /**
+   * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
+   * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
+   */
+  restart: "restarting" | "late" | null;
   /** True once this device holds a device token for the current gateway. */
   paired: boolean;
   /**
@@ -170,6 +186,8 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
  * gateway that answers it.
  */
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
+/** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
+export type PhoneStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -238,6 +256,10 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -265,6 +287,12 @@ export type Task = {
    * row), as the gateway names it. Absent when the task records none.
    */
   effort?: string;
+  /** The session model override, as distinct from the last run's model. */
+  modelOverride?: string;
+  /** The model the gateway lists for a chat that inherits its model. */
+  inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with
@@ -281,6 +309,11 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
+   * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
+   */
+  stillSettingUp?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -304,7 +337,8 @@ export type ToolResult = {
   text: string;
   /**
    * What the reading reads of the few `details` the gateway's history keeps
-   * (`exitCode`, `ok`, `changed`, `created`, and a diff's line counts), so a
+   * (`exitCode`, `ok`, `changed`, `created`, a diff's line counts, and the MCP
+   * App a result names, `mcpApp`), so a
    * call history alone holds reads as its step does. Absent when none was kept.
    */
   facts?: Record<string, unknown>;
@@ -339,6 +373,13 @@ export type TranscriptBlock =
        * later message. Present and true only then.
        */
       afterCall?: true;
+      /**
+       * The gateway sent only the start of this text (#1257): its row is flagged
+       * `__openclaw.truncated` and the text ends with the gateway's note (`GATEWAY_CUT_NOTE`), or
+       * the gateway left the row out as too large and this is its placeholder. Present and true
+       * only then; a row cut only in its thinking or a tool's text leaves it off.
+       */
+      clipped?: true;
     }
   | { kind: "reasoning"; text: string }
   | {
@@ -367,6 +408,8 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
@@ -387,6 +430,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
@@ -450,6 +495,8 @@ export type TranscriptItem = {
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any
@@ -530,6 +577,18 @@ export type Transcript = TaskActivity & {
   error: string | null;
   hasMore: boolean;
   /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
+  /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
    */
@@ -607,6 +666,8 @@ export type DiscoveryState = {
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
+  /** Where the bot list shown was read; null or absent before the first list. */
+  botsRead?: ReadStamp | null;
 };
 
 export type ClawtrateState = {
@@ -678,6 +739,11 @@ export type ClawtrateState = {
    */
   sidebar?: SidebarState;
   /**
+   * Tasks with a `needs_` question still open after the gateway's wait (`open-questions.ts`): a
+   * hint for the list, kept with the gateway (`kept: "gateway"`) or on this device; null until read.
+   */
+  openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
+  /**
    * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
    * computer plugin, the latest control event of each bot's tab, and each
    * viewer's pane. Never a ticket, a frame or a lease's generation of this
@@ -691,6 +757,11 @@ export type ClawtrateState = {
    */
   setup?: SetupState;
   /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
+  /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
    * (`refreshCheckIns`).
@@ -703,6 +774,13 @@ export type ClawtrateState = {
    */
   usage?: UsageState;
   /**
+   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
+   * each with its baseline, and the last write's outcome. Absent until the first edit.
+   */
+  gatewaySettings?: GatewaySettingsState;
+  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
+  t3Code?: T3CodeState;
+  /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
    */
@@ -712,6 +790,16 @@ export type ClawtrateState = {
    * when this connection has none to read.
    */
   botNameRecord?: { stamp: GatewayStamp; changes: NameRecordChange[] } | null;
+  /**
+   * Bots the Main Bot made with the person (`bot-requests.ts`): one line each in its conversation,
+   * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
+   */
+  botRequests?: NewBotLine[];
+  /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
   /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
@@ -786,6 +874,12 @@ export type NameRecordChange = {
   file: string;
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
   /** When Undo put the name back, from any device. */
   undone?: number;
 };
@@ -861,6 +955,8 @@ export const initialConnectionState: ConnectionState = {
   error: null,
   retryAt: null,
   connectedAt: null,
+  hello: 0,
+  restart: null,
   paired: false,
   sendLimits: null,
 };
@@ -871,6 +967,7 @@ export const initialDiscoveryState: DiscoveryState = {
   detail: null,
   partial: false,
   tasksRead: null,
+  botsRead: null,
 };
 
 export const initialState: ClawtrateState = {
@@ -886,6 +983,15 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, control: [], panes: {} },
+  openQuestions: { kept: null, open: [] },
+  computer: {
+    plugin: null,
+    native: null,
+    takeable: null,
+    desktop: null,
+    control: [],
+    panes: {},
+    thisMac: { status: "unavailable", bot: null },
+  },
   usage: initialUsage,
 };
