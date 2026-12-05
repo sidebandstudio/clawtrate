@@ -945,6 +945,10 @@ export function useConnect({
             // comes here first.
             <div className="b-connect-card" data-testid="connect-done">
               <div className="b-connect-head" tabIndex={-1} data-b-focus="">
+                {/* What happened, said first to a screen reader; the row shows it as its state. */}
+                <h3 className="visually-hidden">
+                  {where.byKey ? "Key saved" : `Connected to ${who}`}
+                </h3>
                 <ProviderLogo
                   logo={
                     KNOWN_PROVIDERS.find((each) => each.providers.includes(provider))?.logo ?? null
