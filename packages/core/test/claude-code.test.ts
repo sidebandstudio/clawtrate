@@ -19,6 +19,7 @@ import {
   readClaudeVersion,
   restoredAsBefore,
   routedAsWritten,
+  routedThroughProgram,
   sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeChange,
@@ -399,7 +400,11 @@ describe("Undo", () => {
     const fake = gateway(OTTO_ON_KEY);
     const engine = engineOn(fake);
     const { change } = await engine.useClaudeCode("otto");
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(otto(fake)).toEqual(OTTO_ON_KEY.agents.entries.otto);
     expect(Object.hasOwn(otto(fake), "models")).toBe(false);
   });
@@ -422,7 +427,11 @@ describe("Undo", () => {
     const fake = gateway(before);
     const engine = engineOn(fake);
     const { change } = await engine.useClaudeCode("otto");
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(otto(fake)).toEqual(before.agents.entries.otto);
   });
 
@@ -441,7 +450,11 @@ describe("Undo", () => {
       expect(applied).toBe("yes");
       // The written model's `fallbacks: []` goes: taken away, replaced or removed from an object,
       // with its own path named, which is what the gateway takes.
-      expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+      expect(await engine.undoClaudeCode(change)).toEqual({
+        kept: [],
+        restored: true,
+        throughProgram: false,
+      });
       expect(otto(fake)).toEqual(before.agents.entries.otto);
     });
 
@@ -461,7 +474,11 @@ describe("Undo", () => {
       entry.model = { fallbacks: model.fallbacks, primary: model.primary };
       return config;
     });
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(sameSetting(otto(fake).model, before.agents.entries.otto.model)).toBe(true);
   });
 
@@ -473,7 +490,11 @@ describe("Undo", () => {
       (((config.agents as Raw).entries as Raw).otto as Raw).model = { primary: "openai/gpt-5.5" };
       return config;
     });
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: ["model"], restored: false });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: ["model"],
+      restored: false,
+      throughProgram: false,
+    });
     expect(otto(fake).model).toEqual({ primary: "openai/gpt-5.5" });
     // The runtime, still as written, goes, with the map the write added.
     expect(Object.hasOwn(otto(fake), "models")).toBe(false);
@@ -492,15 +513,65 @@ describe("Undo", () => {
     expect(await engine.undoClaudeCode(change)).toEqual({
       kept: ["model", "runtime"],
       restored: false,
+      // Both left as written, so the bot still runs through Claude Code.
+      throughProgram: true,
     });
     expect(fake.patches).toHaveLength(sent);
+  });
+
+  it("F-644: after Undo, a model the gateway's own default runs through Claude Code is said to still run through it", async () => {
+    // The bot's model, put back as it was, is one the gateway's defaults give the claude-cli runtime.
+    const routed = {
+      agents: {
+        defaults: {
+          models: { "anthropic/claude-sonnet-5-5": { agentRuntime: { id: "claude-cli" } } },
+        },
+        entries: { otto: { name: "Otto", model: { primary: "anthropic/claude-sonnet-5-5" } } },
+      },
+    };
+    const fake = gateway(routed);
+    const engine = engineOn(fake);
+    const { change } = await engine.useClaudeCode("otto");
+    expect(await engine.undoClaudeCode(change)).toMatchObject({
+      restored: true,
+      throughProgram: true,
+    });
+    // Its own entry, or a wildcard of the provider, is read the same way; another runtime is not.
+    const read = (config: Raw) => routedThroughProgram({ config }, "otto");
+    const otto = { model: "anthropic/claude-sonnet-5-5" };
+    expect(read({ agents: { entries: { otto } } })).toBe(false);
+    expect(
+      read({
+        agents: {
+          defaults: { models: { "anthropic/*": { agentRuntime: { id: "claude-cli" } } } },
+          entries: { otto },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      read({
+        agents: {
+          defaults: { models: { "anthropic/*": { agentRuntime: { id: "claude-cli" } } } },
+          entries: {
+            otto: {
+              ...otto,
+              models: { "anthropic/claude-sonnet-5-5": { agentRuntime: { id: "openclaw" } } },
+            },
+          },
+        },
+      }),
+    ).toBe(false);
   });
 
   it("F-644: an Undo whose apply can't be read back isn't said to be restored", async () => {
     const fake = gateway(OTTO_ON_KEY);
     const { change } = await engineOn(fake).useClaudeCode("otto");
     const later = gateway(fake.config(), undefined, { applies: false });
-    expect(await engineOn(later).undoClaudeCode(change)).toEqual({ kept: [], restored: false });
+    expect(await engineOn(later).undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: false,
+      throughProgram: false,
+    });
   });
 
   it("F-644: nothing is the write's any more: nothing is sent", () => {
