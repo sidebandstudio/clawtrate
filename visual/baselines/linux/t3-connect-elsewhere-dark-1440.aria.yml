@@ -19,8 +19,7 @@
       - textbox "Address of T3 Code on the gateway's computer":
         - /placeholder: https://t3.example.net
         - text: https://gateway.example.net/mcp
-      - paragraph: Enter the address of T3 Code on the gateway's computer.
-      - text: Clawtrate keeps no T3 Code sign-in. The gateway does.
+      - text: Enter the address of T3 Code on the gateway's computer. Clawtrate keeps no T3 Code sign-in. The gateway does.
       - button "Connect T3 Code"
   - status
 - navigation "Bots":

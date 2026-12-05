@@ -334,7 +334,7 @@ test("F-482: a T3 Code server entry Clawtrate didn't write, one of exactly its s
   await expect(part.getByTestId("t3-url")).toHaveText(standIn);
   await expect(
     part.getByRole("button", {
-      name: /^(Connect T3 Code|Connect again|Disconnect T3 Code|Turn off)$/,
+      name: /^(Connect T3 Code|Connect again|Disconnect|Turn off)$/,
     }),
   ).toHaveCount(0);
   expect(await t3Entry()).toEqual(ENTRY());

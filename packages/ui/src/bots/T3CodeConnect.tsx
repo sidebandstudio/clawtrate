@@ -120,7 +120,7 @@ export function T3CodeRow({
     <div>
       <button
         type="button"
-        className="b-open settings-card-row"
+        className="b-open settings-card-row settings-service-row"
         data-page="t3"
         aria-labelledby="t3-row-title t3-row-state"
         aria-describedby="t3-row-line"
@@ -133,7 +133,7 @@ export function T3CodeRow({
           </span>
           <small id="t3-row-line">{T3_FOR}</small>
         </span>
-        <span id="t3-row-state">
+        <span className="settings-service-state" id="t3-row-state">
           <T3State tone={state.tone} words={state.words} />
         </span>
         <span className="settings-card-open" aria-hidden="true">
@@ -338,11 +338,12 @@ export function T3CodeConnect({
       </small>
     ) : actions && shown === "connected" && ours && view.url ? (
       <small className="t3-line">{hostOf(view.url)}</small>
-    ) : shown === "approving" ||
-      shown === "on" ||
-      shown === "unapplied" ||
-      shown === "needs-update" ||
-      shown === "not-completed" ? (
+    ) : actions &&
+      (shown === "approving" ||
+        shown === "on" ||
+        shown === "unapplied" ||
+        shown === "needs-update" ||
+        shown === "not-completed") ? (
       <small className="t3-line" data-waiting={shown === "approving" || undefined}>
         {T3_STATE_WORDS[shown]}
       </small>
@@ -360,17 +361,20 @@ export function T3CodeConnect({
       <span className="settings-note" data-testid="t3-window">
         Choose Full access in T3 Code, then approve.
       </span>
-    ) : shown === "connected" && view?.signedInAt != null ? (
+    ) : actions && shown === "connected" && view?.signedInAt != null ? (
       <span className="settings-note">{signedInWords(view.signedInAt, now)}</span>
     ) : canConnect ? (
       <span className="settings-note">Clawtrate keeps no T3 Code sign-in. The gateway does.</span>
     ) : null;
+  // Each action is its own button, never one button that changes what it does under a press:
+  // a Cancel held down while the sign-in completes must not become Disconnect on its release.
   const action = readFailed ? (
-    <button type="button" className="button" data-size="sm" onClick={read}>
+    <button key="try-again" type="button" className="button" data-size="sm" onClick={read}>
       Try again
     </button>
   ) : actions && shown === "needs-update" && openUpdates && updateLine !== null ? (
     <button
+      key="update"
       type="button"
       className="button"
       data-size="sm"
@@ -381,6 +385,7 @@ export function T3CodeConnect({
     </button>
   ) : canConnect ? (
     <button
+      key="connect"
       type="submit"
       className="button"
       data-variant="primary"
@@ -395,6 +400,7 @@ export function T3CodeConnect({
     </button>
   ) : actions && (shown === "approving" || (shown === "on" && ours)) && admin ? (
     <button
+      key={shown === "approving" ? "cancel" : "turn-off"}
       type="button"
       className="button"
       data-size="sm"
@@ -404,11 +410,12 @@ export function T3CodeConnect({
       {shown === "approving" ? "Cancel" : "Turn off"}
     </button>
   ) : actions && shown === "unapplied" ? (
-    <button type="button" className="button" data-size="sm" onClick={read}>
+    <button key="read-again" type="button" className="button" data-size="sm" onClick={read}>
       Read again
     </button>
   ) : actions && shown === "connected" && admin ? (
     <button
+      key="disconnect"
       type="button"
       className="button"
       data-size="sm"
@@ -425,11 +432,15 @@ export function T3CodeConnect({
       <span className="settings-card-dot" data-tone="warn" aria-hidden="true" />
       {problem}
     </p>
-  ) : fieldShown && away ? (
-    <p className="t3-field-line" id="t3-address-hint">
-      Enter the address of T3 Code on the gateway&apos;s computer.
-    </p>
   ) : null;
+  // On another computer the field's next step is its label already; a screen reader still hears
+  // it as the field's description, and the place under the field stays for a problem.
+  const hint =
+    fieldShown && away && !problem ? (
+      <span className="visually-hidden" id="t3-address-hint">
+        Enter the address of T3 Code on the gateway&apos;s computer.
+      </span>
+    ) : null;
 
   return (
     <section className="t3-connect" aria-labelledby="b-section-title" data-testid="t3-connect">
@@ -466,12 +477,13 @@ export function T3CodeConnect({
                   disabled={!admin || busy || noReceipts}
                   aria-invalid={problem !== null}
                   aria-describedby={
-                    under ? (problem ? "t3-address-error" : "t3-address-hint") : undefined
+                    problem ? "t3-address-error" : hint ? "t3-address-hint" : undefined
                   }
                   onChange={(event) => setTyped(event.target.value)}
                 />
               </>
             )}
+            {hint}
             {under}
           </div>
         )}

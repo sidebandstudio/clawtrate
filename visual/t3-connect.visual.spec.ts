@@ -152,6 +152,23 @@ test.describe("behaviour", () => {
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   });
 
+  test("F-482: Cancel held down while the sign-in completes sends nothing when it is let go", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
+    await part.getByRole("button", { name: "Cancel" }).focus();
+    await page.keyboard.down("Space");
+    // The engine proves the sign-in while Cancel is held: Disconnect is another button.
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(300);
+    expect(await sent(page, ["endT3SignIn", "disconnectT3Code"])).toEqual([]);
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected");
+  });
+
   test("F-482: a press while the page's own read is still out connects once that read lands", async ({
     page,
   }) => {
@@ -225,12 +242,15 @@ test.describe("behaviour", () => {
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Can't reach it");
-    await expect(
-      part.getByText("Enter the address of T3 Code on the gateway's computer."),
-    ).toBeVisible();
     const field = part.getByRole("textbox", {
       name: "Address of T3 Code on the gateway's computer",
     });
+    // The next step is the field's label on screen; a screen reader hears it as its description,
+    // and nothing is said under the field until there is a problem.
+    await expect(field).toHaveAccessibleDescription(
+      "Enter the address of T3 Code on the gateway's computer.",
+    );
+    await expect(part.locator(".t3-field-line")).toHaveCount(0);
     await expect(field).toHaveValue("https://gateway.example.net/mcp");
     expect(await opened(page)).toEqual([]);
     await field.fill(ADDRESS);

@@ -3180,6 +3180,56 @@ textarea {
   background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
 }
 
+/* A connected service's row: its mark, its name and line, its state, and "Open ›", the line kept
+   to one where the card allows it. On a card too narrow for the line to stay within two lines
+   beside them, the state goes under the line, left-aligned, and only "Open" stays on the right. */
+.settings-card {
+  container-type: inline-size;
+}
+
+.b-settings .settings-card button.settings-service-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "mark text state open";
+  column-gap: 10px;
+}
+
+.settings-service-row > .t3-mark {
+  grid-area: mark;
+}
+
+.settings-service-row > .settings-card-text {
+  grid-area: text;
+}
+
+.settings-service-row > .settings-service-state {
+  grid-area: state;
+}
+
+.settings-service-row > .settings-card-open {
+  grid-area: open;
+  margin-left: -2px;
+}
+
+@container (max-width: 400px) {
+  .b-settings .settings-card button.settings-service-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "mark text open"
+      "mark state open";
+    row-gap: 6px;
+    align-items: center;
+  }
+
+  .settings-service-row > .settings-service-state {
+    justify-self: start;
+  }
+
+  .settings-service-row > .t3-mark {
+    align-self: start;
+  }
+}
+
 /* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
 .settings-card-open {
   display: inline-flex;

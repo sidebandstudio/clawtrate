@@ -15,7 +15,7 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - text: T3 Code On for every bot until you approve Waiting for you Choose Full access in T3 Code, then approve.
+      - text: T3 Code Open to every bot only while you sign in Waiting for you Choose Full access in T3 Code, then approve.
       - button "Cancel"
   - status
 - navigation "Bots":
