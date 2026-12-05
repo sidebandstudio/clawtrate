@@ -1609,6 +1609,11 @@ export function Shell({
             info={info}
             first={newBot === "first"}
             onClose={() => setNewBot(null)}
+            // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
+            onDeleteBot={(each) => {
+              setNewBot(null);
+              setDeleting(each);
+            }}
             onCreated={(id, key, setup) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
               // On the gateway's own computer, this Mac not set up yet: the step that offers it.
