@@ -1,4 +1,4 @@
-import { AVATAR_COLORS } from "@clawtrate/core";
+import { AVATAR_ALL_COLOR_NAMES, AVATAR_COLORS } from "@clawtrate/core";
 import { expect } from "vitest";
 import { DARK, LIGHT, type Palette } from "../src/theme/tokens.ts";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./harness.ts";
 
 const option = (id: string) => ({ id: `creature-${id}` });
-const colors = ["green", "blue", "orchid", "violet", "yellow", "pink", "sky", "lime"] as const;
+const lastColor = AVATAR_ALL_COLOR_NAMES.at(-1)!;
 
 type Positions = Awaited<ReturnType<typeof layout>>;
 function bounds(at: Positions, id: string) {
@@ -66,7 +66,7 @@ function checkControls(
   const stroke = rgb(palette["text-muted"]);
   for (const id of ["spiral", "turret", "dome", "spotted"])
     expectRing(at, pixel, `shell-${id}`, shell === id, stroke);
-  for (const id of colors) {
+  for (const id of AVATAR_ALL_COLOR_NAMES) {
     const { x1, x2, y1, y2 } = bounds(at, option(id).id);
     expect(near(pixel((x1 + x2) / 2, (y1 + y2) / 2), rgb(AVATAR_COLORS[id])), `${id} swatch`).toBe(
       true,
@@ -142,14 +142,14 @@ async function inBothThemes<T>(
 async function inspectChoice(shell: string, color: "blue" | "pink") {
   const name = `creature-${shell}-${color}`;
   const at = await layout();
-  const lastSwatch = at.get("creature-lime")?.[0];
+  const lastSwatch = at.get(option(lastColor).id)?.[0];
   const fits = lastSwatch && lastSwatch.y2 <= bounds(at, "new-bot-next").y1;
   const shapes = await inBothThemes(name, at, (pixel, palette) => {
     if (fits) checkControls(at, pixel, palette, shell, color);
     return preview(at, pixel, name, color);
   });
   if (!fits) {
-    await steps(name, [scrollTo(option("lime"), "DOWN"), still]);
+    await steps(name, [scrollTo(option(lastColor), "DOWN"), still]);
     const controls = await layout();
     await inBothThemes(`${name}-controls`, controls, (pixel, palette) =>
       checkControls(controls, pixel, palette, shell, color),
@@ -188,7 +188,11 @@ export async function checkCreaturePreview() {
   const spiral = await inspectChoice("spiral", "blue");
   await steps("creature-change-shell", [tap(option("shell-turret")), ...topOfPicker]);
   const turret = await inspectChoice("turret", "blue");
-  await steps("creature-change-color", [tap(option("pink")), ...topOfPicker]);
+  await steps("creature-change-color", [
+    scrollTo(option("pink"), "DOWN"),
+    tap(option("pink")),
+    ...topOfPicker,
+  ]);
   const pink = await inspectChoice("turret", "pink");
   for (const [i, before] of spiral.entries()) {
     const after = turret[i]!;

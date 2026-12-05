@@ -5764,8 +5764,8 @@ describe("the iOS app", () => {
       await steps("new-bot-look", [
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
-        scrollTo({ id: "creature-pink" }, "DOWN"),
-        tap({ id: "creature-pink" }),
+        scrollTo({ id: "creature-black" }, "DOWN"),
+        tap({ id: "creature-black" }),
         tap({ id: "new-bot-next" }),
         tap({ id: "new-bot-access-ask" }),
       ]);
@@ -5824,7 +5824,7 @@ describe("the iOS app", () => {
         config: { agents: { entries: Record<string, { identity?: { avatar?: string } }> } };
       }>("config.get", {});
       const avatar = config.agents.entries[id]?.identity?.avatar ?? "";
-      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "pink"));
+      expect(choiceFromPicture(avatar)).toEqual(firstChoice("shellfolk", "black"));
       const png = Buffer.from(avatar.split(",")[1] ?? "", "base64");
       // The phone draws the picture at the screen's scale, so its side is a whole number of
       // points near 128 pixels (126 on a 3x screen); the desktop's is exactly 128 (#1430).

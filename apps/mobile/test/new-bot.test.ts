@@ -1,5 +1,5 @@
 import {
-  AVATAR_COLOR_NAMES,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
@@ -31,6 +31,7 @@ import {
 } from "../../../packages/core/test/client-harness.ts";
 import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
   drawBotPicture,
@@ -253,10 +254,10 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
-  it("F-035: each family offers its own parts and eight colours, and every choice reaches the live picture", async () => {
+  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     const families = ["clawling", "shellfolk", "lantern"] as const;
-    expect(AVATAR_COLOR_NAMES).toHaveLength(8);
+    expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
     for (const family of families) {
       let expected = firstChoice(family, ui.picture().color);
       await ui.press(`creature-${family}`);
@@ -265,7 +266,7 @@ describe("New bot on iPhone", () => {
       const ids = [
         ...families,
         ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
-        ...AVATAR_COLOR_NAMES,
+        ...AVATAR_ALL_COLOR_NAMES,
       ];
       expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
         ids.map((id) => `creature-${id}`),
@@ -282,11 +283,12 @@ describe("New bot on iPhone", () => {
           expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
         }
       }
-      for (const color of AVATAR_COLOR_NAMES) {
+      for (const color of AVATAR_ALL_COLOR_NAMES) {
+        expect(ui.host(`creature-${color}`).props.accessibilityLabel).toBe(COLOR_WORDS[color]);
         await ui.press(`creature-${color}`);
         expected = { ...expected, color };
         expect(ui.picture()).toEqual(expected);
-        expect(selected(AVATAR_COLOR_NAMES)).toEqual([color]);
+        expect(selected(AVATAR_ALL_COLOR_NAMES)).toEqual([color]);
       }
     }
     expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
@@ -527,7 +529,7 @@ describe("New bot on iPhone", () => {
     const capture = vi.fn(async () => creaturePng);
     expect(await drawBotPicture(null, capture)).toBeNull();
     expect(capture).not.toHaveBeenCalled();
-    const choice = firstChoice("shellfolk", "pink");
+    const choice = firstChoice("shellfolk", "black");
     expect(choiceFromPicture(await drawBotPicture(choice, capture))).toEqual(choice);
   });
 

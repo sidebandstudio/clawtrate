@@ -307,14 +307,14 @@ it("F-038: after the file saves, the name editor keeps the draft and offers Done
 
 it("F-037: the picker opens on the saved outfit, keeps accessories through a family change and stays open until the gateway confirms the picture", async () => {
   const outfit = {
-    ...firstChoice("lantern", "sky"),
+    ...firstChoice("lantern", "white"),
     head: "beanie" as const,
     trim: "yellow" as const,
   };
   const ui = await profile(pictureWithChoice(`data:image/png;base64,${creaturePng}`, outfit));
   await ui.press("profile-change-picture");
   expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
-  expect(ui.host("creature-sky").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("creature-white").props.accessibilityState.checked).toBe(true);
   expect(ui.host("profile-edit-save").props.disabled).toBe(true);
   await ui.press("creature-shellfolk");
   await ui.press("creature-shell-turret");
@@ -346,6 +346,13 @@ it("F-037: the picker opens on the saved outfit, keeps accessories through a fam
     trim: "yellow",
   });
   expect(ui.text()).not.toContain("profile-edit-save");
+});
+
+it("F-035 F-037: a bot with no saved picture opens on its original default colour", async () => {
+  const ui = await profile();
+  await ui.press("profile-change-picture");
+  expect(ui.host("creature-orchid").props.accessibilityState.checked).toBe(true);
+  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
 });
 
 it.each([
