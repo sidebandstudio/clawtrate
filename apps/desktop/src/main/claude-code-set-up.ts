@@ -55,7 +55,7 @@ export const isClaudeCodeSetUpCommand = (
 export const SET_UP_HOLD_MS = 10 * 60_000;
 
 /** Why `lockf` couldn't be started at all: the lock tool isn't usable here. */
-const UNUSABLE_START = ["ENOENT", "EACCES"];
+const unusableStart = (error: string | undefined) => error === "ENOENT" || error === "EACCES";
 
 /**
  * The record of a start, shared by every copy of the app: the start time and nothing else,
@@ -204,7 +204,7 @@ export class ClaudeCodeSetUps {
       // Nothing ran: its folder and its own record go.
       host.installer.remove(prepared);
       release();
-      if (UNUSABLE_START.includes(end.error ?? "")) this.unusable = true;
+      if (unusableStart(end.error)) this.unusable = true;
       else this.seen = { normal: true, cause: { kind: "refused" } };
     } else if (
       end.signal !== null ||
