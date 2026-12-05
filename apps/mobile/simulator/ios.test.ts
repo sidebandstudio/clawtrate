@@ -6350,7 +6350,8 @@ describe("the iOS app", () => {
           textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
           const task = await gatewayTask("marlow", query);
           destinations.push(task.key);
-          const row = { id: "composer-menu-row", text: lit(`${task.title}, Task, Marlow`) };
+          const rowLabel = `${task.title}, Task, Marlow`;
+          const row = { id: "composer-menu-row", text: lit(rowLabel) };
           const remove = {
             id: "composer-task-remove",
             text: lit(`Remove task, ${task.title}`),
@@ -6361,21 +6362,47 @@ describe("the iOS app", () => {
             childOf: { id: "turn-user" },
           };
           const words = "Use this task";
-          const chooseTask = [
+          const findTask = [
             typeInto(field.id, `${words} @${query}`),
             waitFor(row, 60_000),
             ...(size === "ax5" ? [still] : []),
-            tap(row),
-            waitFor(remove),
-            see({ ...field, text: `${lit(words)} ?` }),
           ];
+          const chosen = [waitFor(remove), see({ ...field, text: `${lit(words)} ?` })];
           const name = `task-picker-${posture}-${size}`;
-          await steps(`${name}-remove-and-add`, [
-            ...chooseTask,
-            tap(remove),
-            waitGone(remove),
-            ...chooseTask,
-          ]);
+          if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+            const chooseTask = async (attempt: string) => {
+              // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
+              // target an element's earlier position when the outer display's keyboard moves it.
+              await steps(`${name}-${attempt}-find`, [tap(field), still, ...findTask, still]);
+              const point = await until(
+                "the result to be inside the visible mention menu",
+                async () => {
+                  const boxes = await layout();
+                  const list =
+                    boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
+                  const option = boxes.get(row.id)?.find(({ text }) => text === rowLabel);
+                  if (!list || !option) return null;
+                  const top = Math.max(list.y1, option.y1);
+                  const bottom = Math.min(list.y2, option.y2);
+                  return bottom > top
+                    ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
+                    : null;
+                },
+              );
+              await steps(`${name}-${attempt}-choose`, [tap({ point }), ...chosen]);
+            };
+            await chooseTask("first");
+            await steps(`${name}-remove`, [tap(remove), waitGone(remove)]);
+            await chooseTask("again");
+          } else {
+            const chooseTask = [...findTask, tap(row), ...chosen];
+            await steps(`${name}-remove-and-add`, [
+              ...chooseTask,
+              tap(remove),
+              waitGone(remove),
+              ...chooseTask,
+            ]);
+          }
           await shoot(`${name}-draft`);
           await steps(`${name}-send`, [
             tap({ id: "send" }),
