@@ -895,6 +895,7 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   // A task opens at its start. The main conversation starts by following its latest message.
@@ -2043,7 +2044,7 @@ export function Chat({
             <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
           </View>
         )}
-        {writes && (
+        {hasComposer && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -2070,7 +2071,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
-      {!writes && (
+      {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"
           style={{ flexGrow: 0, maxHeight: "35%" }}

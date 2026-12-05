@@ -107,6 +107,7 @@ export function Button({
   disabled = false,
   busy = false,
   large = false,
+  small = false,
   spoken = label,
   labelProps,
   hint,
@@ -120,6 +121,8 @@ export function Button({
   /** Working on it: the label says so, and assistive technology hears it is busy. */
   busy?: boolean;
   large?: boolean;
+  /** The small text size, for a pill inside a strip or a card. */
+  small?: boolean;
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
   labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
@@ -154,7 +157,7 @@ export function Button({
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
-          paddingHorizontal: S["space-5"],
+          paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
           backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
           alignItems: "center",
@@ -164,7 +167,13 @@ export function Button({
         style,
       ]}
     >
-      <Txt weight="medium" size={S["text-base"]} color={text} {...labelProps}>
+      <Txt
+        weight="medium"
+        size={small ? S["text-sm"] : S["text-base"]}
+        color={text}
+        style={{ textAlign: "center" }}
+        {...labelProps}
+      >
         {label}
       </Txt>
     </Pressable>
