@@ -28,7 +28,7 @@ import {
   taskSyncAfter,
   type SyncPhase,
 } from "../presentation/strip.ts";
-import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -52,7 +52,18 @@ export function useTaskSync(state: ClawtrateState) {
 }
 
 /** The visible strip can move between panes without repeating the same problem. */
-export const StatusAnnouncement = createContext<RefObject<string | null> | null>(null);
+export function createStatusAnnouncement() {
+  let last: string | null = null;
+  return (problem: string | null) => {
+    if (last === problem) return;
+    last = problem;
+    if (problem) AccessibilityInfo.announceForAccessibilityWithOptions(problem, { queue: true });
+  };
+}
+
+export const StatusAnnouncement = createContext<ReturnType<typeof createStatusAnnouncement> | null>(
+  null,
+);
 
 const TONE: Record<"warn" | "danger" | "off", DotTone> = {
   warn: "connecting",
@@ -133,14 +144,10 @@ export function StatusStrip({
       ? { ...state, transcripts: { ...state.transcripts, [taskKey]: retry.shown } }
       : state;
   const strip = stripFor(shown, phase, taskKey);
-  const ownAnnouncement = useRef<string | null>(null);
-  const announcement = useContext(StatusAnnouncement) ?? ownAnnouncement;
+  const [ownAnnouncement] = useState(createStatusAnnouncement);
+  const announce = useContext(StatusAnnouncement) ?? ownAnnouncement;
   const problem = strip ? redact(strip.text) : null;
-  useEffect(() => {
-    if (announcement.current === problem) return;
-    announcement.current = problem;
-    if (problem) AccessibilityInfo.announceForAccessibilityWithOptions(problem, { queue: true });
-  }, [announcement, problem]);
+  useEffect(() => announce(problem), [announce, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
   const [opacity] = useState(() => new Animated.Value(1));

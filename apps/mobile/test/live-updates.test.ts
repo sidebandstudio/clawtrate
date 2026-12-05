@@ -57,7 +57,7 @@ const state = vi.hoisted(() => ({
   next: 0,
   phase: "none" as SyncPhase,
   announceEffects: false,
-  announcement: { current: null as string | null },
+  announcement: null as ((problem: string | null) => void) | null,
 }));
 const send = vi.hoisted(() => vi.fn<(command: unknown) => Promise<unknown>>());
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
@@ -169,6 +169,7 @@ const { Chat } = await vi.importActual<{
 }>("../src/screens/Chat.tsx");
 type Retry = { pending: boolean; shown: Transcript | undefined; retry: () => void };
 const Strip = await vi.importActual<{
+  createStatusAnnouncement(): (problem: string | null) => void;
   StatusStrip(props: {
     state: ClawtrateState;
     taskKey: string | null;
@@ -186,7 +187,7 @@ beforeEach(() => {
   state.slots.length = 0;
   state.phase = "none";
   state.announceEffects = false;
-  state.announcement.current = null;
+  state.announcement = Strip.createStatusAnnouncement();
   announceProblem.mockReset();
   WINDOW.fontScale = 1;
   send.mockReset();

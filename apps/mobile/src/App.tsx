@@ -35,7 +35,7 @@ import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
-import { StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
+import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -895,7 +895,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
-  const [announcement] = useState<{ current: string | null }>(() => ({ current: null }));
+  const [announcement] = useState(createStatusAnnouncement);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
