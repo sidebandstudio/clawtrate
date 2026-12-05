@@ -88,6 +88,7 @@ import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
+import { duoPosture, foldTool } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import {
@@ -1077,10 +1078,87 @@ describe("the iOS app", () => {
     expect(paired?.scopes).toEqual(["operator.read"]);
   });
 
+  const canUnfold = process.env.CLAWTRATE_IOS_FORM === "duo" && Boolean(foldTool);
+  const openDuoChat = async () => {
+    quit();
+    launch({ devGateway: gateway });
+    await steps("open-a-chat-from-folded-home", [
+      waitFor({ id: "home" }),
+      tap({ id: "bot-otto" }),
+      waitFor({ id: "title-pill", text: "Otto" }),
+      notSee({ id: "conversation-list-toggle" }),
+    ]);
+  };
+
+  it("F-666: the conversation list hides and returns in both open postures", async ({ skip }) => {
+    if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+    const toggle = { id: "conversation-list-toggle" };
+    const list = { id: "conversation-list" };
+    await openDuoChat();
+    try {
+      for (const posture of ["upright", "wide"] as const) {
+        await duoPosture(posture);
+        await steps(`${posture}-with-list`, [waitFor(list), see(toggle)]);
+        const before = (await layout()).get("transcript")?.[0];
+        await steps(`${posture}-hide-list`, [
+          tap(toggle),
+          waitGone(list),
+          see({ id: "title-pill", text: "Otto" }),
+        ]);
+        const expanded = (await layout()).get("transcript")?.[0];
+        expect(before).toBeDefined();
+        expect(expanded).toBeDefined();
+        expect(expanded!.x2 - expanded!.x1).toBeGreaterThan(before!.x2 - before!.x1);
+        await shoot(`chat-${posture}-list-hidden`);
+        await steps(`${posture}-restore-list`, [tap(toggle), waitFor(list)]);
+        await shoot(`chat-${posture}-list-shown`);
+      }
+    } finally {
+      await duoPosture("folded");
+    }
+  });
+
+  it("F-667: a task under another bot opens directly from the conversation list", async ({
+    skip,
+  }) => {
+    if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+    await openDuoChat();
+    try {
+      await duoPosture("upright");
+      const otherTask = { id: `pane-task-${lit("agent:pip:weekend-trip")}` };
+      await steps("switch-to-another-bots-task", [
+        waitFor({ id: "conversation-list" }),
+        {
+          repeat: {
+            times: 5,
+            while: { notVisible: otherTask },
+            commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
+          },
+        },
+        tap(otherTask),
+        waitFor({ id: "title-pill", text: "Pip" }),
+        see({ id: "task-line", text: "Two days in the mountains" }),
+      ]);
+      await shoot("chat-from-another-bot");
+      await steps("search-beside-the-same-chat", [
+        tap({ id: "pane-search" }),
+        waitFor({ id: "search-field" }),
+        see({ id: "title-pill", text: "Pip" }),
+        tap({ id: "search-cancel" }),
+        waitFor({ id: "conversation-list" }),
+        see({ id: "title-pill", text: "Pip" }),
+      ]);
+    } finally {
+      await duoPosture("folded");
+    }
+  });
+
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     it("F-622: on iPhone Duo folded, Settings, Back and More work from the vertical bar", async () => {
+      quit();
+      launch({ devGateway: gateway });
       await steps("duo-bar-home", [waitFor({ id: "home" }, 30_000)]);
       const seen = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
       expect(seen?.bar === "left" || seen?.bar === "right").toBe(true);
