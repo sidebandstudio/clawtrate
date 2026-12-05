@@ -31,12 +31,16 @@ function provide(info: HostInfo, child: ReturnType<typeof createElement>): strin
   );
 }
 
-function form(url: string, info: HostInfo = full): string {
+function form(
+  url: string,
+  info: HostInfo = full,
+  connection: Partial<ConnectionState> = {},
+): string {
   return provide(
     info,
     createElement(ConnectScreen, {
       info,
-      connection: { ...initialState.connection, gatewayUrl: url },
+      connection: { ...initialState.connection, gatewayUrl: url, ...connection },
       discovery: initialState.discovery,
     }),
   );
@@ -59,6 +63,16 @@ describe("F-002: a plain ws:// address says it connects read-only", () => {
     // A build that pairs read-only everywhere says the same of a plain address.
     const plain = form("ws://openclaw-box.lan:18789", { ...full, fullControl: false });
     expect(button(plain)).toBe("Connect read-only");
+  });
+
+  it("doesn't say read-only where this device's saved pairing at the address holds write", () => {
+    const url = "ws://openclaw-box.lan:18789";
+    const held = form(url, full, {
+      requestedScopes: ["operator.read", "operator.write"],
+    });
+    expect(button(held)).toBe("Connect a gateway");
+    expect(held).not.toContain(escaped(PLAIN_READ_ONLY));
+    expect(held).toContain("Use a secure address (wss://) if the gateway has one.");
   });
 
   it("says in the warning what read-only means, keeping the unprotected-connection words", () => {

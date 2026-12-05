@@ -345,6 +345,13 @@ function ConnectForm({
   const full = info.fullControl === true && protectedGatewayUrl(url);
   // Plain ws:// to another computer: said before Connect, so before any token goes.
   const plain = plainRemoteGatewayUrl(url);
+  // A saved pairing reconnects asking for what it holds (`requestedScopes`), write included, so
+  // only an address with no such grant here is said to connect read-only.
+  const readOnly =
+    plain &&
+    !(
+      url.trim() === connection.gatewayUrl && connection.requestedScopes.includes("operator.write")
+    );
   const warningId = useId();
 
   const submit = (event: FormEvent) => {
@@ -455,8 +462,8 @@ function ConnectForm({
               <p id={warningId}>
                 This connection isn't protected: unless the network between the two computers
                 protects it, anyone on the path can read it, the gateway token included, and take
-                over the session. Use a secure address (wss://) if the gateway has one.{" "}
-                {PLAIN_READ_ONLY}
+                over the session. Use a secure address (wss://) if the gateway has one.
+                {readOnly && ` ${PLAIN_READ_ONLY}`}
               </p>
               {info.fullControl && tailscaleAddress(url) && <TailscaleWay />}
             </div>
@@ -472,7 +479,7 @@ function ConnectForm({
             disabled={busy}
             aria-describedby={plain ? warningId : undefined}
           >
-            {busy ? "Connecting…" : plain ? "Connect read-only" : "Connect a gateway"}
+            {busy ? "Connecting…" : readOnly ? "Connect read-only" : "Connect a gateway"}
           </button>
           {info.devGateway && (
             <button
