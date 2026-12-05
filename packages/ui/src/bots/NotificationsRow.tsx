@@ -162,9 +162,12 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
       <h4 className="b-group">Notifications</h4>
       <div className="facts settings-card" data-testid="quiet-hours">
         <div className="b-row">
-          <span>
-            <span id="quiet-hours-label">Quiet hours</span>
-            <InfoTip id="quiet-hours-note" about="Quiet hours" />
+          <span className="b-row-main">
+            <span>
+              <span id="quiet-hours-label">Quiet hours</span>
+              <InfoTip id="quiet-hours-note" about="Quiet hours" />
+            </span>
+            <small>No notifications on this device between two times.</small>
           </span>
           <button
             type="button"

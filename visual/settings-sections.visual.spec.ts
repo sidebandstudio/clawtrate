@@ -20,15 +20,12 @@ async function open(page: Page) {
 const heading = (page: Page) =>
   page.getByRole("dialog", { name: "Settings" }).locator("#b-section-title");
 
-/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
-async function wholeSection(page: Page) {
-  const extra = await page
+/** How far the section's content runs past what the view shows. */
+const scrolledPast = (page: Page) =>
+  page
     .getByRole("dialog", { name: "Settings" })
     .locator(".b-section-body")
     .evaluate((body) => body.scrollHeight - body.clientHeight);
-  const view = page.viewportSize()!;
-  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
-}
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
@@ -52,16 +49,15 @@ for (const size of [WIDE, PHONE]) {
 
       if (theme === "light") return;
 
-      // General, and at phone width the whole section, down to its last card.
+      // General. It fits a phone's height, so its one picture there is the whole section; one
+      // that grows past it needs a picture of the whole scrolled section too.
       test("General", async ({ page }) => {
         await openFixture(page, ADMIN, theme);
         const settings = await open(page);
         await settings.getByRole("button", { name: "General", exact: true }).click();
         await expect(heading(page)).toHaveText("General");
         await picture(page, `settings-sections-general-${theme}-${size.name}.png`);
-        if (!size.phone) return;
-        await wholeSection(page);
-        await picture(page, `settings-sections-general-whole-${theme}-${size.name}.png`);
+        if (size.phone) expect(await scrolledPast(page)).toBe(0);
       });
 
       for (const [name, open_] of [
@@ -108,7 +104,7 @@ const MACHINE_WORDS = [
 
 /**
  * A section's first level against the row rule, in the page: each row holding more than one grey
- * line or value, the sentences outside an "i" other than what failed or is asking, the
+ * line or more than one value, the sentences outside an "i" other than what failed or is asking, the
  * monospaced ids, and what it shows and says (accessible names and titles included).
  */
 function rowRule(view: Element) {
@@ -117,11 +113,13 @@ function rowRule(view: Element) {
   const rows = [
     ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
   ].filter((row) => shown(row) && outsideI(row));
-  // Every grey line and every value a row holds: a row's action is not one of them.
-  const SECOND =
-    "small, .b-choice-sub, .b-hint, .b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  // A row's grey lines, and its values: a row's action is neither.
+  const LINES = "small, .b-choice-sub, .b-hint";
+  const VALUES = ".b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  const count = (row: Element, which: string) =>
+    [...row.querySelectorAll(which)].filter(shown).length;
   const crowded = rows
-    .filter((row) => [...row.querySelectorAll(SECOND)].filter(shown).length > 1)
+    .filter((row) => count(row, LINES) > 1 || count(row, VALUES) > 1)
     .map((row) => (row as HTMLElement).innerText);
   const prose = [...view.querySelectorAll("p")]
     .filter(
@@ -220,7 +218,7 @@ test.describe("settings sections, how they move and where they open", () => {
     }
   });
 
-  // The row rule: a row is a name and at most one short grey line or value; an explanation is
+  // The row rule: a row is a name, at most one short grey line and one value; an explanation is
   // behind its "i"; no address, id, scope, protocol or hook on the first level, seen or spoken.
   // It is walked in the states that test it most: offline and trying again, the accounts' read
   // failed, and the default model on an account with no label.
@@ -304,11 +302,24 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
-    await expect(
-      conversation
-        .locator(".b-row", { has: page.getByRole("switch", { name: "Show thinking" }) })
-        .locator("small"),
-    ).toHaveText("A bot's reasoning, when its model shares it.");
+    // Every row has exactly its one grey line, said once: no "i" note shows the same words.
+    const lines: Array<[string, string]> = [
+      ["Show thinking", "A bot's reasoning, when its model shares it."],
+      ["Show commands", "Each action a bot takes, as its own card."],
+      ["Turn time limit", "Stops a turn started on this device when it runs this long."],
+      ["Other chats", "Chats from channels and from other tools."],
+      ["Bot voice", "Asks your bots to talk plainly and kindly."],
+      ["Check-ins", "Bots check in on a schedule."],
+      ["Quiet hours", "No notifications on this device between two times."],
+    ];
+    const rows = body.locator(".settings-card > div:not(.info-tip-card, .form-error)");
+    await expect(rows).toHaveCount(lines.length);
+    for (const [i, [name, line]] of lines.entries()) {
+      await expect(rows.nth(i)).toContainText(name);
+      await expect(rows.nth(i).locator("small")).toHaveText(line);
+      await expect(body.getByText(line, { exact: true })).toHaveCount(1);
+    }
+    await expect(bots.getByRole("button", { name: "Check-ins 1 bot" })).toBeVisible();
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
     await otherChats.click();

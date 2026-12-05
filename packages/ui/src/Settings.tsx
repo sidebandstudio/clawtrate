@@ -204,8 +204,8 @@ export function viewMove(
 }
 
 /**
- * A row that opens a page or a sheet: its name, at most one short value or one grey line under the
- * name, and a chevron. The button is named by its name alone; the line describes it.
+ * A row that opens a page or a sheet: its name, at most one grey line under it and one short value,
+ * and a chevron. The button is named by its name and value; the line describes it.
  */
 function OpenRow({
   name,
@@ -230,7 +230,7 @@ function OpenRow({
         className="b-open"
         data-page={page}
         data-testid={testId}
-        aria-labelledby={line ? `${id}-name` : undefined}
+        aria-labelledby={line ? (value ? `${id}-name ${id}-value` : `${id}-name`) : undefined}
         aria-describedby={line ? `${id}-line` : undefined}
         onClick={onOpen}
       >
@@ -244,7 +244,7 @@ function OpenRow({
         )}
         {value && (
           <span className="b-open-value">
-            <span>{value}</span>
+            <span id={`${id}-value`}>{value}</span>
           </span>
         )}
         <ChevronIcon />
@@ -335,6 +335,7 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
       <SwitchRow
         id="show-commands"
         label="Show commands"
+        line="Each action a bot takes, as its own card."
         note="Shows each action as its own card with its command or call, in the conversation and the Computer tab."
         on={commands}
         onToggle={() => {
@@ -459,11 +460,14 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   return (
     <>
       <div className="b-row">
-        <span>
-          <label htmlFor="turn-limit-input" id="turn-limit-label">
-            Turn time limit
-          </label>
-          <InfoTip id="turn-limit-note" about="Turn time limit" />
+        <span className="b-row-main">
+          <span>
+            <label htmlFor="turn-limit-input" id="turn-limit-label">
+              Turn time limit
+            </label>
+            <InfoTip id="turn-limit-note" about="Turn time limit" />
+          </span>
+          <small>Stops a turn started on this device when it runs this long.</small>
         </span>
         <span className="turn-limit-field">
           <input
@@ -504,6 +508,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
     </>
   );
 }
+
+/** Bot voice's grey line on General, when there is no state to say instead. */
+const VOICE_LINE = "Asks your bots to talk plainly and kindly.";
 
 /** Where the voice plugin's guide doesn't reach, in its page in Clawtrate's own repository. */
 const VOICE_LIMITS =
@@ -719,7 +726,14 @@ function useBotVoice({
 
     // General's row when there is no switch to offer: the state in a word, opening the page.
     const openRow = (value: string) => (
-      <OpenRow name="Bot voice" value={value} page="voice" onOpen={onOpen} testId="bot-voice-row" />
+      <OpenRow
+        name="Bot voice"
+        value={value}
+        line={VOICE_LINE}
+        page="voice"
+        onOpen={onOpen}
+        testId="bot-voice-row"
+      />
     );
     // A read that failed: its line on the row, with Try again, as on the page.
     const readFailedRow = (words: string) => (
@@ -845,7 +859,7 @@ function useBotVoice({
               ? "The gateway's config blocks it"
               : !canWrite
                 ? "Changing it needs write access"
-                : null;
+                : VOICE_LINE;
       return (
         <div className="b-row" data-testid="bot-voice-row">
           <span className="b-row-main">
@@ -1640,7 +1654,13 @@ export function Settings({
                   onOpen={() => openPage("otherchats")}
                 />
                 {botVoice.row}
-                {pageRow("checkins", checkInsValue(checkIns, bots))}
+                <OpenRow
+                  name={SETTINGS_PAGES.checkins[1]}
+                  value={checkInsValue(checkIns, bots)}
+                  line="Bots check in on a schedule."
+                  page="checkins"
+                  onOpen={() => openPage("checkins")}
+                />
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
               <QuietHoursRow announce={announce} />
