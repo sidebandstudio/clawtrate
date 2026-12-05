@@ -33,6 +33,9 @@ final class Pad: NSView {
     override func keyDown(with event: NSEvent) {
         record(["kind": "text", "text": event.characters ?? ""])
     }
+    override func keyUp(with event: NSEvent) {
+        record(["kind": "key-up"])
+    }
     override func scrollWheel(with event: NSEvent) {
         record(["kind": "scroll", "dy": event.scrollingDeltaY])
     }
