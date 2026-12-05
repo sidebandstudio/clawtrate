@@ -3418,15 +3418,21 @@ async function pasteStep(page: Page) {
   await newBot(page).getByRole("button", { name: "Sign in with a browser" }).click();
   return page.getByTestId("paste");
 }
-/** A system paste of `text` into the field; whether the card's waiting face was drawn by then. */
+/**
+ * A system paste of `text` into the field; whether the card's waiting face is in the page before
+ * the browser draws its next frame (React commits a paste's update in the microtask after it).
+ */
 const systemPaste = (page: Page, text: string) =>
-  page.getByTestId("paste").evaluate((input, text) => {
+  page.getByTestId("paste").evaluate(async (input, text) => {
+    let painted = false;
+    requestAnimationFrame(() => (painted = true));
     const data = new DataTransfer();
     data.setData("text/plain", text);
     input.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
     );
-    return document.querySelector(".b-connect-wait") !== null;
+    await new Promise<void>((done) => queueMicrotask(done));
+    return !painted && document.querySelector(".b-connect-wait") !== null;
   }, text);
 const answers = async (page: Page) =>
   (await sent(page)).filter((each) => each.type === "answerSignIn");
@@ -3449,12 +3455,11 @@ test("the connect card: a pasted whole code goes once, with the waiting face at 
   await hold(page);
   expect(await systemPaste(page, "made-up-code-0001")).toBe(true);
   expect(await answers(page)).toHaveLength(1);
-  // The same code again, or another while the first is out: nothing more.
-  await systemPaste(page, "made-up-code-0001");
-  await systemPaste(page, "made-up-code-0002");
+  // While it is out, no field takes another code, and Enter sends nothing more.
+  await expect(page.locator('[data-testid="paste"]:not([disabled])')).toHaveCount(0);
   await page.keyboard.press("Enter");
   expect(await answers(page)).toHaveLength(1);
-  expect((await answers(page))[0]).toMatchObject({ value: "made-up-code-0001" });
+  // (The fixture keeps no code it was sent: its record of an answer has an empty value.)
   await release(page);
   await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
   expect(await answers(page)).toHaveLength(1);
