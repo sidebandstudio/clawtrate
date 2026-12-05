@@ -1,0 +1,252 @@
+import {
+  createStore,
+  FAST_MODE_COST,
+  initialState,
+  mapSessionRow,
+  type Bot,
+  type BridgeCommand,
+  type FastMode,
+  type Task,
+} from "@clawtrate/core";
+import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
+import { modelChanges } from "../src/presentation/task-model.ts";
+import { TaskModel } from "../src/screens/TaskModel.tsx";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+const { announce, useRuntime } = vi.hoisted(() => ({ announce: vi.fn(), useRuntime: vi.fn() }));
+vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibilityWithOptions: announce },
+  Pressable: "Pressable",
+  Switch: "Switch",
+  Text: "Text",
+  TextInput: "TextInput",
+  View: "View",
+  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+}));
+vi.mock("../src/runtime.ts", () => ({ useRuntime }));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const bot: Bot = {
+  id: "otto",
+  name: "Otto",
+  avatarUrl: null,
+  theme: null,
+  emoji: null,
+  model: "scripted/dev-1",
+  isDefault: false,
+};
+const target = { botId: bot.id, key: "agent:otto:fast-check", sessionId: "session" };
+const stamp = { gatewayId: "gateway", target: 1 };
+const shown = { ...stamp, connectedAt: 12 };
+const task = mapSessionRow({ ...target, model: "dev-1", modelProvider: "scripted" })!;
+const off = { ...task, fast: { mode: false, from: "none" } } satisfies Task;
+const model = {
+  id: "dev-1",
+  provider: "scripted",
+  available: true,
+  levels: [],
+  defaultLevel: null,
+};
+let view: ReactTestRenderer | undefined;
+
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  announce.mockClear();
+});
+
+function stateFor(row: Task, admin = true) {
+  return createStore({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...shown,
+      status: "connected" as const,
+      canWrite: true,
+      canAdmin: admin,
+    },
+    discovery: { ...initialState.discovery, botsRead: shown, tasksRead: shown },
+    bots: [bot],
+    tasksByBot: { [bot.id]: [row] },
+  });
+}
+
+async function render(element: ReactElement) {
+  await act(async () => {
+    view = create(createElement(ThemeContext.Provider, { value: themeFor("dark") }, element));
+  });
+}
+
+const hosts = (id: string) =>
+  view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const host = (id: string) => hosts(id)[0]!;
+const notRedacted = (text: string) => text;
+
+async function taskView(row: Task, supportsFast = true, own: FastMode | null = null) {
+  const store = stateFor(row);
+  const send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => ({
+    status: "ready",
+    models: [{ ...model, supportsFast }],
+  }));
+  const runtime = {
+    client: { store, readProfileSettings: async () => ({ fast: own }) },
+    send,
+    redact: notRedacted,
+  };
+  useRuntime.mockReturnValue(runtime);
+  function Screen() {
+    const { tasksByBot, connection } = useSyncExternalStore(store.subscribe, store.get);
+    return createElement(TaskModel, {
+      task: tasksByBot[bot.id]![0]!,
+      bot,
+      opened: stamp,
+      connection,
+      waiting: false,
+      onSaved: vi.fn(),
+    });
+  }
+  await render(createElement(Screen));
+  send.mockClear();
+  const confirm = (on: boolean) => {
+    store.update((state) => ({
+      ...state,
+      tasksByBot: { [bot.id]: [{ ...row, fast: { mode: on, from: "task", own: on } }] },
+    }));
+  };
+  return { send, confirm, runtime };
+}
+
+it("F-045: sends each task choice once, shows it while saving, and speaks and records the read", async () => {
+  const { confirm, send, runtime } = await taskView(off);
+  const toggle = () => host("task-fast-mode");
+  expect(toggle().props.value).toBe(false);
+  expect(hosts("task-fast-mode-line")).toHaveLength(0);
+
+  for (const on of [true, false]) {
+    const answer = deferred();
+    const patch = { fastMode: on };
+    send.mockReturnValueOnce(answer.promise);
+    const press = toggle().props.onValueChange;
+    await act(async () => {
+      press(on);
+      press(!on);
+    });
+    expect(toggle().props).toMatchObject({ value: on, disabled: true });
+    expect(send).toHaveBeenLastCalledWith({
+      type: "setTaskModel",
+      task: target,
+      stamp,
+      patch,
+      connectedAt: shown.connectedAt,
+    });
+    await act(async () => answer.resolve({ at: 24, previousEffort: null, patch }));
+    expect(toggle().props.disabled).toBe(true);
+    await act(async () => confirm(on));
+    expect(toggle().props).toMatchObject({ value: on, disabled: false });
+    expect(host("task-fast-mode-line").children).toEqual(["Set for this task"]);
+    const words = on ? "Fast mode on" : "Fast mode off";
+    expect(announce).toHaveBeenLastCalledWith(`${words} for this task`, { queue: true });
+    expect(modelChanges(runtime).get().at(-1)?.text).toBe(`${words} · from the next turn`);
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [task, true],
+  [off, false],
+])(
+  "F-045: hides the task switch without a reported setting or on an unsupported model",
+  async (row, support) => {
+    await taskView(row, support);
+    expect(hosts("task-fast-mode")).toHaveLength(0);
+  },
+);
+
+it("F-045: shows the source read from the gateway and restores the value after a refusal", async () => {
+  const { send, runtime } = await taskView(
+    { ...task, fast: { mode: "auto", from: "defaults" } },
+    true,
+    "auto",
+  );
+  expect(host("task-fast-mode-line").children).toEqual(["Auto · from Otto's settings"]);
+  send.mockRejectedValueOnce(new Error("The gateway refused the change."));
+  await act(async () => host("task-fast-mode").props.onValueChange(false));
+  expect(host("task-fast-mode").props).toMatchObject({ value: true, disabled: false });
+  expect(host("task-fast-mode-line").children).toEqual([
+    "Couldn't change fast mode: The gateway refused the change.",
+  ]);
+  expect(modelChanges(runtime).get()).toHaveLength(0);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+async function botView(admin: boolean, supportsFast = true) {
+  const store = stateFor(off, admin);
+  const send = vi.fn<(_command: BridgeCommand) => Promise<void>>();
+  const readProfileSettings = vi.fn();
+  useRuntime.mockReturnValue({
+    client: { store, readProfileSettings },
+    send,
+    redactExcerpt: notRedacted,
+  });
+  await render(
+    createElement(ProfileFastMode, {
+      botId: bot.id,
+      shown: admin ? shown : null,
+      model: { supportsFast },
+      setting: { fast: null, gatewayFast: true },
+    }),
+  );
+  return { send, readProfileSettings };
+}
+
+it("F-043: the bot shows its setting below admin and writes nothing", async () => {
+  const { send } = await botView(false);
+  const toggle = host("bot-fast-mode");
+  expect(toggle.props).toMatchObject({ value: true, disabled: true });
+  expect(toggle.props.accessibilityState).toEqual({ checked: true, disabled: true });
+  expect(host("bot-fast-mode-line").children).toEqual([
+    `On by the gateway's default. ${FAST_MODE_COST}`,
+  ]);
+  await act(async () => toggle.props.onValueChange(false));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("F-043: an unsupported bot model has no switch", async () => {
+  await botView(true, false);
+  expect(hosts("bot-fast-mode")).toHaveLength(0);
+});
+
+it("F-043: the bot writes exactly what was pressed and shows the confirmed config", async () => {
+  const { send, readProfileSettings } = await botView(true);
+  const toggle = () => host("bot-fast-mode");
+  for (const on of [false, true]) {
+    const answer = deferred<void>();
+    send.mockReturnValueOnce(answer.promise);
+    readProfileSettings.mockResolvedValueOnce({ fast: on, gatewayFast: true });
+    const press = toggle().props.onValueChange;
+    await act(async () => {
+      press(on);
+      press(!on);
+    });
+    expect(toggle().props).toMatchObject({ value: on, disabled: true });
+    expect(send).toHaveBeenLastCalledWith({ type: "setBotFastMode", botId: bot.id, on, stamp });
+    await act(async () => answer.resolve());
+    expect(toggle().props).toMatchObject({ value: on, disabled: false });
+    expect(host("bot-fast-mode-line").children).toEqual([FAST_MODE_COST]);
+  }
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("F-043: a refusal restores the gateway value and gives the reason", async () => {
+  const { send } = await botView(true);
+  send.mockRejectedValueOnce(new Error("The bot changed. Open it again."));
+  await act(async () => host("bot-fast-mode").props.onValueChange(false));
+  expect(host("bot-fast-mode").props).toMatchObject({ value: true, disabled: false });
+  expect(host("bot-fast-mode-line").children).toEqual([
+    "Couldn't change fast mode: The bot changed. Open it again.",
+  ]);
+});
