@@ -1,4 +1,4 @@
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import { plainRemoteGatewayUrl, type ConnectionState, type HostInfo } from "@clawtrate/core";
 
 /**
  * May this connection write: send, stop, answer, create? It decides the
@@ -13,4 +13,23 @@ export function canWrite(connection: ConnectionState, info?: Pick<HostInfo, "rea
   if (info?.readOnly) return false;
   if (connection.status === "connected") return connection.canWrite;
   return connection.requestedScopes.includes("operator.write");
+}
+
+/**
+ * Is this connection read-only because its address is plain ws:// to another computer? Only on
+ * a host that pairs with full control at a secure address, and only from what the gateway
+ * granted: connected, without `operator.write` (#1880).
+ */
+export function plainReadOnly(
+  connection: Pick<ConnectionState, "status" | "gatewayUrl" | "canWrite">,
+  info: Pick<HostInfo, "fullControl" | "readOnly">,
+): boolean {
+  return (
+    info.fullControl === true &&
+    !info.readOnly &&
+    connection.status === "connected" &&
+    !connection.canWrite &&
+    connection.gatewayUrl !== null &&
+    plainRemoteGatewayUrl(connection.gatewayUrl)
+  );
 }

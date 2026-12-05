@@ -34,10 +34,41 @@ import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
+import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
+/** What a first pairing at a plain ws:// address to another computer gets (#1880). */
+export const PLAIN_READ_ONLY =
+  "Over ws:// this device connects read-only: it can follow your bots, but can't send without another approval on the gateway, and can't make bots or connect accounts.";
+/** Said where a connection made that way says it is read-only: the read-only bar, and Settings. */
+export const PLAIN_READ_ONLY_LINE =
+  "This connection is read-only because its address is plain ws://. At a secure address (wss://), Clawtrate can ask for full control.";
+/** On a host that pairs with full control, the way to it from a Tailscale address. */
+export const TAILSCALE_FULL_LINE =
+  "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+
+/** Tailscale Serve's command for a gateway reached at a plain ws:// Tailscale address. */
+export function TailscaleWay() {
+  return (
+    <div className="tailscale-way" data-testid="tailscale-way">
+      <p>{TAILSCALE_FULL_LINE}</p>
+      <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
+      <p>{PROFILE_LINE}</p>
+    </div>
+  );
+}
+
+/** Why a connection is read-only when its address is plain ws:// (`plainReadOnly`), and the way out. */
+export function PlainReadOnlyNote({ url }: { url: string }) {
+  return (
+    <div className="plain-read-only" data-testid="plain-read-only">
+      <p>{PLAIN_READ_ONLY_LINE}</p>
+      {tailscaleAddress(url) && <TailscaleWay />}
+    </div>
+  );
+}
 
 /** A command with a copy button that works over plain http too, or says how to copy by hand. */
 export function CommandLine({ command, label }: { command: string; label: string }) {
@@ -420,11 +451,15 @@ function ConnectForm({
         {/* Always there, so a screen reader announces the warning when it appears. */}
         <div aria-live="polite">
           {plain && (
-            <p className="form-warning" id={warningId} data-testid="plain-address-warning">
-              This connection isn't protected: unless the network between the two computers protects
-              it, anyone on the path can read it, the gateway token included, and take over the
-              session. Use a secure address (wss://) if the gateway has one.
-            </p>
+            <div className="form-warning" data-testid="plain-address-warning">
+              <p id={warningId}>
+                This connection isn't protected: unless the network between the two computers
+                protects it, anyone on the path can read it, the gateway token included, and take
+                over the session. Use a secure address (wss://) if the gateway has one.{" "}
+                {PLAIN_READ_ONLY}
+              </p>
+              {info.fullControl && tailscaleAddress(url) && <TailscaleWay />}
+            </div>
           )}
         </div>
         {full && <FullControlConsent />}
@@ -437,7 +472,7 @@ function ConnectForm({
             disabled={busy}
             aria-describedby={plain ? warningId : undefined}
           >
-            {busy ? "Connecting…" : "Connect a gateway"}
+            {busy ? "Connecting…" : plain ? "Connect read-only" : "Connect a gateway"}
           </button>
           {info.devGateway && (
             <button

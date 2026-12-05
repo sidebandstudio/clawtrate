@@ -329,7 +329,7 @@ describe("F-506: a gateway that listens only on its own computer", () => {
     expect(html).toContain(TAILSCALE_LINE);
     expect(html).toContain(`<code>${TAILSCALE_COMMAND}</code>`);
     expect(TAILSCALE_COMMAND).toBe(
-      "openclaw config set gateway.tailscale.mode serve && openclaw gateway restart",
+      "openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart",
     );
     expect(html).toContain(PROFILE_LINE);
     expect(html).not.toContain("phone-qr");

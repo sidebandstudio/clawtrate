@@ -3826,6 +3826,34 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+/* Why a plain ws:// connection is read-only, under the read-only bar and in Settings, and the way
+   to full control from a Tailscale address (#1880). */
+.plain-read-only {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.form-warning p,
+.plain-read-only p {
+  margin: 0;
+}
+
+.form-warning > * + *,
+.plain-read-only > * + *,
+.tailscale-way > * + * {
+  margin-top: var(--space-2);
+}
+
+.tailscale-way .command {
+  margin-bottom: 0;
+}
+
+.tailscale-way .copy-status:empty {
+  display: none;
+}
+
 /* The consent line above a pairing card's button (setup-effortless.md §2). */
 .consent {
   margin-top: var(--space-3);

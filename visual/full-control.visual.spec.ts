@@ -57,8 +57,48 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await openFixture(page, "scene=connect", theme);
         await page.getByPlaceholder("Gateway address").fill("ws://openclaw-box.lan:18789");
         await expect(page.getByTestId("plain-address-warning")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Connect read-only" })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`connect-plain-ws-${theme}-${size.name}.png`);
+      });
+
+      test("F-002: a plain ws:// Tailscale address says how to get full control above Connect", async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=connect-full", theme);
+        await page.getByPlaceholder("Gateway address").fill("ws://100.64.0.1:18789");
+        await expect(page.getByTestId("tailscale-way")).toBeVisible();
+        await expect(page.getByRole("button", { name: "Connect read-only" })).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`connect-plain-tailscale-${theme}-${size.name}.png`);
+      });
+
+      for (const [scene, way] of [
+        ["access-plain", false],
+        ["access-plain-tailscale", true],
+      ] as const)
+        test(`F-002: a read-only connection over ws:// says why in the read-only bar (${scene})`, async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=${scene}&${OTTO_DISK}`, theme);
+          const bar = page.getByTestId("access-bar");
+          await expect(bar.getByTestId("plain-read-only")).toBeVisible();
+          await expect(bar.getByTestId("tailscale-way")).toHaveCount(way ? 1 : 0);
+          await settle(page);
+          await expect(page).toHaveScreenshot(`${scene}-${theme}-${size.name}.png`);
+        });
+
+      test("F-002: a read-only connection over ws:// says why in Settings, Gateway", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=access-plain-tailscale&${OTTO_DISK}`, theme);
+        await page.keyboard.press("ControlOrMeta+,");
+        const dialog = page.getByRole("dialog", { name: "Settings" });
+        await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+        await expect(dialog.getByTestId("plain-read-only")).toBeVisible();
+        await expect(dialog.getByTestId("tailscale-way")).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`settings-plain-tailscale-${theme}-${size.name}.png`);
       });
 
       test("F-522: a narrower grant, in Settings", async ({ page }) => {

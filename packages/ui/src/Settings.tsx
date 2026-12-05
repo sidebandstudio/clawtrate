@@ -54,7 +54,8 @@ import {
   useUpdateLinkLine,
 } from "./bots/UpdateOpenClaw.tsx";
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
-import { CommandLine, failureTitle } from "./ConnectScreen.tsx";
+import { plainReadOnly } from "./access.ts";
+import { CommandLine, failureTitle, PlainReadOnlyNote } from "./ConnectScreen.tsx";
 import { gatewayRowName, gatewayTitle } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
@@ -1418,6 +1419,7 @@ export function Settings({
           {connectionFailure.text}
         </div>
       )}
+      {gatewayUrl && plainReadOnly(connection, info) && <PlainReadOnlyNote url={gatewayUrl} />}
       {problem && (
         <div className="form-error" role="alert" data-testid="gateway-problem">
           <strong>{problem.title}</strong>

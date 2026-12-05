@@ -79,7 +79,10 @@ describe("the consent line on the address form", () => {
       // Above the button: the person reads it before Connect sends anything.
       expect(html.indexOf(warning)).toBeLessThan(html.indexOf('<div class="actions">'));
       // A screen reader hears it: announced when it appears, and describing the address and Connect.
-      const id = /<div aria-live="polite"><p class="form-warning" id="([^"]+)"/.exec(html)?.[1];
+      const id =
+        /<div aria-live="polite"><div class="form-warning" data-testid="plain-address-warning"><p id="([^"]+)"/.exec(
+          html,
+        )?.[1];
       expect(id).toBeTruthy();
       expect(html.split(`aria-describedby="${id}"`)).toHaveLength(3);
     }

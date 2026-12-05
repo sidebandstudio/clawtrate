@@ -30,7 +30,9 @@ import {
   type PhoneScreen,
   type UsedCode,
 } from "./phone-screen.ts";
+import { PROFILE_LINE, TAILSCALE_COMMAND } from "./tailscale.ts";
 
+export { PROFILE_LINE, TAILSCALE_COMMAND } from "./tailscale.ts";
 export {
   followedOf,
   followPhoneCode,
@@ -52,10 +54,6 @@ export const LOOPBACK_LINE =
   "This gateway listens only on its own computer, so a phone can't reach it. No code was made.";
 export const TAILSCALE_LINE =
   "To reach it from a phone, turn on Tailscale Serve for OpenClaw on the gateway's computer, then make a code again:";
-export const TAILSCALE_COMMAND =
-  "openclaw config set gateway.tailscale.mode serve && openclaw gateway restart";
-export const PROFILE_LINE =
-  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export const EXPIRED_LINE = "This code has expired.";
 /** Why no code was made, by the kind of failure: never the gateway's own words. */
 export const REFUSED_LINE = "The gateway didn't make a code.";

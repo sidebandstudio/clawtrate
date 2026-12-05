@@ -19,7 +19,7 @@
       - status:
         - paragraph: This gateway listens only on its own computer, so a phone can't reach it. No code was made.
         - paragraph: "To reach it from a phone, turn on Tailscale Serve for OpenClaw on the gateway's computer, then make a code again:"
-        - code: openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
+        - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
         - button "Copy command"
         - status
         - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.

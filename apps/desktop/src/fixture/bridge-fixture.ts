@@ -212,6 +212,8 @@ export const SCENES = [
   "pairing-full",
   "access-narrowed",
   "access-offer",
+  "access-plain",
+  "access-plain-tailscale",
   "pairing-code",
   "device-request",
   "device-more",
@@ -494,6 +496,17 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "access-narrowed":
       return {
         initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
+        steps: [],
+      };
+    // Read-only because the address is plain ws:// to another computer (#1880): a LAN name, or a
+    // Tailscale address, where the way to full control is shown too.
+    case "access-plain":
+    case "access-plain-tailscale":
+      return {
+        initial: withConnection(base, {
+          gatewayUrl:
+            name === "access-plain" ? "ws://openclaw-box.lan:18789" : "ws://100.64.0.1:18789",
+        }),
         steps: [],
       };
     // A device paired read-only before full control, offered it once (§6).
@@ -2445,6 +2458,8 @@ export function createFixtureBridge(
               name === "pairing-full" ||
               name === "access-narrowed" ||
               name === "access-offer" ||
+              name === "access-plain" ||
+              name === "access-plain-tailscale" ||
               options.fullPairing
             ? { ...FIXTURE_INFO, fullControl: true }
             : FIXTURE_INFO,

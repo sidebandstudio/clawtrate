@@ -2,7 +2,8 @@ import type { ConnectionState, HostInfo } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
 import { copyText } from "./clipboard.ts";
-import { CommandLine } from "./ConnectScreen.tsx";
+import { plainReadOnly } from "./access.ts";
+import { CommandLine, PlainReadOnlyNote } from "./ConnectScreen.tsx";
 import { CheckIcon, CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
@@ -141,6 +142,9 @@ export function AccessBar({
             </span>
             {action}
           </div>
+          {connection.gatewayUrl && plainReadOnly(connection, info) && (
+            <PlainReadOnlyNote url={connection.gatewayUrl} />
+          )}
           {pending && upgrade.approveCommand && (
             <CommandLine command={upgrade.approveCommand} label="Copy approve command" />
           )}
