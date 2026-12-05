@@ -256,6 +256,30 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
   });
 
+  // One rule for every page one level down: Back returns focus to the row that opened it.
+  test("Back from a machine, Paired devices and an account returns focus to its row", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Computer", exact: true }).click();
+    const machine = settings.locator('[data-machine="media-box"] button');
+    await machine.click();
+    await expect(heading(page)).toHaveText("media-box");
+    await settings.getByRole("button", { name: "Back to Computer" }).click();
+    await expect(machine).toBeFocused();
+    const devices = settings.getByTestId("paired-devices");
+    await devices.click();
+    await expect(heading(page)).toHaveText("Paired devices");
+    await settings.getByRole("button", { name: "Back to Computer" }).click();
+    await expect(devices).toBeFocused();
+    await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+    const account = settings.locator("[data-account]").first();
+    await account.click();
+    await settings.getByRole("button", { name: "Back to accounts" }).click();
+    await expect(account).toBeFocused();
+  });
+
   test("a device asking opens the Gateway, where it is", async ({ page }) => {
     await openFixture(page, "scene=devices-asking", "dark");
     await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();

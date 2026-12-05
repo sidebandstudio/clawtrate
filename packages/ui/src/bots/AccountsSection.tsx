@@ -86,13 +86,26 @@ export function useAccountsSection({
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, refreshOnOpen]);
 
-  const focusTitle = () =>
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  // Opening a page puts focus on its heading; back to the list puts it on the row that opened the
+  // page (the account's, or Connect an account), as Settings' other pages do, else the heading.
   const go = (next: Page) => {
+    const opener =
+      next.page === "list"
+        ? page.page === "account"
+          ? `[data-account="${CSS.escape(page.id)}"]`
+          : page.page === "connect"
+            ? '[data-open="connect"]'
+            : null
+        : null;
     setPage(next);
     setEditing(false);
     setLabelError(null);
-    focusTitle();
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
   };
   const back = (label: string, to: () => void) => (
     <button
@@ -414,6 +427,7 @@ export function useAccountsSection({
         <button
           type="button"
           className="b-open"
+          data-open="connect"
           onClick={() => go({ page: "connect", startWith: null })}
         >
           <span>Connect an account</span>

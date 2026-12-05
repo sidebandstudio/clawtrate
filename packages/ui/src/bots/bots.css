@@ -2080,7 +2080,7 @@ button.b-open > .icon {
   }
 
   .b-found,
-  .b-view {
+  .b-view[data-move] {
     animation: none;
   }
 }

@@ -550,9 +550,13 @@ function useBotVoice({
   // A failed read, with the read it answered: a newer read, a retry or a switch, hides it.
   const [failedRead, setReadError] = useState<{ message: string; key: string } | null>(null);
   // A refused or lost save, with where its setting was read: shown only on that same connection.
-  const [failedSave, setSaveError] = useState<{ message: string; stamp: GatewayStamp } | null>(
-    null,
-  );
+  // `wanted`: what the save asked for. A lost answer may still have been stored, so "Not changed"
+  // waits for a read after it that shows the old value.
+  const [failedSave, setSaveError] = useState<{
+    message: string;
+    stamp: GatewayStamp;
+    wanted: boolean;
+  } | null>(null);
   const saveError = failedSave !== null && here(failedSave.stamp) ? failedSave.message : null;
   // The save on its way, with where its setting was read: it holds back only that same
   // connection's switch, and only its own answer clears it.
@@ -632,6 +636,7 @@ function useBotVoice({
   const fresh = readsDone === readKey;
   const confirmed = connected && fresh;
   const change = (on: boolean, stamp: GatewayStamp) => {
+    const wanted = on;
     // Bound to the gateway whose setting is on screen: the host refuses it for any other.
     const asked = { key: readKey, stamp };
     setPending(asked);
@@ -667,6 +672,7 @@ function useBotVoice({
         setSaveError({
           message: failure instanceof Error ? failure.message : String(failure),
           stamp: asked.stamp,
+          wanted,
         });
         setReads((n) => n + 1);
       },
@@ -792,18 +798,24 @@ function useBotVoice({
     if (part === "row") {
       // One grey line at most: what keeps the switch from mattering, or from being pressed.
       // A refused change: the switch stays as the gateway holds it, and the row says so.
-      if (saveError === null && error && connected) return readFailedRow("Couldn't check it again");
-      const line = saveError
+      if (error && connected) return readFailedRow("Couldn't check it again");
+      // A failed save: "Not changed" once a read after it shows the old value; nothing if it shows
+      // the new one, which the gateway stored; until then, what any unconfirmed value says.
+      const notChanged =
+        saveError !== null && confirmed && failedSave !== null && voice.on !== failedSave.wanted;
+      const line = notChanged
         ? `Not changed. ${saveError}`
-        : !confirmed
-          ? connected
-            ? "Checking with the gateway…"
-            : "Not connected"
-          : voice.hook !== "allowed"
-            ? "The gateway's config blocks it"
-            : !canWrite
-              ? "Changing it needs write access"
-              : null;
+        : saveError !== null && confirmed
+          ? null
+          : !confirmed
+            ? connected
+              ? "Checking with the gateway…"
+              : "Not connected"
+            : voice.hook !== "allowed"
+              ? "The gateway's config blocks it"
+              : !canWrite
+                ? "Changing it needs write access"
+                : null;
       return (
         <div className="b-row" data-testid="bot-voice-row">
           <span className="b-row-main">
@@ -818,7 +830,7 @@ function useBotVoice({
               <ChevronIcon />
             </button>
             {line && (
-              <small data-testid="bot-voice-line" role={saveError ? "alert" : undefined}>
+              <small data-testid="bot-voice-line" role={notChanged ? "alert" : undefined}>
                 {line}
               </small>
             )}
@@ -1218,9 +1230,20 @@ export function Settings({
   const botVoice = useBotVoice({
     canWrite: connection.canWrite && !info.readOnly,
     announce,
-    shown: section === "general" && (page === null || page === "voice"),
+    // Only while General or its page is on screen: on a phone, the section list ends the visit.
+    shown: sectionShown && section === "general" && (page === null || page === "voice"),
     onOpen: () => openPage("voice"),
   });
+  // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
+  // it goes back to General, where the row is gone too.
+  const voiceGone = section === "general" && page === "voice" && botVoice.page === null;
+  useEffect(() => {
+    if (!voiceGone) return;
+    setPageState(null);
+    requestAnimationFrame(() =>
+      dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus(),
+    );
+  }, [voiceGone]);
   const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
