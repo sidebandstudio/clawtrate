@@ -507,6 +507,7 @@ describe("the composer's words and size", () => {
     expect(fieldMaxHeight(1, 844)).toBe(line * FIELD_LINES);
     expect(fieldMaxHeight(3.12, 844)).toBeCloseTo(844 * 0.3);
     expect(fieldMaxHeight(3.12, 200)).toBeCloseTo(line * 3.12);
+    expect(fieldMaxHeight(3.12, 669, 1)).toBeCloseTo(line * 3.12);
     for (const scale of [0.82, 1, 1.35, 2, 3.12])
       expect(fieldMaxHeight(scale, 844)).toBeLessThanOrEqual(Math.max(line * scale, 844 * 0.3));
   });

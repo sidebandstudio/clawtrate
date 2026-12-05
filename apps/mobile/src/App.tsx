@@ -717,6 +717,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         task={keptChat}
         syncPhase={taskSync.has(keptChat.key) ? "dropped" : "none"}
         now={now}
+        duo={shape?.hasHinge === true}
         onBack={() => {}}
         onRead={onRead}
         covered
@@ -751,6 +752,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         task={task}
         syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
         now={now}
+        duo={shape?.hasHinge === true}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
         backSwipe={backSwipe}
