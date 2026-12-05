@@ -15,8 +15,8 @@ type HeldRead = { heldRead?: (values: Record<string, number>) => void };
 async function allSettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
   await expect(page.getByTestId("all-setting").first()).toBeVisible();
 }
 

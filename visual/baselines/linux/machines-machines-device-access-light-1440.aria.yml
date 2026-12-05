@@ -3,30 +3,22 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Machines":
+    - paragraph: Clawtrate 0.1.0
+  - region "Computer":
     - button "Close settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
     - heading "Machines" [level=4]
-    - term: The gateway's machine
-    - definition: Connected · No matching stored host setting
-    - term: media-box
-    - definition: Connected · Node ID stored in the settings of Otto
-    - term: studio-mac
-    - definition: Not connected · Last seen Sat, Nov 14 5:40 PM (connect) · No matching stored node ID
-    - heading "Approvals files" [level=4]
-    - paragraph: Seeing a machine's approvals needs admin access.
-    - heading "Paired devices" [level=4]
-    - paragraph: Seeing paired devices needs device access.
-    - paragraph: As the gateway reported them at 5:40 PM.
+    - button "The gateway's machine Connected"
+    - button "media-box Connected"
+    - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
+    - status: Seeing a machine's approvals needs admin access.
+    - button "Paired devices"
     - region "Access":
       - text: "Waiting for the gateway's owner. Approve this request on the gateway's machine:"
       - code: openclaw devices approve 8c2d4e6f-1a3b-4c5d-9e7f-0a1b2c3d4e5f

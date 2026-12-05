@@ -6,6 +6,15 @@ import { test, type Page } from "@playwright/test";
 import { COMPUTER } from "./computer-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
+/** Settings › Gateway › Details, where the access and what was not granted are. */
+async function details(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  return dialog;
+}
+
 const CONSENT =
   "Full control lets Clawtrate change gateway settings, approve devices and, when the gateway allows it, open a terminal on the computer running OpenClaw.";
 
@@ -56,7 +65,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await openFixture(page, `scene=access-narrowed&${OTTO_DISK}`, theme);
         await page.keyboard.press("ControlOrMeta+,");
         const dialog = page.getByRole("dialog", { name: "Settings" });
-        if (size.phone) await dialog.getByRole("button", { name: /^Gateway/ }).click();
+        await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+        await dialog.getByRole("button", { name: "Details", exact: true }).click();
         await expect(dialog.getByTestId("narrower-grant")).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`full-control-narrowed-${theme}-${size.name}.png`);
@@ -118,8 +128,7 @@ test("F-522: a full pairing the gateway granted less keeps it, says so, and offe
   await expect(bar.getByRole("button")).toHaveCount(0);
   // Nor does anything else on the page: the transcript, the step panel or a card.
   await expect(page.getByRole("button", { name: /Request/ })).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await details(page);
   await expect(dialog.getByTestId("gateway-access")).toHaveText("Less than full control");
   await expect(dialog.getByTestId("narrower-grant")).toHaveText(
     "OpenClaw granted less than full control. Not granted: sending and stopping, deciding approvals, answering questions, changing gateway settings, approving devices. This device keeps what was granted.",
@@ -131,8 +140,7 @@ test("F-522: when a reconnect narrows a full pairing's grant, Settings says so o
   page,
 }) => {
   await openFixture(page, `scene=access-narrowed&${OTTO_DISK}&access=write`, "dark");
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await details(page);
   await expect(dialog.getByTestId("gateway-access")).toHaveText("Less than full control");
   // Opening on it says nothing: the note is on screen.
   await expect(dialog.getByTestId("b-announcer")).toHaveText("");
@@ -188,16 +196,21 @@ test("F-522: Disconnect and Reconnect with the same grant say nothing about it a
   page,
 }) => {
   await openFixture(page, `scene=access-narrowed&${OTTO_DISK}&access=read`, "dark");
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await details(page);
   const note = dialog.getByTestId("narrower-grant");
   const before = await note.textContent();
   const said = await heard(page);
+  const back = dialog.getByRole("button", { name: "Back to Gateway" });
+  const toDetails = dialog.getByRole("button", { name: "Details", exact: true });
+  await back.click();
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   await expect(dialog.getByTestId("gateway-state")).toHaveText("Disconnected");
+  await toDetails.click();
   await expect(note).toHaveCount(0);
+  await back.click();
   await dialog.getByRole("button", { name: "Reconnect" }).click();
   await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await toDetails.click();
   await expect(note).toHaveText(before!);
   await settle(page);
   expect(await said()).toEqual([]);
@@ -207,8 +220,7 @@ test("F-522: switching to another gateway clears what was said of the last one's
   page,
 }) => {
   await openFixture(page, `scene=access-narrowed&${OTTO_DISK}&access=write`, "dark");
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await details(page);
   const announcer = dialog.getByTestId("b-announcer");
   const note = dialog.getByTestId("narrower-grant");
   const grant = { scopes: ["operator.read"], canWrite: false, canApprove: false, canAnswer: false };
@@ -251,8 +263,8 @@ test("F-522: a full pairing granted read, write, approvals and questions is offe
     "OpenClaw granted less than full control.",
   );
   await expect(settings.getByRole("button", { name: /Request/ })).toHaveCount(0);
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "Machines", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "Computer", level: 3 })).toBeVisible();
   await expect(settings.getByTestId("device-bar")).toHaveText(
     "OpenClaw granted less than full control.",
   );
@@ -280,8 +292,7 @@ test("F-522: Settings doesn't tell a full pairing holding admin that it asked fo
   page,
 }) => {
   await openFixture(page, `scene=access-narrowed&${OTTO_DISK}&access=admin`, "light");
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const dialog = await details(page);
   await expect(dialog.getByTestId("gateway-access")).toHaveText("Less than full control");
   await expect(dialog).not.toContainText("which it asked for");
 });

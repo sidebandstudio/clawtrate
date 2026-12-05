@@ -111,7 +111,7 @@ export function NotificationsRow({
 }
 
 /**
- * Quiet hours (F-203, F-368), in Settings › Conversation: off by default; turned on, a start and
+ * Quiet hours (F-203, F-368), in Settings › General, under Notifications: off by default; turned on, a start and
  * an end time, 22:00 to 08:00 until changed. Each change is kept at once; one that isn't kept
  * puts the row back and says so.
  */
@@ -159,8 +159,9 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
   );
   return (
     <>
-      <div className="b-field device-switch" data-testid="quiet-hours">
-        <span className="device-switch-row">
+      <h4 className="b-group">Notifications</h4>
+      <div className="facts" data-testid="quiet-hours">
+        <div className="b-row">
           <span>
             <span id="quiet-hours-label">Quiet hours</span>
             <InfoTip id="quiet-hours-note" about="Quiet hours" />
@@ -177,15 +178,15 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
               save({ ...quiet, on: !quiet.on }, quiet.on ? "Quiet hours off" : "Quiet hours on")
             }
           />
-        </span>
-        <InfoCard id="quiet-hours-note">{QUIET_HOURS_NOTE}</InfoCard>
-      </div>
-      {quiet.on && (
-        <div className="quiet-hours-times" role="group" aria-labelledby="quiet-hours-label">
-          {time("from", "From")}
-          {time("to", "To")}
         </div>
-      )}
+        <InfoCard id="quiet-hours-note">{QUIET_HOURS_NOTE}</InfoCard>
+        {quiet.on && (
+          <div className="quiet-hours-times" role="group" aria-labelledby="quiet-hours-label">
+            {time("from", "From")}
+            {time("to", "To")}
+          </div>
+        )}
+      </div>
       {failed && (
         <div className="form-error" role="alert">
           {NOT_KEPT}

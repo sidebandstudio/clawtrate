@@ -3037,6 +3037,101 @@ button.thread-link:hover {
   overflow-wrap: anywhere;
 }
 
+/* A section's rows: cards with room between them. */
+.settings-rows > * + * {
+  margin-top: var(--space-4);
+}
+
+.settings-lead-rows {
+  margin-bottom: var(--space-4);
+}
+
+.settings-more-rows {
+  margin-top: var(--space-6);
+}
+
+/* A card's "i" opens inside it, under its row; the row after it keeps its hairline. */
+.b-settings .facts > .info-tip-card,
+.b-settings .facts > .form-error {
+  margin: 0 0 10px;
+}
+
+.b-settings .facts > .info-tip-card + div,
+.b-settings .facts > .form-error + div {
+  border-top: 1px solid var(--border);
+}
+
+.b-settings .facts > .quiet-hours-times {
+  margin: 0;
+  padding: 10px 0;
+}
+
+/* Settings' rows: one height, one size for names, whatever the row holds at its right. */
+.b-settings .facts > div:not(.info-tip-card, .form-error, .quiet-hours-times) {
+  min-height: 48px;
+}
+
+.b-settings .turn-limit-field .input {
+  width: 88px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-account-rows .b-choice {
+  min-height: 48px;
+  padding-block: 6px;
+}
+
+.b-settings .settings-account-rows .b-choice-title {
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-account-rows .b-choice-name {
+  font-weight: var(--weight-regular);
+}
+
+/* A row's name that opens its page, beside the switch at the row's right. */
+.settings-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-row-name .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
+/* The Gateway's first row: its name, its state, and its one action. */
+.settings-gateway-row > dt {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.settings-gateway-row > dd.settings-state {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.settings-gateway-row > dd.settings-actions {
+  flex: none;
+  margin: 0 -4px 0 0;
+  overflow: visible;
+}
+
 .settings-actions > .form-error {
   order: 1;
   flex-basis: 100%;
@@ -3063,6 +3158,11 @@ button.thread-link:hover {
 
 .t3-connect-form .input {
   width: 100%;
+}
+
+/* The field's one line sits with it, under the state, as the field does on its own. */
+.t3-connect-form > .settings-note {
+  margin: 0;
 }
 
 .t3-connect-words {

@@ -3,24 +3,19 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "OpenClaw":
+    - paragraph: Clawtrate 0.1.0
+  - region "Default model":
     - button "Close settings"
-    - heading "OpenClaw" [level=3]
-    - tablist "OpenClaw settings":
-      - tab "Models" [selected]
-      - tab "All OpenClaw settings"
-    - tabpanel "Models":
-      - paragraph: Couldn't load the gateway's accounts
-      - button "Try again"
+    - button "Back to Accounts"
+    - heading "Default model" [level=3]
+    - paragraph: Couldn't load the gateway's accounts
+    - button "Try again"
   - status
 - navigation "Bots":
   - button "Routines"

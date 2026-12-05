@@ -3,36 +3,31 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "OpenClaw":
+    - paragraph: Clawtrate 0.1.0
+  - region "OpenClaw settings":
     - button "Close settings"
-    - heading "OpenClaw" [level=3]
-    - tablist "OpenClaw settings":
-      - tab "Models"
-      - tab "All OpenClaw settings" [selected]
-    - tabpanel "All OpenClaw settings":
-      - text: Search OpenClaw's settings
-      - searchbox "Search OpenClaw's settings": network
-      - region "Gateway":
-        - heading "Gateway · 2 of 212 settings" [level=4]
-        - list:
-          - listitem:
-            - text: Who can reach OpenClaw
-            - button "About Who can reach OpenClaw"
-            - text: Restarts OpenClaw loopback
-          - listitem:
-            - text: Show OpenClaw to nearby devices
-            - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw
-            - 'button "Show OpenClaw to nearby devices: off"': "off"
+    - button "Back to Gateway"
+    - heading "OpenClaw settings" [level=3]
+    - text: Search OpenClaw's settings
+    - searchbox "Search OpenClaw's settings": network
+    - region "Gateway":
+      - heading "Gateway · 2 of 212 settings" [level=4]
+      - list:
+        - listitem:
+          - text: Who can reach OpenClaw
+          - button "About Who can reach OpenClaw"
+          - text: Restarts OpenClaw loopback
+        - listitem:
+          - text: Show OpenClaw to nearby devices
+          - button "About Show OpenClaw to nearby devices"
+          - text: Restarts OpenClaw
+          - 'button "Show OpenClaw to nearby devices: off"': "off"
   - status
 - navigation "Bots":
   - button "Routines"

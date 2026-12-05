@@ -229,8 +229,8 @@ test("F-623: a switch that applies at once is changed from the part and read bac
   const before = (await current()) === true;
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
   await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(SWITCH);
   const control = settings.getByTestId(`all-${SWITCH.replace(/\./g, "-")}-control`);
   await expect(control).toHaveAttribute("aria-checked", String(before), { timeout: 30_000 });
@@ -252,8 +252,8 @@ test("F-623: an option of a choice that applies at once is chosen from the part 
   const settings = page.getByRole("dialog", { name: "Settings" });
   // Settings may still be open from the check before.
   if (!(await settings.isVisible())) await page.keyboard.press("ControlOrMeta+,");
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
   await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(CHOICE);
   const control = settings.getByTestId(`all-${CHOICE.replace(/\./g, "-")}-control`);
   await expect(control).toBeVisible({ timeout: 30_000 });
@@ -275,8 +275,8 @@ test("F-623: a number that applies at once is set from the part with Enter and r
   const settings = page.getByRole("dialog", { name: "Settings" });
   // Settings may still be open from the check before.
   if (!(await settings.isVisible())) await page.keyboard.press("ControlOrMeta+,");
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
   await settings.getByRole("searchbox", { name: "Search OpenClaw's settings" }).fill(NUMBER);
   const field = settings.getByTestId(`all-${NUMBER.replace(/\./g, "-")}-control`);
   await expect(field).toBeVisible({ timeout: 30_000 });

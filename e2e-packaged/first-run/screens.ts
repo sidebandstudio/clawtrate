@@ -241,9 +241,14 @@ export function grantedScopes(rows: Record<string, string>): string[] {
   return (rows["Granted scopes"] ?? "").split(/[,\s]+/).filter(Boolean);
 }
 
-/** The version in the Gateway row, which may also carry "· protocol N". */
+/**
+ * The version in the Gateway row, which may also carry "· protocol N". On Details the pairing
+ * sentence follows the row as plain text, so the row's text may go on after the version.
+ */
 export function gatewayVersionOf(rows: Record<string, string>): string | null {
   return (
-    /^OpenClaw (\d{4}\.\d{1,2}\.\d{1,2})(?: · protocol \d+)?$/.exec(rows.Gateway ?? "")?.[1] ?? null
+    /^OpenClaw (\d{4}\.\d{1,2}\.\d{1,2})(?: · protocol \d+)?(?: |$)/.exec(
+      rows.Gateway ?? "",
+    )?.[1] ?? null
   );
 }
