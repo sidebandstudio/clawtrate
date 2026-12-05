@@ -1,11 +1,12 @@
 // The page the browser shows once T3 Code's sign-in has come back to this computer
-// (t3-return.ts answers the one return with it). One self-contained document: its styles and its
-// drawing are inside it, it loads nothing and runs no script. A small creature hops in and waves,
-// a check pops beside it, once; after that the creature only bobs and blinks. Reduced motion shows
-// the finished picture at once. It follows the system's light or dark setting.
+// (t3-return.ts answers the one return with it). It says only where to go next: the return can be
+// an approval, a denial or a code the gateway later refuses, and the app is what shows the result.
+// One self-contained document: its styles and its drawing are inside it, it loads nothing and runs
+// no script. A small creature hops in and waves, once; after that it only bobs and blinks. Reduced
+// motion shows it still. It follows the system's light or dark setting.
 
 const STYLE = `
-:root{--bg:#101112;--ink:#f3f3f2;--dim:#9b9ea3;--body:#45bdf5;--shade:#2b97cc;--eye:#fff;--pupil:#16181b;--ok:#3fe0bd;--ok-ink:#06231d}
+:root{--bg:#101112;--ink:#f3f3f2;--dim:#9b9ea3;--body:#45bdf5;--shade:#2b97cc;--eye:#fff;--pupil:#16181b}
 @media (prefers-color-scheme:light){:root{--bg:#f7f7f5;--ink:#16181b;--dim:#5b5f66}}
 html,body{height:100%;margin:0}
 body{display:grid;place-items:center;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center}
@@ -13,23 +14,17 @@ main{padding:24px}
 svg{display:block;width:200px;height:175px;margin:0 auto;overflow:visible}
 h1{font-size:22px;font-weight:600;margin:10px 0 6px}
 p{margin:0;color:var(--dim);font-size:15px}
-.creature,.claw,.pupil,.check,.spark{transform-box:fill-box}
+.creature,.claw,.pupil{transform-box:fill-box}
 .creature{transform-origin:center bottom;animation:hop .7s cubic-bezier(.2,1.4,.4,1) both,bob 3.2s ease-in-out 1.6s infinite}
 .claw{animation:wave .9s ease-in-out .55s 2 both}
 .claw.left{transform-origin:right bottom;--turn:-24deg}
 .claw.right{transform-origin:left bottom;--turn:24deg}
 .pupil{transform-origin:center;animation:blink 4s ease-in-out 2s infinite}
-.check{transform-origin:center;animation:pop .45s cubic-bezier(.2,1.6,.4,1) .9s both}
-.tick{stroke-dasharray:22;stroke-dashoffset:22;animation:draw .3s ease-out 1.15s forwards}
-.spark{transform-origin:center;opacity:0;animation:spark .7s ease-out 1s both}
 @keyframes hop{from{transform:translateY(26px) scale(.6);opacity:0}to{transform:none;opacity:1}}
 @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
 @keyframes wave{0%,100%{transform:rotate(0)}50%{transform:rotate(var(--turn))}}
 @keyframes blink{0%,46%,54%,100%{transform:scaleY(1)}50%{transform:scaleY(.1)}}
-@keyframes pop{from{transform:scale(0);opacity:0}to{transform:scale(1);opacity:1}}
-@keyframes draw{to{stroke-dashoffset:0}}
-@keyframes spark{0%{opacity:0;transform:translate(0,0) scale(.4)}30%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(1)}}
-@media (prefers-reduced-motion:reduce){.creature,.claw,.pupil,.check{animation:none}.tick{animation:none;stroke-dashoffset:0}.spark{display:none}}
+@media (prefers-reduced-motion:reduce){.creature,.claw,.pupil{animation:none}}
 `;
 
 const DRAWING = `
@@ -45,12 +40,6 @@ const DRAWING = `
 <circle class="pupil" cx="66.5" cy="51" r="4" fill="var(--pupil)"/><circle class="pupil" cx="96.5" cy="51" r="4" fill="var(--pupil)"/>
 <path d="M71 96Q80 104 89 96" stroke="var(--pupil)" stroke-width="3" stroke-linecap="round" fill="none"/>
 </g>
-<g fill="var(--ok)">
-<circle class="spark" cx="136" cy="34" r="2.5" style="--dx:-20px;--dy:-18px"/><circle class="spark" cx="136" cy="34" r="2" style="--dx:2px;--dy:-26px"/>
-<circle class="spark" cx="136" cy="34" r="2.5" style="--dx:22px;--dy:-14px"/><circle class="spark" cx="136" cy="34" r="2" style="--dx:26px;--dy:10px"/>
-<circle class="spark" cx="136" cy="34" r="2" style="--dx:8px;--dy:26px"/><circle class="spark" cx="136" cy="34" r="2.5" style="--dx:-24px;--dy:8px"/>
-</g>
-<g class="check"><circle cx="136" cy="34" r="14" fill="var(--ok)"/><path class="tick" d="M129.5 34.5l4.5 4.5 8.5-9.5" stroke="var(--ok-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g>
 </svg>
 `;
 
@@ -60,5 +49,5 @@ export const T3_RETURN_PAGE =
   '<meta name="viewport" content="width=device-width,initial-scale=1">' +
   '<meta name="color-scheme" content="dark light"><title>Clawtrate</title>' +
   `<style>${STYLE}</style><main>${DRAWING}` +
-  "<h1>Signed in to T3 Code</h1>" +
+  "<h1>Return to Clawtrate</h1>" +
   "<p>You can close this tab and go back to Clawtrate.</p></main></html>";

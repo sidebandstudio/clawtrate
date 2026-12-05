@@ -49,9 +49,10 @@ const returnTo = (port: number) => `http://127.0.0.1:${port}/oauth/mcp/callback`
 const STATE = "attempt-state";
 
 describe("the page the browser lands on", () => {
-  it("says the sign-in came back and where to go next", () => {
-    expect(T3_RETURN_PAGE).toContain("<h1>Signed in to T3 Code</h1>");
+  it("says where to go next, and nothing about how the sign-in ended", () => {
+    expect(T3_RETURN_PAGE).toContain("<h1>Return to Clawtrate</h1>");
     expect(T3_RETURN_PAGE).toContain("You can close this tab and go back to Clawtrate.");
+    expect(T3_RETURN_PAGE).not.toMatch(/signed in|connected|approved|success/i);
   });
 
   it("is one self-contained document: it loads nothing and runs no script", () => {
@@ -77,6 +78,16 @@ describe("the browser's return for a gateway on another computer", () => {
     expect(await page.text()).toBe(T3_RETURN_PAGE);
     expect(await caught.returned).toBe(`${returnTo(port)}?code=made-up&state=${STATE}`);
     await expect(fetch(returnTo(port))).rejects.toThrow();
+  });
+
+  it("a denial carrying the attempt's state gets the same page and is handed on whole", async () => {
+    const port = await freePort();
+    const caught = await catchT3Return(returnTo(port), STATE, new AbortController().signal);
+    if (!("listening" in caught)) throw new Error("not listening");
+    const page = await fetch(`${returnTo(port)}?error=access_denied&state=${STATE}`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe(T3_RETURN_PAGE);
+    expect(await caught.returned).toBe(`${returnTo(port)}?error=access_denied&state=${STATE}`);
   });
 
   it("anything else that reaches the path first is turned away, and the real return still lands", async () => {
