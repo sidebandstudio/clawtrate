@@ -22,7 +22,7 @@ import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { PROTECTED_BAND } from "../src/components/Top.tsx";
+import { STRIP_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -44,12 +44,7 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
-  class Value {
-    value: number;
-    constructor(value: number) {
-      this.value = value;
-    }
-  }
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     View: "View",
     Text: "Text",
@@ -61,16 +56,19 @@ vi.mock("react-native", async () => {
     ),
     useWindowDimensions: () => native.window,
     findNodeHandle: (node: unknown) => (node ? 7 : null),
+    AppState: motion.AppState,
+    Easing: motion.Easing,
     Animated: {
+      ...motion.Animated,
       View: "Animated.View",
-      Value,
-      timing: (_value: Value, config: { delay: number }) => ({
+      timing: (_value: unknown, config: { delay: number }) => ({
         start: (done: (result: { finished: boolean }) => void) =>
           native.fades.push({ delay: config.delay, end: () => done({ finished: true }) }),
         stop: () => {},
       }),
     },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       setAccessibilityFocus: (node: unknown) => native.focused.push(node),
       sendAccessibilityEvent: () => {},
@@ -827,7 +825,7 @@ describe("the chat a message result opened", () => {
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {
     const { renderer } = await openedAt();
     expect(moves()).toEqual([REVEAL]);
-    expect(60 + 1_500 - PROTECTED_BAND).toBeGreaterThan(60 + 1_500 + 120 + S["space-2"] - 600);
+    expect(60 + 1_500 - STRIP_BAND).toBeGreaterThan(60 + 1_500 + 120 + S["space-2"] - 600);
     expect(all(renderer, "message-ring")).toHaveLength(1);
     expect(native.announced).toEqual([SAID]);
     expect(native.focused).toEqual([7]);

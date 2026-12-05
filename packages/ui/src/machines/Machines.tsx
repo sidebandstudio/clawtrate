@@ -21,8 +21,9 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useCommand } from "../bridge.tsx";
 import { CopyValue } from "../AccessBar.tsx";
-import { clockTime } from "../format.ts";
-import { CheckIcon, EyeIcon, WarnIcon } from "../icons.tsx";
+import { clockTime, stampTime } from "../format.ts";
+import { BackIcon, CheckIcon, ChevronIcon, EyeIcon, WarnIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AdminBar, CommandBlock, GrantedBar, useGranted } from "../bots/parts.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -280,7 +281,51 @@ function Rename({
   );
 }
 
-/** Settings, Machines as a section of the Settings frame. */
+/** A row that opens a page one level down: its name, at most one short value, and a chevron. */
+function OpenRow({
+  name,
+  value,
+  onOpen,
+  testId,
+  machine,
+}: {
+  name: string;
+  value?: string | undefined;
+  onOpen: () => void;
+  testId?: string;
+  machine?: string;
+}) {
+  return (
+    <div data-machine={machine}>
+      <button type="button" className="b-open" data-testid={testId} onClick={onOpen}>
+        <span>{name}</span>
+        {value && (
+          <span className="b-open-value">
+            <span>{value}</span>
+          </span>
+        )}
+        <ChevronIcon />
+      </button>
+    </div>
+  );
+}
+
+/** A machine's row value: "Connected", or when it was last seen. */
+function rowState(machine: MachineRow, now: number): string {
+  const node = machine.node;
+  if (!node || node.connected) return "Connected";
+  return node.lastSeenAt === null
+    ? "Not connected"
+    : `Last seen ${stampTime(node.lastSeenAt, now)}`;
+}
+
+/** What Computer shows one level down: a machine's page, or the paired devices. */
+type Open = { kind: "machine"; id: string } | { kind: "devices" } | null;
+
+/**
+ * Settings › Computer: each machine a row opening its page (its state, rename, remove, its
+ * approvals file), and the paired devices a row opening their list.
+ */
 export function useMachinesSection({
   active,
   connection,
@@ -311,6 +356,14 @@ export function useMachinesSection({
   const [removing, setRemoving] = useState<Removal | null>(null);
   // The confirmation whose removal is in flight: its completion closes only that one.
   const [busy, setBusy] = useState<Removal | null>(null);
+  // The page one level down; Computer opens at its first level each time it is shown.
+  const [open, setOpenState] = useState<Open>(null);
+  if (!active && open !== null) setOpenState(null);
+  const setOpen = (next: Open) => {
+    setOpenState(next);
+    setRenaming(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  };
   /**
    * Each machine's defaults write: pending, then the reload asked once it answered. Its choices
    * wait for a read from that reload, whatever hash it shows: the same contents keep the hash.
@@ -329,6 +382,7 @@ export function useMachinesSection({
     setRemoving(null);
     setBusy(null);
     setWriting({});
+    setOpenState(null);
   }
   // The key now shown: a write that completes under another one changes nothing.
   const currentKey = useRef(key);
@@ -400,7 +454,7 @@ export function useMachinesSection({
           <div className="skeleton" style={{ height: 160, width: "100%", marginTop: 12 }} />
         </div>
       ) : (
-        <div className="work-empty" data-testid="machines-error">
+        <div className="work-empty" role="status" data-testid="machines-error">
           <span className="empty-mark">
             <WarnIcon />
           </span>
@@ -413,7 +467,7 @@ export function useMachinesSection({
           </div>
         </div>
       );
-    return { title: "Machines", back: toNav, body, foot };
+    return { title: "Computer", back: toNav, body, foot };
   }
 
   const { view } = read;
@@ -649,77 +703,13 @@ export function useMachinesSection({
     </div>
   );
 
-  const body = (
-    <div className="m-page" data-testid="machines">
-      <h4 className="b-group">Machines</h4>
-      <dl className="facts m-facts" data-testid="machine-list">
-        {view.machines.map((machine) => (
-          <div key={machine.id} data-machine={machine.name}>
-            <dt>{machine.name}</dt>
-            <dd className="m-value">
-              {machine.node ? nodeState(machine.node, now) : "Connected"}
-              {machine.node && !machine.node.listsRun ? " · Lists no system.run command" : ""}
-              {" · "}
-              {machine.kind === "gateway"
-                ? machine.named.length > 0
-                  ? `Stored command setting for ${names(machine.named.map(nameOf))}`
-                  : "No matching stored host setting"
-                : machine.named.length > 0
-                  ? `Node ID stored in the settings of ${names(machine.named.map(nameOf))}`
-                  : "No matching stored node ID"}
-              {nodeActions(machine)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {view.machines.length === 1 && (
-        <p className="b-hint" data-testid="machines-none">
-          No machine is paired with this gateway. A paired machine's node host appears here once its
-          owner approves it.
-        </p>
-      )}
-      {view.nodesOmitted > 0 && (
-        <p className="b-hint">{view.nodesOmitted} more machines aren't listed.</p>
-      )}
-      {view.machines.every(
-        (m) => "status" in m.approvals && m.approvals.status === "needs-admin",
-      ) ? (
-        <>
-          <h4 className="b-group">Approvals files</h4>
-          <p className="b-hint" data-testid="approvals-unavailable">
-            Seeing a machine's approvals needs admin access.
-          </p>
-        </>
-      ) : (
-        view.machines.map(approvalsPart)
-      )}
-      <h4 className="b-group">Paired devices</h4>
-      {"status" in devices ? (
-        <p className="b-hint" data-testid="devices-unavailable">
-          {devices.status === "needs-pairing"
-            ? "Seeing paired devices needs device access."
-            : `Couldn't read the paired devices. ${devices.status === "failed" ? devices.message : ""}`}
-        </p>
-      ) : (
-        <>
-          <dl className="facts m-facts" data-testid="device-list">
-            {devices.map(deviceRow)}
-          </dl>
-          {view.devicesOmitted > 0 && (
-            <p className="b-hint" data-testid="devices-omitted">
-              {view.devicesOmitted} more paired devices aren't listed.
-            </p>
-          )}
-          {!connection.canAdmin && (
-            <p className="b-hint" data-testid="devices-own-only">
-              Without admin access, the gateway lists only this device.
-            </p>
-          )}
-        </>
-      )}
-      <p className="b-hint" data-testid="machines-read-at">
-        As the gateway reported them at {clockTime(view.readAt)}.
-      </p>
+  const readAt = (
+    <p className="b-hint" data-testid="machines-read-at">
+      As the gateway reported them at {clockTime(view.readAt)}.
+    </p>
+  );
+  const removal = (
+    <>
       {removing && (
         <Confirm
           title={`Remove ${removing.name}?`}
@@ -770,7 +760,142 @@ export function useMachinesSection({
           {errors.remove}
         </p>
       ) : null}
+    </>
+  );
+  const pageBack = (
+    <button
+      type="button"
+      className="icon-button b-back"
+      data-variant="quiet"
+      aria-label="Back to Computer"
+      onClick={() => setOpen(null)}
+    >
+      <BackIcon />
+    </button>
+  );
+  const allNeedAdmin = view.machines.every(
+    (m) => "status" in m.approvals && m.approvals.status === "needs-admin",
+  );
+
+  // A machine's page: its state, the bots whose settings name it, rename and remove, its file.
+  const shownMachine =
+    open?.kind === "machine" ? view.machines.find((m) => m.id === open.id) : undefined;
+  if (shownMachine) {
+    const machine = shownMachine;
+    const body = (
+      <div className="m-page" data-testid="machines" data-machine={machine.name}>
+        <dl className="facts m-facts" data-testid="machine-list">
+          <div>
+            <dt>State</dt>
+            <dd className="m-value">{machine.node ? nodeState(machine.node, now) : "Connected"}</dd>
+          </div>
+          {machine.node && !machine.node.listsRun && (
+            <div>
+              <dt>Commands</dt>
+              <dd className="m-value">Lists no system.run command</dd>
+            </div>
+          )}
+          <div>
+            <dt>Bots</dt>
+            <dd className="m-value">
+              {machine.kind === "gateway"
+                ? machine.named.length > 0
+                  ? `Stored command setting for ${names(machine.named.map(nameOf))}`
+                  : "No matching stored host setting"
+                : machine.named.length > 0
+                  ? `Node ID stored in the settings of ${names(machine.named.map(nameOf))}`
+                  : "No matching stored node ID"}
+            </dd>
+          </div>
+        </dl>
+        {nodeActions(machine)}
+        {approvalsPart(machine)}
+        {readAt}
+        {removal}
+      </div>
+    );
+    return { title: machine.name, back: pageBack, body, foot };
+  }
+
+  if (open?.kind === "devices") {
+    const body = (
+      <div className="m-page" data-testid="machines">
+        {"status" in devices ? (
+          <p className="b-hint" data-testid="devices-unavailable">
+            {devices.status === "needs-pairing"
+              ? "Seeing paired devices needs device access."
+              : `Couldn't read the paired devices. ${devices.status === "failed" ? devices.message : ""}`}
+          </p>
+        ) : (
+          <>
+            <dl className="facts m-facts" data-testid="device-list">
+              {devices.map(deviceRow)}
+            </dl>
+            {view.devicesOmitted > 0 && (
+              <p className="b-hint" data-testid="devices-omitted">
+                {view.devicesOmitted} more paired devices aren't listed.
+              </p>
+            )}
+            {!connection.canAdmin && (
+              <p className="b-hint" data-testid="devices-own-only">
+                Without admin access, the gateway lists only this device.
+              </p>
+            )}
+          </>
+        )}
+        {readAt}
+        {removal}
+      </div>
+    );
+    return { title: "Paired devices", back: pageBack, body, foot };
+  }
+
+  // The first level: each machine a row, then the paired devices.
+  const body = (
+    <div className="m-page" data-testid="machines">
+      <h4 className="b-group">
+        Machines
+        {view.machines.length === 1 && <InfoTip id="machines-note" about="Machines" />}
+      </h4>
+      {view.machines.length === 1 && (
+        <InfoCard id="machines-note">
+          <span data-testid="machines-none">
+            No machine is paired with this gateway. A paired machine&apos;s node host appears here
+            once its owner approves it.
+          </span>
+        </InfoCard>
+      )}
+      <div className="facts" data-testid="machine-rows">
+        {view.machines.map((machine) => (
+          <OpenRow
+            key={machine.id}
+            name={machine.name}
+            value={rowState(machine, now)}
+            machine={machine.name}
+            onOpen={() => setOpen({ kind: "machine", id: machine.id })}
+          />
+        ))}
+      </div>
+      {view.nodesOmitted > 0 && (
+        <p className="b-hint" role="status">
+          {view.nodesOmitted} more machines aren&apos;t listed.
+        </p>
+      )}
+      {allNeedAdmin && (
+        <p className="b-hint" role="status" data-testid="approvals-unavailable">
+          Seeing a machine&apos;s approvals needs admin access.
+        </p>
+      )}
+      <div className="facts settings-more-rows">
+        <OpenRow
+          name="Paired devices"
+          value={"status" in devices ? undefined : String(devices.length + view.devicesOmitted)}
+          testId="paired-devices"
+          onOpen={() => setOpen({ kind: "devices" })}
+        />
+      </div>
+      {removal}
     </div>
   );
-  return { title: "Machines", back: toNav, body, foot };
+  return { title: "Computer", back: toNav, body, foot };
 }

@@ -448,7 +448,7 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
   ).toHaveCount(0);
   await expect(settings.getByTestId("usage-all-total")).toHaveText(
     new RegExp(
-      `^Every bot: ${(await gatewayTotal(null, "week")).total.toLocaleString("en-US")} tokens · about \\$0\\.00, as of \\d{1,2}:\\d{2} [AP]M\\.$`,
+      `^${(await gatewayTotal(null, "week")).total.toLocaleString("en-US")} tokens · about \\$0\\.00$`,
     ),
   );
   // By source, for every bot: the parts add up to the gateway's total, nothing charged twice.
@@ -775,7 +775,8 @@ test("F-234: a routine's budget counts that routine's runs, from its own tasks",
   await form.getByTestId("budget-save").click();
   const row = settings.locator(`[data-budget="routine:${routineId}"]`);
   const expected = await routineTotal();
-  await expect(row).toContainText(
+  // The row's whole line is its name; the row shows who, and the count.
+  await expect(row.getByRole("button")).toHaveAccessibleName(
     new RegExp(
       `Routine Weekly cleanup ${STAMP} \\(Otto\\) · daily · ${expected.toLocaleString("en-US")} of 1,000 tokens today`,
     ),
@@ -927,7 +928,10 @@ test("a read-only connection sees the figures and every budget, and cannot set o
   await reader.keyboard.press("ControlOrMeta+,");
   const settings = reader.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
-  await expect(settings.getByTestId("budgets")).toContainText("Otto · weekly");
+  // Read-only, a budget is a row with no form, heard as it reads.
+  await expect(settings.locator('[data-budget="bot:otto"]')).toContainText(
+    /^Otto.*tokens this week/,
+  );
   await expect(settings.getByTestId("budget-add")).toHaveCount(0);
   // The host refuses the command even when a viewer sends it, because it only reads.
   await expect(

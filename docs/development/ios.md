@@ -21,6 +21,8 @@ To run CI's iPhone checks on another OpenClaw version, start the workflow by han
 
 To get a change's screenshots from CI, start the workflow by hand with `-f shots=true`: each Simulator job saves its checks' pictures, as `CLAWTRATE_IOS_SHOTS` does here, and uploads them as `ios-shots-<job>`, kept 3 days, also when a check fails. `-f check="F-519:"` runs only the check whose title starts with that, in one job, after the check it starts from if `FOLLOWS` in `jobs.ts` names one; a start that begins no title, or several, fails before anything is built.
 
+The T3 Code sign-in check serves the stand-in over HTTPS on the runner's network address. The check runner passes `--ios-t3-proof-ca` to trust its throwaway certificate and `--ios-t3-proof-origin` to let the development gateway reach that fixture through its proxy. It installs the same CA on the owned Simulator. The check verifies that the phone's RPC completes the sign-in and that zero requests reach the gateway's HTTP callback.
+
 The checks run on an iPhone 17 unless `CLAWTRATE_IOS_DEVICE_TYPE` (a device type's name or identifier) and `CLAWTRATE_IOS_RUNTIME` (a runtime identifier) choose another device. iPhone Duo needs Xcode 27.1 and its iOS 27.1 runtime, the first that has it. On an iPhone Duo, the checks written for it are registered too; on any other device they are not. Filter to them and the two checks that connect and pair:
 
 ```bash

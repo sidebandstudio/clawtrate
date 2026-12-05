@@ -2,9 +2,8 @@
 // centred stamps, your messages with the files they carried, the bot's with the
 // files it handed over under the row that carried them, and each
 // of the bot's actions as one line in the engine's own words (`lineOf`, `foldLineOf`, grouped by
-// `groupFeed` as the desktop groups them), with the calls it opens to (`ActionCard`), as this
-// connection sees them. Reasoning stays folded away, as the
-// design says; it is not drawn here. A run that is going on shows its streaming
+// `groupFeed` as the desktop groups them), with their calls and any shared reasoning. The chat
+// puts those rows inside the run's disclosure after it has placed questions and queued messages. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
 // ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
@@ -36,6 +35,7 @@ import {
   replyAwaited,
   replyRow,
   segmentFromStep,
+  textBlockCut,
   type Thought,
   type ActionCall,
   type FeedEntry,
@@ -57,7 +57,6 @@ import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentat
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
 import { createKept } from "./presentation/kept.ts";
 import { isMessagedStep } from "./presentation/messaged.ts";
-import type { ChatShownRow } from "./presentation/questions.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
@@ -95,6 +94,7 @@ export type ChatRow =
       messageId?: string;
       replyToId?: string;
       streaming?: true;
+      cut?: "local" | "gateway";
     }
   | { kind: "thought"; id: string; thought: Thought; revision: number }
   /** The files a bot handed over, under the message that carried them (F-115). */
@@ -133,22 +133,12 @@ export type ChatRow =
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
   | EndingRow;
 
-/** The row a tap on the status line brings into view. */
-export function runningActionRow(rows: readonly ChatShownRow[], callId: string | null) {
-  if (callId === null) return undefined;
-  return rows.find(
-    (row) =>
-      (row.kind === "action" && row.calls.some((call) => call.id === callId)) ||
-      (row.kind === "messaged" && row.callId === callId),
-  );
-}
-
 /**
  * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
  * status line's words, and the avatar's state and badge. `tone` is the connection's: live while
  * connected and the task is caught up, lost while it reconnects or catches up, off when the person
  * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
- * or works, as the desktop's phrase. `callId` is the running call the line brings into view.
+ * or works, as the desktop's phrase. `callId` names the running call.
  * `name` is the bot's, as the line says it to VoiceOver.
  */
 export type RunningLine = {
@@ -184,7 +174,12 @@ const seen = (call: ActionCall, link: Link): ActionCall => ({
 });
 
 /** A bubble's text, and the gateway's id of the row it came from: its files go under it. */
-type Ref = { text: string; messageId?: string | undefined; replyToId?: string | undefined };
+type Ref = {
+  text: string;
+  messageId?: string | undefined;
+  replyToId?: string | undefined;
+  cut?: "local" | "gateway";
+};
 
 /** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
 function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
@@ -217,7 +212,16 @@ function entriesOf(
         entries.push({
           type: "bubble",
           id: messageBubbleKey(item.id, i),
-          ref: { text: block.text, messageId: block.messageId, replyToId: block.replyToId },
+          ref: {
+            text: block.text,
+            messageId: block.messageId,
+            replyToId: block.replyToId,
+            ...(block.clipped
+              ? { cut: "gateway" as const }
+              : textBlockCut(item, i)
+                ? { cut: "local" as const }
+                : {}),
+          },
         });
     } else if (block.kind === "reasoning") {
       const step = matched ? reasoning?.[ordinal++] : undefined;
@@ -289,9 +293,9 @@ export function runningWords(
     };
   }
   if (task.status !== "running") return null;
-  // The row speaks only for a run this transcript hasn't seen: an end the gateway confirmed
-  // at or after the row's time wins over it.
-  if (transcript && endedSince(transcript, task.updatedAt)) return null;
+  // A task update can follow the end of its run. Use the run's reported start before
+  // falling back to when the task row changed.
+  if (transcript && endedSince(transcript, task.runStartedAt ?? task.updatedAt)) return null;
   // The gateway's row says it runs before this client has seen the run. That is
   // news only while connected; a row kept from before is what was last seen.
   if (link.connected)
@@ -316,6 +320,51 @@ export function runningWords(
   };
 }
 
+/** The face follows the gateway's run or the task's last reported state. */
+export function chatFaceState(
+  task: Task,
+  transcript: Transcript | undefined,
+  line: RunningLine | null,
+): AvatarState {
+  if (line) return line.state;
+  if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
+  switch (task.status) {
+    case "waiting":
+    case "blocked":
+    case "failed":
+      return task.status;
+    default:
+      return "idle";
+  }
+}
+
+/** Match the live bubble and its saved copy by the reply's place in history. */
+export function chatReplyIdentity(
+  rows: readonly { kind: string; id: string }[],
+  transcript: Pick<Transcript, "items" | "runs"> | undefined,
+): string | null {
+  const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
+  if (!latest) return null;
+  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
+  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  const item = transcript.items.findLast((item) => item.id === itemId);
+  if (item?.runId) return `live:${item.runId}`;
+  const run = transcript.runs.findLast((run) => {
+    const place = replyRow(run, transcript.items);
+    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+  });
+  return run ? `live:${run.id}` : latest.id;
+}
+
+export function chatFaceEnding(runs: readonly Run[] | undefined) {
+  const run = runs?.findLast(
+    ({ outcomeKnown, state }) =>
+      outcomeKnown && (state === "completed" || state === "failed" || state === "stopped"),
+  );
+  if (run && (run.state === "completed" || run.state === "failed" || run.state === "stopped"))
+    return { id: run.id, state: run.state };
+}
+
 /**
  * Whether a run in `transcript` ended, as the gateway confirmed, at or after `since` (a row's
  * time, the gateway's clock as a lifecycle end's is); any confirmed end when the row has no time.
@@ -338,10 +387,8 @@ export function shortenedWords(item: TranscriptItem): string | null {
     : null;
 }
 
-/** The item's note; a cut only of the block the live reply draws (`reply`) is the live row's to say. */
-function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
-  const cut = (item.cut ?? []).filter((path) => !path.startsWith(`blocks[${reply}]`));
-  const text = shortenedWords({ ...item, cut });
+function noteRow(item: TranscriptItem): ChatRow[] {
+  const text = shortenedWords(item);
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
@@ -443,6 +490,15 @@ function rowsOf(
   // (`placeFiles`); the rest go under the turn.
   const turn: ChatRow[] = [];
   const rowOf = new Map<string, number>();
+  const thought = (value: Thought | null) => {
+    if (value)
+      turn.push({
+        kind: "thought",
+        id: value.id,
+        thought: value,
+        revision: run?.reasoningRevision ?? 0,
+      });
+  };
   for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
     if (group.type === "bubble") {
       if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
@@ -452,15 +508,12 @@ function rowsOf(
         text: group.ref.text,
         ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
         ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
       });
-    } else if (group.type === "thought" && group.place === "reply") {
-      turn.push({
-        kind: "thought",
-        id: group.key,
-        thought: group.thought,
-        revision: run?.reasoningRevision ?? 0,
-      });
+    } else if (group.type === "thought") {
+      thought(group.thought);
     } else if (group.type === "action") {
+      thought(group.thought);
       const call = seen(group.call, link);
       const line = lineOf(call, ctx);
       turn.push({
@@ -471,15 +524,16 @@ function rowsOf(
         calls: [call],
       });
     } else if (group.type === "card") {
+      thought(group.thought);
       turn.push({ kind: "messaged", id: group.key, callId: group.key });
     } else if (group.type === "fold") {
+      for (const member of group.members) thought(member.thought);
       const calls = group.members.map((member) => seen(member.call, link));
       const line = foldLineOf(calls, ctx);
       turn.push({ kind: "action", id: group.key, text: line.title, spoken: line.spoken, calls });
     }
   }
   rows.push(...placeFiles(item, turn, rowOf));
-  rows.push(...noteRow(item, given));
   return rows;
 }
 
@@ -560,6 +614,7 @@ export function chatRows(
     rows.push(...ended(places.before.get(item.id)));
     // A failed run's row that only repeats its error: its card says it, once.
     if (places.echoes.has(item.id)) continue;
+    if (places.resent.items.has(item.id)) continue;
     const at = item.timestamp;
     if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
@@ -581,15 +636,13 @@ export function chatRows(
     const from = incoming.get(item.id);
     const steered = isSteerRow(item, transcript);
     if (item.role === "user") previousUser = item.id;
+    const showThinking = ends.showThinking === true && item.role === "assistant";
     const thoughtRun =
-      ends.showThinking && item.role === "assistant" && !item.runless && previousUser
-        ? started.get(previousUser)
+      showThinking && !item.runless
+        ? (item.blocks
+            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
         : undefined;
-    const showThinking =
-      ends.showThinking === true &&
-      item.role === "assistant" &&
-      !item.blocks.some((block) => block.kind === "tool-call") &&
-      !(thoughtRun?.omittedTools || thoughtRun?.steps.some((step) => step.kind === "tool"));
     const read = [
       showThinking,
       thoughtRun,
@@ -647,13 +700,8 @@ export function chatRows(
       id: `live:${run.id}`,
       text: run.text,
       ...(streaming ? { streaming: true as const } : {}),
+      ...(run.cut?.includes("text") ? { cut: "local" as const } : {}),
     });
-    if (run.cut?.includes("text"))
-      rows.push({
-        kind: "note",
-        id: `shortened:live:${run.id}`,
-        text: CONVERSATION_WORDS.shortened,
-      });
     // A reply a stop or a failure cut off keeps its text, and says so (F-433).
     if (replyCutOff(run))
       rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });

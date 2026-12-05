@@ -1,0 +1,156 @@
+import {
+  AVATAR_MOTIONS,
+  mapHistory,
+  type Bot,
+  type Task,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import { createElement, type ComponentProps } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { newRun } from "../../../packages/core/src/runs.ts";
+import { ChatHeader } from "../src/components/ChatHeader.tsx";
+import { chatFaceEnding, chatFaceState, chatReplyIdentity } from "../src/transcript.ts";
+
+const native = vi.hoisted(() => ({
+  listeners: new Set<(reduce: boolean) => void>(),
+  timing: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })),
+}));
+
+vi.mock("react-native", async () => {
+  const motion = (await import("./animated-native.ts")).animatedNative();
+  return {
+    ...motion,
+    View: "View",
+    Text: "Text",
+    Pressable: "Pressable",
+    Animated: { ...motion.Animated, timing: native.timing },
+    AccessibilityInfo: {
+      isReduceMotionEnabled: async () => false,
+      addEventListener: (_event: string, listener: (reduce: boolean) => void) => {
+        native.listeners.add(listener);
+        return { remove: () => native.listeners.delete(listener) };
+      },
+    },
+  };
+});
+vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ redact: (text: string) => text }) }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "CreatureAvatar" }));
+vi.mock("../src/components/Top.tsx", () => ({
+  BackButton: "BackButton",
+  HEADER_FONT_SCALE_LIMIT: 2,
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const bot: Bot = {
+  id: "pip",
+  name: "Pip",
+  isDefault: false,
+  avatarUrl: null,
+  theme: null,
+  emoji: null,
+  model: null,
+};
+const props: ComponentProps<typeof ChatHeader> = {
+  bot,
+  pose: "working",
+  reply: null,
+  ending: undefined,
+  current: true,
+  visible: true,
+  vertical: false,
+  back: "Back to bots",
+  onBack: () => {},
+  onMore: () => {},
+};
+let renderer: ReactTestRenderer | undefined;
+
+afterEach(async () => {
+  await act(async () => renderer?.unmount());
+  renderer = undefined;
+  native.timing.mockClear();
+});
+
+it("F-646: enabling Reduce Motion stops a reply reaction and does not replay it", async () => {
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  const replied = { ...props, reply: "live:run-1" };
+  await act(async () => renderer!.update(createElement(ChatHeader, replied)));
+  expect(native.timing).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    expect.objectContaining({ duration: AVATAR_MOTIONS.bob.duration, useNativeDriver: true }),
+  );
+  const move = native.timing.mock.results[0]!.value;
+  expect(move.start).toHaveBeenCalledOnce();
+  const face = () => renderer!.root.find((node) => String(node.type) === "CreatureAvatar").props;
+  expect(face()).toMatchObject({ state: "working", animate: true });
+  await act(async () => native.listeners.forEach((listen) => listen(true)));
+  expect(move.stop).toHaveBeenCalledOnce();
+  expect(face()).toMatchObject({ state: "working", animate: false });
+  await act(async () => native.listeners.forEach((listen) => listen(false)));
+  expect(native.timing).toHaveBeenCalledOnce();
+  expect(face().animate).toBe(true);
+});
+
+const run = newRun(
+  "run-1",
+  {
+    state: "running",
+    origin: "local",
+    anchorKeyed: true,
+    anchorItemId: "ask",
+    text: "Here is the reply",
+  },
+  1,
+);
+const ask: TranscriptItem = { id: "ask", role: "user", model: null, timestamp: 1, blocks: [] };
+const [saved] = mapHistory([
+  {
+    role: "assistant",
+    content: [{ type: "text", text: run.text }],
+    __openclaw: { id: "saved", runId: run.id },
+  },
+]);
+
+it("F-646: history replacing a streamed reply keeps its reaction identity", async () => {
+  const live = chatReplyIdentity([{ kind: "bot", id: "live:run-1" }], {
+    items: [ask],
+    runs: [run],
+  });
+  const history = chatReplyIdentity([{ kind: "bot", id: "saved:0:t0" }], {
+    items: [ask, saved!],
+    runs: [{ ...run, state: "completed" }],
+  });
+  expect(live).toBe("live:run-1");
+  expect(history).toBe(live);
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: live })));
+  await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: history })));
+  expect(native.timing).toHaveBeenCalledOnce();
+});
+
+it("F-646: a question on the gateway's task row shows waiting before the run loads", () => {
+  const task: Task = {
+    key: "agent:pip:notes",
+    botId: "pip",
+    sessionId: "session",
+    title: "Notes",
+    preview: null,
+    status: "waiting",
+    waitingFor: "question",
+    updatedAt: 1,
+    unread: false,
+  };
+  expect(chatFaceState(task, undefined, null)).toBe("waiting");
+});
+
+it("F-646: a vanished run with an unknown outcome does not play a completion reaction", () => {
+  expect(chatFaceEnding([{ ...run, state: "completed", outcomeKnown: false }])).toBeUndefined();
+  expect(chatFaceEnding([{ ...run, state: "completed", outcomeKnown: true }])).toEqual({
+    id: run.id,
+    state: "completed",
+  });
+});

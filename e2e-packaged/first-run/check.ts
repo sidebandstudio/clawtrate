@@ -808,6 +808,8 @@ try {
     await press("Settings", "inspection");
     await waitFor("gateway-settings", () => hasButton("Gateway") || hasText(/^Granted scopes$/));
     if (!hasText(/^Granted scopes$/)) await press("Gateway", "inspection");
+    await waitFor("gateway-details", () => hasButton("Details") || hasText(/^Granted scopes$/));
+    if (!hasText(/^Granted scopes$/)) await press("Details", "inspection");
     scopes.inspected = true;
     const readRows = () => {
       const rows = gatewayRows(latest);

@@ -4,7 +4,10 @@
 // VoiceOver does, by its role and name.
 
 import {
+  createStore,
   figureOf,
+  gatewayStamp,
+  initialT3Code,
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
@@ -23,13 +26,14 @@ import {
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { GatewaysPage } from "../src/screens/Gateways.tsx";
-import { DetailContext, useConversationDetails } from "../src/conversation-details.ts";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
+import type * as T3CodeConnectModule from "../src/components/T3CodeConnect.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext, useBubbleChoice } from "../src/theme/index.ts";
+import { removeLegacyConversationSettings } from "../src/reads-store.ts";
 import type { ReadsStore } from "../src/reads.ts";
 import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
@@ -38,6 +42,8 @@ import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
+  copy: vi.fn(),
+  settings: { get: vi.fn(), set: vi.fn() },
   sheet:
     vi.fn<
       (options: { title: string; options: string[] }, choose: (index: number) => void) => void
@@ -55,6 +61,10 @@ vi.mock("react-native", async () => {
     ActivityIndicator: "ActivityIndicator",
     TextInput: "TextInput",
     View: "View",
+    Image: "Image",
+    Keyboard: { dismiss: () => {} },
+    Settings: native.settings,
+    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -98,9 +108,37 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
-  UseAnotherGateway: () => null,
+  UseAnotherGateway: ({
+    rowTone,
+    ...props
+  }: {
+    rowTone?: "text" | "danger";
+    label: string;
+    testID: string;
+  }) =>
+    rowTone
+      ? createElement("Pressable", {
+          ...props,
+          accessibilityRole: "button",
+          accessibilityLabel: props.label,
+        })
+      : null,
 }));
+// The Simulator exercises the T3 Code row and its own gateway reads.
+vi.mock("../src/screens/SelectText.tsx", () => ({ copyAndSay: native.copy }));
+vi.mock("../src/components/T3CodeConnect.tsx", async () => {
+  const { createElement } = await import("react");
+  return {
+    T3CodeConnect: () =>
+      createElement("Pressable", {
+        accessibilityRole: "button",
+        accessibilityLabel: "T3 Code, Update needed",
+        testID: "t3-code-status",
+      }),
+  };
+});
 vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "0.1.0",
   DEVICE_NAME: "Clawtrate iPhone",
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -126,39 +164,43 @@ function settings(
   store: ReadsStore = { get: () => null, set: () => {} },
 ) {
   const redact = (text: string) => text;
-  const runtime = { send, redact, saves: createSwitchSaves(send, redact) } as unknown as Runtime;
+  const status = createStore({ busy: false });
+  const runtime = {
+    send,
+    redact,
+    gateways: { status: status.get, subscribe: status.subscribe },
+    saves: createSwitchSaves(send, redact),
+  } as unknown as Runtime;
   function Sheet({ visible, shown }: { visible: boolean; shown: Shown }) {
     const appearance = useBubbleChoice(store);
-    const details = useConversationDetails(store);
     return createElement(
       RuntimeContext.Provider,
       { value: runtime },
       createElement(
         VerticalBarHost.Provider,
         { value: { shape, BarView: NativeBar } },
-        createElement(
-          DetailContext.Provider,
-          { value: details },
-          createElement(Settings, {
-            appearance,
-            state: { ...initialState, connection, ...shown },
-            now: 0,
-            visible,
-            onClose,
-            onForget: () => {},
-            onAddGateway: () => {},
-          }),
-        ),
+        createElement(Settings, {
+          appearance,
+          state: { ...initialState, connection, ...shown },
+          now: 0,
+          visible,
+          onClose,
+          onForget: () => {},
+          onAddGateway: () => {},
+        }),
       ),
     );
   }
   const sheet = (visible: boolean, shown: Shown) => createElement(Sheet, { visible, shown });
   let renderer!: ReactTestRenderer;
   act(() => {
-    renderer = create(sheet(true, OFF));
+    renderer = create(sheet(true, OFF), {
+      createNodeMock: (node) => (node.props as { testID?: string }).testID ?? null,
+    });
   });
   return {
     renderer,
+    busy: (busy: boolean) => act(() => status.set({ busy })),
     show: (visible: boolean, shown: Shown = OFF) =>
       act(() => renderer.update(sheet(visible, shown))),
   };
@@ -267,6 +309,7 @@ it("F-064: Appearance reads and saves the choice on this iPhone, with Accent sel
   const send = vi.fn();
   const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
   let renderer = open();
+  press(renderer, "bubbles-open");
   const radio = (name: string) => byRole(renderer, "radio", name)[0]!;
   const checked = (neutral: boolean) => {
     expect(radio("Accent").props.accessibilityState.checked).toBe(!neutral);
@@ -277,11 +320,13 @@ it("F-064: Appearance reads and saves the choice on this iPhone, with Accent sel
   checked(true);
   act(() => renderer.unmount());
   renderer = open();
+  press(renderer, "bubbles-open");
   checked(true);
   press(renderer, "bubbles-accent");
   checked(false);
   act(() => renderer.unmount());
   renderer = open();
+  press(renderer, "bubbles-open");
   checked(false);
   expect(send).not.toHaveBeenCalled();
   act(() => renderer.unmount());
@@ -295,6 +340,7 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
     get: unavailable,
     set: unavailable,
   });
+  press(renderer, "bubbles-open");
   press(renderer, "bubbles-neutral");
   expect(byRole(renderer, "radio", "Accent")[0]!.props.accessibilityState.checked).toBe(true);
   expect(byRole(renderer, "alert", "This iPhone couldn't save the message color.")).toHaveLength(1);
@@ -302,38 +348,11 @@ it("F-064: if the device cannot read or save the choice, Appearance keeps Accent
 });
 
 describe("Settings' device switches on iPhone", () => {
-  it("F-423: Show thinking and Show commands are independent device choices, both off on a fresh phone", async () => {
-    const values = new Map<string, string>();
-    const store = {
-      get: (key: string) => values.get(key) ?? null,
-      set: (key: string, value: string) => {
-        values.set(key, value);
-      },
-    };
-    const send = vi.fn();
-    const open = () => settings(send, initialState.connection, null, undefined, store).renderer;
-    let renderer = open();
-    expect(theSwitch(renderer, "Show thinking").props.value).toBe(false);
-    expect(theSwitch(renderer, "Show commands").props.value).toBe(false);
-    await flip(renderer, "Show thinking", true);
-    act(() => renderer.unmount());
-    renderer = open();
-    expect(theSwitch(renderer, "Show thinking").props.value).toBe(true);
-    expect(theSwitch(renderer, "Show commands").props.value).toBe(false);
-    await flip(renderer, "Show commands", true);
-    await flip(renderer, "Show thinking", false);
-    act(() => renderer.unmount());
-    renderer = open();
-    expect(theSwitch(renderer, "Show thinking").props.value).toBe(false);
-    expect(theSwitch(renderer, "Show commands").props.value).toBe(true);
-    expect(send).not.toHaveBeenCalled();
-    act(() => renderer.unmount());
-  });
-
-  it("F-562: Settings → Advanced has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
+  it("F-562: Settings → Home and chats has the switch, found by its role and name, off by default; turning it on asks core to show the gateway's own bot", async () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer, show } = settings(send);
-    expect(byRole(renderer, "header", SETTINGS_WORDS.advanced)).toHaveLength(1);
+    press(renderer, "conversation-open");
+    expect(byRole(renderer, "header", SETTINGS_WORDS.conversation)).toHaveLength(1);
     expect(theSwitch(renderer, SETTINGS_WORDS.gatewayBot).props).toMatchObject({
       value: false,
       disabled: false,
@@ -356,12 +375,21 @@ describe("Settings' device switches on iPhone", () => {
     {
       way: "closing Settings and opening it again",
       leave: ({ show }: View) => show(false),
-      back: ({ show }: View) => show(true),
+      back: ({ renderer, show }: View) => {
+        show(true);
+        press(renderer, "conversation-open");
+      },
     },
     {
-      way: "opening Font licenses and going Back",
-      leave: ({ renderer }: View) => press(renderer, "licenses-open"),
-      back: ({ renderer }: View) => press(renderer, "licenses-back"),
+      way: "opening Licenses and going Back",
+      leave: ({ renderer }: View) => {
+        press(renderer, "conversation-settings-back");
+        press(renderer, "licenses-open");
+      },
+      back: ({ renderer }: View) => {
+        press(renderer, "licenses-back");
+        press(renderer, "conversation-open");
+      },
     },
   ];
   for (const setting of DEVICE_SWITCHES)
@@ -371,6 +399,7 @@ describe("Settings' device switches on iPhone", () => {
         const send = vi.fn((_command: BridgeCommand) => save.promise);
         const view = settings(send);
         const { renderer } = view;
+        press(renderer, "conversation-open");
         await flip(renderer, setting.label, true);
         expect(send).toHaveBeenCalledExactlyOnceWith({ type: setting.command, on: true });
 
@@ -402,6 +431,7 @@ describe("Settings' device switches on iPhone", () => {
         .fn((_command: BridgeCommand) => second.promise)
         .mockReturnValueOnce(Promise.resolve());
       const { renderer, show } = settings(send);
+      press(renderer, "conversation-open");
       await flip(renderer, setting.label, true);
       expect(theSwitch(renderer, setting.label).props).toMatchObject({
         value: true,
@@ -425,6 +455,177 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
+it("F-664: iPhone Settings keeps its first-level rows and connection details on their own screens", async () => {
+  const { renderer } = settings(vi.fn(), {
+    ...initialState.connection,
+    status: "connected",
+    gatewayName: "Studio",
+    gatewayUrl: "wss://gateway.example:9443/control",
+    deviceId: "phone-device-identifier",
+    scopes: ["operator.read"],
+    serverVersion: "2026.10.6",
+    protocol: 3,
+  });
+  const visible = (id: string) =>
+    renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+    );
+  const rows = () =>
+    renderer.root
+      .findAll(
+        (node) =>
+          (node.type as string) === "Pressable" &&
+          node.props.accessibilityRole === "button" &&
+          !hidden(node),
+      )
+      .map((node) => node.props.testID);
+  const facts = {
+    "gateway-address": "wss://gateway.example:9443/control",
+    "gateway-device": "Clawtrate iPhone",
+    "gateway-device-id": "phone-de",
+    "granted-scopes": "operator.read",
+    "gateway-version": "OpenClaw 2026.10.6 · protocol 3",
+  };
+  expect(rows()).toEqual([
+    "settings-close",
+    "gateway-details-open",
+    "disconnect",
+    "forget",
+    "t3-code-status",
+    "usage-open",
+    "bubbles-open",
+    "conversation-open",
+    "licenses-open",
+  ]);
+  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
+  expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
+  for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
+  native.focus.mockClear();
+  press(renderer, "gateway-details-open");
+  expect(native.focus).toHaveBeenCalledWith("gateway-details-heading", "focus");
+  for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
+  expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
+  expect(rows()).toContain("gateways-open");
+  expect(rows()).toContain("gateway-forget");
+  expect(rows()).not.toContain("disconnect");
+  expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
+  await act(async () => press(renderer, "gateway-device-copy"));
+  expect(native.copy).toHaveBeenCalledWith("phone-device-identifier", "Copied device ID");
+  press(renderer, "gateway-details-back");
+  expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
+  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
+  expect(visible("gateway-details")).toEqual([]);
+  await act(async () => renderer.unmount());
+});
+
+it.each(["connected", "disconnected"] as const)(
+  "F-664: Settings binds gateway actions to the displayed %s gateway and disables them during a switch",
+  (state) => {
+    const send = vi.fn(async () => {});
+    const connection = {
+      ...initialState.connection,
+      status: state,
+      target: 21,
+      gatewayId: "first",
+      gatewayUrl: "wss://gateway.example:9443/route",
+      scopes: ["operator.read"],
+      requestedScopes: ["operator.read"],
+    };
+    const { renderer, busy } = settings(send, connection);
+    const action = state === "connected" ? "disconnect" : "reconnect";
+    const type = state === "connected" ? "suspend" : "retry";
+    expect(
+      byRole(
+        renderer,
+        "button",
+        `gateway.example, ${state === "connected" ? "Connected" : "Disconnected"}`,
+      ),
+    ).toHaveLength(1);
+    if (state === "disconnected") press(renderer, "gateway-details-open");
+    const button = renderer.root.find(
+      (node) => (node.type as string) === "Pressable" && node.props.testID === action,
+    );
+    busy(true);
+    expect(button.props.disabled).toBe(true);
+    busy(false);
+    press(renderer, action);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type, stamp: gatewayStamp(connection) });
+    act(() => renderer.unmount());
+  },
+);
+
+it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
+  native.settings.get.mockImplementation((key) =>
+    key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",
+  );
+  native.settings.set.mockClear();
+  removeLegacyConversationSettings();
+  expect(native.settings.set).toHaveBeenCalledExactlyOnceWith({
+    "clawtrate.thinking": null,
+    "clawtrate.commands": null,
+  });
+  native.settings.get.mockReset();
+  native.settings.set.mockClear();
+});
+
+it("F-659: an unreachable T3 Code address opens for editing and waits for Connect", async () => {
+  const { T3CodeConnect } = await vi.importActual<typeof T3CodeConnectModule>(
+    "../src/components/T3CodeConnect.tsx",
+  );
+  const connection = { ...initialState.connection, status: "connected" as const, canAdmin: true };
+  const tried = "https://old.example.test/mcp";
+  const corrected = "https://new.example.test/mcp";
+  const t3Code = {
+    ...initialT3Code,
+    ended: "unreachable" as const,
+    tried,
+    view: {
+      entry: "none" as const,
+      url: null,
+      applied: true,
+      receipts: true,
+      on: false,
+      windowAt: null,
+      signedInAt: null,
+      linkSignIn: true,
+    },
+  };
+  const send = vi.fn(async () => ({
+    status: "stopped",
+    outcome: { status: "refused", reason: "address" },
+  }));
+  const runtime = {
+    send,
+    client: { store: { get: () => ({ connection, t3Code }) } },
+  } as unknown as Runtime;
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(T3CodeConnect, { connection, state: t3Code, now: 0 }),
+      ),
+    );
+  });
+  const input = () => renderer.root.find((node) => (node.type as string) === "TextInput");
+  press(renderer, "t3-code-connect");
+  expect(input().props.value).toBe(tried);
+  press(renderer, "t3-code-setup-close");
+  expect(() => input()).toThrow();
+  press(renderer, "t3-code-connect");
+  expect(input().props.value).toBe(tried);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: "readT3Code" });
+  act(() => input().props.onChangeText(corrected));
+  await act(async () => press(renderer, "t3-code-submit"));
+  expect(send).toHaveBeenLastCalledWith({
+    type: "connectT3Code",
+    address: corrected,
+    stamp: { ...gatewayStamp(connection), connectedAt: null },
+  });
+  await act(async () => renderer.unmount());
+});
+
 describe("Settings' access on iPhone", () => {
   /** The host elements, as drawn, with this id. */
   const drawn = (renderer: ReactTestRenderer, testID: string) =>
@@ -438,16 +639,23 @@ describe("Settings' access on iPhone", () => {
 
   it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
-    const { renderer } = settings(send, {
+    const { renderer, busy } = settings(send, {
       ...connected,
       scopes: ["operator.read"],
       requestedScopes: ["operator.read"],
     });
+    press(renderer, "gateway-details-open");
     const [line] = drawn(renderer, "settings-access");
-    expect(line!.props.accessibilityLabel).toBe("Read-only. You can follow your bots' work here.");
+    expect(line!.props.accessibilityLabel).toBe("Read-only");
+    busy(true);
+    expect(drawn(renderer, "settings-access-ask")[0]!.props.disabled).toBe(true);
+    busy(false);
     expect(send).not.toHaveBeenCalled();
     press(renderer, "settings-access-ask");
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: "requestAccess" });
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: "requestAccess",
+      stamp: gatewayStamp(connected),
+    });
   });
 
   it("on a connection that writes, shows no access line and nothing to ask", () => {
@@ -458,6 +666,7 @@ describe("Settings' access on iPhone", () => {
       requestedScopes: writes,
       canWrite: true,
     });
+    press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
     expect(drawn(renderer, "settings-access-ask")).toEqual([]);
   });
@@ -684,6 +893,29 @@ async function usageSettings(
   };
 }
 
+it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is visible", async () => {
+  const screen = await usageSettings();
+  const wide: Panes = {
+    kind: "split",
+    list: { x: 0, width: 330 },
+    chat: { x: 330, width: 520 },
+    atFold: false,
+  };
+  try {
+    await screen.render({ layout: wide });
+    await screen.button("usage-open");
+    await screen.button("gateway-details-open");
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    await screen.render({ layout: { kind: "stack" } });
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(true);
+    expect(hidden(screen.byId("usage-screen"))).toBe(false);
+    await screen.button("usage-back");
+    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+  } finally {
+    screen.dispose();
+  }
+});
+
 it.each(["horizontal", "vertical"] as const)(
   "F-622: split Usage and Gateways each keep their Back control with the %s bar",
   async (bar) => {
@@ -718,6 +950,7 @@ it.each(["horizontal", "vertical"] as const)(
         },
       });
       await button("usage-open");
+      await button("gateway-details-open");
       await button("gateways-open");
       expect(hidden(byId("gateways-back"))).toBe(false);
       expect(hidden(byId("usage-screen"))).toBe(false);
@@ -725,8 +958,10 @@ it.each(["horizontal", "vertical"] as const)(
       expect(() => byId("usage-screen")).toThrow();
       expect(byId("gateways")).toBeDefined();
       await (vertical ? pressBar : button)("gateways-back");
+      await (vertical ? pressBar : button)("gateway-details-back");
 
       await button("usage-open");
+      await button("gateway-details-open");
       await button("gateways-open");
       await button("gateways-back");
       expect(() => byId("gateways")).toThrow();

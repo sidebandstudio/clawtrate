@@ -35,7 +35,7 @@ The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixe
 - A bots-first interface for the user's own gateway: bots in a sidebar, tasks under each bot, and the bot's work beside the conversation.
 - Fine-grained control over each bot: its model and reasoning effort, its tool permissions and approval rules, an editable memory viewer, and the machine it works on.
 - Each bot runs on a provider account the user chooses when creating it. Subscription sign-ins come first, and API keys are a secondary option.
-- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with the "Messaged &lt;bot&gt;" and "Messaged T3 Code" cards. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → Advanced.
+- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with the "Messaged &lt;bot&gt;" and "Messaged T3 Code" cards. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
 - An optional T3 Code integration: a bot can start a thread there, follow up and read the result. It is a switch in settings, off by default, and nothing else depends on it. Its connection belongs to the gateway, so the client never connects to T3 Code itself.
 
 ## A small glossary
@@ -67,7 +67,7 @@ The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixe
 - `apps/mobile` is the Expo iOS app and consumes `packages/core`. It is in development on `main` and has no release yet.
 - `packages/relay-protocol` (`@clawtrate/relay-protocol`) holds the wire protocol for reaching a gateway through Clawtrate's relay: frames, relay messages, the connector's register proof and the Noise IK channel. Like shared core, it uses no Node or DOM APIs.
 - `plugins/` holds OpenClaw plugins that fill gateway gaps.
-- `tools/dev-gateway` starts, seeds and resets development gateways and runs the scripted model. `tools/brand` makes the icons from the logo.
+- `tools/dev-gateway` starts, seeds and resets development gateways and runs the scripted model. `tools/brand` makes the icons from the logo. `tools/credits` generates `CREDITS.md`, `THIRD_PARTY_NOTICES.md` and the shipped desktop, web and iPhone license notices (`pnpm credits:build`).
 - `e2e/` holds the end-to-end tests, `e2e-packaged/` the launch check for a packaged app, `visual/` the visual tests and their Linux and macOS baselines, and `test/` the repository-wide unit tests, such as the parity check.
 - `docs/` holds the plan, the definition of done, the design, the research and the decisions. [docs/README.md](docs/README.md) lists them.
 - `site/` is the website at clawtrate.dev: static files with no build step, `site/docs/`, the docs for people using the app, and `site/install.sh`, the optional Terminal install for the Mac beta.

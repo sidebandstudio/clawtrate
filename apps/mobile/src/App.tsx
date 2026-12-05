@@ -8,7 +8,6 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError } from "@clawtrate/core";
-import { DetailContext, useConversationDetails } from "./conversation-details.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
@@ -62,6 +61,7 @@ import {
   settled,
   settledUnder,
   sameRoutineGateway,
+  type ProfileRoute,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -93,13 +93,7 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({
-  appearance,
-  showThinking,
-}: {
-  appearance: BubblePreference;
-  showThinking: boolean;
-}) {
+function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
@@ -415,13 +409,14 @@ function Screens({
     setArrive(null);
     setRoute(listBack);
   };
-  const openProfile = (botId: string, fromHome?: true) => {
+  const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute({
       name: "profile",
       botId,
       page: "overview",
       ...(fromHome ? { fromHome } : {}),
+      ...(fromChat ? { fromChat } : {}),
       target: state.connection.target,
       gatewayId: state.connection.gatewayId,
     });
@@ -491,6 +486,7 @@ function Screens({
       seen={seen}
       now={now}
       kept={keptBot}
+      active={show.list === "home" && !newBotOpen && !settingsOpen}
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
@@ -585,8 +581,9 @@ function Screens({
   const profileVisible = shown.name === "profile" && shown.page === "overview";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
-  const keptChat = beneathTask ?? mainUnder;
-  const keptChatBot = beneathTask ? beneathBot : bot;
+  const profileChat = profile?.fromChat ? routeTask(state, profile.fromChat) : undefined;
+  const keptChat = profileChat ?? beneathTask ?? mainUnder;
+  const keptChatBot = profileChat ? profileBot : beneathTask ? beneathBot : bot;
   const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
     routinePlace && routineBot ? `routines:${routinePlace.target}:${routineBot.id}` : null;
@@ -629,7 +626,6 @@ function Screens({
         state={state}
         bot={keptChatBot}
         task={keptChat}
-        showThinking={showThinking}
         now={now}
         onBack={() => {}}
         onRead={onRead}
@@ -664,7 +660,6 @@ function Screens({
         bot={bot}
         task={task}
         now={now}
-        showThinking={showThinking}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
         backSwipe={backSwipe}
@@ -673,6 +668,7 @@ function Screens({
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
+        onProfile={() => openProfile(bot.id, undefined, shown)}
         setupAsk={setupAsks.forTask(task, state)}
         onTasks={
           task.isMain && !split
@@ -760,7 +756,17 @@ function Screens({
               left={chatLeft}
               reader={readProfile}
               visible={profileVisible && !settingsOpen && !newBotOpen}
-              preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
+              preview={
+                profileChat ? null : split ? (
+                  <NoChat />
+                ) : profile.fromHome ? (
+                  home
+                ) : (
+                  botTasks(profileBot, null)
+                )
+              }
+              {...(profileChat && coveredKey ? { onPreview: showPreview(coveredKey) } : {})}
+              {...(profile.fromChat ? { backLabel: "Back to chat" } : {})}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}
               onRoutines={() =>
@@ -883,7 +889,6 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   const [runtime] = useState(startRuntime);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
-  const details = useConversationDetails(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
@@ -891,9 +896,7 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <DetailContext.Provider value={details}>
-              <Screens appearance={appearance} showThinking={details.thinking} />
-            </DetailContext.Provider>
+            <Screens appearance={appearance} />
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

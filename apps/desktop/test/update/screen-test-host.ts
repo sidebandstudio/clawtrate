@@ -70,6 +70,12 @@ export async function startDesktopUpdates(
     releaseDate: null,
     loopbackHttpForTests: { port: __TEST_FEED_PORT__ },
   });
+  // The checks the app makes by itself run only where a test asks with this file, so every
+  // other test sees only the checks it presses.
+  const checkHourly = service.checkHourly.bind(service);
+  service.checkHourly = () => {
+    if (existsSync(join(profile, "quiet-checks"))) checkHourly();
+  };
   const restart = service.restart.bind(service);
   service.restart = (id) => {
     appendFileSync(join(profile, "restart-calls"), JSON.stringify(id) + "\n");

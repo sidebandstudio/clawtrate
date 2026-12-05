@@ -13,6 +13,7 @@ import type {
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { utf8Length } from "./encoding.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
+import type { TaskNameOutcome } from "./task-names.ts";
 import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
@@ -50,6 +51,7 @@ import { allowRefProblem, withoutProfile } from "./model-allow.ts";
 import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
 import type { T3StartAnswer } from "./t3-sign-in.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
+import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import type { MachineFacts } from "./machine.ts";
 import { FULL_SCOPES } from "./scopes.ts";
 import {
@@ -203,8 +205,8 @@ export type BridgeCommand =
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
-  | { type: "suspend" }
-  | { type: "retry" }
+  | { type: "suspend"; stamp?: GatewayStamp }
+  | { type: "retry"; stamp?: GatewayStamp }
   /**
    * Get help (#1649): open the panel or check again (`helpCheck`); reconnect on the route already
    * chosen and read again (`helpRepair`); close it (`helpClose`). None reaches a provider.
@@ -227,7 +229,7 @@ export type BridgeCommand =
   | { type: "loadEarlier"; key: string }
   /** Ask the gateway's owner for the interactive scopes; shown in `connection.upgrade`. */
   /** Ask the gateway's owner for the interactive tier, or with `tier: "admin"` for admin with it. */
-  | { type: "requestAccess"; tier?: "admin" | "pairing" }
+  | { type: "requestAccess"; tier?: "admin" | "pairing"; stamp?: GatewayStamp }
   /**
    * The one-time offer of full control (setup-effortless.md §6), for the gateway and device
    * it was shown for: accept it (one request for the six), or "Keep current access".
@@ -715,6 +717,8 @@ export type BridgeCommand =
       connectedAt?: number | null;
     }
   | { type: "renameTask"; key: string; label: string; stamp: GatewayStamp }
+  /** "Regenerate name" (`task-names.ts`): what it did, as `TaskNameOutcome`. `stamp` as for archiving. */
+  | { type: "regenerateTaskName"; key: string; sessionId: string; stamp: GatewayStamp }
   | { type: "pinTask"; key: string; pinned: boolean; stamp: GatewayStamp }
   /**
    * Mark unread or read; `opened` is the read of opening a task, made only while the connection
@@ -770,6 +774,17 @@ export type BridgeCommand =
   | { type: "computerCheck" }
   | { type: "computerDismiss" }
   | { type: "computerStopTask" }
+  /**
+   * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
+   * Desktop on, sign in to the computer, swap Watching and Take control, and the observer's
+   * bytes both ways (`n`: the observer's number; `data`: base64).
+   */
+  | { type: "desktopRetry" }
+  | { type: "desktopSetUp" }
+  | { type: "desktopSignIn"; username: string; password: string }
+  | { type: "desktopControl"; control: boolean }
+  | { type: "desktopRead"; n: number }
+  | { type: "desktopWrite"; n: number; data: string }
   /** Where a task's bot runs its commands, and the named nodes' records, read now. */
   | { type: "readMachine"; key: string; nodes: string[]; probe: boolean }
   /** A bot's usage, or every bot's (`botId` null), for a period in this person's time zone; read now. */
@@ -815,7 +830,8 @@ export type BridgeCommand =
   // Connect starts a sign-in on the person's press; the engine runs its window from there
   // (`t3-sign-in.ts`). The screen asks it to look at once when the app comes back to the front
   // (`checkT3SignIn`), and Cancel or Turn off ends it (`endT3SignIn`).
-  | { type: "connectT3Code"; address: string; stamp: GatewayStamp }
+  /** `remembered`: the address is the one saved or offered, not one the person gave for this press. */
+  | { type: "connectT3Code"; address: string; stamp: GatewayStamp; remembered?: true }
   | { type: "checkT3SignIn"; stamp: GatewayStamp }
   | { type: "endT3SignIn"; stamp: GatewayStamp }
   | { type: "disconnectT3Code"; stamp: GatewayStamp }
@@ -1090,6 +1106,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   listTaskModels: TaskModels;
   setTaskModel: TaskModelReceipt;
   renameTask: void;
+  regenerateTaskName: TaskNameOutcome;
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
@@ -1111,6 +1128,12 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   computerCheck: void;
   computerDismiss: void;
   computerStopTask: void;
+  desktopRetry: void;
+  desktopSetUp: void;
+  desktopSignIn: void;
+  desktopControl: void;
+  desktopRead: DesktopRead;
+  desktopWrite: void;
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   readUsageLimits: ProviderLimits;
@@ -1286,6 +1309,8 @@ const BOT_ID_PATTERN = /^[\w.-]{1,128}$/;
 const SKILL_REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
+/** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
+const MAX_DESKTOP_WRITE_CHARS = 48_000;
 /** Why a held or queued message cannot be taken back to edit: its files would not fit. */
 export const TAKE_BACK_NO_ROOM =
   "Too many files are waiting to be sent for this message's files to come back with it. The message stays as it is; send or remove some waiting files, then edit it.";
@@ -1854,9 +1879,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "connect", url: command.url, token: token ?? null };
     }
     case "requestAccess":
-      return command.tier === "admin" || command.tier === "pairing"
-        ? { type: "requestAccess", tier: command.tier }
-        : { type: "requestAccess" };
+      return {
+        type: "requestAccess",
+        ...(command.tier === "admin" || command.tier === "pairing" ? { tier: command.tier } : {}),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
     case "refreshCheckIns":
       return command.botId === undefined
         ? { type: command.type }
@@ -2362,9 +2389,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return command.subject === undefined
         ? { type: "helpCheck" }
         : { type: "helpCheck", subject: helpSubjectOf(command.subject) };
-    case "connectDevGateway":
     case "suspend":
     case "retry":
+      return {
+        type: command.type,
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+      };
+    case "connectDevGateway":
     case "helpRepair":
     case "helpClose":
     case "setupLook":
@@ -2787,6 +2818,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         label: command.label,
         stamp: gatewayStampOf(command.stamp),
       };
+    case "regenerateTaskName":
+      return {
+        type: "regenerateTaskName",
+        key: sessionKey(command.key),
+        sessionId: id(command.sessionId, "session"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "pinTask":
       return {
         type: "pinTask",
@@ -2842,6 +2880,39 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "computerInput":
       return { type: "computerInput", input: parseInput(command.input) };
+    case "desktopRetry":
+    case "desktopSetUp":
+      return { type: command.type };
+    case "desktopSignIn": {
+      // The account name is empty for a computer that asks for a VNC password alone.
+      const field = (value: unknown, what: string, empty = false) => {
+        if (
+          typeof value !== "string" ||
+          (!empty && value.trim() === "") ||
+          utf8Length(value) > MAX_SIGN_IN_BYTES
+        )
+          throw new Error(`invalid ${what}`);
+        return value;
+      };
+      return {
+        type: "desktopSignIn",
+        username: field(command.username, "account name", true),
+        password: field(command.password, "password"),
+      };
+    }
+    case "desktopControl":
+      return { type: "desktopControl", control: flag(command.control) };
+    case "desktopRead":
+      return { type: "desktopRead", n: count(command.n, Number.MAX_SAFE_INTEGER, "view") };
+    case "desktopWrite": {
+      if (typeof command.data !== "string" || command.data.length > MAX_DESKTOP_WRITE_CHARS)
+        throw new Error("invalid desktop data");
+      return {
+        type: "desktopWrite",
+        n: count(command.n, Number.MAX_SAFE_INTEGER, "view"),
+        data: command.data,
+      };
+    }
     case "computerRelease": {
       const answer = command.answer;
       if (answer === null || answer === undefined) return { type: "computerRelease", answer: null };
@@ -3014,7 +3085,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
       // Refused here too, before anything is dispatched: one that could carry a secret included.
       if ("problem" in t3Address(address)) throw new Error("invalid address");
-      return { type: "connectT3Code", address, stamp: gatewayStampOf(command.stamp) };
+      return {
+        type: "connectT3Code",
+        address,
+        stamp: gatewayStampOf(command.stamp),
+        ...(command.remembered === true ? { remembered: true as const } : {}),
+      };
     }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
@@ -3324,9 +3400,9 @@ class ViewerSession implements BridgeSession {
         return setup.cancelCode();
       }
       case "suspend":
-        return client.suspend();
+        return client.suspend(command.stamp);
       case "retry":
-        return client.retryNow();
+        return client.retryNow(command.stamp);
       case "helpCheck":
         return client.checkHelp(command.subject);
       case "helpRepair":
@@ -3358,7 +3434,7 @@ class ViewerSession implements BridgeSession {
         if (!this.open.has(command.key)) throw new Error(NOT_OPEN_IN_VIEW);
         return client.loadEarlier(command.key);
       case "requestAccess":
-        return client.requestAccess(command.tier ?? "interactive");
+        return client.requestAccess(command.tier ?? "interactive", false, command.stamp);
       case "requestFullControl":
         return client.requestFullControl(command);
       case "dismissFullControl":
@@ -3836,6 +3912,11 @@ class ViewerSession implements BridgeSession {
         );
       case "renameTask":
         return client.renameTask(command.key, command.label, { owner, stamp: command.stamp });
+      case "regenerateTaskName":
+        return client.regenerateTaskName(command.key, command.sessionId, {
+          owner,
+          stamp: command.stamp,
+        });
       case "pinTask":
         return client.pinTask(command.key, command.pinned, { owner, stamp: command.stamp });
       case "markTask":
@@ -3896,6 +3977,21 @@ class ViewerSession implements BridgeSession {
           owner: (key && this.open.get(key)) || owner,
         });
       }
+      case "desktopRetry":
+        return client.desktopRetry(this.viewer);
+      case "desktopSetUp":
+        return client.desktopSetUp(this.viewer);
+      case "desktopSignIn":
+        return client.desktopSignIn(this.viewer, {
+          username: command.username,
+          password: command.password,
+        });
+      case "desktopControl":
+        return client.desktopControl(this.viewer, command.control);
+      case "desktopRead":
+        return client.desktopRead(this.viewer, command.n);
+      case "desktopWrite":
+        return client.desktopWrite(this.viewer, command.n, command.data);
       case "readMachine":
         return client.readMachine(this.mine(command.key), command.nodes, command.probe);
       case "readUsage":
@@ -3941,7 +4037,7 @@ class ViewerSession implements BridgeSession {
       case "readT3Code":
         return client.readT3Code();
       case "connectT3Code":
-        return client.startT3SignIn(command.address, command.stamp);
+        return client.startT3SignIn(command.address, command.stamp, command.remembered === true);
       case "checkT3SignIn":
         return client.checkT3SignIn(command.stamp);
       case "endT3SignIn":
@@ -4073,6 +4169,9 @@ class ViewerSession implements BridgeSession {
   }
 
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> {
+    // Giving back control closes the old observer before it waits for anything.
+    if (command.type === "computerLeave" || (command.type === "desktopControl" && !command.control))
+      return this.run(command) as Promise<BridgeResultFor<C>>;
     if (this.inFlight >= MAX_VIEWER_PENDING_COMMANDS) {
       const busy = "Too many requests are waiting; try again when they finish.";
       if (command.type === "setBotPicture") return Promise.reject(new PictureSaveRefused(busy));

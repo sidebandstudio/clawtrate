@@ -1,0 +1,81 @@
+import {
+  signedIn,
+  type T3AddressProblem,
+  type T3CodeState,
+  type T3CodeView,
+  type T3Outcome,
+} from "@clawtrate/core";
+
+export const T3_ADDRESS_WORDS: Record<T3AddressProblem, string> = {
+  empty: "Enter T3 Code's MCP URL.",
+  "own-port": "A development build never uses T3 Code's own port.",
+  "too-long": "That address is too long.",
+  "not-an-address": "That isn't an address the gateway can use.",
+  "not-secure": "Use an https address, or http on the gateway's own machine.",
+  "not-plain": "Use the address alone, with no name, password, ? or #.",
+};
+
+/** What a refused write says, in a person's words. */
+export function t3Refusal(outcome: Extract<T3Outcome, { status: "refused" }>): string {
+  switch (outcome.reason) {
+    case "address":
+      return outcome.problem ? T3_ADDRESS_WORDS[outcome.problem] : T3_ADDRESS_WORDS.empty;
+    case "theirs":
+      return "A T3 Code server Clawtrate didn't add is on the gateway. Nothing changed.";
+    case "nothing":
+      return "T3 Code isn't on the gateway. Nothing changed.";
+    case "no-hash":
+      return "The gateway didn't say which version of its settings it read, so nothing was written.";
+    case "no-receipts":
+      return "This connection keeps no preferences on the gateway, so Clawtrate can't keep its record of T3 Code. Nothing changed.";
+    case "gateway":
+      return `The gateway refused it: ${outcome.message ?? "no reason given"}. Nothing changed.`;
+  }
+}
+
+/** How this run's last attempt ended, when it ended without a sign-in. */
+export type T3Ended = T3CodeState["ended"];
+
+export type T3Shown =
+  | "not-connected"
+  | "approving"
+  | "on"
+  | "connected"
+  | "expired"
+  | "not-completed"
+  | "unreachable"
+  | "needs-update"
+  | "unapplied"
+  | "theirs";
+
+/**
+ * The part's one state. Whenever the gateway has the server on, the state says it is on for every
+ * bot: as this screen's own window while it runs, otherwise as it is, whoever switched it on.
+ */
+export function t3Shown(
+  view: T3CodeView,
+  now: number,
+  approving: boolean,
+  ended: T3Ended,
+): T3Shown {
+  if (view.on) return approving && view.entry === "ours" ? "approving" : "on";
+  if (view.entry === "theirs") return "theirs";
+  if (view.entry === "ours" && !view.applied) return "unapplied";
+  if (view.entry === "ours" && view.signedInAt !== null)
+    return signedIn(view, now) ? "connected" : "expired";
+  if (view.linkSignIn === false) return "needs-update";
+  return ended ?? "not-connected";
+}
+
+export const T3_STATE_WORDS: Record<T3Shown, string> = {
+  "not-connected": "Not connected",
+  approving: "On for every bot until you approve",
+  on: "On for every bot",
+  connected: "Connected",
+  expired: "Sign-in expired",
+  "not-completed": "Sign-in wasn't completed",
+  unreachable: "Couldn't reach T3 Code at this address",
+  "needs-update": "OpenClaw needs an update for this",
+  unapplied: "Saved, not applied yet",
+  theirs: "Added outside Clawtrate",
+};

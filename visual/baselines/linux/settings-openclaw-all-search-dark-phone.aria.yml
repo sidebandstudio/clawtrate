@@ -1,27 +1,23 @@
 - status
 - dialog "Settings":
-  - region "OpenClaw":
+  - region "OpenClaw settings":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "OpenClaw" [level=3]
-    - tablist "OpenClaw settings":
-      - tab "Models"
-      - tab "All OpenClaw settings" [selected]
-    - tabpanel "All OpenClaw settings":
-      - text: Search OpenClaw's settings
-      - searchbox "Search OpenClaw's settings": network
-      - region "Gateway":
-        - heading "Gateway · 2 of 212 settings" [level=4]
-        - list:
-          - listitem:
-            - text: Who can reach OpenClaw
-            - button "About Who can reach OpenClaw"
-            - text: Restarts OpenClaw loopback
-          - listitem:
-            - text: Show OpenClaw to nearby devices
-            - button "About Show OpenClaw to nearby devices"
-            - text: Restarts OpenClaw
-            - 'button "Show OpenClaw to nearby devices: off"': "off"
+    - button "Back to Gateway"
+    - heading "OpenClaw settings" [level=3]
+    - text: Search OpenClaw's settings
+    - searchbox "Search OpenClaw's settings": network
+    - region "Gateway":
+      - heading "Gateway · 2 of 212 settings" [level=4]
+      - list:
+        - listitem:
+          - text: Who can reach OpenClaw
+          - button "About Who can reach OpenClaw"
+          - text: Restarts OpenClaw loopback
+        - listitem:
+          - text: Show OpenClaw to nearby devices
+          - button "About Show OpenClaw to nearby devices"
+          - text: Restarts OpenClaw
+          - 'button "Show OpenClaw to nearby devices: off"': "off"
   - status
 - region "Conversation":
   - button "Back to bots"

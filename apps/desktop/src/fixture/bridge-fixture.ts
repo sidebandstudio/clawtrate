@@ -63,6 +63,7 @@ import {
   repairOutcome,
   type HelpRead,
   type SetupState,
+  initialComputerState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -1147,6 +1148,8 @@ export function createFixtureBridge(
   // Juniper's research run that uses the browser, and the engine answered by a scripted plugin.
   const computerParams = options.computer ?? {
     mode: null,
+    desktop: null,
+    thisMac: null,
     firstWatch: false,
     takeRace: false,
     readOnly: false,
@@ -1216,6 +1219,16 @@ export function createFixtureBridge(
   };
   const computer =
     computerParams.mode !== null ? computerFixture(computerParams, now, () => state, set) : null;
+  // This Mac's state (`&thismac=`) in any scene, first-run setup's too: the computer fixture
+  // writes it itself where it runs.
+  if (computer === null && computerParams.thisMac)
+    state = {
+      ...state,
+      computer: {
+        ...(state.computer ?? initialComputerState),
+        thisMac: { status: computerParams.thisMac, bot: null },
+      },
+    };
   // A scene's later steps are timed from when the interface first listens, after it has drawn
   // the first state: timed from here, a slow machine could draw its first frame after them,
   // and never show the state the scene starts from.
@@ -1549,6 +1562,24 @@ export function createFixtureBridge(
           return e.stopTask(v);
       }
     }
+    if (computer && command.type.startsWith("desktop")) {
+      const e = computer.engine;
+      const v = FIXTURE_VIEWER;
+      switch (command.type) {
+        case "desktopRetry":
+          return e.desktopRetry(v);
+        case "desktopSetUp":
+          return e.desktopSetUp(v);
+        case "desktopSignIn":
+          return e.desktopSignIn(v, { username: command.username, password: command.password });
+        case "desktopControl":
+          return e.desktopControl(v, command.control);
+        case "desktopRead":
+          return e.desktopRead(v, command.n);
+        case "desktopWrite":
+          return e.desktopWrite(v, command.n, command.data);
+      }
+    }
     if (command.type === "readMachine") {
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
@@ -1756,7 +1787,13 @@ export function createFixtureBridge(
         // The gateway's answer to the attempt is a delayed answer a test can hold.
         if (name === "offline-down") {
           await new Promise<void>((resolve) => deferred(resolve, 300));
-          set(withConnection(state, { retryAt: Date.now() + 4000, error: UNREACHABLE }));
+          set(
+            withConnection(state, {
+              status: "reconnecting",
+              retryAt: Date.now() + 4000,
+              error: UNREACHABLE,
+            }),
+          );
           return;
         }
         await new Promise<void>((resolve) => deferred(resolve, 300));

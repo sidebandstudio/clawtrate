@@ -1,12 +1,7 @@
 // T3 Code in Settings › Gateway: the words an address and a write are refused with, and the part's
 // state in a few words (docs/design/bots.md section 16).
 import { describe, expect, it } from "vitest";
-import {
-  T3_ADDRESS_WORDS,
-  T3_STATE_WORDS,
-  t3Refusal,
-  t3Shown,
-} from "../src/bots/T3CodeConnect.tsx";
+import { T3_ADDRESS_WORDS, T3_STATE_WORDS, t3Refusal, t3Shown } from "../src/bots/t3-code-words.ts";
 
 describe("T3 Code in Settings", () => {
   it("F-482: an address is refused in a person's words", () => {

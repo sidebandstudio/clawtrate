@@ -37,6 +37,8 @@ export * from "./bot-job.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
+export * from "./desktop.ts";
+export * from "./this-mac.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";
@@ -66,6 +68,7 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export { plainTaskName, REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
 export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";

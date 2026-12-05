@@ -616,8 +616,9 @@ test("F-015 F-017 F-019 F-031 F-425: the rail lists the gateway's bots by recent
 async function showGatewayBot(page: Page, on: boolean): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "Show the gateway's own bot" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
   await page.keyboard.press("Escape");
@@ -1275,8 +1276,11 @@ test("F-227 F-387 F-457: Settings shows the gateway, this device and its granted
   await pairOn(page, await freshHost());
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
   const state = dialog.getByTestId("gateway-state");
   await expect(state).toHaveText("Connected");
+  // The connection's facts are one level down, on Details.
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
   await expect(dialog.getByTestId("gateway-facts")).toContainText(
     `Address${process.env.CLAWTRATE_E2E_GATEWAY ?? "ws://127.0.0.1:"}`,
   );
@@ -1290,6 +1294,7 @@ test("F-227 F-387 F-457: Settings shows the gateway, this device and its granted
     `OpenClaw ${version} · protocol 4`,
   );
 
+  await dialog.getByRole("button", { name: "Back to Gateway" }).click();
   await dialog.getByRole("button", { name: "Disconnect" }).click();
   await expect(state).toHaveText("Disconnected");
   await page.keyboard.press("Escape");
@@ -2225,7 +2230,7 @@ test("F-100: with the Turn time limit set to 1 minute, a longer turn is stopped 
   const setLimit = async (minutes: string) => {
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
     const field = settings.getByRole("spinbutton", { name: "Turn time limit" });
     await field.fill(minutes);
     await field.press("Enter");
@@ -3143,7 +3148,7 @@ test("F-551: by default a real run shows no thinking and no failed action, which
   // The switch brings the reasoning back at once, as a Thought line in the conversation.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   const toggle = settings.getByRole("switch", { name: "Show thinking" });
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await toggle.click();

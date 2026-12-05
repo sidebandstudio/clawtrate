@@ -19,6 +19,14 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 /** Collections kept outside the registry's fields: why each one is bounded. */
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
+  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
+  "packages/core/src/des.ts:FP": "static, DES's final permutation",
+  "packages/core/src/des.ts:E": "static, DES's expansion",
+  "packages/core/src/des.ts:P": "static, DES's round permutation",
+  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
+  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
+  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
+  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
   "packages/core/src/memory-items.ts:USER_TEMPLATES":
     "static, the two forms of the template OpenClaw writes as USER.md",
@@ -51,6 +59,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/send-marker.ts:MARKER_SENTENCES": "static, the marker's two sentences",
   "packages/core/src/task-names.ts:NAMING_MODELS":
     "static, the providers that name a task and their small models",
+  "packages/core/src/task-names.ts:conversationSource>sections":
+    "one call's messages of one history page the gateway answered, returned as one string",
+  "packages/core/src/task-names.ts:conversationSource>chosen":
+    "one call's choice among those messages, within 1000 characters, returned as one string",
   "packages/core/src/computer-node.ts:COMPUTER_CAPS": "static, the node's two capabilities",
   "packages/core/src/computer-node.ts:COMPUTER_COMMANDS": "static, the node's two commands",
   "packages/core/src/computer-node.ts:COMPUTER_ACTIONS": "static, the fifteen actions it declares",
@@ -58,8 +70,13 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/computer-node.ts:REFERENCES": "static, the contract's four window fields",
   "packages/core/src/computer-node.ts:NUMBERS": "static, the four coordinate fields",
   "packages/core/src/computer-node.ts:COUNTS": "static, the four whole-number fields",
-  "packages/core/src/node/computer-hands.ts:helperHands>pending":
-    "the helper's unanswered requests, each removed on its answer, its 30 s limit or the helper's end",
+  "apps/desktop/src/main/computer.ts:PILL_FADE": "static, the pill's four fade steps",
+  "packages/core/src/node/computer-hands.ts:helperHands>listeners":
+    "who is told of the helper's end: the one running node, removed when it stops",
+  "packages/core/src/node/computer-hands.ts:helperHands>waitingOn":
+    "each helper process's own unanswered requests, weakly, gone with the process",
+  "packages/core/src/node/computer-hands.ts:started>pending":
+    "one helper process's unanswered requests, each removed on its answer, its 30 s limit or that process's end",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "packages/core/src/openclaw-update.ts:RUN_STATUSES": "static, the gateway's five run statuses",
   "packages/core/src/openclaw-update.ts:UPDATE_ASK_WAITS_MS":
@@ -77,6 +94,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
   "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
+  "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
+    "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",
   "packages/core/src/file-paths.ts:FILE_TOOLS": "static, four tool names",
   "packages/core/src/file-paths.ts:CHANGE_TOOLS": "static, three tool names",
@@ -432,6 +451,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/computer-node.ts:REFUSAL_KINDS":
+    "static, the fixed words of each kind of refusal the computer node gives",
+  "packages/core/src/computer-node.ts:KIND_BY_MESSAGE":
+    "static, each of the node's own refusals by its message, to its fixed kind",
+  "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
+    "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":
     "static, the first line of each section a build has written (two)",
   "packages/core/src/guides.ts:SECTION_LAST_LINES":

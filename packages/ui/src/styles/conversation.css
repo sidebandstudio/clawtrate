@@ -1794,7 +1794,7 @@ button.reaction {
   display: none;
 }
 
-/* Settings, Conversation: the turn time limit, a number of minutes (F-100). */
+/* Settings › General: the turn time limit, a number of minutes on its row (F-100). */
 .turn-limit-field {
   display: flex;
   align-items: center;
@@ -1807,21 +1807,6 @@ button.reaction {
 
 .turn-limit-field > span {
   color: var(--text-muted);
-}
-
-/* Settings, Advanced: "Show external channel chats", a switch beside its name (F-519). */
-.b-field.channel-chats-field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 22px;
-  /* In line with the other switches of Advanced, whose rows inset theirs by 4px. */
-  padding-right: 4px;
-}
-
-.b-field.channel-chats-field + .b-hint {
-  margin-inline: 0;
 }
 
 /* A picture the bot handed over, under its turn (F-535): at most its own size, never wider than a

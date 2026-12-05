@@ -256,6 +256,8 @@ export type Task = {
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -489,6 +491,8 @@ export type TranscriptItem = {
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any
@@ -970,6 +974,14 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, native: null, takeable: null, control: [], panes: {} },
+  computer: {
+    plugin: null,
+    native: null,
+    takeable: null,
+    desktop: null,
+    control: [],
+    panes: {},
+    thisMac: { status: "unavailable", bot: null },
+  },
   usage: initialUsage,
 };

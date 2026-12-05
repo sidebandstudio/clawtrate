@@ -191,6 +191,8 @@ import type {
   ComputerView,
   ControlRecord,
 } from "./computer.ts";
+import type { DesktopPane } from "./desktop.ts";
+import type { ThisMacPane } from "./this-mac.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
@@ -834,6 +836,7 @@ const item = flagged<TranscriptItem>()({
   idempotencyKey: ID,
   owner: FLAG,
   runless: FLAG,
+  runId: ID,
   skillNote,
   brief: FLAG,
   reportRunId: ID,
@@ -1104,6 +1107,7 @@ const task = flagged<Task>()({
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
+  runStartedAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -1445,6 +1449,13 @@ const computerPane = object<ComputerPane>()({
     aborted: FLAG,
     error: COMPUTER_TEXT,
   }),
+  desktop: object<DesktopPane>()({
+    status: ENUM,
+    asks: ENUM,
+    control: FLAG,
+    refused: FLAG,
+    n: NUMBER,
+  }),
 });
 const controlRecord = object<ControlRecord>()({
   agentId: ID,
@@ -1461,8 +1472,10 @@ export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
   native: FLAG,
   takeable: FLAG,
+  desktop: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
+  thisMac: object<ThisMacPane>()({ status: ENUM, bot: NAME }),
 });
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({
@@ -1886,6 +1899,7 @@ const T3_CODE = object<T3CodeState>()({
   waiting: FLAG,
   ended: ENUM,
   tried: text(MAX_T3_ADDRESS_CHARS),
+  away: FLAG,
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */

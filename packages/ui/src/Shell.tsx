@@ -84,6 +84,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { BotComputer } from "./setup/BotComputer.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import { askAnswered, askGoing } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
@@ -394,6 +395,8 @@ export function Shell({
   // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
   // conversation is open, on the connection New bot was read on; or the line that it wasn't.
   const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
+  const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
   // An ask made in a bot's Settings: its main conversation opens, and sends it once loaded.
@@ -462,6 +465,7 @@ export function Shell({
     duplicating !== null ||
     exporting !== null ||
     importing ||
+    botComputer !== null ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -600,6 +604,8 @@ export function Shell({
     const wanted = focusCreatedComposer.current;
     if (
       newBot ||
+      // First-run setup's last step comes first; the composer takes focus once it closes.
+      botComputer !== null ||
       !wanted ||
       !taskKey ||
       !interactive ||
@@ -613,7 +619,7 @@ export function Shell({
       if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [newBot, taskKey, bot?.id, interactive, firstTarget, view]);
+  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view]);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
@@ -1319,6 +1325,7 @@ export function Shell({
         data-panel={panelOpen && !routines ? "open" : "closed"}
         data-view={view}
         data-wide={wideShown || undefined}
+        data-covers-window={wideShown || undefined}
         // The default width is the stylesheet's, which follows the window at once; a kept or
         // dragged width is set here.
         style={
@@ -1506,7 +1513,7 @@ export function Shell({
                       ? null
                       : () => void send({ type: "requestAccess" }).catch(() => {})
                   }
-                  onOpenMachines={() => onOpenSettings("machines")}
+                  onOpenMachines={() => onOpenSettings("computer")}
                   onDeleteBot={(each) =>
                     setDeleting({ id: each.id, name: each.name, isDefault: each.isDefault })
                   }
@@ -1571,6 +1578,9 @@ export function Shell({
             onClose={() => setNewBot(null)}
             onCreated={(id, key, setup) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
+              // On the gateway's own computer, this Mac not set up yet: the step that offers it.
+              if (newBot === "first" && state.computer?.thisMac.status === "off")
+                setBotComputer(id);
               setSetupAsk(setup ?? null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
@@ -1578,6 +1588,13 @@ export function Shell({
               else selection.selectBot(id);
               openDetail({ composer: true });
             }}
+          />
+        )}
+        {botComputer !== null && (
+          <BotComputer
+            bridge={bridge}
+            bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
+            onClose={() => setBotComputer(null)}
           />
         )}
         {exporting && (

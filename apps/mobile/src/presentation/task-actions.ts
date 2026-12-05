@@ -5,7 +5,13 @@
 // (F-022, F-056, F-277, F-278, F-424).
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
-import type { ArchivedTask, ConnectionState, GatewayStamp, Task } from "@clawtrate/core";
+import {
+  namedInAutoLabel,
+  type ArchivedTask,
+  type ConnectionState,
+  type GatewayStamp,
+  type Task,
+} from "@clawtrate/core";
 import {
   archivedMenuItems,
   archiveNote,
@@ -19,17 +25,19 @@ import {
 } from "../../../../packages/ui/src/task-menu.ts";
 
 /** What a listed task's sheet offers here, in the desktop's order. */
-export type HeldTaskAction = "rename" | "mark" | "archive" | "delete";
+export type HeldTaskAction = "rename" | "regenerate" | "mark" | "archive" | "delete";
 
 /**
- * A listed task's choices: Rename and Mark as unread or read where the connection writes, then
- * Archive and Delete, except for a bot's main task, which the gateway neither archives nor
- * deletes. None on a connection that only reads.
+ * A listed task's choices where the connection writes. For tasks Clawtrate made, Regenerate
+ * name follows Rename.
+ * A bot's main task has no Archive or Delete.
  */
-export function heldTaskActions(task: Task, writes: boolean): HeldTaskAction[] {
-  return taskMenuItems(task, writes).filter(
-    (item): item is HeldTaskAction => item !== "pin" && item !== "copy",
-  );
+export function heldTaskActions(task: Task, writes: boolean, liveWrite: boolean): HeldTaskAction[] {
+  return taskMenuItems(task, writes).flatMap<HeldTaskAction>((item) => {
+    if (item === "rename" && liveWrite && task.sessionId && namedInAutoLabel(task.key))
+      return ["rename", "regenerate"];
+    return item === "pin" || item === "copy" ? [] : [item];
+  });
 }
 
 /** A choice's words on the sheet. */
@@ -37,6 +45,8 @@ export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolea
   switch (action) {
     case "rename":
       return TASK_MENU_WORDS.rename;
+    case "regenerate":
+      return TASK_MENU_WORDS.regenerate;
     case "mark":
       return markWords(unread);
     case "archive":
@@ -68,6 +78,7 @@ export type TaskSheet = {
   options: string[];
   cancelButtonIndex: number;
   destructiveButtonIndex?: number;
+  disabledButtonIndices?: number[];
 };
 
 /**
@@ -75,15 +86,22 @@ export type TaskSheet = {
  * destructive red. Where Archive is offered without a question, the line under the title says
  * what the desktop's menu says beside it: archiving ends anything running in the task.
  */
-export function taskSheet(task: Task, actions: HeldTaskAction[], unread: boolean): TaskSheet {
+export function taskSheet(
+  task: Task,
+  actions: HeldTaskAction[],
+  unread: boolean,
+  regenerating = false,
+): TaskSheet {
   const says = actions.includes("archive") ? archiveSays(task) : null;
   const destructive = actions.indexOf("delete");
+  const regenerate = actions.indexOf("regenerate");
   return {
     title: task.title,
     ...(says ? { message: says } : {}),
     options: [...actions.map((action) => heldTaskWords(action, task, unread)), W.cancel],
     cancelButtonIndex: actions.length,
     ...(destructive >= 0 ? { destructiveButtonIndex: destructive } : {}),
+    ...(regenerating && regenerate >= 0 ? { disabledButtonIndices: [regenerate] } : {}),
   };
 }
 
@@ -130,6 +148,9 @@ export const TASK_ACTION_WORDS = {
   draftKeptAgain: (title: string) =>
     `Couldn't remove what was typed in ${title} from this iPhone. It goes when this iPhone next saves a draft.`,
   renameFailed: (title: string) => `rename ${title}`,
+  regeneratingName: "Regenerating name",
+  nameUnchanged: "The name already fits this task.",
+  nameTimedOut: "Clawtrate couldn't confirm a new name in time.",
   newMainFailed: (botName: string) => `start a task for ${botName}`,
   archivedOpen: (botName: string) => `Show ${botName}'s archived tasks`,
   dismiss: "Dismiss",

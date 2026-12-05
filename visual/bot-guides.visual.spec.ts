@@ -8,12 +8,12 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } fro
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
-/** Settings, Conversation, once the bots' instructions have been read. */
+/** Settings › General, once the bots' instructions have been read. */
 async function openPane(page: Page, query: string, theme: "light" | "dark" = "light") {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByTestId("turn-limit")).toBeVisible();
   await expect.poll(() => reads(page)).toBeGreaterThan(0);
   return settings;
@@ -38,7 +38,8 @@ test.describe("bots know how Clawtrate works", () => {
     for (const query of ["&access=admin", "&access=admin&guides=new"]) {
       const settings = await openPane(page, query);
       await expect(settings.getByText("Bots know how Clawtrate works")).toHaveCount(0);
-      await expect(settings.getByRole("switch")).toHaveCount(1);
+      // The guides have no switch of their own: Bot voice is the bots' one.
+      await expect(settings.getByRole("switch", { name: /guide|instructions/i })).toHaveCount(0);
       await expect(settings.getByRole("switch", { name: "Bot voice" })).toBeVisible();
       await expect(settings.getByText("Read it")).toHaveCount(0);
       // A file the gateway hasn't made yet gets the section after the bot's next run: nothing to say.
