@@ -65,6 +65,11 @@
           "repoPath": "packages/core/src/task-names.ts",
           "upstream": "ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)",
           "shipsIn": ["desktop", "mobile"]
+        },
+        {
+          "repoPath": "packages/core/src/thread-link.ts",
+          "upstream": "packages/shared/src/threadLinks.ts (a thread's title as a link's text, commit e82da03f)",
+          "shipsIn": ["desktop", "mobile"]
         }
       ]
     },
