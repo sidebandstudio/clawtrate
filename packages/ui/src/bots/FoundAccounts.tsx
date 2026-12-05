@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect } from "react";
 import { useBridge } from "../bridge.tsx";
-import { gatewayLabel } from "../format.ts";
+import { gatewayRowName } from "../format.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { ProviderLogo, type LogoKey } from "./logos/ProviderLogo.tsx";
 import { KNOWN_PROVIDERS, providerTiles, type ProviderTile } from "./provider-tiles.ts";
@@ -76,7 +76,8 @@ export function FoundRows({
   onChoose: (path: FoundPath) => void;
 }) {
   if (choices.length === 0) return null;
-  const where = `Found on ${connection.gatewayName ?? gatewayLabel(connection.gatewayUrl)}`;
+  const name = gatewayRowName(connection);
+  const where = `Found on ${name === "This computer" ? "this computer" : name}`;
   return (
     <div className="b-found">
       <h4 className="b-group">{where}</h4>

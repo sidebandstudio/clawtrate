@@ -1775,7 +1775,13 @@ export function createFixtureBridge(
         // The gateway's answer to the attempt is a delayed answer a test can hold.
         if (name === "offline-down") {
           await new Promise<void>((resolve) => deferred(resolve, 300));
-          set(withConnection(state, { retryAt: Date.now() + 4000, error: UNREACHABLE }));
+          set(
+            withConnection(state, {
+              status: "reconnecting",
+              retryAt: Date.now() + 4000,
+              error: UNREACHABLE,
+            }),
+          );
           return;
         }
         await new Promise<void>((resolve) => deferred(resolve, 300));

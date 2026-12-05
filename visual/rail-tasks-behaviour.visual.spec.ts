@@ -1049,9 +1049,17 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
   await openFixture(page, `scene=main&${OTTO}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
+  const stateIs = async (words: string) => {
+    await dialog.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(dialog.getByTestId("gateway-state")).toHaveText(words);
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  };
   await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
   await dialog.getByRole("button", { name: "Re-pair" }).click();
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Pairing pending");
+  await stateIs("Pairing pending");
   await expect(dialog.getByTestId("repair-pending")).toContainText(
     "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
   );
@@ -1082,7 +1090,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     );
   // Rejected: the old authorization stays, and the error shows.
   await setUpgrade({ status: "rejected" });
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("repair-problem")).toHaveText(
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
   );
@@ -1095,7 +1103,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     "operator.approvals",
     "operator.questions",
   ]);
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("granted-scopes")).toContainText("operator.write");
   await expect(dialog.getByTestId("repair-problem")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
