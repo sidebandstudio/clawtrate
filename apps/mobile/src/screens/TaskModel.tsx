@@ -198,6 +198,7 @@ export function TaskModel({
   );
   const groups = modelGroups(catalog.models, query, redact);
   const disabled = saving !== null;
+  const liveFastRow = liveRead(client.store.get().discovery.tasksRead, connection);
   const fastFailure =
     failure?.patch.fastMode !== undefined ? fastModeFailure(failure.reason) : undefined;
   return (
@@ -302,7 +303,7 @@ export function TaskModel({
             redact(bot.name),
             binding.status === "ready" ? binding.value : null,
           )}
-          disabled={disabled || sessionId === null}
+          disabled={disabled || sessionId === null || liveFastRow === null}
           failure={fastFailure}
           onSwitch={(on) => void choose({ fastMode: on })}
         />

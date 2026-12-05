@@ -7726,6 +7726,13 @@ describe("the iOS app", () => {
     }
   });
 
+  async function tapFastSwitch(id: string) {
+    const boxes = (await layout()).get(id);
+    expect(boxes).toHaveLength(1);
+    const { x1, y1, x2, y2 } = boxes![0]!;
+    return tap({ point: `${Math.round((x1 + x2) / 2)},${Math.round((y1 + y2) / 2)}` });
+  }
+
   it("F-045: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
     const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
       name: "Wren",
@@ -7776,7 +7783,17 @@ describe("the iOS app", () => {
     ]);
     await shoot("task-fast-off");
     await steps("task-fast-mode-on", [
-      tap(toggle),
+      waitFor({ ...toggle, enabled: true }),
+      still,
+      await tapFastSwitch(toggle.id),
+      waitFor({ ...toggle, checked: true }),
+    ]);
+    await until(
+      "the gateway's task setting is on",
+      async () => (await session()).fastMode === true,
+    );
+    await steps("task-fast-mode-on-confirmed", [
+      scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
       waitFor(line),
       see({ ...toggle, checked: true }),
     ]);
@@ -7787,7 +7804,9 @@ describe("the iOS app", () => {
     });
     await shoot("task-fast-on");
     await steps("task-fast-mode-off", [
-      tap(toggle),
+      waitFor({ ...toggle, enabled: true }),
+      still,
+      await tapFastSwitch(toggle.id),
       waitFor({ ...toggle, checked: false, enabled: true }),
       see(line),
       tap({ id: "back", text: "Back to task info" }),
@@ -7848,11 +7867,8 @@ describe("the iOS app", () => {
     ]);
     // The native switch can report the enclosing view's enabled state in Maestro.
     // Tap its exact position and check that it stays off and sends nothing.
-    const box = (await layout()).get(toggle.id)?.[0];
-    expect(box).toBeDefined();
-    const point = `${Math.round((box!.x1 + box!.x2) / 2)},${Math.round((box!.y1 + box!.y2) / 2)}`;
     await steps("bot-fast-mode-disabled-tap", [
-      tap({ point }),
+      await tapFastSwitch(toggle.id),
       still,
       see({ ...toggle, checked: false }),
     ]);
@@ -7869,19 +7885,21 @@ describe("the iOS app", () => {
       ),
     );
     await openclaw(["devices", "approve", admin.requestId!, "--json"]);
-    await steps("bot-fast-mode-on", [
+    await steps("bot-fast-mode-admin", [
       scrollTo({ id: "profile-edit" }, "UP", 120_000),
       scrollTo(toggle, "DOWN"),
       still,
       waitFor({ ...toggle, enabled: true }),
-      tap(toggle),
+    ]);
+    await steps("bot-fast-mode-on", [
+      await tapFastSwitch(toggle.id),
       waitFor({ ...toggle, checked: true, enabled: true }),
       see(cost),
     ]);
     await until("the gateway's bot setting is on", async () => (await setting()) === true);
     await shoot("bot-fast-on");
     await steps("bot-fast-mode-off", [
-      tap(toggle),
+      await tapFastSwitch(toggle.id),
       waitFor({ ...toggle, checked: false, enabled: true }),
       see(cost),
     ]);
