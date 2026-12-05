@@ -524,7 +524,7 @@ test("F-474: a plan a team or organisation may pay past its allowance for says s
   for (const way of ["github-copilot/github-copilot", "github-copilot/github-copilot-enterprise"]) {
     await newBot(page).locator(`[data-method="${way}"]`).click();
     await expect(line).toHaveText(TEAM_BILLED);
-    await expect(line).toHaveClass("b-hint");
+    await expect(line).toHaveClass(/\bb-hint\b/);
     await back();
   }
   // Its ways screen, before a way is chosen, has none.

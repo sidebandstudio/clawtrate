@@ -3,7 +3,9 @@
 // with Claude Code's own `auth login` and nothing read of it (`claudeCodeSignInStarter`). One
 // attempt at a time across every window, reserved before any wait; a press while one is going on
 // the same gateway waits for that one and starts nothing, and a press on another gateway ends it
-// first. While a child it started hasn't been seen to exit, none other starts. Every look at
+// and does nothing else: a fresh press starts its own. While a child it started hasn't been seen
+// to exit, none other starts. The connection is watched: the proof, the gateway or the target
+// gone, the attempt ends then, whatever a look is doing, and nothing brings it back. Every look at
 // Claude Code goes through one queue (`ClaudeCodeLooks`), so no two run at once and none overlaps
 // the start. Right before the start, with no wait after it, the page, the gateway's proof and the
 // stamp are checked again, and the look just made must say signed out. The wait looks every five
@@ -66,6 +68,8 @@ export type ClaudeCodeSignInHost = {
   /** Starts Claude Code's own sign-in for that install, or throws before anything starts. */
   start: (request: ClaudeCodeSignInRequest) => ClaudeCodeSignInChild;
   client: Pick<ClaudeCodeClient, "state" | "gatewayOnThisMac">;
+  /** Calls `listener` on every change of the client's state; the function it returns stops it. */
+  watch: (listener: () => void) => () => void;
   /** The wait between looks. */
   sleep?: (ms: number) => Promise<void>;
   /** Calls `done` after `ms`, on its own clock; the function it returns clears it. */
@@ -120,9 +124,10 @@ export class ClaudeCodeSignIns {
     const going = this.attempt;
     if (going) {
       if (sameStamp(going.stamp, stamp)) return going.ended;
-      // Another gateway's: it never takes this press. It ends now; this press is asked again then.
+      // Another gateway's: this press ends it, and that is all it does. Nothing waits to start
+      // behind it, so there is nothing for a Cancel to withdraw; a fresh press starts its own.
       this.end(going, { ended: "stopped" });
-      return going.ended.then(() => this.signIn(stamp, host, caller));
+      return Promise.resolve({ ended: "not-started" });
     }
     if (this.stopped) return Promise.resolve({ ended: "stopped" });
     // Reserved now, before any wait: a press after this one, from any window, finds it.
@@ -207,6 +212,12 @@ export class ClaudeCodeSignIns {
     // A look in its turn: skipped when the attempt is over or gone by the time its turn comes.
     const look = () => host.looks.run(async () => (going() ? find() : null)).catch(() => null);
     let clear = () => {};
+    // The connection itself, watched: the proof, the gateway or the target gone, the attempt is
+    // over at that moment, whatever a look is doing; a look that answers after, even once the same
+    // gateway is back, finds it over.
+    const unwatch = host.watch(() => {
+      if (!here()) this.end(attempt, { ended: "stopped" });
+    });
     try {
       // The look and the start in one turn of the queue: no other look runs between them.
       const started = host.looks.run(async () => {
@@ -249,6 +260,7 @@ export class ClaudeCodeSignIns {
     } catch {
       return attempt.over ?? { ended: "not-started" };
     } finally {
+      unwatch();
       clear();
       // Over from here: a look still queued for it is skipped.
       attempt.over ??= { ended: "stopped" };

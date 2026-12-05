@@ -2743,3 +2743,10 @@ pre.instructions-text {
 .button[data-variant="pill"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
 }
+
+/* The grey line of a plan a team or organisation may pay past its allowance for (#1657), under
+   what its sign-in screen asks, centred as the screen's lead. */
+.b-hint.b-team {
+  text-align: center;
+  text-wrap: balance;
+}

@@ -892,7 +892,13 @@ async function main(): Promise<void> {
       return answerClaudeCodeSignIn(
         command,
         claudeSignIns,
-        { find: claudeFind, looks: claudeLooks, start: startClaudeSignIn, client },
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          start: startClaudeSignIn,
+          client,
+          watch: (listener) => client.store.subscribe(listener),
+        },
         stillAppPage(event),
       );
     // Only the command's plain-data answer crosses back to the renderer.

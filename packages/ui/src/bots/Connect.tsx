@@ -1629,14 +1629,15 @@ export function useConnect({
   return {
     title,
     backLabel: "Back to sign-in methods",
+    // Under what the screen asks, centred as its lead, before the person goes on.
     body: (
       <>
+        {body}
         {team && (
-          <p className="b-hint" data-testid="team-billed">
+          <p className="b-hint b-team" data-testid="team-billed">
             {TEAM_BILLED}
           </p>
         )}
-        {body}
       </>
     ),
     foot,

@@ -116,6 +116,7 @@
   - text: GitHub Enterprise address
   - textbox "GitHub Enterprise address":
     - /placeholder: github.example.com
+  - paragraph: If your plan belongs to a team or organisation, usage past its allowance may be billed to them.
   - contentinfo:
     - button "Continue"
     - button "Cancel"
