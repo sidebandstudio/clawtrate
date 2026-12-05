@@ -3,16 +3,11 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
     - paragraph: This build can't install updates itself.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
     - group "Update status":
-      - term: Updates
-      - definition:
-        - text: Downloading Clawtrate 0.2.0… 41,000 of 120,000 bytes
-        - progressbar "Downloading Clawtrate 0.2.0"
-    - status: Downloading Clawtrate 0.2.0… 30% This build can't install updates itself.
+      - text: Clawtrate 0.1.0 This copy is a Stable build. Downloading Clawtrate 0.2.0… 41,000 of 120,000 bytes
+      - progressbar "Downloading Clawtrate 0.2.0"
     - button "Credits and licenses"
+    - status: Downloading Clawtrate 0.2.0… 30% This build can't install updates itself.

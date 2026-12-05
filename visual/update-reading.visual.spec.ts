@@ -133,7 +133,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     });
     window.updateProbe.read();
   });
-  await expect(page.locator(".update-result dd")).toHaveText(
+  await expect(page.getByTestId("update-line")).toHaveText(
     "Clawtrate 2.0.0 is offered by the update source.",
   );
   await page.keyboard.press("Escape");
@@ -155,7 +155,8 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   );
   await expect(page.getByRole("group", { name: "Update status" })).toBeFocused();
   const radio = page.getByRole("radio", { name: "Stable" });
-  await page.keyboard.press("Shift+Tab");
+  // The track's row follows the status row in the card.
+  await page.keyboard.press("Tab");
   await expect(radio).toBeFocused();
   const status = page.getByRole("dialog").getByRole("status");
   await expect(status).toHaveText("Downloading Clawtrate 2.0.0… 10%");
@@ -174,18 +175,18 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
       version: "2.0.0",
     }),
   );
-  await expect(page.locator(".update-result dd")).toContainText("119 of 1,000 bytes");
+  await expect(page.getByTestId("update-line")).toContainText("119 of 1,000 bytes");
   await expect(radio).toBeFocused();
   expect(await page.evaluate(() => window.updateProbe.mutations)).toBe(0);
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("radio", { name: "Beta" })).toBeFocused();
-  await expect(page.locator(".update-result dd")).toHaveText("Not checked yet.");
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
   await expect(status).toHaveText("Changing the update track…");
   await page.evaluate(() => window.updateProbe.emit(8, { kind: "not-checked" }, "nightly"));
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Space");
   await expect(radio).toBeChecked();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   await page.evaluate(() => window.updateProbe.emit(9, { kind: "not-checked" }, null, "nightly"));
   await expect(page.getByRole("radio", { name: "Beta" })).toBeChecked();
   await expect(status).toHaveText("Not checked yet.");
@@ -210,9 +211,9 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
   );
   await expect(page.getByRole("radio", { name: "Beta" })).toBeChecked();
   await expect(line).toHaveText("Not checked yet.");
-  await expect(page.locator(".update-result p").first()).toHaveText(
-    "Couldn't save the track. Beta is still selected.",
-  );
+  await expect(
+    page.locator(".update-result small").filter({ hasText: "Couldn't save the track." }),
+  ).toHaveText("Couldn't save the track. Beta is still selected.");
   await expect(check).toBeVisible();
   await expect(status).not.toContainText("Saving");
   await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
@@ -240,7 +241,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     }),
   );
   await entry.click();
-  await expect(page.locator(".update-result dd")).toHaveText("Couldn't check for updates.");
+  await expect(page.getByTestId("update-line")).toHaveText("Couldn't check for updates.");
 });
 
 type OfferProbe = Window & {
@@ -325,12 +326,7 @@ test("F-231: an unanswered check leaves the startup retry advice out", async ({ 
   expect(revision).toBe(0);
   await page.getByRole("button", { name: "Check for Updates" }).click();
   await expect(result).toContainText("Couldn't get a reply to the update check.");
-  await expect(
-    page
-      .locator(".updates-section .facts div")
-      .filter({ has: page.getByText("Version", { exact: true }) })
-      .locator("dd"),
-  ).toContainText("Clawtrate 0.1.0");
+  await expect(page.getByTestId("update-version")).toContainText("Clawtrate 0.1.0");
   await expect(page.locator(".updates-section")).not.toContainText("not 0.2.0");
   await expect(page.locator(".updates-section")).not.toContainText(
     "Check for updates to try again.",

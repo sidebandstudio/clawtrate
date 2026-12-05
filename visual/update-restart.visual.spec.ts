@@ -55,12 +55,14 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
           await page.getByRole("button", { name: "Restart to Update", exact: true }).click();
         const panel = page.getByRole(state === "confirmation" ? "alertdialog" : "dialog");
         await expect(panel).toBeVisible();
+        // No row of the page under the pointer the clicks left behind.
+        await page.mouse.move(0, 0);
         await settle(page);
         expect(
           await panel.evaluate(
             (el) =>
               el.scrollWidth <= el.clientWidth &&
-              [...el.querySelectorAll("p,dd")].every(
+              [...el.querySelectorAll("p,dd,small")].every(
                 (row) => row.scrollWidth <= row.clientWidth + 1,
               ),
           ),
@@ -92,7 +94,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
           await panel.evaluate(
             (el) =>
               el.scrollWidth <= el.clientWidth &&
-              [...el.querySelectorAll("p,dd")].every(
+              [...el.querySelectorAll("p,dd,small")].every(
                 (row) => row.scrollWidth <= row.clientWidth + 1,
               ),
           ),

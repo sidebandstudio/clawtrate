@@ -11,16 +11,11 @@
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
-    - term: Version
-    - definition: Clawtrate Beta · 0.2.2
-    - group: Build details
-    - group: What's new in this build
     - group "Update status":
-      - term: Updates
-      - definition: Clawtrate Beta · 0.2.4 is offered by the update source.
+      - text: Clawtrate Beta · 0.2.2 Clawtrate Beta · 0.2.4 is offered by the update source. Downloads Clawtrate Beta · 0.2.4, only when you choose to.
       - button "Download"
-      - paragraph: Downloads Clawtrate Beta · 0.2.4, only when you choose to.
     - text: Download updates in the background
     - switch "Download updates in the background"
     - group:
@@ -28,5 +23,7 @@
       - list:
         - listitem: Settings shows the build's date and commit (#438)
     - group: What's new in Beta · 0.2.3
-    - status: Clawtrate Beta · 0.2.4 is offered by the update source.
+    - group: Build details
+    - group: What's new in this build
     - button "Credits and licenses"
+    - status: Clawtrate Beta · 0.2.4 is offered by the update source.

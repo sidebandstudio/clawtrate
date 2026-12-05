@@ -226,7 +226,7 @@ it("F-231: announces download milestones while showing every reported byte count
   for (const bytes of [1000, 1001]) {
     const html = download(bytes);
     const checking = "Checking the downloaded update for Clawtrate 2.0.0…";
-    expect(html).toContain('<dd class="b-wrap-value">' + checking);
+    expect(html).toContain('data-testid="update-line">' + checking);
     expect(html).toContain('role="status">' + checking);
     expect(html).not.toMatch(/Downloading|<progress|100%/);
   }
@@ -552,14 +552,15 @@ it("F-554: an offer's list is open, a skipped build's and the running build's cl
     title: /<\/svg>([^<]*)<\/summary>/.exec(section)?.[1],
     lines: [...section.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]),
   });
+  // The coming builds' notes first; this build's last in the card, before its credits.
   expect(sections.map(read)).toEqual([
-    { open: false, title: "What's new in this build", lines: ["This build (#1)"] },
     {
       open: true,
       title: "What's new in 1.2.0",
       lines: ["The offer (#3)", "A &lt;b&gt;tag&lt;/b&gt; stays text (#4)"],
     },
     { open: false, title: "What's new in 1.1.0", lines: ["Skipped (#2)"] },
+    { open: false, title: "What's new in this build", lines: ["This build (#1)"] },
   ]);
   expect(sections.join("")).not.toMatch(/<a|<img|<b>/);
   // The notes are not part of the app's own status: they follow its group, Download included.
@@ -592,7 +593,7 @@ it("F-561: a three-number Beta build shows Beta beside its number, and a dated o
     { kind: "not-checked" },
     { ...beta, runningVersion: "0.1.1-beta.20261124.2" },
   ).html;
-  expect(dated).toContain("Clawtrate 0.1.1-beta.20261124.2<p");
+  expect(dated).toContain("Clawtrate 0.1.1-beta.20261124.2</span><small>");
   expect(dated).toContain("This copy is a Beta build.");
 });
 it("F-561: every line that names a Beta build's three-number version names Beta beside it", () => {
@@ -729,4 +730,50 @@ it("F-231: offers background downloads only where Download itself is offered", (
       render({ kind: "nothing-newer" }, { install: { kind: "unavailable-in-this-build", reason } })
         .html,
     ).not.toContain(label);
+});
+
+it("Settings › Updates as cards: one card, this build and its action first, Credits and licenses last", () => {
+  const html = renderToStaticMarkup(
+    createElement(Updates, {
+      pending: null,
+      snapshot: {
+        ...snapshot,
+        state: { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
+        build: { releaseDate: "2026-10-01T00:00:00Z", commit: "abc" },
+        whatsNew: { coming: [{ version: "1.1.0", items: ["New (#2)"] }], running: ["Old (#1)"] },
+      },
+      localChoice: null,
+      working: false,
+      message: null,
+      retryRead: async () => {},
+      chooseTrack: async () => {},
+      check: async () => {},
+      restart: async () => {},
+      download: async () => {},
+      setBackgroundDownload: async () => {},
+      last: createElement("div", { id: "last-row" }, "Credits and licenses"),
+    }),
+  ).replaceAll("&#x27;", "'");
+  expect(html.match(/class="facts settings-card updates-card"/g)).toHaveLength(1);
+  const at = (needle: string) => {
+    const index = html.indexOf(needle);
+    expect(index, needle).toBeGreaterThan(-1);
+    return index;
+  };
+  const order = [
+    'data-testid="update-version">Clawtrate 1.0.0',
+    ">Download</button>",
+    ">Update track<",
+    ">Download updates in the background<",
+    "What's new in 1.1.0",
+    ">Build details",
+    "What's new in this build",
+    'id="last-row"',
+  ].map(at);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  // "Applies on this device." stays the first line, under the card's label, whatever shows.
+  expect(html.indexOf("Applies on this device.")).toBeLessThan(at('class="facts settings-card'));
+  expect(html.slice(at('id="last-row"'))).toMatch(
+    /^id="last-row">Credits and licenses<\/div><\/div>/,
+  );
 });

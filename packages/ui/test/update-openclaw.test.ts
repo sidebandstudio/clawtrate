@@ -644,13 +644,22 @@ describe("F-591: the updater lives in Settings › Updates; elsewhere one line l
       /Clawtrate on this device.*The app's updates.*OpenClaw on gateway\.example.*Applies to the gateway, for every device connected to it\..*Update OpenClaw to 2026\.11\.6/,
     );
     expect(html).toContain('id="settings-openclaw-updates" tabindex="-1"');
-    // Nothing to say of OpenClaw: the app's updates alone, as before.
+    // Nothing to say of OpenClaw: the app's updates alone, still under their label.
     const alone = render(
       createElement(UpdatesWithOpenClawView, {
         state: withState(null, { ...connection, openclawUpdate: null }),
         app,
       }),
     );
-    expect(alone).toBe("<p>The app&#x27;s updates</p>");
+    expect(text(alone)).toBe("Clawtrate on this deviceThe app's updates");
+  });
+
+  it("Settings › Updates as cards: OpenClaw's card names its version, then the offer with the page's one filled button", () => {
+    const html = render(createElement(UpdatesWithOpenClawView, { state: withState(null) }));
+    expect(text(html)).toMatch(
+      /OpenClaw on gateway\.exampleOpenClaw 2026\.10\.6Applies to the gateway, for every device connected to it\.OpenClaw 2026\.11\.6 is out\. The gateway runs 2026\.10\.6\.Update OpenClaw to 2026\.11\.6$/,
+    );
+    expect(html.match(/<div class="facts settings-card">/g)).toHaveLength(1);
+    expect(html).toMatch(/data-variant="primary"[^>]*>Update OpenClaw to 2026\.11\.6</);
   });
 });

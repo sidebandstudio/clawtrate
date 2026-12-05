@@ -108,29 +108,44 @@ export function UpdatesWithOpenClawView({
   // Where focus goes when the button it came from gives way to the run's line.
   const place = useRef<HTMLDivElement>(null);
   const content = useUpdatePart(state, place);
-  if (content === null) return app;
+  if (content === null && app === null) return null;
+  // A run's own line names its versions, and one on another gateway names none.
+  const version = runHere(state)
+    ? null
+    : (state.connection.openclawUpdate?.current ?? state.connection.serverVersion);
   return (
-    <>
+    <div className="settings-cards">
       {app !== null && (
         <>
           <h4 className="b-group">Clawtrate on this device</h4>
           {app}
         </>
       )}
-      <section
-        className="b-update-section"
-        aria-labelledby={OPENCLAW_UPDATES_HEADING}
-        data-testid="openclaw-updates"
-      >
-        <h4 className="b-group" id={OPENCLAW_UPDATES_HEADING} tabIndex={-1}>
-          OpenClaw on {gatewayTitle(state.connection)}
-        </h4>
-        <p className="b-hint">Applies to the gateway, for every device connected to it.</p>
-        <div className="b-update-place" ref={place} tabIndex={-1}>
-          {content}
-        </div>
-      </section>
-    </>
+      {content !== null && (
+        <section
+          className="b-update-section"
+          aria-labelledby={OPENCLAW_UPDATES_HEADING}
+          data-testid="openclaw-updates"
+        >
+          <h4 className="b-group" id={OPENCLAW_UPDATES_HEADING} tabIndex={-1}>
+            OpenClaw on {gatewayTitle(state.connection)}
+          </h4>
+          <div className="facts settings-card">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <span className="settings-card-title">
+                  {version ? `OpenClaw ${version}` : "OpenClaw"}
+                </span>
+                <small>Applies to the gateway, for every device connected to it.</small>
+              </span>
+            </div>
+            <div className="b-update-place settings-card-row" ref={place} tabIndex={-1}>
+              {content}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
@@ -214,36 +229,38 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
     );
   }
   return (
-    <div className="b-update" data-testid="update-offer-settings">
-      <p>
-        OpenClaw {update.latest} is out
-        {update.channel && update.channel !== "latest"
-          ? ` on the gateway's ${update.channel} channel${update.channel === "beta" || update.channel === "dev" ? ", not as a stable release" : ""}`
-          : ""}
-        . The gateway runs {update.current}.
-      </p>
-      {info.readOnly ? (
+    <div className="b-update b-update-row" data-testid="update-offer-settings">
+      <div className="settings-card-text">
         <p>
-          This device only reads, so it doesn't offer the update. Clawtrate offers it on a device
-          that can change the gateway.
+          OpenClaw {update.latest} is out
+          {update.channel && update.channel !== "latest"
+            ? ` on the gateway's ${update.channel} channel${update.channel === "beta" || update.channel === "dev" ? ", not as a stable release" : ""}`
+            : ""}
+          . The gateway runs {update.current}.
         </p>
-      ) : (
-        connected && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            disabled={updating.starting}
-            onClick={() => setConfirming(gatewayStamp(connection))}
-          >
-            Update OpenClaw to {update.latest}
-          </button>
-        )
-      )}
-      {updating.error && (
-        <p className="b-hint" role="alert" data-testid="update-error">
-          {updating.error}
-        </p>
+        {info.readOnly && (
+          <p>
+            This device only reads, so it doesn't offer the update. Clawtrate offers it on a device
+            that can change the gateway.
+          </p>
+        )}
+        {updating.error && (
+          <p className="b-hint" role="alert" data-testid="update-error">
+            {updating.error}
+          </p>
+        )}
+      </div>
+      {/* The page's one filled button, when an update is ready. */}
+      {!info.readOnly && connected && (
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={updating.starting}
+          onClick={() => setConfirming(gatewayStamp(connection))}
+        >
+          Update OpenClaw to {update.latest}
+        </button>
       )}
       {confirming && (
         <UpdateConfirm

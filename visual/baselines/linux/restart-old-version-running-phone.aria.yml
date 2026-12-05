@@ -3,23 +3,17 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
     - paragraph: This build can't install updates itself.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - group "Update status":
+      - text: Clawtrate 0.1.0 This copy is a Stable build. Not checked yet. Clawtrate 0.1.0 is running, not 0.2.0. Check for updates to try again. Checks stable.updates.example for a newer build.
+      - button "Check for Updates"
+    - text: Update track
     - radiogroup "Update track":
-      - text: Update track
       - radio "Stable" [checked]
       - text: Stable
       - radio "Beta"
       - text: Beta
-    - group "Update status":
-      - term: Updates
-      - definition: Not checked yet.
-      - paragraph: Clawtrate 0.1.0 is running, not 0.2.0. Check for updates to try again.
-      - button "Check for Updates"
-      - paragraph: Checks stable.updates.example for a newer build.
-    - status: Not checked yet. This build can't install updates itself. Clawtrate 0.1.0 is running, not 0.2.0. Check for updates to try again.
     - button "Credits and licenses"
+    - status: Not checked yet. This build can't install updates itself. Clawtrate 0.1.0 is running, not 0.2.0. Check for updates to try again.

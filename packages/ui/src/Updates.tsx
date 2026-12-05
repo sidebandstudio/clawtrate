@@ -1,6 +1,6 @@
 import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents, type CopyResult } from "./clipboard.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import {
@@ -295,22 +295,33 @@ export function Updates({
   restart,
   setBackgroundDownload,
   waitingMessages = "",
-}: ReturnType<typeof useDesktopUpdateSnapshot> & { waitingMessages?: string }) {
+  last = null,
+}: ReturnType<typeof useDesktopUpdateSnapshot> & {
+  waitingMessages?: string;
+  /** The card's last row, after this build's notes: "Credits and licenses". */
+  last?: ReactNode;
+}) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const result = useRef<HTMLDivElement>(null);
   if (!s)
     return (
       <div className="updates-section">
-        <div
-          key="result"
-          className="update-result"
-          tabIndex={-1}
-          role="group"
-          aria-label="Update status"
-        >
-          <span role="status">{message}</span>
-          {message && (
-            <div className="b-actions">
+        {/* The line's and the install notice's places: the card, and the status row in it, stay
+            the same nodes when the settings are read, so focus on the row survives. */}
+        {null}
+        {null}
+        <div className="facts settings-card updates-card">
+          <div
+            key="result"
+            className="update-result settings-card-row"
+            tabIndex={-1}
+            role="group"
+            aria-label="Update status"
+          >
+            <span className="settings-card-text">
+              <small role="status">{message}</small>
+            </span>
+            {message && (
               <button
                 ref={focusResultOnRemoval}
                 type="button"
@@ -320,11 +331,13 @@ export function Updates({
               >
                 Retry reading settings
               </button>
-            </div>
-          )}
+            )}
+          </div>
+          {last}
         </div>
       </div>
     );
+
   const { line, action } = updateRow(s, pending);
   const source = sourceFor(s);
   const state = s.state;
@@ -371,9 +384,15 @@ export function Updates({
   const announcement = downloading
     ? `Downloading Clawtrate ${versionLabel(state.version, s.selectedTrack)}… ${Math.floor((10 * state.received) / state.expected) * 10}%`
     : line;
+  const nextSource =
+    !pending && source && s.selectedTrack && s.runningTrack && s.selectedTrack !== s.runningTrack
+      ? `The next check asks the ${names[s.selectedTrack]} source.`
+      : null;
+  const tracks = source && s.tracks.length === 2;
   return (
     <div className="updates-section">
-      <p className="b-hint">Applies on this device.</p>
+      {/* Under the card's label: the track and the switch both apply here, and often neither shows. */}
+      <p className="b-hint updates-applies">Applies on this device.</p>
       {installNotice && (
         <div className="b-note" data-tone="warn">
           <WarnIcon />
@@ -387,145 +406,148 @@ export function Updates({
           )}
         </div>
       )}
-      {s.runningVersion && (
-        <dl className="facts">
-          <div>
-            <dt>Version</dt>
-            <dd className="b-wrap-value">
-              Clawtrate {versionLabel(s.runningVersion, s.runningTrack)}
-              {/* A label that names Beta already needs no line saying so. */}
-              {s.runningTrack &&
-                versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion && (
-                  <p className="b-hint">This copy is a {names[s.runningTrack]} build.</p>
-                )}
-            </dd>
-          </div>
-        </dl>
-      )}
-      {s.build && <BuildDetails build={s.build} />}
-      {s.whatsNew?.running && (
-        <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
-      )}
-      {source && s.tracks.length === 2 && (
-        <fieldset disabled={locked || !!confirm} role="radiogroup" aria-label="Update track">
-          <legend>Update track</legend>
-          {s.tracks.map(({ track }) => (
-            <label key={track}>
-              <input
-                type="radio"
-                name="update-track"
-                aria-disabled={pending ? true : undefined}
-                checked={s.selectedTrack === track}
-                onKeyDown={(e) => {
-                  if (
-                    pending &&
-                    [" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)
-                  )
-                    e.preventDefault();
-                }}
-                onClick={(e) => {
-                  if (pending) e.preventDefault();
-                }}
-                onChange={() => {
-                  if (!pending) void chooseTrack(track);
-                }}
-              />
-              {names[track]}
-            </label>
-          ))}
-        </fieldset>
-      )}
-      {saving && <p className="b-hint">{saving}</p>}
-      {!pending &&
-        source &&
-        s.selectedTrack &&
-        s.runningTrack &&
-        s.selectedTrack !== s.runningTrack && (
-          <p className="b-hint">The next check asks the {names[s.selectedTrack]} source.</p>
-        )}
-      <div
-        key="result"
-        ref={result}
-        className="update-result"
-        tabIndex={-1}
-        role="group"
-        aria-label="Update status"
-      >
-        <dl className="facts">
-          <div>
-            <dt>Updates</dt>
-            <dd className="b-wrap-value">
-              {line}
-              {downloading && (
-                <progress
-                  aria-label={`Downloading Clawtrate ${versionLabel(state.version, s.selectedTrack)}`}
-                  value={state.received}
-                  max={state.expected}
-                />
+      <div className="facts settings-card updates-card">
+        {/* This build, where its updates stand, and the one thing to do about it. */}
+        <div
+          key="result"
+          ref={result}
+          className="update-result settings-card-row"
+          tabIndex={-1}
+          role="group"
+          aria-label="Update status"
+        >
+          <div className="settings-card-text">
+            <span className="settings-card-title" data-testid="update-version">
+              {s.runningVersion
+                ? `Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)}`
+                : "Clawtrate"}
+            </span>
+            {/* A label that names Beta already needs no line saying so. */}
+            {s.runningVersion &&
+              s.runningTrack &&
+              versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion && (
+                <small>This copy is a {names[s.runningTrack]} build.</small>
               )}
-            </dd>
-          </div>
-        </dl>
-        {!failureInNotice && failureDetails}
-        {cleanupLine(s) && <p className="b-hint">{cleanupLine(s)}</p>}
-        {notice && !pending && <p>{notice}</p>}
-        {attempt && <p>{attempt}</p>}
-        {message && <p>{message}</p>}
-        {action && s.selectedTrack && (
-          <>
-            <div className="b-actions">
-              <button
-                ref={focusResultOnRemoval}
-                key={action}
-                type="button"
-                className="button"
-                aria-disabled={working || undefined}
-                data-variant={action === "Restart to Update" ? "primary" : undefined}
-                aria-describedby={action === "Restart to Update" ? undefined : "update-source"}
-                onClick={() => {
-                  if (working) return;
-                  if (capability) setConfirmId(capability.offerId);
-                  else if (action === "Download" && state.kind === "offered")
-                    void download(state.offerId);
-                  else if (s.selectedTrack) void check(s.selectedTrack, s.revision);
-                }}
-              >
-                {action}
-              </button>
-            </div>
-            {action !== "Restart to Update" && (
-              <p id="update-source" className="b-hint update-source">
+            <small className="update-status-line" data-testid="update-line">
+              {line}
+            </small>
+            {downloading && (
+              <progress
+                aria-label={`Downloading Clawtrate ${versionLabel(state.version, s.selectedTrack)}`}
+                value={state.received}
+                max={state.expected}
+              />
+            )}
+            {!failureInNotice && failureDetails}
+            {cleanupLine(s) && <small>{cleanupLine(s)}</small>}
+            {notice && !pending && <small>{notice}</small>}
+            {attempt && <small>{attempt}</small>}
+            {message && <small>{message}</small>}
+            {action && s.selectedTrack && action !== "Restart to Update" && (
+              <small id="update-source" className="update-source">
                 {action === "Download" && state.kind === "offered"
                   ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
                   : `Checks ${source} for a newer build.`}
-              </p>
+              </small>
             )}
-          </>
-        )}
-      </div>
-      {/* Not where Download itself is withheld: nothing would install what it fetched. */}
-      {source && !downloadBlocked(s.install) && (
-        <div className="b-field background-download">
-          <span id="background-download-label">Download updates in the background</span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={s.backgroundDownload === true}
-            aria-labelledby="background-download-label"
-            onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
-          />
+          </div>
+          {action && s.selectedTrack && (
+            <button
+              ref={focusResultOnRemoval}
+              key={action}
+              type="button"
+              className="button"
+              aria-disabled={working || undefined}
+              data-variant={action === "Restart to Update" ? "primary" : undefined}
+              aria-describedby={action === "Restart to Update" ? undefined : "update-source"}
+              onClick={() => {
+                if (working) return;
+                if (capability) setConfirmId(capability.offerId);
+                else if (action === "Download" && state.kind === "offered")
+                  void download(state.offerId);
+                else if (s.selectedTrack) void check(s.selectedTrack, s.revision);
+              }}
+            >
+              {action}
+            </button>
+          )}
         </div>
-      )}
-      {/* Notes from the site, not the app's own status: outside the status group, under their build. */}
-      {s.whatsNew?.coming.map((build, index) => (
-        <WhatsNew
-          key={build.version}
-          title={`What's new in ${versionLabel(build.version, s.selectedTrack)}`}
-          lines={build.items}
-          open={index === 0}
-        />
-      ))}
+        {(tracks || saving || nextSource) && (
+          <div className="settings-card-row update-track">
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="update-track-title">
+                Update track
+              </span>
+              {saving && <small>{saving}</small>}
+              {nextSource && <small>{nextSource}</small>}
+            </span>
+            {tracks && (
+              <fieldset
+                disabled={locked || !!confirm}
+                role="radiogroup"
+                aria-labelledby="update-track-title"
+              >
+                {s.tracks.map(({ track }) => (
+                  <label key={track}>
+                    <input
+                      type="radio"
+                      name="update-track"
+                      aria-disabled={pending ? true : undefined}
+                      checked={s.selectedTrack === track}
+                      onKeyDown={(e) => {
+                        if (
+                          pending &&
+                          [" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)
+                        )
+                          e.preventDefault();
+                      }}
+                      onClick={(e) => {
+                        if (pending) e.preventDefault();
+                      }}
+                      onChange={() => {
+                        if (!pending) void chooseTrack(track);
+                      }}
+                    />
+                    {names[track]}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
+        )}
+        {/* Not where Download itself is withheld: nothing would install what it fetched. */}
+        {source && !downloadBlocked(s.install) && (
+          <div className="settings-card-row background-download">
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="background-download-label">
+                Download updates in the background
+              </span>
+            </span>
+            <button
+              type="button"
+              className="b-switch"
+              role="switch"
+              aria-checked={s.backgroundDownload === true}
+              aria-labelledby="background-download-label"
+              onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
+            />
+          </div>
+        )}
+        {/* Notes from the site, not the app's own status: outside the status row, under their build. */}
+        {s.whatsNew?.coming.map((build, index) => (
+          <WhatsNew
+            key={build.version}
+            title={`What's new in ${versionLabel(build.version, s.selectedTrack)}`}
+            lines={build.items}
+            open={index === 0}
+          />
+        ))}
+        {s.build && <BuildDetails build={s.build} />}
+        {s.whatsNew?.running && (
+          <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
+        )}
+        {last}
+      </div>
       {confirm && state.kind === "verified" && (
         <Confirm
           fallbackFocus={result}

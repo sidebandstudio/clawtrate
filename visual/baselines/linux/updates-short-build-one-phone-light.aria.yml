@@ -3,10 +3,12 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
     - paragraph: This build can't install updates itself.
-    - term: Version
-    - definition: Clawtrate Beta · 0.2.2
+    - group "Update status":
+      - text: Clawtrate Beta · 0.2.2 Not checked yet. Checks beta.updates.example for a newer build.
+      - button "Check for Updates"
     - group:
       - text: Build details
       - term: Built
@@ -14,10 +16,5 @@
       - term: Commit
       - definition:
         - code: 0123456789abcdef0123456789abcdef01234567
-    - group "Update status":
-      - term: Updates
-      - definition: Not checked yet.
-      - button "Check for Updates"
-      - paragraph: Checks beta.updates.example for a newer build.
-    - status: Not checked yet. This build can't install updates itself.
     - button "Credits and licenses"
+    - status: Not checked yet. This build can't install updates itself.

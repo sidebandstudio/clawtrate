@@ -1617,19 +1617,22 @@ export function Settings({
           back: toNav,
           foot: null,
           body: (
-            <>
-              <UpdatesWithOpenClaw
-                app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-              />
-              <div className="facts">
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
+            <UpdatesWithOpenClaw
+              app={
+                <Updates
+                  waitingMessages={waitingMessages}
+                  {...updateReading}
+                  last={
+                    <OpenRow
+                      name={SETTINGS_PAGES.credits[1]}
+                      page="credits"
+                      onOpen={() => openPage("credits")}
+                      testId="credits-open"
+                    />
+                  }
                 />
-              </div>
-            </>
+              }
+            />
           ),
         };
       case "gateway":
