@@ -35,6 +35,7 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ redact: (text: string) => text }) }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "CreatureAvatar" }));
 vi.mock("../src/components/Top.tsx", () => ({
   BackButton: "BackButton",
