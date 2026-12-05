@@ -29,10 +29,12 @@ import {
   type ReadingContext,
   activeRun,
   canGoQuiet,
+  cardSaysError,
   isActive,
   nothingNewWords,
   runningRunId,
   questionPending,
+  saidErrorRows,
   steersInto,
   type OutgoingMessage,
   type Run,
@@ -747,8 +749,12 @@ export function heldByEngine(run: Run, transcript: Transcript): boolean {
   );
 }
 
-/** A history item whose visible text is exactly a failed run's error: the gateway's own row of it. */
+/**
+ * A history item whose visible text is exactly a failed run's error, when the card shown
+ * says those words: a gateway time limit or not-run card has words of its own (#1277).
+ */
 export function echoesError(item: TranscriptItem, run: Run): boolean {
+  if (!cardSaysError(run)) return false;
   // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
   const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
   const error = plain(run.error?.message ?? "");
@@ -994,20 +1000,11 @@ export function resentCopies(transcript: Transcript, taskKey: string) {
 }
 
 /**
- * The history row a failed run's card says word for word (#723): the card stands in for it, so
- * the conversation leaves the row out and search never lands on it. A card with words of its
- * own, such as the gateway's time limit, leaves its row drawn.
- */
-export function saidErrorRow(run: Run): string | undefined {
-  return endingOf(run)?.kind === "failed" ? run.errorItemId : undefined;
-}
-
-/**
- * The transcript without the rows its failed runs' cards say (`saidErrorRow`), nor a message's
+ * The transcript without the rows its failed runs' cards say (`saidErrorRows`), nor a message's
  * failed copy its send again stands for (`resentCopies`), for search.
  */
 export function withoutSaidErrors(transcript: Transcript): Transcript {
-  const said = new Set(transcript.runs.map(saidErrorRow));
+  const said = saidErrorRows(transcript);
   const resent = resentCopies(transcript, transcript.sessionKey).items;
   return {
     ...transcript,

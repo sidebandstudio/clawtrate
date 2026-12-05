@@ -23,7 +23,7 @@ import {
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
-import type { TranscriptItem } from "./types.ts";
+import type { Transcript, TranscriptItem } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -3829,11 +3829,14 @@ export function runsFromHistory(
       const textOnly =
         typeof content === "string" ||
         (Array.isArray(content) && content.every((part) => asRecord(part)?.type === "text"));
-      // Left to the row unless the card says its whole text in the gateway's own error message:
-      // an error the card cuts, a message where the row holds other words, or a row with no
-      // message whose text may be the model's partial reply, keeps the row.
+      // Left to the row unless the card says its whole text in the gateway's own error message,
+      // and only for a row with the gateway's own id (never a positional id on the page, #1277):
+      // an error the card cuts, a message where the row holds other words, a row with no
+      // message whose text may be the model's partial reply, or an ID-less row keeps the row.
       const said =
-        str(last?.errorMessage) !== null &&
+        last !== undefined &&
+        str(meta(last).id) !== null &&
+        str(last.errorMessage) !== null &&
         failedRun.error?.message === liveTextFromChatMessage(last).trim();
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
@@ -4681,4 +4684,37 @@ export function markUnconfirmed(activity: TaskActivity): TaskActivity {
     return { ...message, status: "unconfirmed" as const, error: UNCONFIRMED_ERROR };
   });
   return changed ? { ...activity, outbox } : activity;
+}
+
+/**
+ * Whether a failed run's card shows `run.error.message` as its reason: a plain failure, not
+ * a message the gateway couldn't run, a gateway time limit, or a refused send (which draws no card).
+ */
+export function cardSaysError(run: Run): boolean {
+  return (
+    run.state === "failed" &&
+    run.error?.kind !== "not-started" &&
+    Boolean(run.error?.message?.trim()) &&
+    !neverRan(run) &&
+    !run.ending?.timeoutPhase
+  );
+}
+
+/**
+ * The history item a failed run's card says word for word (#723, #1277): the card stands in for
+ * it, so the conversation, replies, activity and search leave the row out. A card with words of
+ * its own, such as the gateway's time limit, leaves its row drawn.
+ */
+export function saidErrorRow(run: Run): string | undefined {
+  return cardSaysError(run) ? run.errorItemId : undefined;
+}
+
+/** The history item ids that a transcript's failed-turn cards stand in for (`saidErrorRow`). */
+export function saidErrorRows(transcript: Pick<Transcript, "runs">): Set<string> {
+  const ids = new Set<string>();
+  for (const run of transcript.runs ?? []) {
+    const id = saidErrorRow(run);
+    if (id !== undefined) ids.add(id);
+  }
+  return ids;
 }

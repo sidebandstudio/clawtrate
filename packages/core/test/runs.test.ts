@@ -11,10 +11,12 @@ import {
   applyQuestionResolved,
   bindRun,
   cancelQueuedRun,
+  cardSaysError,
   emptyActivity,
   failRunStart,
   MAX_STEP_TEXT,
   mergeHistoryRuns,
+  newRun,
   queueLocalRun,
   RAW_INLINE_LIMIT,
   RawTable,
@@ -25,6 +27,8 @@ import {
   requestStop,
   revertStop,
   runsFromHistory,
+  saidErrorRow,
+  saidErrorRows,
   settleRunFromWait,
   startLocalRun,
   startQueuedRun,
@@ -35,6 +39,7 @@ import {
   type TaskActivity,
 } from "../src/runs.ts";
 import { mapHistory } from "../src/mapping.ts";
+import { lastSaidItem } from "../src/skill-notes.ts";
 import { MAX_PREAMBLES_PER_RUN } from "../src/state-bounds.ts";
 
 const KEY = "agent:otto:disk-space";
@@ -1082,6 +1087,81 @@ describe("rebuilding from history (F-107, F-093)", () => {
     // A mark an earlier read left goes when history no longer marks the row.
     const stale = mergeHistoryRuns(same, history("timeout and more"), ctx()).runs;
     expect(stale[0]!.errorItemId).toBeUndefined();
+  });
+
+  it("F-102: a mark sticks only to a row with the gateway's own id, never a positional id on the page (#1277)", () => {
+    const idlessError = [
+      { role: "user", content: "a", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "provider down" }],
+        stopReason: "error",
+        errorMessage: "provider down",
+        __openclaw: { seq: 2, runId: "r1" },
+      },
+    ];
+    const first = runsFromHistory(idlessError, null, ctx());
+    expect(first[0]!.state).toBe("failed");
+    expect(first[0]!.errorItemId).toBeUndefined();
+
+    // Once that page is trimmed away, a later ID-less reply at the same index keeps its place.
+    const laterRows = [
+      { role: "user", content: "b", __openclaw: { id: "u2", seq: 3 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "All done." }],
+        stopReason: "stop",
+        __openclaw: { seq: 4, runId: "r2" },
+      },
+    ];
+    const laterItems = mapHistory(laterRows);
+    const merged = mergeHistoryRuns(first, runsFromHistory(laterRows, null, ctx()), ctx()).runs;
+    const reply = laterItems.find((item) => item.role === "assistant")!;
+    expect(reply.id).toBe("row-1:1");
+    expect(saidErrorRows({ runs: merged }).has(reply.id)).toBe(false);
+  });
+
+  it("F-102: saidErrorRow and lastSaidItem leave out only rows whose failure card says their words (#1277)", () => {
+    const rows = [
+      { role: "user", content: "Check disk", __openclaw: { id: "u1", seq: 1 } },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "provider down" }],
+        stopReason: "error",
+        errorMessage: "provider down",
+        __openclaw: { id: "a1", seq: 2, runId: "r1" },
+      },
+    ];
+    const items = mapHistory(rows);
+    const [plain] = runsFromHistory(rows, null, ctx());
+    expect(cardSaysError(plain!)).toBe(true);
+    expect(saidErrorRow(plain!)).toBe("a1:1");
+    expect(lastSaidItem(items, saidErrorRows({ runs: [plain!] }))?.id).toBe("u1:0");
+
+    const timedOut: Run = {
+      ...plain!,
+      ending: { stopReason: "error", timeoutPhase: "model", providerStarted: true, status: null },
+    };
+    const notRun: Run = {
+      ...newRun("r2", { state: "running", origin: "local", bound: true }, 1_000),
+      state: "failed",
+      outcomeKnown: true,
+      error: { message: "Unknown model: nope", kind: null },
+      errorItemId: "a1:1",
+    };
+    const refused: Run = {
+      ...plain!,
+      error: { message: "provider down", kind: "not-started" },
+    };
+    const emptyReason: Run = {
+      ...plain!,
+      error: { message: "   ", kind: null },
+    };
+    for (const kept of [timedOut, notRun, refused, emptyReason]) {
+      expect(cardSaysError(kept)).toBe(false);
+      expect(saidErrorRow(kept)).toBeUndefined();
+      expect(lastSaidItem(items, saidErrorRows({ runs: [kept] }))?.id).toBe("a1:1");
+    }
   });
 
   it("merges a reload into live runs without duplicating runs or steps", () => {

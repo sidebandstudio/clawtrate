@@ -18,6 +18,7 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
+  saidErrorRow,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
@@ -71,7 +72,6 @@ import {
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
-  saidErrorRow,
   statusLineFor,
   steersOutside,
   userMessageAfter,
@@ -511,9 +511,8 @@ function TranscriptView({
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
-  // A skill note, folded or not, is not new activity: it is not what the bot said (F-560).
-  const lastSaid = lastSaidItem(items);
-  const activity = `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${live.signature}`;
+  // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
+  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
   const [atEnd, setAtEnd] = useState(true);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
@@ -876,6 +875,16 @@ function EmptyState({
 /** A history item's identity across reads: its id without its place on the page the read gave it. */
 function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
+}
+
+/** What "Jump to latest" watches for new activity: the last drawn message and the live parts. */
+export function activitySignature(
+  items: readonly TranscriptItem[],
+  echoes: ReadonlySet<string>,
+  signature: string,
+): string {
+  const lastSaid = lastSaidItem(items, echoes);
+  return `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${signature}`;
 }
 
 /** Under the person's message a run took and never answered: one quiet line (#1244). */
