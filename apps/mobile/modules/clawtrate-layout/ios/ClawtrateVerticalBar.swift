@@ -25,6 +25,12 @@ struct ClawtrateBarItem: Record {
   @Field var group: String = "trailing"
   @Field var quiet: Bool = false
   @Field var enabled: Bool = true
+  @Field var menu: ClawtrateMenuOffer?
+
+  func hasSameButton(as other: Self) -> Bool {
+    (id, symbol, title, label, hint) == (other.id, other.symbol, other.title, other.label, other.hint)
+      && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
+  }
 }
 
 /// The active screen's items. Give them to the window's system container, so
@@ -39,7 +45,12 @@ final class ClawtrateBarView: ExpoView {
   }
 
   var items: [ClawtrateBarItem] = [] {
-    didSet { updateBar() }
+    didSet {
+      // A menu reads its rows when it opens. Keep its anchor when only the offer changes.
+      if !items.elementsEqual(oldValue, by: { $0.hasSameButton(as: $1) }) {
+        updateBar()
+      }
+    }
   }
 
   #if canImport(UIKit, _version: 9127.0.85)
@@ -129,12 +140,25 @@ private final class VerticalNavigationController: UINavigationController {
       let image = item.quiet
         ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
         : UIImage(systemName: item.symbol)
-      let action = UIAction(title: item.title, image: image) {
-        [weak self, weak view] _ in
-        guard let view, self?.source === view else { return }
-        view.onItemPress(["id": item.id])
+      let button: UIBarButtonItem
+      if item.menu != nil {
+        let menu = ClawtrateMenu.make(offer: { [weak self, weak view] in
+          guard let view, self?.source === view else { return nil }
+          view.window?.endEditing(true)
+          return view.items.first { $0.id == item.id }?.menu
+        }, choose: { [weak self, weak view] id, offer in
+          guard let view, self?.source === view else { return }
+          view.onItemPress(["id": item.id, "choice": ["id": id, "offer": offer]])
+        })
+        button = UIBarButtonItem(image: image, menu: menu)
+      } else {
+        let action = UIAction(title: item.title, image: image) {
+          [weak self, weak view] _ in
+          guard let view, self?.source === view else { return }
+          view.onItemPress(["id": item.id])
+        }
+        button = UIBarButtonItem(primaryAction: action)
       }
-      let button = UIBarButtonItem(primaryAction: action)
       button.accessibilityIdentifier = item.id
       button.accessibilityLabel = item.label ?? item.title
       button.accessibilityHint = item.hint

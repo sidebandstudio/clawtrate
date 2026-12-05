@@ -72,6 +72,7 @@ import {
 } from "../presentation/reading-place.ts";
 import {
   AccessibilityInfo,
+  Alert,
   Animated,
   findNodeHandle,
   Keyboard,
@@ -126,7 +127,8 @@ import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { dismissSheet, showSheet } from "../system-sheet.ts";
+import { chatMenuRows, type ChatMenuChoice } from "../presentation/chat-menu.ts";
+import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
@@ -839,7 +841,7 @@ export function Chat({
 }) {
   const runtime = useRuntime();
   const { send, redact, redactExcerpt = redact, readOn } = runtime;
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const transcript = state.transcripts[task.key];
   // Each row scrubbed once for the credentials known now, and each row as last drawn: a draw
   // while a reply streams scrubs and draws again only what changed (`presentation/kept.ts`).
@@ -933,11 +935,11 @@ export function Chat({
     ? []
     : changesHere(receipts, task, opened);
   const [info, setInfo] = useState(false);
-  const canShowInfo = !covered && !elsewhere(opened, gatewayStamp(state.connection));
+  const menuGateway = gatewayStamp(state.connection);
+  const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info && canShowInfo;
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
-  const moreButton = useRef<ComponentRef<typeof Pressable>>(null);
   const closeInfo = () => {
     setInfo(false);
     setFocusMore(true);
@@ -1652,47 +1654,60 @@ export function Chat({
     scroller.current?.scrollToEnd({ animated: true });
   };
 
-  const taskCount = onTasks ? tasksUnderBot(state.tasksByBot[bot.id] ?? []).length : 0;
+  const listed = state.tasksByBot[bot.id] ?? [];
+  const taskCount = onTasks && !obscured ? tasksUnderBot(listed).length : null;
   const vertical = useVerticalBar(!covered);
   useEffect(() => {
     if (!focusMore) return;
-    const frame = requestAnimationFrame(() => {
-      if (!vertical && moreButton.current && !obscured)
-        AccessibilityInfo.sendAccessibilityEvent(moreButton.current, "focus");
-      setFocusMore(false);
-    });
+    const frame = requestAnimationFrame(() => setFocusMore(false));
     return () => cancelAnimationFrame(frame);
-  }, [focusMore, obscured, vertical]);
+  }, [focusMore]);
   const back = redact(backLabel ?? `Back to ${bot.name}'s tasks`);
-  const openTasks =
-    onTasks &&
-    (() => {
-      Keyboard.dismiss();
-      onTasks();
+  const moreLabel = redact("More chat actions");
+  const [offer, setOffer] = useState(() => ({
+    number: 0,
+    key: task.key,
+    session: task.sessionId,
+    at: menuGateway,
+    obscured,
+  }));
+  if (
+    offer.key !== task.key ||
+    offer.session !== task.sessionId ||
+    offer.at.target !== menuGateway.target ||
+    offer.at.gatewayId !== menuGateway.gatewayId ||
+    offer.obscured !== obscured
+  )
+    setOffer({
+      number: offer.number + 1,
+      key: task.key,
+      session: task.sessionId,
+      at: menuGateway,
+      obscured,
     });
-  const openInfo = canShowInfo
-    ? () => {
-        Keyboard.dismiss();
-        setInfo(true);
-      }
-    : undefined;
-  const [menu] = useState(() => ({}));
-  useEffect(() => () => dismissSheet(menu), [menu, obscured, opened]);
-  const openMore = () => {
+  const menu = {
+    offer: offer.number,
+    rows: chatMenuRows(taskCount, canShowInfo && !obscured, redact),
+  };
+  const chooseMore = (choice: ChatMenuChoice) => {
+    const now = runtime.client.store.get();
+    const at = gatewayStamp(now.connection);
+    const latest = (now.tasksByBot[bot.id] ?? []).find((each) => each.key === task.key);
+    if (
+      choice.offer !== menu.offer ||
+      at.target !== menuGateway.target ||
+      at.gatewayId !== menuGateway.gatewayId ||
+      (latest
+        ? latest.sessionId !== task.sessionId
+        : listed.some((each) => each.key === task.key)) ||
+      !menu.rows.some((row) => row.id === choice.id)
+    ) {
+      if (!obscured) Alert.alert(redact(TASK_ACTION_WORDS.taskChanged));
+      return;
+    }
     Keyboard.dismiss();
-    const choices = [
-      ...(openTasks ? [{ title: `Tasks (${taskCount})`, press: openTasks }] : []),
-      ...(openInfo ? [{ title: "Task details", press: openInfo }] : []),
-    ];
-    showSheet(
-      menu,
-      {
-        options: [...choices.map(({ title }) => title), "Cancel"],
-        cancelButtonIndex: choices.length,
-        userInterfaceStyle: scheme,
-      },
-      (index) => choices[index]?.press(),
-    );
+    if (choice.id === "tasks") onTasks?.();
+    else setInfo(true);
   };
   const faceState = chatFaceState(
     task,
@@ -1768,8 +1783,12 @@ export function Chat({
             back={back}
             onBack={onBack}
             onProfile={canShowInfo ? onProfile : undefined}
-            onMore={openMore}
-            moreRef={moreButton}
+            more={{
+              menu,
+              buttonLabel: moreLabel,
+              focus: focusMore && !obscured,
+              onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
+            }}
             sidebar={sidebar}
           />
         </View>
@@ -2016,7 +2035,7 @@ export function Chat({
       {vertical && !showingInfo && (
         <VerticalBar
           focusItem={focusMore ? "chat-more" : undefined}
-          actions={chatBarActions(back, onBack, openMore)}
+          actions={chatBarActions(back, onBack, moreLabel, menu, chooseMore)}
         />
       )}
       {backSwipe ? (

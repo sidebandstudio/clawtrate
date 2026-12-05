@@ -2,11 +2,12 @@ import { createContext, useContext, type ComponentType, type ReactNode } from "r
 import type { ViewProps } from "react-native";
 import type { WindowShape } from "../presentation/panes.ts";
 import { barHoldsItems, type BarAction, type BarItem } from "../presentation/vertical-bar.ts";
+import type { ChatMenuChoice } from "../presentation/chat-menu.ts";
 
 export type BarProps = ViewProps & {
   items: BarItem[];
   focusItem?: string | undefined;
-  onItemPress: (event: { nativeEvent: { id: string } }) => void;
+  onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
 };
 
 export const VerticalBarHost = createContext<{
@@ -43,10 +44,22 @@ export function VerticalBar({
       collapsable={false}
       accessibilityElementsHidden
       focusItem={focusItem}
-      items={actions.map(({ press: _press, ...item }) => item)}
+      items={actions.map((action) => {
+        if ("choose" in action) {
+          const { choose: _choose, ...item } = action;
+          return item;
+        }
+        const { press: _press, ...item } = action;
+        return item;
+      })}
       onItemPress={({ nativeEvent }) => {
         const action = actions.find((item) => item.id === nativeEvent.id);
-        if (action?.enabled) action.press();
+        if (!action) return;
+        if ("choose" in action) {
+          if (nativeEvent.choice) action.choose(nativeEvent.choice);
+        } else if (action.enabled) {
+          action.press();
+        }
       }}
     />
   );

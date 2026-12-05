@@ -1557,8 +1557,9 @@ describe("the iOS app", () => {
     await shoot("chat-face");
     await steps("chat-more", [
       tap({ id: "chat-more" }),
-      see("Tasks \\(\\d+\\)"),
+      waitFor("Tasks \\(\\d+\\)"),
       see("Task details"),
+      notSee("Cancel"),
       tap("Task details"),
       waitFor({ id: "task-info" }),
       tap({ id: "back", text: "Back to chat" }),
@@ -1571,6 +1572,57 @@ describe("the iOS app", () => {
       waitFor(profile),
       tap({ id: "back", text: "Back to bots" }),
       waitFor(main),
+    ]);
+  });
+
+  it("F-646 MENU: More opens an anchored chat menu", async () => {
+    const more = { id: "chat-more" };
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
+    const appearances = process.env.CLAWTRATE_IOS_SHOTS
+      ? (["light", "dark"] as const)
+      : (["light"] as const);
+    try {
+      await steps("chat-menu-start", [
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor(more),
+        notSee({ id: "conversation-tasks" }),
+      ]);
+      for (const posture of postures) {
+        if (canUnfold) await duoPosture(posture);
+        for (const size of ["default", "ax5"] as const) {
+          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+          for (const appearance of appearances) {
+            simctlOnce(["ui", env.device, "appearance", appearance]);
+            const name = `chat-menu-${duo ? posture : "iphone"}-${size}`;
+            await steps(`${name}-${appearance}-open`, [
+              waitFor(more),
+              tap(more),
+              waitFor("Tasks \\(\\d+\\)"),
+              see("Task details"),
+              notSee("Cancel"),
+            ]);
+            await shoot(name, appearance);
+            await steps(`${name}-${appearance}-close`, [
+              tap("Task details"),
+              waitFor({ id: "task-info" }),
+              tap({ id: "back", text: "Back to chat" }),
+              waitFor(more),
+            ]);
+          }
+        }
+      }
+    } finally {
+      textSize("large");
+      simctlOnce(["ui", env.device, "appearance", "light"]);
+      if (canUnfold) await duoPosture("folded");
+    }
+    await steps("chat-menu-tasks", [
+      ...chatTasks(),
+      waitFor({ id: "bot-tasks-otto" }),
+      ...backToBots(),
+      waitFor({ id: "home" }),
     ]);
   });
 

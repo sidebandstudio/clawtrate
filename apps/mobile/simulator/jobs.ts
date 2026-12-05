@@ -30,6 +30,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
     "F-646:",
+    "F-646 MENU:",
     "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
