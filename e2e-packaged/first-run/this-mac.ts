@@ -814,6 +814,8 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
   };
   /** A finished run's own line under its message: "Worked for …" or "Stopped after …". */
   const RUN_LINE = /\b(?:Worked for|Stopped after) \d+s\b/;
+  /** The run is over, however it ended: its line, or the scenario's last words (refused too). */
+  const runOver = (text: string) => RUN_LINE.test(text) || RUN_ENDED.test(text);
   /**
    * A drag held across turns: the pill is up during it, `act` runs, and the button is let go. Each
    * starts from a task of its own and ends once its bot's run has (`last`: the app is gone), so no
@@ -855,7 +857,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     if (!last)
       need(
         `${label}: the bot's run ends`,
-        await until(async () => RUN_LINE.test(await afterSent()), 60),
+        await until(async () => runOver(await afterSent()), 60),
         "the bot's run to end",
       );
     return pill!;
@@ -1176,6 +1178,27 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
               !windowLog(d.testWindowLog, from).some((e) => e.kind === "up"),
             "the use going on",
           );
+          // Back where "place the windows" put it, so the later steps' points stay off it.
+          const { app } = geometry!;
+          await act("placing the main window again", () =>
+            run("/usr/bin/osascript", [
+              "-e",
+              `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
+                repeat with candidate in windows
+                  if (item 1 of (size of candidate as list)) > 400 then
+                    set position of candidate to {${Math.round(app!.X)}, ${Math.round(app!.Y)}}
+                    set size of candidate to {${Math.round(app!.Width)}, ${Math.round(app!.Height)}}
+                  end if
+                end repeat
+              end tell`,
+            ]),
+          );
+          const placed = await frames();
+          need(
+            "the main window is back where it was, apart from the test window",
+            placed.test !== null && !placed.app.some((box) => overlaps(box, placed.test!)),
+            "the main window apart from the test window",
+          );
         },
         { readAfter: true },
       );
@@ -1183,27 +1206,6 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         "the reopened window shows the conversation, its composer there",
         await until(async () => composerIn(await d.read()), 20),
         "the conversation back",
-      );
-      // Back where "place the windows" put it, so the later steps' points stay off it.
-      const { app } = geometry!;
-      await act("placing the main window again", () =>
-        run("/usr/bin/osascript", [
-          "-e",
-          `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
-            repeat with candidate in windows
-              if (item 1 of (size of candidate as list)) > 400 then
-                set position of candidate to {${Math.round(app!.X)}, ${Math.round(app!.Y)}}
-                set size of candidate to {${Math.round(app!.Width)}, ${Math.round(app!.Height)}}
-              end if
-            end repeat
-          end tell`,
-        ]),
-      );
-      const placed = await frames();
-      need(
-        "the main window is back where it was, apart from the test window",
-        placed.test !== null && !placed.app.some((box) => overlaps(box, placed.test!)),
-        "the main window apart from the test window",
       );
     });
 
