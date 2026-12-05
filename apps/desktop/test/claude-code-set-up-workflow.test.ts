@@ -61,10 +61,14 @@ describe("Set up's hosted job", () => {
     }
   });
 
-  it.skipIf(onTheRunner)(
-    "F-644: the guard refuses this computer, as it is and with every GitHub variable faked",
-    () => {
-      const here = runGuard({ ...(process.env as Record<string, string>) });
+  it("F-644: the guard refuses this computer, as it is and with every GitHub variable faked", () => {
+    const here = runGuard({ ...(process.env as Record<string, string>) });
+    // On the runner itself it lets the job through, as it must; everywhere else it refuses.
+    if (onTheRunner) {
+      expect(here.status).toBe(0);
+      return;
+    }
+    {
       expect(here.status).toBe(1);
       expect(here.said).toMatch(/^refusing to run: /);
       const faked = runGuard(FAKED);
@@ -76,8 +80,24 @@ describe("Set up's hosted job", () => {
         delete without[missing];
         expect(runGuard(without).status).toBe(1);
       }
-    },
-  );
+    }
+  });
+
+  it("F-644: the hosted file refuses to load anywhere but the runner, before any test of it runs", async () => {
+    const loading = import("./hosted/claude-code-set-up.hosted.ts");
+    if (onTheRunner) await expect(loading).resolves.toBeDefined();
+    else await expect(loading).rejects.toThrow(/^refusing to run: /);
+  });
+
+  it("F-644: the job runs the hosted file through its own config, after the guard and the install", () => {
+    const steps = jobs[0]!.steps;
+    const at = steps.findIndex((step) =>
+      step.run?.includes("vitest run --config apps/desktop/test/hosted/vitest.config.ts"),
+    );
+    expect(at).toBeGreaterThan(
+      steps.findIndex((step) => step.run === "pnpm install --frozen-lockfile"),
+    );
+  });
 
   it("F-644: it reads the repository and nothing more, and leaves no git credential", () => {
     expect(flow.permissions).toEqual({ contents: "read" });
@@ -97,6 +117,7 @@ describe("Set up's hosted job", () => {
       "apps/desktop/src/main/index.ts",
       "apps/desktop/test/claude-code-set-up*.test.ts",
       "apps/desktop/test/hosted/claude-code-set-up*.ts",
+      "apps/desktop/test/hosted/vitest.config.ts",
       ".github/workflows/claude-code-set-up.yml",
     ])
       expect(paths).toContain(path);

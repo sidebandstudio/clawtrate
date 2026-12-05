@@ -1,0 +1,177 @@
+// Set up's install (#1657), on a GitHub-hosted macOS runner only: the job's own config runs this
+// file, which no other run includes (not `*.test.ts`), and it refuses at once anywhere else. First a
+// fake foreground writer of this file's own goes through the app's own code under its lock; then
+// the app's own code fetches Anthropic's installer, runs it into a clean home, and its own check
+// finds Claude Code. Every program here is ended only by its own handle; none is found by a pid.
+
+import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gatewayStamp, type ConnectionState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { ClaudeCodeSetUps, type ClaudeCodeSetUpHost } from "../../src/main/claude-code-set-up.ts";
+import { ClaudeCodeLooks } from "../../src/main/claude-code-sign-in.ts";
+import {
+  claudeCodeInstallStarter,
+  fetchInstaller,
+  installLockFile,
+  installRequest,
+  lockUsable,
+  prepareAttempt,
+  removeAttempt,
+  startRecord,
+} from "../../src/setup/claude-code-install.ts";
+import { claudeCodeQuestions, findClaudeCode, runnableFile } from "../../src/setup/claude-code.ts";
+
+// Anywhere but the runner, nothing below runs: this throws as the file loads.
+if (
+  process.env.GITHUB_ACTIONS !== "true" ||
+  process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
+  process.env.RUNNER_OS !== "macOS" ||
+  process.env.HOME !== "/Users/runner"
+)
+  throw new Error("refusing to run: this runs only on a GitHub-hosted macOS runner");
+
+const CONNECTION = {
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:18789",
+  gatewayId: "gateway-a",
+  target: 1,
+} as ConnectionState;
+const STAMP = gatewayStamp(CONNECTION);
+const page = () => true;
+const NOT_FOUND = { status: "not-found", version: null, plan: null } as const;
+
+/** A fake foreground writer: leaves one mark in its home's `writers`, then waits or ends. */
+const writer = (body: string) =>
+  new TextEncoder().encode(
+    `#!/bin/bash\nmkdir -p "$HOME/writers"\nmktemp "$HOME/writers/w.XXXXXX" >/dev/null\n${body}\n`,
+  );
+
+/** One run of the app on a clean home, its own data folder and its own record of starts. */
+function app(home: string, data: string, script: Uint8Array | null) {
+  const children: ChildProcess[] = [];
+  const scripts: string[] = [];
+  // The app's own spawn, keeping each `lockf` child's own handle.
+  const spawn = ((...args: Parameters<typeof nodeSpawn>) => {
+    const child = nodeSpawn(...args);
+    children.push(child);
+    return child;
+  }) as typeof nodeSpawn;
+  const lock = installLockFile(home);
+  const installs = join(data, "claude-code-install");
+  const folder = join(data, "claude-code-check");
+  const questions = claudeCodeQuestions(folder, home);
+  const host: ClaudeCodeSetUpHost = {
+    find: script
+      ? async () => ({ check: NOT_FOUND, signIn: null })
+      : () =>
+          findClaudeCode({
+            home,
+            folder,
+            run: questions.run,
+            runnable: runnableFile,
+            lang: "en_US.UTF-8",
+          }),
+    looks: new ClaudeCodeLooks(),
+    client: { state: { connection: CONNECTION }, gatewayOnThisMac: () => true },
+    lockUsable,
+    fetch: script ? async () => script : () => fetchInstaller(),
+    prepare: async (bytes) => {
+      mkdirSync(join(lock, ".."), { recursive: true, mode: 0o700 });
+      const made = await prepareAttempt(installs, bytes);
+      scripts.push(made);
+      return made;
+    },
+    request: (made) => installRequest(lock, made, home, "en_US.UTF-8"),
+    start: claudeCodeInstallStarter(lock, installs, spawn),
+    record: startRecord(data),
+    removeAttempt,
+  };
+  return { host, children, scripts, setUps: new ClaudeCodeSetUps() };
+}
+
+const fresh = () => {
+  const root = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "set-up-"));
+  const home = join(root, "home");
+  const data = join(root, "data");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(data, { recursive: true });
+  return { home, data };
+};
+const writers = (home: string) =>
+  existsSync(join(home, "writers")) ? readdirSync(join(home, "writers")).length : 0;
+const ended = (child: ChildProcess) =>
+  child.exitCode !== null || child.signalCode !== null
+    ? Promise.resolve()
+    : new Promise<void>((done) => child.once("exit", () => done()));
+
+describe("Set up on a GitHub-hosted macOS runner", () => {
+  it("F-644: a writer kept alive across an exit and a relaunch, and across an expired or malformed record: a second press starts no writer and leaves the first attempt's script", async () => {
+    const { home, data } = fresh();
+    const first = app(home, data, writer("sleep 20\nexit 0"));
+    expect(await first.setUps.setUp(STAMP, first.host, page)).toEqual({ started: true });
+    await expect.poll(() => writers(home)).toBe(1);
+    // The app quits and opens again: a new run, the same record, the writer still going.
+    for (const record of ["as left", "expired", "malformed", "removed"] as const) {
+      const again = app(home, data, writer("exit 0"));
+      if (record === "expired") again.host.record.write(Date.now() - 60 * 60_000);
+      if (record === "malformed") writeFileSync(join(data, "claude-code-install-started"), "x");
+      if (record === "removed") again.host.record.remove();
+      await again.setUps.setUp(STAMP, again.host, page);
+      // Removed, the start goes as far as the lock, which the first writer's start holds.
+      await Promise.all(again.children.map(ended));
+      expect(writers(home), record).toBe(1);
+      expect(existsSync(first.scripts[0]!), record).toBe(true);
+    }
+    await Promise.all(first.children.map(ended));
+  }, 120_000);
+
+  it("F-644: after a normal failure this run saw, one immediate retry starts", async () => {
+    const { home, data } = fresh();
+    const run = app(home, data, writer("exit 1"));
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
+    await Promise.all(run.children.map(ended));
+    expect(await run.setUps.state(run.host, page)).toEqual({
+      phase: "unfinished",
+      retry: true,
+      cause: { kind: "other" },
+    });
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
+    await Promise.all(run.children.map(ended));
+    expect(writers(home)).toBe(2);
+  }, 120_000);
+
+  it("F-644: the lock's owner lost with its writer still alive: it fails closed", async () => {
+    const { home, data } = fresh();
+    const run = app(home, data, writer("sleep 20\nexit 0"));
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
+    await expect.poll(() => writers(home)).toBe(1);
+    // `lockf` ended by its own handle; the writer it started goes on.
+    run.children[0]!.kill("SIGKILL");
+    await ended(run.children[0]!);
+    expect(await run.setUps.state(run.host, page)).toEqual({
+      phase: "unfinished",
+      retry: false,
+      cause: null,
+    });
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: false });
+    expect(run.children).toHaveLength(1);
+    expect(writers(home)).toBe(1);
+  }, 120_000);
+
+  it("F-644: the app's own code fetches and runs Anthropic's installer, and its own check finds Claude Code; a second press during it starts nothing", async () => {
+    const { home, data } = fresh();
+    const run = app(home, data, null);
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
+    expect(await run.setUps.state(run.host, page)).toEqual({ phase: "installing" });
+    expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: false });
+    expect(run.children).toHaveLength(1);
+    await ended(run.children[0]!);
+    expect(run.children[0]!.exitCode).toBe(0);
+    const found = await run.host.find!();
+    expect(found.check.status).toBe("signed-out");
+    expect(found.check.version).toMatch(/^\d+\.\d+\.\d+$/);
+  }, 600_000);
+});
