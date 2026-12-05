@@ -136,7 +136,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
             ) : (
               <div className="answer">
                 <span />
-                <span>{questionNote(card, run)}</span>
+                <span>{questionNote(card, run, name)}</span>
               </div>
             )}
           </div>
