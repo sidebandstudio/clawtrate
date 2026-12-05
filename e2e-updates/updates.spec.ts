@@ -509,7 +509,10 @@ for (const stage of ["check", "download"] as const) {
       writeFileSync(join(profile, "hold-choice"), "");
       if (stage === "download") writeFileSync(join(profile, "refuse-choice"), "");
       await nightly.click();
-      const pending = page.getByText("Saving Beta as the update track…", { exact: true });
+      // The visible line, in the track's row: the page also says it in its hidden status.
+      const pending = page
+        .locator(".update-track")
+        .getByText("Saving Beta as the update track…", { exact: true });
       await expect(pending).toBeVisible();
       await expect(stable).toBeChecked();
       await expect(check).toHaveCount(0);
@@ -523,7 +526,7 @@ for (const stage of ["check", "download"] as const) {
       expect(busy.outcome).toBe("busy");
       delayed.resolve();
       resume();
-      await expect(status.locator("dd")).toHaveText("Not checked yet.");
+      await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
       await expect(pending).toBeVisible();
       rmSync(join(profile, "hold-choice"));
       await expect(pending).toHaveCount(0);
@@ -566,7 +569,11 @@ for (const stage of ["check", "download"] as const) {
           longWait(folderWait),
         )
         .toBeGreaterThan(fetched);
-      await expect(status).toContainText("checksum match", longWait(checkWait));
+      // Ready to install where Restart is offered; otherwise the line keeps the size and checksum.
+      await expect(status).toContainText(
+        /downloaded and checked\. Ready to install\.|its size and checksum match the update source\./,
+        longWait(checkWait),
+      );
       expect(await page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates)).toContain(
         "verified",
       );
@@ -614,14 +621,14 @@ test("F-231: a stale check or download reconciles the screen without contacting 
   await page.getByRole("radio", { name: "Stable" }).click();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await check.click();
-  await expect(line).toContainText("1.1.0 is offered");
+  await expect(line).toContainText("1.1.0 is available");
   writeFileSync(hold, "");
   server.route("/stable", json({ ...manifest, version: "1.2.0" }));
   const second = await page.evaluate(checkStable);
   expect(second.snapshot.state.kind).toBe("offered");
-  await expect(line).toContainText("1.1.0 is offered");
+  await expect(line).toContainText("1.1.0 is available");
   await download.click();
-  await expect(line).toContainText("1.2.0 is offered");
+  await expect(line).toContainText("1.2.0 is available");
   expect(feedRequests(server)).toEqual(["/stable", "/stable"]);
 });
 
