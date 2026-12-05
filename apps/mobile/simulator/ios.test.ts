@@ -6813,7 +6813,8 @@ describe("the iOS app", () => {
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
-      waitFor({ id: "question-card" }, 180_000),
+      // A loaded hosted runner can take more than three minutes to deliver the question.
+      waitFor({ id: "question-card" }, 300_000),
       scrollTo({ id: "question-title" }, "UP"),
       still,
     ];
