@@ -870,6 +870,7 @@ export class SetupController implements SetupHost {
           triedHere = !claimed;
           return claimed;
         },
+        release: (digest) => this.triedCodes.delete(digest),
         onWaiting: () => {
           if (this.codeAttempt === attempt)
             this.publishCode({ phase: "waiting", host: shown, failure: null });

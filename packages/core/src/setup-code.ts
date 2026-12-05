@@ -46,6 +46,13 @@ export type SetupCodeOpenOptions = {
   url?: string;
   /** Optionally reserve the credential's digest across screens before any socket. */
   claim?: SetupCodeClaim;
+  /**
+   * Called with the claimed digest when the attempt ended cancelled or unreachable at its one
+   * address: the gateway refused nothing, so this device may send the same code there again. The
+   * gateway binds a code to the first device that sends it and accepts that device's retries until
+   * its hello or the code's expiry (docs/research/setup-flow.md §3).
+   */
+  release?: (digest: string) => void;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
   now?: () => number;
 };
@@ -228,7 +235,15 @@ function openParsedCode(
   client: ClawtrateClient,
   code: SetupCode,
   token: string | null,
-  { createSocket, allowed, url: confirmed, claim, onWaiting, now = Date.now }: SetupCodeOpenOptions,
+  {
+    createSocket,
+    allowed,
+    url: confirmed,
+    claim,
+    release,
+    onWaiting,
+    now = Date.now,
+  }: SetupCodeOpenOptions,
 ): SetupCodeAttempt {
   const controller = new AbortController();
   const { signal } = controller;
@@ -253,6 +268,7 @@ function openParsedCode(
   };
   let expired = false;
   let finished = false;
+  let claimed: string | null = null;
   const terminal = (): Finished => ({ kind: expired ? "expired" : "cancelled" });
   const cancel = async () => {
     if (external.committed || external.committing) return false;
@@ -314,8 +330,9 @@ function openParsedCode(
       if (!token || (confirmed !== undefined && !code.urls.includes(confirmed)))
         return { kind: "invalid" };
       if (code.expiresAtMs <= now()) return { kind: "expired" };
-      if (claim && !(await claim(sha256Hex(utf8Bytes(token)), code.expiresAtMs)))
-        return { kind: "code-refused" };
+      const digest = sha256Hex(utf8Bytes(token));
+      if (claim && !(await claim(digest, code.expiresAtMs))) return { kind: "code-refused" };
+      claimed = digest;
       timer = setTimeout(
         () => {
           if (external.committed || external.committing) return;
@@ -358,7 +375,16 @@ function openParsedCode(
     }
   }
   return {
-    result: run(),
+    result: run().then((outcome) => {
+      // Released only where a retry dials the one address the code may have gone to.
+      if (
+        claimed !== null &&
+        (outcome.kind === "cancelled" || outcome.kind === "unreachable") &&
+        (confirmed !== undefined || !sent)
+      )
+        release?.(claimed);
+      return outcome;
+    }),
     cancel: async () => {
       if (!finished) return cancel();
       await client.cancelExternalSetupCode(signal);

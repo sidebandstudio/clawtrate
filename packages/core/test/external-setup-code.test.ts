@@ -287,6 +287,47 @@ describe("external setup codes", () => {
     expect(createSocket).not.toHaveBeenCalled();
   });
 
+  it("releases the host's claim only when the gateway refused nothing and a retry dials the same address", async () => {
+    const run = async (
+      reply: "wait" | "refuse" | "drop",
+      options: { url?: string; urls?: string[] } = { url: FIRST },
+    ) => {
+      const { client, gateway } = setup();
+      gateway.connectReply = () => {
+        if (reply === "drop") gateway.dropAll();
+        return reply === "refuse"
+          ? refusal("AUTH_BOOTSTRAP_TOKEN_INVALID")
+          : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+      };
+      const { token, value } = encoded(options.urls ? { urls: options.urls } : {});
+      const release = vi.fn();
+      const attempt = openSetupCode(client, ready(value), {
+        createSocket: gateway.createWebSocket,
+        ...(options.url ? { url: options.url } : {}),
+        claim: async () => true,
+        release,
+      });
+      if (reply === "wait") {
+        await until(() => client.state.connection.status === "pairing");
+        await attempt.cancel();
+      }
+      const outcome = (await attempt.result).kind;
+      return { outcome, released: release.mock.calls, digest: sha256Hex(utf8Bytes(token)) };
+    };
+    const cancelled = await run("wait");
+    expect(cancelled.outcome).toBe("cancelled");
+    expect(cancelled.released).toEqual([[cancelled.digest]]);
+    const dropped = await run("drop");
+    expect(dropped.outcome).toBe("unreachable");
+    expect(dropped.released).toEqual([[dropped.digest]]);
+    expect(await run("refuse")).toMatchObject({ outcome: "code-refused", released: [] });
+    // Sent to the first of several addresses with none confirmed: a retry could dial another.
+    expect(await run("drop", { urls: [SECOND] })).toMatchObject({
+      outcome: "unreachable",
+      released: [],
+    });
+  });
+
   it("an attempt dials only the address its code names, its retries included", async () => {
     const { client, gateway, ordinarySocket } = setup();
     gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });

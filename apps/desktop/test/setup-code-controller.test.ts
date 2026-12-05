@@ -294,6 +294,26 @@ describe("F-508: connecting with a pasted code", () => {
     expect(gateway.connects).toHaveLength(1);
   });
 
+  it("a code whose waiting request was cancelled is sent again from this device, and connects once approved", async () => {
+    const { setup, gateway, client } = harness();
+    let approved = false;
+    gateway.connectReply = () =>
+      approved
+        ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
+        : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+    const { value } = madeUp();
+    await setup.readCode(value);
+    const first = setup.connectCode(last(setup));
+    await until(() => setup.current.code?.phase === "waiting");
+    expect(await setup.cancelCode()).toEqual({ kind: "cancelled" });
+    expect(await first).toEqual({ kind: "cancelled" });
+    approved = true;
+    await setup.readCode(value);
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "connected" });
+    expect(gateway.connects).toHaveLength(2);
+    expect(client.state.connection.status).toBe("connected");
+  });
+
   it("a Cancel that arrives after the attempt has paired is answered as connected; after another read, as cancelled", async () => {
     const { setup, gateway, storage } = harness();
     gateway.connectReply = () => ({
