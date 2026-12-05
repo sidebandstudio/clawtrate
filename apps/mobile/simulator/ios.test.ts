@@ -8054,7 +8054,7 @@ describe("the iOS app", () => {
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
         after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
       });
-      expect(front.dropDesktopObservers()).toBe(1);
+      expect(front.closeDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
         waitFor(state("Can't reach it")),
         ...retry(row("Awake")),
