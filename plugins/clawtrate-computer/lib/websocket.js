@@ -60,12 +60,17 @@ export function closeFrame(code, reason) {
   return frame(0x8, body);
 }
 
+/** The largest text frame a viewer may send: its one answer to the challenge. */
+export const MAX_TEXT_FRAME = 1024;
+
 /**
  * Reads the frames a viewer sends. `onFrame({opcode, payload})` gets each
- * complete control frame; any data frame, unmasked frame, fragment or
- * oversized frame is reported to `onError(code, reason)` once.
+ * complete control frame, and a complete text frame while `allowText()` holds
+ * (the viewer's answer to the challenge, at most MAX_TEXT_FRAME bytes); any
+ * other data frame, an unmasked frame, a fragment or an oversized frame is
+ * reported to `onError(code, reason)` once.
  */
-export function frameReader(onFrame, onError) {
+export function frameReader(onFrame, onError, allowText = () => false) {
   let buffer = Buffer.alloc(0);
   let failed = false;
   const fail = (code, reason) => {
@@ -81,16 +86,27 @@ export function frameReader(onFrame, onError) {
       const fin = (buffer[0] & 0x80) !== 0;
       const opcode = buffer[0] & 0x0f;
       const masked = (buffer[1] & 0x80) !== 0;
-      const length = buffer[1] & 0x7f;
+      let length = buffer[1] & 0x7f;
+      let offset = 2;
       if (!masked) return fail(1002, "unmasked frame");
-      if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) return fail(1003, "view_only");
-      if (![0x8, 0x9, 0xa].includes(opcode)) return fail(1002, "unknown opcode");
-      if (!fin || length > 125) return fail(1002, "bad control frame");
-      if (buffer.length < 6 + length) return;
-      const mask = buffer.subarray(2, 6);
-      const payload = Buffer.from(buffer.subarray(6, 6 + length));
+      if (opcode === 0x1 && allowText()) {
+        if (!fin) return fail(1002, "bad text frame");
+        if (length === 126) {
+          if (buffer.length < 4) return;
+          length = buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) return fail(1009, "too_big");
+        if (length > MAX_TEXT_FRAME) return fail(1009, "too_big");
+      } else {
+        if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) return fail(1003, "view_only");
+        if (![0x8, 0x9, 0xa].includes(opcode)) return fail(1002, "unknown opcode");
+        if (!fin || length > 125) return fail(1002, "bad control frame");
+      }
+      if (buffer.length < offset + 4 + length) return;
+      const mask = buffer.subarray(offset, offset + 4);
+      const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + length));
       for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
-      buffer = buffer.subarray(6 + length);
+      buffer = buffer.subarray(offset + 4 + length);
       onFrame({ opcode, payload });
     }
   };

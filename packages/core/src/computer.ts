@@ -67,6 +67,11 @@ export const NATIVE_STREAM_PATH = "/browser/screencast";
  * A refusal that says the tab is no longer the pane's: closed or another bot's, or no longer
  * this task's (the plugin forgot it, or the task's session or the browser was replaced, #1737).
  */
+/** What the device signs to answer the plugin stream's challenge, as the plugin checks it. */
+export const proofPayload = (streamId: string, nonce: string) =>
+  `clawtrate-computer.view.v1\n${streamId}\n${nonce}`;
+const NONCE = /^[A-Za-z0-9_-]{43}$/;
+
 const tabGone = (reason: string | null) =>
   reason === "tab_not_in_bots_browser" || reason === "tab_not_in_task";
 
@@ -212,7 +217,11 @@ export type ViewEnd =
   /** The gateway's navigation rules stopped the stream (native: 4003). */
   | "blocked"
   /** The gateway can't stream this browser (native: 501 or 4005). */
-  | "unsupported";
+  | "unsupported"
+  /** This connection has no device identity, so the plugin gives it no stream (#1737, 2). */
+  | "no-identity"
+  /** The plugin didn't take this device's answer to the stream's challenge (4007, 4008). */
+  | "not-proved";
 
 export type ComputerView = {
   /** This view's number on this device: every answer for it is matched to it. */
@@ -647,6 +656,11 @@ export type ComputerContext = {
   request(method: string, params: unknown): Promise<unknown>;
   /** A socket to the gateway's stream: binary frames as bytes. */
   openStream(url: string): WebSocketLike;
+  /**
+   * This device's Ed25519 signature of a UTF-8 payload, base64url, by the host's own key: the
+   * answer to the plugin stream's challenge (#1737, 2). Nothing of it reaches the page.
+   */
+  sign(payload: string): Promise<string>;
   gatewayUrl(): string | null;
   /** The connection is up and holds `operator.write`. */
   canWrite(): boolean;
@@ -704,6 +718,8 @@ type LiveView = {
   /** Ends a native view whose stream doesn't start within `NATIVE_START_MS`. */
   startTimer: Timer | null;
   streamId: string | null;
+  /** This view's socket has answered the plugin's challenge: it answers one, once. */
+  answered: boolean;
   /** The bearer ticket, from `view.open` until the stream opens with it; never in the state. */
   ticket: string | null;
   socket: WebSocketLike | null;
@@ -1460,6 +1476,7 @@ export class ComputerViews {
       lastGiven: 0,
       startTimer: null,
       streamId: null,
+      answered: false,
       ticket: null,
       socket: null,
       latest: null,
@@ -1509,6 +1526,10 @@ export class ComputerViews {
     } catch (error) {
       if (live.view !== view || view.ended) return;
       const why = refusal(error);
+      if (why.reason === "device_identity_required") {
+        this.endView(live, "no-identity", null);
+        return;
+      }
       this.endView(
         live,
         tabGone(why.reason) ? "tab-closed" : "failed",
@@ -1607,6 +1628,24 @@ export class ComputerViews {
         } catch {
           return;
         }
+        // The plugin's challenge, before anything of the page: this device answers once, with its
+        // own key, over the view's id and the challenge (#1737, 2).
+        if (!view.native && message?.type === "challenge") {
+          const nonce = str(message.nonce);
+          const streamId = view.streamId;
+          if (view.answered || !nonce || !NONCE.test(nonce) || !streamId) return;
+          view.answered = true;
+          void this.ctx.sign(proofPayload(streamId, nonce)).then(
+            (signature) => {
+              if (live.view !== view || view.ended || socket.readyState !== 1) return;
+              socket.send(JSON.stringify({ type: "proof", signature }));
+            },
+            () => {
+              if (live.view === view && !view.ended) this.endView(live, "not-proved", null);
+            },
+          );
+          return;
+        }
         if (view.native && message?.type === "ready" && view.startTimer) {
           clearTimeout(view.startTimer);
           view.startTimer = null;
@@ -1669,11 +1708,13 @@ export class ComputerViews {
           ? "tab-closed"
           : event.code === 1011
             ? "browser-gone"
-            : view.native && event.code === 4003
-              ? "blocked"
-              : view.native && event.code === 4005
-                ? "unsupported"
-                : "gateway-ended";
+            : !view.native && (event.code === 4007 || event.code === 4008)
+              ? "not-proved"
+              : view.native && event.code === 4003
+                ? "blocked"
+                : view.native && event.code === 4005
+                  ? "unsupported"
+                  : "gateway-ended";
       this.endView(live, end, null);
       if (end === "tab-closed") void this.readTabs(live.viewer);
     };

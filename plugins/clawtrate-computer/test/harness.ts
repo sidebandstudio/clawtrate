@@ -2,8 +2,36 @@
 // real register code and handlers run against them; nothing here touches a
 // gateway, a real browser or the network.
 
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { createComputer, newState } from "../index.js";
+import { createComputer, newState, proofPayload } from "../index.js";
+
+/** A device's Ed25519 identity, as a gateway connection carries it in `connect.device`. */
+export type Device = { publicKey: string; privateKey: KeyObject };
+export function newDevice(): Device {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const raw = publicKey.export({ type: "spki", format: "der" }).subarray(-32);
+  return { publicKey: raw.toString("base64url"), privateKey };
+}
+/** The device every caller is unless it names another. */
+export const DEVICE = newDevice();
+/** The answer to a stream's challenge: the device's signature over the view's id and the nonce. */
+export const proofOf = (device: Device, streamId: string, nonce: string) =>
+  sign(null, Buffer.from(proofPayload(streamId, nonce), "utf8"), device.privateKey).toString(
+    "base64url",
+  );
+
+/** A text frame as a viewer sends it: masked. */
+export function maskedText(text: string): Buffer {
+  const payload = Buffer.from(text, "utf8");
+  const mask = Buffer.from([1, 2, 3, 4]);
+  const head =
+    payload.length < 126
+      ? Buffer.from([0x81, 0x80 | payload.length])
+      : Buffer.from([0x81, 0x80 | 126, payload.length >> 8, payload.length & 0xff]);
+  const body = Buffer.from(payload.map((byte, i) => byte ^ mask[i % 4]!));
+  return Buffer.concat([head, mask, body]);
+}
 
 export const ATLAS = "http://127.0.0.1:19113";
 export const PIXEL = "http://127.0.0.1:19114";
@@ -68,6 +96,8 @@ export class FakeBrowser {
   browserId = "fake-browser-0001";
   /** Each `/json/version` answer waits the next of these, in real time; none when empty. */
   versionDelays: number[] = [];
+  /** Each `/json/list` answer waits the next of these, in real time, the list read first. */
+  listDelays: number[] = [];
   /** The browser gives no debugger address of its own, so it cannot be watched. */
   noBrowserEndpoint = false;
   /** Commands that are never answered. */
@@ -101,6 +131,8 @@ export class FakeBrowser {
       const ws = `${base.replace("http", "ws")}/devtools/browser/${this.browserId}`;
       return new Response(JSON.stringify({ webSocketDebuggerUrl: ws }), { status: 200 });
     }
+    const delay = this.listDelays.shift();
+    if (delay) await new Promise((resolve) => browserTimer(resolve, delay));
     return new Response(JSON.stringify(list), { status: 200 });
   };
 
@@ -134,6 +166,31 @@ export class FakeBrowser {
     return this.sockets.find(
       (s) => !s.closed && s.url.startsWith(`${base.replace("http", "ws")}/devtools/browser/`),
     );
+  }
+
+  /** The browser connections a stream attached each tab on, by target id. */
+  attached = new Map<string, FakeSocket>();
+
+  /**
+   * The page of a stream, as its browser connection sees it: an event of the tab arrives on
+   * that connection with the tab's session, and closing it closes that connection.
+   */
+  page(targetId: string) {
+    const socket = this.attached.get(targetId);
+    if (!socket) throw new Error(`no stream attached ${targetId}`);
+    return {
+      socket,
+      event: (method: string, params: Json) =>
+        socket.emit("message", {
+          data: JSON.stringify({ method, params, sessionId: `P-${targetId}` }),
+        }),
+      close: () => socket.close(),
+      get closed() {
+        return socket.closed;
+      },
+      /** A raw message on the connection, as the browser would send it. */
+      raw: (data: string) => socket.emit("message", { data }),
+    };
   }
 
   /** A tab closing, as the browser tells a watch. */
@@ -170,6 +227,16 @@ export class FakeSocket extends EventEmitter {
     this.url = url;
     browser.sockets.push(this);
     browser.log.push({ t: performance.now(), kind: "connect", url });
+    // A browser's own address names its id: another browser's is refused, as Chromium does.
+    const own = url.match(/\/devtools\/browser\/(.+)$/);
+    if (own && own[1] !== browser.browserId) {
+      browserTimer(() => {
+        this.closed = true;
+        this.emit("error", {});
+        this.emit("close", { code: 1006, reason: "" });
+      }, 0);
+      return;
+    }
     if (!browser.stallConnect) {
       browserTimer(() => {
         if (this.closed) return;
@@ -215,6 +282,39 @@ export class FakeSocket extends EventEmitter {
       }
     }
     if (this.browser.stalledMethods.has(message.method)) return;
+    // A stream's lookup and attach, on a browser connection: only a tab this browser lists.
+    if (
+      this.url.includes("/devtools/browser/") &&
+      (message.method === "Target.getTargetInfo" || message.method === "Target.attachToTarget")
+    ) {
+      const base = this.url.slice(0, this.url.indexOf("/devtools/")).replace("ws", "http");
+      const targetId = String(message.params?.targetId ?? "");
+      const target = (this.browser.lists.get(base) ?? []).find((t) => t.id === targetId);
+      if (message.method === "Target.attachToTarget" && target)
+        this.browser.attached.set(targetId, this);
+      const result =
+        message.method === "Target.getTargetInfo"
+          ? {
+              targetInfo: target && {
+                targetId,
+                type: target.type,
+                url: target.url,
+                title: target.title,
+              },
+            }
+          : { sessionId: `P-${targetId}` };
+      browserTimer(() => {
+        if (this.closed) return;
+        this.emit("message", {
+          data: JSON.stringify(
+            target
+              ? { id: message.id, result }
+              : { id: message.id, error: { message: "No target with given id found" } },
+          ),
+        });
+      }, this.browser.replyDelayMs);
+      return;
+    }
     const session = (message as { sessionId?: string }).sessionId;
     if (session && this.browser.stalledTabs.has(session.replace(/^S-/, ""))) return;
     browserTimer(() => {
@@ -241,6 +341,8 @@ export type Caller = {
   agentId?: string;
   sessionKey?: string;
   connId?: string;
+  /** The device the connection proved at connect; DEVICE unless given, none when null. */
+  device?: Device | null;
   /** The gateway's session id for the task: `sid-<sessionKey>` unless given. */
   sessionId?: string;
   /** Aborts when this caller's gateway connection closes. */
@@ -318,6 +420,9 @@ export function load(
     /** False: no tab is recorded as opened in a task yet. */
     opened?: boolean;
     frameIntervalMs?: number;
+    proofTimeoutMs?: number;
+    /** The steady clock pacing uses, `performance.now` unless given. */
+    clock?: () => number;
   } = {},
 ) {
   const browser = options.browser ?? new FakeBrowser();
@@ -352,6 +457,8 @@ export function load(
   const handle = createComputer(api, {
     control: options.control,
     frameIntervalMs: options.frameIntervalMs ?? 0,
+    proofTimeoutMs: options.proofTimeoutMs,
+    ...(options.clock ? { clock: options.clock } : {}),
     state,
     timeouts: options.timeouts ?? { discoveryMs: 300, connectMs: 300, commandMs: 300 },
     ticketTtlMs: options.ticketTtlMs,
@@ -382,6 +489,11 @@ export function load(
       client: {
         connId: caller.connId ?? "conn-A",
         connectionSignal: (caller.connection ?? new AbortController()).signal,
+        ...(caller.device === null
+          ? {}
+          : {
+              connect: { device: { id: "device", publicKey: (caller.device ?? DEVICE).publicKey } },
+            }),
       },
       sessionAccessAuthority: {
         target: { agentId, sessionKey, sessionId: caller.sessionId ?? `sid-${sessionKey}` },
@@ -425,8 +537,18 @@ export function load(
     hook("after_tool_call", { toolName: "browser", runId, toolCallId, params }, { agentId, runId });
 
   /** Open a stream with a ticket on a fake socket; returns what it was sent. */
-  async function upgrade(wsPath: string) {
+  /**
+   * Open a stream with a ticket on a fake socket, and answer its challenge as `answer` says: by
+   * default with DEVICE's signature; with another device's; with a given text; or not at all.
+   * Returns what it was sent.
+   */
+  async function upgrade(
+    wsPath: string,
+    answer: { device?: Device; text?: string; none?: boolean } = {},
+  ) {
     const route = routes.find((r) => wsPath.startsWith(String(r.path)))!;
+    const ticket = new URL(wsPath, "http://127.0.0.1").searchParams.get("ticket") ?? "";
+    const streamId = state.tickets.get(ticket) ?? "";
     const socket = new FakeServerSocket();
     await (route.handleUpgrade as (req: Json, socket: unknown, head: Buffer) => Promise<boolean>)(
       {
@@ -440,6 +562,18 @@ export function load(
       socket,
       Buffer.alloc(0),
     );
+    const challenge = socket.challenge();
+    const stream = state.streams.get(streamId) as { begun?: Promise<void> } | undefined;
+    if (challenge && !answer.none && !socket.destroyed) {
+      const text =
+        answer.text ??
+        JSON.stringify({
+          type: "proof",
+          signature: proofOf(answer.device ?? DEVICE, streamId, String(challenge.nonce)),
+        });
+      socket.emit("data", maskedText(text));
+      await stream?.begun;
+    }
     return socket;
   }
 
@@ -491,8 +625,20 @@ export class FakeServerSocket extends EventEmitter {
   get status(): string {
     return this.written[0]?.toString("latin1").split("\r\n")[0] ?? "";
   }
-  /** WebSocket frames written after the handshake: opcode and payload. */
+  /** The stream's challenge, the first text frame after the handshake, parsed; or null. */
+  challenge(): Json | null {
+    const first = this.allFrames().find((f) => f.opcode === 0x1);
+    const parsed = first ? (JSON.parse(first.payload.toString()) as Json) : null;
+    return parsed?.type === "challenge" ? parsed : null;
+  }
+  /** WebSocket frames written after the handshake, the challenge left out: opcode and payload. */
   frames(): { opcode: number; payload: Buffer }[] {
+    const all = this.allFrames();
+    const at = all.findIndex((f) => f.opcode === 0x1);
+    return at >= 0 && this.challenge() ? all.filter((_, i) => i !== at) : all;
+  }
+  /** Every WebSocket frame written after the handshake, the challenge included. */
+  allFrames(): { opcode: number; payload: Buffer }[] {
     const out: { opcode: number; payload: Buffer }[] = [];
     for (const chunk of this.written.slice(1)) {
       const opcode = chunk[0]! & 0x0f;
@@ -508,6 +654,12 @@ export class FakeServerSocket extends EventEmitter {
       out.push({ opcode, payload: chunk.subarray(offset, offset + length) });
     }
     return out;
+  }
+  /** The text frames written after the handshake, parsed. */
+  texts(): Json[] {
+    return this.frames()
+      .filter((f) => f.opcode === 0x1)
+      .map((f) => JSON.parse(f.payload.toString()) as Json);
   }
   /** The close frame's code and reason, if one was written. */
   closeCode(): { code: number; reason: string } | null {

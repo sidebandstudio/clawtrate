@@ -5,8 +5,12 @@
 // once and never used.
 
 /** Default deadlines, in milliseconds. */
-/** The largest message read from a browser: 4 MiB of JSON, a frame's base64 within it. */
-export const MAX_MESSAGE_CHARS = 4 * 1024 * 1024;
+/**
+ * The largest message read from a browser, in bytes of UTF-8: 4 MiB of JSON, a frame's base64
+ * within it. The WebSocket the plugin reads with hands over a whole message, so it is measured
+ * as soon as it arrives, before it is parsed (#1737, 5).
+ */
+export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 export const TIMEOUTS = Object.freeze({ discoveryMs: 3000, connectMs: 3000, commandMs: 5000 });
 
@@ -140,6 +144,18 @@ export async function openCdp(bot, targetId, options = {}) {
 }
 
 /**
+ * Connect to the bot's browser at the debugger address of the browser with id `browserId`, the
+ * one the caller checked: a browser that replaced it has another address, so nothing of it is
+ * reached (#1737, 1).
+ */
+export async function openBrowserCdpById(bot, browserId, options = {}) {
+  if (typeof browserId !== "string" || !BROWSER_ID.test(browserId))
+    throw new CdpError("discovery_failed", "not a browser id");
+  const url = `ws://${bot.host}:${bot.port}/devtools/browser/${browserId}`;
+  return connect(url, { url }, options);
+}
+
+/**
  * Connect to the bot's browser itself, for commands and events of every tab
  * through flattened sessions (`sessionId`).
  */
@@ -228,7 +244,11 @@ async function connect(url, target, options) {
     if (closed || typeof event.data !== "string") return;
     // Bounded before it is parsed: a message past the budget is dropped, and a reply that never
     // comes ends at its command's deadline (#1737, 5).
-    if (event.data.length > MAX_MESSAGE_CHARS) return;
+    if (
+      event.data.length > MAX_MESSAGE_BYTES ||
+      Buffer.byteLength(event.data, "utf8") > MAX_MESSAGE_BYTES
+    )
+      return;
     let message;
     try {
       message = JSON.parse(event.data);
