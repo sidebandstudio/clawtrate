@@ -11,16 +11,18 @@
     - switch "Show thinking"
     - text: Show commands
     - button "About Show commands"
+    - text: Each action a bot takes, as its own card.
     - switch "Show commands"
     - text: Turn time limit
     - button "About Turn time limit"
+    - text: Stops a turn started on this device when it runs this long.
     - spinbutton "Turn time limit minutes": "50"
     - heading "Bots" [level=4]
     - button "Other chats": Other chats Chats from channels and from other tools.
     - button "Bot voice details": Bot voice
     - text: Changing it needs write access
     - switch "Bot voice" [checked] [disabled]
-    - button "Check-ins 1 bot"
+    - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
   - status
 - region "Conversation":
   - button "Back to bots"

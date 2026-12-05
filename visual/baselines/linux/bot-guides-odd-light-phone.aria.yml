@@ -11,15 +11,18 @@
     - switch "Show thinking"
     - text: Show commands
     - button "About Show commands"
+    - text: Each action a bot takes, as its own card.
     - switch "Show commands"
     - text: Turn time limit
     - button "About Turn time limit"
+    - text: Stops a turn started on this device when it runs this long.
     - spinbutton "Turn time limit minutes": "50"
     - heading "Bots" [level=4]
     - button "Other chats": Other chats Chats from channels and from other tools.
     - button "Bot voice details": Bot voice
+    - text: Asks your bots to talk plainly and kindly.
     - switch "Bot voice" [checked]
-    - button "Check-ins 1 bot"
+    - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
     - paragraph: Clawtrate can't tell where its section is in Marlow's instructions, so it leaves them as they are.
     - paragraph: Pip's instructions aren't plain UTF-8 text, so Clawtrate leaves them as they are.
     - paragraph: "Quartermaster of the Family Calendar and Errands's instructions are too long for Clawtrate's section: the gateway would leave part of them out."
