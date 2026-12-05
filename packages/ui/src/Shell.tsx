@@ -1163,16 +1163,17 @@ export function Shell({
   }, [backShown, goBackToFile]);
   // A thread's link in a message opens it as its row does, from the list as the rail shows it.
   const tasksRead = state.discovery.tasksRead;
+  const { selectTask } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
       tasks: Object.values(state.tasksByBot).flat(),
       open: (botId, key) => {
-        selection.selectTask(botId, key);
+        selectTask(botId, key);
         openDetail();
       },
     }),
-    [tasksRead, state.connection, state.tasksByBot, selection.selectTask, openDetail],
+    [tasksRead, state.connection, state.tasksByBot, selectTask, openDetail],
   );
   const workLinks = useMemo<WorkLinks>(
     () => ({
