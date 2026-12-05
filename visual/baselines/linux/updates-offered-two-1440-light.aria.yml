@@ -11,23 +11,18 @@
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - group "Update status":
+      - text: Clawtrate 0.1.0 This copy is a Stable build. Clawtrate 0.2.0 is offered by the update source. Downloads Clawtrate 0.2.0, only when you choose to.
+      - button "Download"
+    - text: Update track
     - radiogroup "Update track":
-      - text: Update track
       - radio "Stable" [checked]
       - text: Stable
       - radio "Beta"
       - text: Beta
-    - group "Update status":
-      - term: Updates
-      - definition: Clawtrate 0.2.0 is offered by the update source.
-      - button "Download"
-      - paragraph: Downloads Clawtrate 0.2.0, only when you choose to.
     - text: Download updates in the background
     - switch "Download updates in the background"
-    - status: Clawtrate 0.2.0 is offered by the update source.
     - button "Credits and licenses"
+    - status: Clawtrate 0.2.0 is offered by the update source.

@@ -1,17 +1,22 @@
+/* Settings › Updates as cards (the Settings pattern): each row says what it is on the left and has
+   one control on the right; this build's notes and details open in place, as rows. */
+.updates-card > * + * {
+  border-top: 1px solid var(--border);
+}
 .updates-section fieldset {
-  margin: 1rem 0;
+  display: flex;
+  flex: none;
+  margin: 0;
   padding: 0;
   border: 0;
-}
-.updates-section legend {
-  font-weight: 600;
 }
 .updates-section label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 44px;
-  margin-inline-end: 18px;
+  margin-inline-start: 16px;
+  font-size: var(--text-md);
 }
 .updates-section input,
 .updates-section progress {
@@ -20,15 +25,36 @@
 .updates-section progress {
   width: 100%;
 }
-
+.update-result {
+  align-items: flex-start;
+}
+.update-result > .button {
+  margin-top: 2px;
+}
+.updates-card > .b-disclosure {
+  margin: 0;
+  padding: 7px 0;
+}
+.updates-card > .b-disclosure > summary {
+  width: auto;
+  min-height: 34px;
+  margin-inline: -6px;
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+.updates-card > .b-disclosure > summary .icon {
+  order: 1;
+  margin-inline-start: auto;
+  color: var(--text-faint);
+}
+.updates-card > .b-disclosure[open] {
+  padding-bottom: 14px;
+}
 .update-source {
   overflow-wrap: anywhere;
-}
-.update-result {
-  margin-block-start: 14px;
-}
-.update-result .b-actions {
-  margin-block-start: 14px;
 }
 .updates-section .b-note {
   margin-block: 12px;
@@ -60,12 +86,9 @@
 }
 
 /* What a build adds (F-554): plain lines under a disclosure. */
-.whats-new {
-  margin-block: 8px;
-}
 .whats-new > .whats-new-lines {
   margin: 0;
-  padding: 4px 0 0 34px;
+  padding: 4px 0 0 18px;
   color: var(--text);
   font-size: var(--text-sm);
   line-height: 1.5;
@@ -76,21 +99,38 @@
 }
 
 /* The build's date and commit (F-561), for support. */
-.build-details {
-  margin-block: 8px;
-}
 .build-details > .facts {
   margin-block-start: 4px;
+  padding: 0;
+  background: transparent;
 }
 .build-details code {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.updates-section .background-download {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-block: 12px;
+.background-download > .b-switch {
+  flex: none;
+}
+/* Credits and licenses, the card's last row, named like the rows above it. */
+.updates-card button.b-open > span:first-child {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+}
+/* A long build number wraps rather than being cut. */
+.updates-card .settings-card-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.updates-section > .updates-applies {
+  margin: -4px 2px 8px;
+}
+/* On a card too narrow for the update's lines beside its button, the button goes under them. */
+@container (max-width: 400px) {
+  .update-result {
+    flex-wrap: wrap;
+  }
+  .update-result > .settings-card-text {
+    flex-basis: 100%;
+  }
 }

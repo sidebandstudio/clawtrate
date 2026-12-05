@@ -3,13 +3,8 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Updates" [level=3]
+    - heading "Clawtrate on this device" [level=4]
     - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
-    - group "Update status":
-      - term: Updates
-      - definition: A development build. It doesn't update itself.
-    - status: A development build. It doesn't update itself.
+    - group "Update status": Clawtrate 0.1.0 This copy is a Stable build. A development build. It doesn't update itself.
     - button "Credits and licenses"
+    - status: A development build. It doesn't update itself.

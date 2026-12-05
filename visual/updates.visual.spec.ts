@@ -115,6 +115,8 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               await page.getByRole("button", { name: "Updates", exact: true }).click();
             }
             await expect(page.locator(".updates-section")).toBeVisible();
+            // No row of the page under the pointer the click left behind.
+            await page.mouse.move(0, 0);
             if (state === "refused") {
               const stable = page.getByRole("radio", { name: "Stable" });
               await stable.focus();
@@ -132,7 +134,9 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             await settle(page);
             expect(
               await page
-                .locator(".updates-section dd,.update-source")
+                .locator(
+                  ".updates-section dd,.update-status-line,.update-source,.updates-section .settings-card-title",
+                )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
             await expect(page.getByRole("dialog")).toHaveScreenshot(
@@ -192,15 +196,16 @@ test("F-030: opens Updates from the footer and keeps keyboard focus on the chose
   await entry.click();
   const group = page.getByRole("radiogroup", { name: "Update track" });
   await group.getByRole("radio", { name: "Stable" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  // The update's own row, with Try again, comes first in its card; the track is one stop after it.
   await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(group.getByRole("radio", { name: "Stable" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   const nightly = group.getByRole("radio", { name: "Beta" });
   await expect(nightly).toBeChecked();
   await expect(nightly).toBeFocused();
-  await expect(page.locator(".update-result dd")).toHaveText("Not checked yet.");
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
   await page.keyboard.press("Escape");
   await expect(entry).toHaveCount(0);
   await expect(page.locator(".gateway-pill")).toBeFocused();
@@ -212,6 +217,7 @@ async function openBetaUpdates(page: Page, state: string, extra = "") {
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   await expect(page.locator(".updates-section")).toBeVisible();
+  await page.mouse.move(0, 0);
 }
 const sections = (page: Page) => page.getByTestId("whats-new");
 
@@ -226,11 +232,11 @@ test.describe("what an update adds", () => {
     await page.getByRole("button", { name: "Check for Updates" }).click();
     await expect(page.getByRole("group", { name: "Update status" })).toContainText("0.2.0");
     await expect(sections(page).locator(":scope > summary")).toHaveText([
-      "What's new in this build",
       "What's new in 0.2.0-beta.20261116.1",
       "What's new in 0.1.1-beta.20261115.4",
+      "What's new in this build",
     ]);
-    const [running, offered, skipped] = await sections(page).all();
+    const [offered, skipped, running] = await sections(page).all();
     await expect(offered!).toHaveAttribute("open", "");
     await expect(skipped!).not.toHaveAttribute("open");
     await expect(running!).not.toHaveAttribute("open");
