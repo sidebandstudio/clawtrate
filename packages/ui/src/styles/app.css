@@ -3454,8 +3454,10 @@ button.settings-card-open:hover {
   margin: 0;
 }
 
-/* While T3 Code waits for the sign-in, a light crosses its line, as the working phrase does. */
-.t3-line[data-waiting] {
+/* While T3 Code waits for the sign-in, a light crosses its line, as the working phrase does; and
+   while Claude Code's own sign-in waits (#1657). */
+.t3-line[data-waiting],
+.b-plan-wait[data-waiting] {
   background: linear-gradient(
       100deg,
       var(--text-muted) 0 40%,
@@ -3469,14 +3471,16 @@ button.settings-card-open:hover {
   animation: shimmer var(--loop-shimmer) linear infinite;
 }
 
-[data-motion="reduce"] .t3-line[data-waiting] {
+[data-motion="reduce"] .t3-line[data-waiting],
+[data-motion="reduce"] .b-plan-wait[data-waiting] {
   animation: none;
   background: none;
   -webkit-text-fill-color: currentColor;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t3-line[data-waiting] {
+  .t3-line[data-waiting],
+  .b-plan-wait[data-waiting] {
     animation: none;
     background: none;
     -webkit-text-fill-color: currentColor;

@@ -923,8 +923,16 @@ export function createFixtureBridge(
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
-  /** With `claudelate=1`: the held check of Claude Code answers now. */
+  /** With `claudelate=1`: the held check of Claude Code answers now; and every one held since. */
   answerClaudeCheck(): void;
+  /** From now on, every check of Claude Code waits for `answerClaudeCheck()`. */
+  holdClaudeChecks(): void;
+  /** How many checks of Claude Code are held now. */
+  claudeChecksHeld(): number;
+  /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
+  endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** How many sign-ins of Claude Code the host started, and whether one waits. */
+  claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
   sent: BridgeCommand[];
   /** The task of every history read, in order. */
@@ -1011,11 +1019,20 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
   const claudeCode = claudeCodeFixture(accountParams.claude);
-  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`.
+  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`; with
+  // `holdClaudeChecks()`, every one after that too, until it is called.
   let answerClaudeCheck = () => {};
-  const claudeLate = accountParams.claudelate
-    ? new Promise<void>((done) => (answerClaudeCheck = () => done()))
-    : null;
+  let claudeLate: Promise<void> | null = null;
+  const holdClaudeChecks = () =>
+    void (claudeLate = new Promise<void>(
+      (done) =>
+        (answerClaudeCheck = () => {
+          claudeLate = null;
+          done();
+        }),
+    ));
+  if (accountParams.claudelate) holdClaudeChecks();
+  let claudeHeld = 0;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   /** A task of Wren's, for `newbot=written`: someone wrote to it. */
@@ -1411,7 +1428,11 @@ export function createFixtureBridge(
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
     let claude: unknown;
-    if (command.type === "checkClaudeCode" && claudeLate) await claudeLate;
+    if (command.type === "checkClaudeCode" && claudeLate) {
+      claudeHeld++;
+      await claudeLate;
+      claudeHeld--;
+    }
     try {
       claude = claudeCode(command, state);
     } catch (error) {
@@ -2469,6 +2490,10 @@ export function createFixtureBridge(
     },
     setState: (change) => set(change(state)),
     answerClaudeCheck: () => answerClaudeCheck(),
+    holdClaudeChecks,
+    claudeChecksHeld: () => claudeHeld,
+    endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
+    claudeSignIns: () => claudeCode.signIns(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,
