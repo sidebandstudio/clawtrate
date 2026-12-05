@@ -190,6 +190,8 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   guidesMissing: { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   retained: { max: T, each: ID, row: "bookkeeping" },
   incarnations: { max: T, each: ID + N, row: "bookkeeping" },
+  // `needs_` questions seen asked, by the gateway's id: their task's key and hint id (`open-questions.ts`).
+  needsQuestions: { max: 64, each: 3 * ID, row: "bookkeeping" },
   loads: { max: T, each: ID + SHORT, row: "bookkeeping" },
   deliveries: { max: T, each: ID, row: "bookkeeping" },
   historyTimers: { max: T, each: ID, row: "bookkeeping" },

@@ -2148,7 +2148,6 @@ export class ClawtrateClient {
   private readonly incarnations = new Map<string, number>();
   /** `needs_` questions seen asked, by the gateway's id: their task's key and hint id (bounded). */
   private readonly needsQuestions = new Map<string, { key: string; id: string }>();
-  private openQuestionsWatched = false;
   private nextIncarnation = 0;
   private readonly afterRunning = new Set<string>();
   private readonly afterAgain = new Set<string>();
@@ -9210,7 +9209,6 @@ export class ClawtrateClient {
 
   /** The hint as the gateway keeps it for this person, or on this device without a profile. */
   private async loadOpenQuestions(generation: number): Promise<void> {
-    this.watchOpenQuestions();
     try {
       const answer = asRecord(
         await this.request("users.prefs.get", { keys: [OPEN_QUESTIONS_PREF_KEY] }),
@@ -9229,8 +9227,12 @@ export class ClawtrateClient {
 
   private setOpenQuestions(kept: "gateway" | "device", open: OpenQuestion[]): void {
     const before = this.keptKeys();
+    const first = this.state.openQuestions?.kept === null;
     this.store.update((state) => ({ ...state, openQuestions: { kept, open } }));
     this.publishTasks(before);
+    // Read for the first time: the conversations already open are reconciled against it.
+    if (first)
+      for (const key of Object.keys(this.state.transcripts)) this.reconcileOpenQuestionsOf(key);
   }
 
   /** One change to the hint, under a compare-and-set against what the gateway holds. */
@@ -9273,37 +9275,26 @@ export class ClawtrateClient {
   }
 
   /**
-   * Keeps the hint in step with each open conversation's own record, whenever that record changes:
-   * the one reconciliation that adds and removes entries, apart from any press.
+   * Keeps the hint in step with a conversation's own record each time that record changes: the one
+   * reconciliation that adds and removes entries, apart from any press.
    */
-  private watchOpenQuestions(): void {
-    if (this.openQuestionsWatched) return;
-    this.openQuestionsWatched = true;
-    const seen = new Map<string, unknown>();
-    this.store.subscribe((state) => {
-      if (state.openQuestions?.kept == null) return;
-      for (const [key, transcript] of Object.entries(state.transcripts)) {
-        if (seen.get(key) === transcript) continue;
-        seen.set(key, transcript);
-        const all: string[] = [];
-        const open: string[] = [];
-        for (const run of transcript.runs)
-          for (const step of run.steps) {
-            const first = asRecord(
-              (Array.isArray(step.args?.questions) ? step.args.questions : [])[0],
-            );
-            if (step.toolName === "ask_user" && typeof first?.id === "string")
-              all.push(openQuestionId(run.id, first.id.trim()));
-          }
-        for (const card of selectLateQuestions(transcript))
-          if (card.state === "open") open.push(openQuestionId(card.runId, card.questions[0]!.id));
-        const now = this.now();
-        if (reconcileOpenQuestions(state.openQuestions.open, key, open, all, now) !== null)
-          void this.changeOpenQuestions((hint) =>
-            reconcileOpenQuestions(hint, key, open, all, now),
-          );
+  private reconcileOpenQuestionsOf(key: string): void {
+    const hint = this.state.openQuestions;
+    const transcript = this.state.transcripts[key];
+    if (!transcript || !hint || hint.kept === null) return;
+    const all: string[] = [];
+    const open: string[] = [];
+    for (const run of transcript.runs)
+      for (const step of run.steps) {
+        const first = asRecord((Array.isArray(step.args?.questions) ? step.args.questions : [])[0]);
+        if (step.toolName === "ask_user" && typeof first?.id === "string")
+          all.push(openQuestionId(run.id, first.id.trim()));
       }
-    });
+    for (const card of selectLateQuestions(transcript))
+      if (card.state === "open") open.push(openQuestionId(card.runId, card.questions[0]!.id));
+    const now = this.now();
+    if (reconcileOpenQuestions(hint.open, key, open, all, now) !== null)
+      void this.changeOpenQuestions((each) => reconcileOpenQuestions(each, key, open, all, now));
   }
 
   /**
@@ -15607,6 +15598,7 @@ export class ClawtrateClient {
       ...state,
       transcripts: { ...state.transcripts, [key]: transcriptWithFiles },
     }));
+    this.reconcileOpenQuestionsOf(key);
     // The rail describes a task the engine follows by the same runs the conversation shows.
     const transcript = this.state.transcripts[key];
     // An open task is kept whatever its runs say, so only another's hold can change what is kept.
