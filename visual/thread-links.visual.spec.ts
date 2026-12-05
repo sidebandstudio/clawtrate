@@ -7,19 +7,41 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-/** The fixture gateway's identity (apps/desktop/src/fixture/bridge-fixture.ts). */
-const GATEWAY = "6f3b0d2e9a41c7f58e2d4b1a0c9e7f3d5b8a2c4e6f1d0b9a8c7e5f4d3b2a1c0e";
-const link = (title: string, key: string, gateway = GATEWAY) =>
-  `[${title}](clawtrate://thread/${gateway}/${key})`;
-const TEXT = [
-  `What did ${link("Heat pump notes", "agent:clawtrate-main-bot:heat-pump")} decide?`,
-  `Also ${link("Old router thread", "agent:otto:router-2025")}`,
-  `and ${link("Trip plan", "agent:pip:trip", "e".repeat(64))}.`,
-].join(" ");
+
+/** The fixture gateway's identity, as Copy link on one of its threads writes it. */
+let gateway = "";
+test.beforeAll(async ({ browser }) => {
+  const context = await browser.newContext({
+    ...contextFor(WIDE),
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const page = await context.newPage();
+  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+  const row = page.getByTestId("task").filter({ hasText: "Weekly backup check" });
+  await row.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menu").getByRole("menuitem", { name: "Copy link" }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const parts =
+    /^\[Weekly backup check\]\(clawtrate:\/\/thread\/([0-9a-f]{64})\/agent:otto:backup-check\)$/.exec(
+      copied,
+    );
+  expect(parts, copied).not.toBeNull();
+  gateway = parts![1]!;
+  await context.close();
+});
+
+const link = (title: string, key: string, on = gateway) =>
+  `[${title}](clawtrate://thread/${on}/${key})`;
 
 async function send(page: Page) {
+  const text = [
+    `What did ${link("Heat pump notes", "agent:clawtrate-main-bot:heat-pump")} decide?`,
+    `Also ${link("Old router thread", "agent:otto:router-2025")}`,
+    `and ${link("Trip plan", "agent:pip:trip", "e".repeat(64))}.`,
+  ].join(" ");
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
-  await page.getByTestId("composer-input").fill(TEXT);
+  await page.getByTestId("composer-input").fill(text);
   await page.keyboard.press("Enter");
   const sent = page.getByTestId("outgoing").last();
   await expect(sent.locator(".thread-link")).toHaveCount(3);
