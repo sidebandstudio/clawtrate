@@ -681,11 +681,11 @@ describe("what Claude Code's runner starts", () => {
   });
 
   it("F-644: an npm install under another prefix is asked with Homebrew's folders, where its node is", () => {
-    const place = "/Users/someone/.npm-global/bin/claude";
-    const target = "/Users/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js";
+    const place = "/h/someone/.npm-global/bin/claude";
+    const target = "/h/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js";
     expect(pathFor(place, target).split(":")).toEqual([
-      "/Users/someone/.npm-global/bin",
-      "/Users/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code",
+      "/h/someone/.npm-global/bin",
+      "/h/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code",
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
