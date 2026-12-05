@@ -3,7 +3,6 @@
 // positive evidence that its wait ran out; one gateway record is one call's; a press is one
 // message whose id the call fixes, on the gateway, session, run and call it was drawn from; the
 // bot's text is scrubbed whole before it is cut; the hint is one entry a task, tied to its session.
-import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import {
   askUserQuestionId,
@@ -152,9 +151,9 @@ describe("cut 1: a card is open until a message of the person's follows its call
     let took = Number.POSITIVE_INFINITY;
     let found: LateQuestion[] = [];
     for (let round = 0; round < 5; round += 1) {
-      const started = performance.now();
+      const started = Date.now();
       found = cards(runs, items);
-      took = Math.min(took, performance.now() - started);
+      took = Math.min(took, Date.now() - started);
     }
     expect(found).toHaveLength(500);
     expect(found.every((card) => card.state === "closed")).toBe(true);
