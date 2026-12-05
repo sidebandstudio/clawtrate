@@ -113,7 +113,9 @@
     - heading "Account" [level=2]
     - button "Close"
   - paragraph: Choose the account Viral runs on. The sign-in stays on your gateway.
-  - paragraph: Uses your Claude plan, through Claude Code on this Mac.
+  - list:
+    - listitem:
+      - radio "Your Claude Max plan Through Claude Code on this Mac." [checked]
   - radiogroup "Accounts":
     - list:
       - listitem:

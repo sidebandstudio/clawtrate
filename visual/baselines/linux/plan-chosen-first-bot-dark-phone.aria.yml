@@ -14,7 +14,9 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
-  - paragraph: Uses your Claude plan, through Claude Code on this Mac.
+  - list:
+    - listitem:
+      - radio "Your Claude Max plan Through Claude Code on this Mac." [checked]
   - contentinfo:
     - button "Create bot"
     - button "Connect an account"

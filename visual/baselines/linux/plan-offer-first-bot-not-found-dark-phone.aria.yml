@@ -28,7 +28,8 @@
   - region "Use an existing sign-in":
     - heading "Use an existing sign-in" [level=4]
     - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
-    - paragraph: To use your Claude plan instead, install Claude Code on this Mac and sign in to it there, then come back and press Check again.
+    - paragraph: Claude Code wasn't found on this Mac.
+    - paragraph: To use your Claude plan, install Claude Code and sign in to it, then press Check again.
     - link "Claude Code's setup page":
       - /url: https://code.claude.com/docs/en/setup
     - text: (code.claude.com, opens in your browser)

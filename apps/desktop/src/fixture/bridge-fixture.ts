@@ -1403,7 +1403,14 @@ export function createFixtureBridge(
       return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
-    const claude = claudeCode(command, state);
+    let claude: unknown;
+    try {
+      claude = claudeCode(command, state);
+    } catch (error) {
+      // Refused, as the host refuses: still a command the page sent.
+      sent.push(command);
+      throw error;
+    }
     if (claude !== undefined) {
       sent.push(command);
       return claude;
