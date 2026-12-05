@@ -55,6 +55,7 @@ import {
   CardThoughtContext,
   PlacedCardsContext,
   codingCalls,
+  coversQuestion,
   refKey,
   useScopeCards,
   useStepHandover,
@@ -158,7 +159,7 @@ function runOfItem(
 }
 
 type CardsFor = {
-  card: (callId: string) => CardRef | null;
+  card: (callId: string, runId: string | null) => CardRef | null;
   approvals: (callId: string) => CardRef[];
   /**
    * The question card an `ask_user` call asked, by the gateway's question id
@@ -182,7 +183,7 @@ function callEntries(
   cards: CardsFor,
   runId: string | null,
 ): FeedEntry<FeedRef>[] {
-  const card = cards.card(callId);
+  const card = cards.card(callId, runId);
   const out: FeedEntry<FeedRef>[] = [];
   if (card && cards.taken.has(refKey(card))) return out;
   if (card) cards.taken.add(refKey(card));
@@ -671,7 +672,7 @@ export function ActionScope({
   const scope = useScopeCards();
   const handover = useStepHandover();
   const { selected, rawState } = scope.cards;
-  const { placement, startedTasks } = scope;
+  const { placement, startedTasks, lateQuestions } = scope;
 
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
@@ -685,11 +686,17 @@ export function ActionScope({
           : ref.kind === "question"
             ? (transcript.questions.find((card) => card.id === ref.id)?.createdAt ?? null)
             : null,
-      card: (callId) => {
+      card: (callId, runId) => {
         const message = selected.botMessages.find((card) => card.toolCallId === callId);
         if (message) return { kind: "bot-message", id: message.id };
         const started = startedTasks.find((card) => card.toolCallId === callId);
         if (started) return { kind: "started-task", id: started.id };
+        // A question past the gateway's wait is its late card, drawn from the call itself: by its
+        // run and call, since a call's id can repeat in another run.
+        const late = lateQuestions.find(
+          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
+        );
+        if (late) return { kind: "late-question", id: late.id };
         // A T3 Code call is its card once the card is drawn, and nothing else.
         const coding = t3.find((card) => card.toolCallId === callId);
         if (coding && handover?.isCard(callId)) return { kind: "t3-code", id: coding.id };
@@ -705,11 +712,26 @@ export function ActionScope({
             (identity) => identity && q.id === askUserQuestionId(identity, callId),
           ),
         );
+        // The gateway's ended card of a call that has a late card gives way to it.
+        if (
+          card &&
+          card.status !== "pending" &&
+          lateQuestions.some((late) => coversQuestion(late, card))
+        )
+          return null;
         return card ? { kind: "question", id: card.id } : null;
       },
       questions: (runId) =>
         transcript.questions
-          .filter((card) => card.runId === runId && !taken.has(`question:${card.id}`))
+          .filter(
+            (card) =>
+              card.runId === runId &&
+              !taken.has(`question:${card.id}`) &&
+              !(
+                card.status !== "pending" &&
+                lateQuestions.some((late) => coversQuestion(late, card))
+              ),
+          )
           .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
           .map((card) => ({ kind: "question" as const, id: card.id })),
     };
@@ -854,6 +876,7 @@ export function ActionScope({
     engineRuns,
     selected,
     startedTasks,
+    lateQuestions,
     handover,
     placement,
     ctx,
