@@ -82,7 +82,7 @@ const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
   ],
   [
     { kind: "verified", offerId: "opaque", version: "1.1.0", size: 100 },
-    "Clawtrate 1.1.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen.",
+    "Clawtrate 1.1.0 is downloaded and checked. It can't be installed from this screen.",
     [],
     true,
   ],
@@ -831,6 +831,17 @@ it("the two lines in plain words, and the size and checksum in Build details whe
   } as Partial<DesktopUpdateSnapshot>).html;
   expect(firstRow(ready)).toContain("Clawtrate 1.1.0 is downloaded and checked. Ready to install.");
   expect(ready.slice(ready.indexOf('data-testid="build-details"'))).toContain(
+    "The download's size and checksum match the update source.",
+  );
+});
+
+it("a checked download that can't be installed here says so in one line, the size and checksum in Build details", () => {
+  const html = render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }).html;
+  expect(firstRow(html)).toContain(
+    "Clawtrate 1.1.0 is downloaded and checked. It can't be installed from this screen.",
+  );
+  expect(firstRow(html)).not.toContain("size and checksum");
+  expect(html.slice(html.indexOf('data-testid="build-details"'))).toContain(
     "The download's size and checksum match the update source.",
   );
 });

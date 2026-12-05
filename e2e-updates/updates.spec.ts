@@ -569,9 +569,9 @@ for (const stage of ["check", "download"] as const) {
           longWait(folderWait),
         )
         .toBeGreaterThan(fetched);
-      // Ready to install where Restart is offered; otherwise the line keeps the size and checksum.
+      // Ready to install where Restart is offered; otherwise not installable from this screen.
       await expect(status).toContainText(
-        /downloaded and checked\. Ready to install\.|its size and checksum match the update source\./,
+        /downloaded and checked\. (Ready to install|It can't be installed from this screen)\./,
         longWait(checkWait),
       );
       expect(await page.evaluate(() => (window as unknown as ProbeWindow).seenUpdates)).toContain(
@@ -714,9 +714,9 @@ test("F-231: an older Check on the same track preserves the verified download", 
   await expect(line).toHaveText("Not checked yet.");
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  // Ready to install where Restart is offered; otherwise the line keeps the size and checksum.
+  // Ready to install where Restart is offered; otherwise not installable from this screen.
   await expect(line).toContainText(
-    /downloaded and checked\. Ready to install\.|its size and checksum match the update source\./,
+    /downloaded and checked\. (Ready to install|It can't be installed from this screen)\./,
   );
   await expect(page.getByRole("button", { name: /^(Check for Updates|Download)$/ })).toHaveCount(0);
   expect(
@@ -1113,7 +1113,7 @@ test.describe("installer refusals", () => {
       await expect(page.getByTestId("update-line")).toContainText(
         reason === "artifact-changed"
           ? "Couldn't verify the saved update again."
-          : "its size and checksum match",
+          : "is downloaded and checked. It can't be installed from this screen.",
       );
       await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
       expect(feedRequests(server)).toEqual(["/stable", filePath]);
