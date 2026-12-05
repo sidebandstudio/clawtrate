@@ -8,7 +8,7 @@
       - text: Provider limits
       - button "About Provider limits"
       - text: as of 5:38 PM
-    - text: OpenAI · Weekly 62% used resets Nov 17
+    - text: OpenAI · Weekly 62% used Resets Nov 17.
     - 'meter "OpenAI''s Weekly limit: 62% used, as of 5:38 PM"'
     - text: xAI No limits reported
     - heading "Every bot · This week as of 5:39 PM" [level=4]
@@ -22,11 +22,11 @@
     - definition: About $11.05
     - heading "By bot" [level=4]
     - list:
-      - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Juniper: 2,239,000 tokens, as of 5:39 PM"': Juniper
-      - 'listitem "Marlow: 562,000 tokens, as of 5:39 PM"': Marlow
       - 'listitem "Otto: 1,640,000 tokens, as of 5:39 PM"': Otto
+      - 'listitem "Marlow: 562,000 tokens, as of 5:39 PM"': Marlow
       - 'listitem "Pip: 379,000 tokens, as of 5:39 PM"': Pip
+      - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Quartermaster of the Family Calendar and Errands: 0 tokens, as of 5:39 PM"': Quartermaster of the Family Calendar and Errands
     - heading "By source About By source" [level=4]:
       - text: By source

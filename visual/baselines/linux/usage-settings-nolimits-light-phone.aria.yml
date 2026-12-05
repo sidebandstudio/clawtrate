@@ -19,11 +19,11 @@
     - definition: About $11.05
     - heading "By bot" [level=4]
     - list:
-      - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Juniper: 2,239,000 tokens, as of 5:39 PM"': Juniper
-      - 'listitem "Marlow: 562,000 tokens, as of 5:39 PM"': Marlow
       - 'listitem "Otto: 1,640,000 tokens, as of 5:39 PM"': Otto
+      - 'listitem "Marlow: 562,000 tokens, as of 5:39 PM"': Marlow
       - 'listitem "Pip: 379,000 tokens, as of 5:39 PM"': Pip
+      - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Quartermaster of the Family Calendar and Errands: 0 tokens, as of 5:39 PM"': Quartermaster of the Family Calendar and Errands
     - heading "By source About By source" [level=4]:
       - text: By source
