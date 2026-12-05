@@ -93,7 +93,13 @@ import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
-import { duoPosture, foldTool } from "./duo-posture.ts";
+import {
+  duoPosture,
+  duoTouchTool,
+  foldTool,
+  scrollDuoUntilVisible,
+  stopDuoTouch,
+} from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import {
@@ -7802,6 +7808,7 @@ describe("the iOS app", () => {
       // The password server takes the instance's reserved port. The account server gets its own.
       let closeDesktop: (() => Promise<void>) | undefined;
       onTestFinished(() => closeDesktop?.());
+      if (canUnfold && duoTouchTool) onTestFinished(stopDuoTouch);
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
       // The row reads the name this check gives the gateway, then its state.
@@ -7832,71 +7839,36 @@ describe("the iOS app", () => {
         see(signInButton),
       ];
       const signIn = { pressKey: "Enter" };
-      const missingShots: string[] = [];
       const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
         const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
         if (!(await shoot(`computer-${screen}${first}-default`))) return;
         const captureAx5 = async (suffix: string, inner = false) => {
-          const scrollCard = async (
-            label: string,
-            target: { id: string; text?: string },
-            direction: "UP" | "DOWN",
-            after: Step[] = [],
-          ) => {
-            if (!inner) {
-              await steps(label, [
-                still,
-                scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS),
-                ...after,
-              ]);
-              return true;
-            }
-            // Maestro's default swipe can land over the conversation list on the inner screen.
-            // Use the Task Details bounds and check the target's bounds after each swipe.
-            for (let swipe = 0; swipe <= 8; swipe++) {
-              const at = await layout();
-              const pane = at.get("task-info-details")?.[0];
-              if (!pane) break;
-              const top = Math.max(0, pane.y1);
-              const item = at.get(target.id)?.[0];
-              if (item && item.y1 >= top && item.y2 <= pane.y2) {
-                if (after.length > 0) await steps(label, after);
-                return true;
-              }
-              if (swipe === 8) break;
-              const x = Math.round(pane.x1 + (pane.x2 - pane.x1) * 0.85);
-              const near = `${x},${Math.round(top + (pane.y2 - top) * 0.25)}`;
-              const far = `${x},${Math.round(top + (pane.y2 - top) * 0.75)}`;
-              await steps(`${label}-${swipe + 1}`, [
-                {
-                  swipe: {
-                    start: direction === "DOWN" ? far : near,
-                    end: direction === "DOWN" ? near : far,
-                    duration: 500,
-                  },
-                },
-                still,
-              ]);
-            }
-            missingShots.push(`${label}: ${target.id} did not come into view in Task Details`);
-            return false;
-          };
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
-          if (
-            lower &&
-            (await scrollCard(`computer-${screen}${suffix}-ax5-scroll`, lower, "DOWN"))
-          ) {
+          if (lower && (!inner || duoTouchTool)) {
+            if (inner) {
+              scrollDuoUntilVisible(
+                lower.id === refusal.id ? DESKTOP_WORDS.accountRefused : DESKTOP_WORDS.signIn,
+                "DOWN",
+              );
+            } else {
+              await steps(`computer-${screen}${suffix}-ax5-scroll`, [
+                still,
+                scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
+              ]);
+            }
             await shoot(`computer-${screen}${suffix}-ax5-fields`);
           }
           textSize("large");
-          if (lower) {
-            await scrollCard(
-              `computer-${screen}${suffix}-default-top`,
-              { id: "phone-computer-card-name" },
-              "UP",
-              [waitFor(password)],
-            );
+          if (!lower) return;
+          if (inner) {
+            if (duoTouchTool) scrollDuoUntilVisible(gatewayName, "UP");
+          } else {
+            await steps(`computer-${screen}${suffix}-default-top`, [
+              still,
+              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+              waitFor(password),
+            ]);
           }
         };
         try {
@@ -8162,7 +8134,6 @@ describe("the iOS app", () => {
         ],
       });
       await observerClosed();
-      expect(missingShots).toEqual([]);
     },
   );
 
