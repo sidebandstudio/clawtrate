@@ -26,6 +26,7 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
   type LayoutRectangle,
 } from "react-native";
@@ -38,7 +39,7 @@ import {
 } from "../../../../packages/ui/src/work/desktop-words.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { fileConnection } from "../task-files.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import type { DesktopKeys } from "./DesktopPicture.tsx";
 import { KeyboardIcon } from "./icons.tsx";
@@ -92,12 +93,14 @@ function SignIn({
   name,
   asks,
   refused,
+  stack,
   submit,
   defer,
 }: {
   name: string;
   asks: DesktopPane["asks"];
   refused: boolean;
+  stack: boolean;
   submit: (username: string, password: string) => void;
   defer: () => void;
 }) {
@@ -184,7 +187,7 @@ function SignIn({
         </Txt>
       )}
       {tooLong && <Txt color="danger">Name or password is too long</Txt>}
-      <View style={styles.formFoot}>
+      <View style={[styles.formFoot, stack && styles.stackedFoot]}>
         <Button
           label={DESKTOP_WORDS.notNow}
           testID="phone-computer-not-now"
@@ -200,7 +203,7 @@ function SignIn({
           testID="phone-computer-sign-in"
           onPress={signIn}
           variant="primary"
-          style={styles.formButton}
+          style={[styles.formButton, stack && styles.trailingButton]}
         />
       </View>
     </View>
@@ -315,11 +318,12 @@ export function TaskComputer({
   opened: GatewayStamp;
   taskKey: string;
   onExpanded: (full: boolean) => void;
-  children: (row: ReactNode, signIn: ReactNode) => ReactNode;
+  children: (row: ReactNode, signIn: ReactNode, scrollRow: boolean) => ReactNode;
 }) {
   const { c, scheme } = useTheme();
   const { send, session, client, redact } = useRuntime();
   const safe = useSafeAreaInsets();
+  const stack = stacked(useWindowDimensions().fontScale);
   const reduce = useReduceMotion(true);
   const inFront = useInFront(true);
   const online = fileConnection(state, opened) !== null;
@@ -465,6 +469,7 @@ export function TaskComputer({
   const name = redact(gatewayTitle(state.connection));
   const signingIn = online && advertised && status === "sign-in" && !notNow;
   const setupLine = status === "off" ? DESKTOP_WORDS.setupLine : "";
+  const scrollSetup = stack && status === "off";
   const box = full ? frame : thumb;
   const transform = transition
     ? [
@@ -480,7 +485,11 @@ export function TaskComputer({
     : [];
 
   const row = online && advertised && (
-    <View testID="phone-computer-row" onLayout={measureThumb} style={[styles.row, styles.fixedRow]}>
+    <View
+      testID="phone-computer-row"
+      onLayout={measureThumb}
+      style={[styles.row, !scrollSetup && styles.fixedRow]}
+    >
       <Pressable
         testID="phone-computer-open"
         accessible={expandable}
@@ -562,11 +571,15 @@ export function TaskComputer({
                 { backgroundColor: c["bg-bubble"], borderColor: c.border },
               ]}
             >
-              <View style={styles.signInHeader}>
-                <Txt weight="medium" style={styles.signInName}>
+              <View style={!stack && styles.signInHeader}>
+                <Txt
+                  weight="medium"
+                  style={!stack && styles.signInName}
+                  testID="phone-computer-card-name"
+                >
                   {name}
                 </Txt>
-                <View style={styles.signInState}>
+                <View style={!stack && styles.signInState}>
                   <StateWord key={word} word={word} reduce={reduce} />
                 </View>
               </View>
@@ -577,6 +590,7 @@ export function TaskComputer({
                 name={name}
                 asks={desktop.asks}
                 refused={desktop.refused}
+                stack={stack}
                 submit={(username, password) =>
                   command({ type: "desktopSignIn", username, password })
                 }
@@ -584,6 +598,7 @@ export function TaskComputer({
               />
             </View>
           ) : null,
+          scrollSetup,
         )}
       </View>
       {full && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
@@ -712,6 +727,8 @@ const styles = {
     gap: S["space-2"],
   },
   formButton: { minHeight: 44 },
+  stackedFoot: { flexDirection: "column" },
+  trailingButton: { alignSelf: "flex-end" },
   field: {
     fontFamily: FONTS.regular,
     fontSize: S["text-base"],

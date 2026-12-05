@@ -7817,6 +7817,8 @@ describe("the iOS app", () => {
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
       const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
+      const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
+      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
       const why = (passwordOnly: boolean) => ({
         id: "phone-computer-sign-in-why",
         text: lit(desktopSignInBody(gatewayName, passwordOnly)),
@@ -7827,15 +7829,24 @@ describe("the iOS app", () => {
         see(why(passwordOnly)),
         see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
         see(notNow),
-        see({ id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) }),
+        see(signInButton),
       ];
       const signIn = { pressKey: "Enter" };
-      const shootSignIn = async (screen: string) => {
+      const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
         const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
         if (!(await shoot(`computer-${screen}${first}-default`))) return;
         const captureAx5 = async (suffix: string) => {
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
+          if (lower) {
+            await steps(`computer-${screen}${suffix}-ax5-scroll`, [
+              scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
+            ]);
+            await shoot(`computer-${screen}${suffix}-ax5-fields`);
+            await steps(`computer-${screen}${suffix}-ax5-top`, [
+              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+            ]);
+          }
           textSize("large");
         };
         try {
@@ -7991,7 +8002,7 @@ describe("the iOS app", () => {
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
       const stopPassword = await startDesktop("password");
       await steps("computer-retry", [...retry(password), ...card(true), notSee(name)]);
-      await shootSignIn("password");
+      await shootSignIn("password", signInButton);
       const beforeDeferring = observes;
       await steps("computer-not-now", [
         tap(notNow),
@@ -8004,14 +8015,9 @@ describe("the iOS app", () => {
       expect(observes).toBe(beforeDeferring);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       await fill("computer-refuses-password", password, "refused", {
-        after: [
-          signIn,
-          waitFor({ id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) }),
-          see(password),
-          notSee(retryButton),
-        ],
+        after: [signIn, waitFor(refusal), see(password), notSee(retryButton)],
       });
-      await shootSignIn("refusal");
+      await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
         after: [signIn, waitFor(row("Awake"), 120_000)],
       });
@@ -8081,7 +8087,7 @@ describe("the iOS app", () => {
         ...card(false),
         see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
       ]);
-      await shootSignIn("account");
+      await shootSignIn("account", signInButton);
       await fill("computer-account-name", name, account.username);
       await fill("computer-account-live", password, account.password, {
         after: [

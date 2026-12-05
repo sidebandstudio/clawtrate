@@ -31,6 +31,7 @@ vi.mock("../src/theme/index.ts", () => ({
   FONTS: {},
   S: {},
   TOUCH: {},
+  stacked: () => false,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0 }),
@@ -54,6 +55,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   StyleSheet: { absoluteFill: {} },
   TextInput: "TextInput",
+  useWindowDimensions: () => ({ fontScale: 1 }),
   View: "View",
 }));
 

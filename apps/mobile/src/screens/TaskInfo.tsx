@@ -732,6 +732,7 @@ export function TaskInfo({
     preview = false,
     computerRow?: ReactNode,
     computerSignIn?: ReactNode,
+    scrollComputerRow = false,
   ) => {
     const content = (
       <ScrollView
@@ -748,12 +749,8 @@ export function TaskInfo({
                 : "task-info-details"
         }
       >
-        {computerSignIn && (
-          <>
-            {computerRow}
-            {computerSignIn}
-          </>
-        )}
+        {scrollComputerRow && computerRow}
+        {computerSignIn}
         <LevelTitle
           text={fileName(redact(file?.name ?? folder?.name ?? task?.title ?? "Files"))}
           active={!preview && !computerSignIn}
@@ -915,7 +912,7 @@ export function TaskInfo({
           </KeyboardAvoidingView>
         ) : (
           <>
-            {computerRow}
+            {!scrollComputerRow && computerRow}
             {content}
           </>
         )}
@@ -992,7 +989,7 @@ export function TaskInfo({
             taskKey={task.key}
             onExpanded={setComputerExpanded}
           >
-            {(row, signIn) => page(folder, file, back, false, row, signIn)}
+            {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
           </TaskComputer>
         ) : (
           page(folder, file, back)
