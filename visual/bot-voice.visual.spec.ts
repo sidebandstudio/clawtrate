@@ -14,14 +14,37 @@ const GUIDE = readFileSync(
   "utf8",
 ).trim();
 
+/**
+ * Settings › General › Bot voice, where the switch's state, the hook and the guide are. A gateway
+ * without the plugin shows no Bot voice row, so those stay on General.
+ */
 async function openPane(page: Page, query = "", theme: "light" | "dark" = "light") {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "Conversation", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
+  if (/voice=(missing|unclear)/.test(query)) return settings;
+  // General's row reads the setting; its page shares that one reading and sends no read of its own.
+  await expect.poll(() => allReads(page)).toBeGreaterThan(0);
+  const before = await allReads(page);
+  await settings
+    .getByRole("button", { name: /^Bot voice/ })
+    .first()
+    .click();
+  await expect(settings.getByRole("heading", { name: "Bot voice", level: 3 })).toBeVisible();
+  expect(await allReads(page)).toBe(before);
   return settings;
 }
+
+/** Every read of the setting this page sent, General's row's among them. */
+const allReads = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "readBotVoice").length,
+  );
 
 const sent = (page: Page) =>
   page.evaluate(() =>
@@ -29,13 +52,8 @@ const sent = (page: Page) =>
       window as unknown as { clawtrateFixture: { sent: { type: string; on?: boolean }[] } }
     ).clawtrateFixture.sent.filter((command) => command.type === "setBotVoice"),
   );
-const reads = (page: Page) =>
-  page.evaluate(
-    () =>
-      (
-        window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
-      ).clawtrateFixture.sent.filter((command) => command.type === "readBotVoice").length,
-  );
+/** The reads of the one reading General's row and the Bot voice page share, its first included. */
+const reads = allReads;
 const README =
   "https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md";
 const LIMITS = `${README}#where-the-guide-doesnt-reach`;
@@ -204,6 +222,38 @@ test.describe("bot voice", () => {
         stamp: { gatewayId: expect.any(String), target: expect.any(Number) },
       },
     ]);
+  });
+
+  test("F-527: General's row and the Bot voice page share one reading: a refusal is said on both, and a failed read offers Try again on both", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&voice=off&voicesave=fail`);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    const row = settings.getByTestId("bot-voice-row");
+    const voice = row.getByRole("switch", { name: "Bot voice" });
+    await expect(voice).toBeEnabled();
+    await voice.click();
+    // Refused: the switch stays as the gateway holds it, and the row says so in its one line.
+    await expect(row.getByTestId("bot-voice-line")).toHaveText(
+      "Not changed. missing scope: operator.write",
+    );
+    await expect(voice).not.toBeChecked();
+    const before = await allReads(page);
+    await row.getByRole("button", { name: "Bot voice details" }).click();
+    // The page knows of it, and sends no read of its own.
+    await expect(settings.getByRole("alert")).toContainText("missing scope: operator.write");
+    expect(await allReads(page)).toBe(before);
+
+    // A read that fails: Try again on the row and on its page.
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&voice=fail`);
+    await page.keyboard.press("ControlOrMeta+,");
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await expect(row.getByTestId("bot-voice-line")).toHaveText("Couldn't read it from the gateway");
+    await expect(row.getByRole("button", { name: "Try again" })).toBeVisible();
+    await row.getByRole("button", { name: "Bot voice details" }).click();
+    await expect(settings.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   test("F-527: a refused change leaves the switch as the gateway has it", async ({ page }) => {
@@ -482,11 +532,15 @@ test.describe("bot voice", () => {
   }) => {
     const settings = await openPane(page, "&voicesave=slow");
     await settings.getByRole("switch", { name: "Bot voice" }).click();
-    // Leave Conversation while the save is on its way; another device turns it back on.
+    // Leave General while the save is on its way; another device turns it back on.
     await settings.getByRole("button", { name: "Gateway", exact: true }).click();
     await expect(settings.getByTestId("bot-voice")).toHaveCount(0);
     await page.evaluate(() => (window as unknown as FixtureWindow).voiceServerSet!(true));
-    await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings
+      .getByRole("button", { name: /^Bot voice/ })
+      .first()
+      .click();
     const voice = settings.getByRole("switch", { name: "Bot voice" });
     await expect(settings.getByTestId("bot-voice-state")).toHaveText(
       "On, as the gateway reads it.",

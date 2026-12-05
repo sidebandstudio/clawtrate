@@ -20,8 +20,10 @@ import {
   type WebFrameMain,
   nativeImage,
   safeStorage,
+  screen,
   session,
   shell,
+  systemPreferences,
   type WebContents,
 } from "electron";
 import { execFile } from "node:child_process";
@@ -86,6 +88,7 @@ import {
   startHostRuntime,
   type HostRuntime,
 } from "../host/runtime.ts";
+import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
 import { SetupController } from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
@@ -142,6 +145,60 @@ function openExternally(raw: string): void {
 }
 
 let runtime: HostRuntime | null = null;
+
+/** This Mac for the bot (`computer.ts`): the helper, the prompts and the pill; null off a Mac. */
+const thisMacHost = computerHost(
+  {
+    platform: process.platform,
+    packaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    mainPid: process.pid,
+    appPids: () => app.getAppMetrics().map((metric) => metric.pid),
+    isTrustedAccessibilityClient: (prompt) =>
+      systemPreferences.isTrustedAccessibilityClient(prompt),
+    openExternal: (url) => void shell.openExternal(url),
+    makePill,
+  },
+  () => void runtime?.client.thisMacStop(),
+);
+
+/**
+ * The pill: small, on top of everything, on every Space, never taking focus from what the person
+ * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
+ */
+function makePill(html: string, onStop: () => void): { close(): void } {
+  const { workArea } = screen.getPrimaryDisplay();
+  const pill = new BrowserWindow({
+    ...PILL_WINDOW,
+    x: workArea.x + Math.round((workArea.width - PILL_WINDOW.width) / 2),
+    y: workArea.y + 12,
+  });
+  pill.setAlwaysOnTop(true, "screen-saver");
+  pill.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  pill.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  pill.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    if (url === PILL_STOP) onStop();
+  });
+  pill.once("ready-to-show", () => pill.showInactive());
+  void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  return {
+    close: () => {
+      if (pill.isDestroyed()) return;
+      // It fades from here, as it came, then goes; under reduced motion it just goes.
+      const steps = systemPreferences.getAnimationSettings().prefersReducedMotion ? [] : PILL_FADE;
+      let step = 0;
+      const fade = () => {
+        if (pill.isDestroyed()) return;
+        if (step === steps.length) return pill.destroy();
+        pill.setOpacity(steps[step++]!);
+        setTimeout(fade, 35);
+      };
+      fade();
+    },
+  };
+}
+
 let window: BrowserWindow | null = null;
 /** The programs setup started, ended by PID when the app quits. */
 const programs = new ProgramRunner();
@@ -634,6 +691,7 @@ async function main(): Promise<void> {
           ? devT3CodeAddress(REPO_ROOT, devInstance)
           : undefined,
       resume: STARTUP.resume,
+      ...(thisMacHost ? { thisMac: thisMacHost } : {}),
       // A gateway set up through local connect reopens only on sockets proved the same way.
       ...(LOCAL_CONNECT
         ? {
@@ -908,8 +966,10 @@ async function main(): Promise<void> {
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
-    if (!quitting && BrowserWindow.getAllWindows().length === 0) window = createWindow();
+    if (!quitting && !window) window = createWindow();
   });
+  // Back from System Settings, a permission granted there is read again.
+  app.on("did-become-active", () => void runtime?.client.thisMacRefresh());
 }
 
 app.on("window-all-closed", () => {
@@ -937,6 +997,8 @@ const mayQuit = quitGate(
 
 /** Set once setup's programs and their workers are gone: quitting then goes ahead. */
 let programsEnded = false;
+/** Set once this Mac's node has stopped and let go of what a bot held: quitting then goes ahead. */
+let thisMacClosed = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
@@ -946,6 +1008,16 @@ app.on("before-quit", (event) => {
     event.preventDefault();
     void programs.stopAllAndWait().finally(() => {
       programsEnded = true;
+      app.quit();
+    });
+    return;
+  }
+  // The node stops with the app; a key or button a bot held is let go before the app ends.
+  if (!thisMacClosed && runtime?.client.thisMacRan) {
+    event.preventDefault();
+    const bound = new Promise<void>((done) => setTimeout(done, 2_000));
+    void Promise.race([runtime.client.thisMacClose(), bound]).finally(() => {
+      thisMacClosed = true;
       app.quit();
     });
     return;

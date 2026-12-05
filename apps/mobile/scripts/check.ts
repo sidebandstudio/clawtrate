@@ -295,14 +295,17 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
+    const t3SignIn = titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"));
     // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
     const fixtures = [
       {
         name: "ordinary",
         filter: "!bot-profile && !bot-pictures && !host-desktop",
-        flags: titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"))
-          ? ["--with-t3-code-sign-in"]
-          : [],
+        flags: [
+          ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
+          // The sign-in check pairs its own phone and uses Settings without sample chats.
+          ...(t3SignIn && titles.length === 1 ? ["--no-seed"] : []),
+        ],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
       { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
@@ -329,9 +332,10 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
             `Could not reset the development gateway before the ${group.name} check.`,
           );
       }
-      console.log(
-        `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
-      );
+      const seeding = group.flags.includes("--no-seed")
+        ? ""
+        : " (it seeds its bots; a few minutes)";
+      console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
       const withT3Proof = group.flags.includes("--with-t3-code-sign-in");
       if (withT3Proof) {
         t3Tls = protectedCertificate();

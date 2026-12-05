@@ -7,7 +7,6 @@ export type BarItem = {
   label?: string;
   hint?: string;
   group: "leading" | "pinned" | "trailing";
-  badge?: number;
   enabled: boolean;
 };
 
@@ -19,20 +18,13 @@ export function barAction(
   title: string,
   group: BarItem["group"],
   press: () => void,
-  options: Pick<BarItem, "badge" | "label" | "hint"> = {},
+  options: Pick<BarItem, "label" | "hint"> = {},
 ): BarAction {
   return { id, symbol, title, group, enabled: true, press, ...options };
 }
 
 export function barBack(title: string, press: () => void, id = "back"): BarAction {
   return barAction(id, "chevron.backward", title, "leading", press);
-}
-
-export function barTasks(count: number, label: string, press: () => void): BarAction {
-  return barAction("conversation-tasks", "list.bullet", "Tasks", "pinned", press, {
-    badge: count,
-    label,
-  });
 }
 
 export const TASK_INFO_HINT = "Opens task info";

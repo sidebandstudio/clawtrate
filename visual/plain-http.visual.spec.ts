@@ -112,7 +112,8 @@ test("a Settings section that fails while Settings draws shows its message, and 
   await breakJobs(page, true);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Check-ins", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: /^Check-ins/ }).click();
   await expect(settings.getByTestId("panel-failed")).toContainText("Couldn't show this part");
   await settings.getByRole("button", { name: "Gateway", exact: true }).click();
   await expect(settings.getByTestId("panel-failed")).toHaveCount(0);

@@ -23,7 +23,6 @@ struct ClawtrateBarItem: Record {
   @Field var label: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
-  @Field var badge: Int?
   @Field var enabled: Bool = true
 }
 
@@ -137,9 +136,6 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
-      if let badge = item.badge {
-        button.badge = .count(badge)
-      }
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)

@@ -527,6 +527,8 @@ export type Hands = {
   release(events: HandEvent[]): Promise<void>;
   /** Answered at once: the use's posts are refused from then on, whatever is queued. */
   stop(use: string): Promise<void>;
+  /** Calls `gone` when the native part ends by itself (not closed on purpose); returns the unsubscribe. */
+  onGone?(gone: () => void): () => void;
 };
 
 /** The release that undoes a press, or null for an event that presses nothing. */
@@ -609,6 +611,8 @@ export type ThisComputerOptions = {
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
   onUse?: (use: ComputerUse | null) => void;
+  /** Each call of the current use, after its first: what ties it to a task may be known by now. */
+  onCall?: (use: ComputerUse) => void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -834,6 +838,7 @@ export class ThisComputer {
     const fresh = !this.owner;
     this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
     if (fresh) this.options.onUse?.(this.use);
+    else this.options.onCall?.(this.use!);
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }
@@ -1055,8 +1060,106 @@ export type ComputerNodeOptions = {
   generation: string;
   /** A node-only setup code for a first pairing; never asked when a node token is saved. */
   setupCode?: string;
-  onState?: (state: "connected" | "pairing-refused" | "closed") => void;
+  /**
+   * The node's connection, as it goes: its socket open, a connect it could not make (its key not
+   * read or kept), the gateway's answer to its pairing (its hello, or a refusal that waits for an
+   * owner's approval or is final), and its close, with who closed it, the code and whether its
+   * connect had been sent.
+   */
+  onState?: (
+    state:
+      | "socket-open"
+      | "connect-unmade"
+      | "connected"
+      | "pairing-waits"
+      | "pairing-refused"
+      | "closed",
+    closed?: NodeClose,
+  ) => void;
+  /**
+   * Each call the gateway sends the node, with its act's action name: as it arrives (`null`), and
+   * as it is answered (`"answered"`) or refused, with the refusal's own code (`COMPUTER_REFUSED`,
+   * …) and its fixed kind (`REFUSAL_KINDS`), never its words.
+   */
+  onInvoke?: (call: InvokedCall, answer: null | "answered" | NodeRefusal) => void;
 };
+
+export type InvokedCommand = "screen.snapshot" | "computer.act" | "another command";
+/** A call as the node names it: its command, and an act's action ("another action" if unknown). */
+export type InvokedCall = { command: InvokedCommand; action: string | null };
+export type NodeRefusal = { code: string; kind: RefusalKind };
+
+/** Every kind of refusal the node gives, in fixed words: its own, the helper's, a bad request. */
+export const REFUSAL_KINDS = [
+  "the desktop is locked",
+  "the desktop session could not be verified",
+  "another use holds the computer",
+  "the person stopped the use",
+  "Screen Recording is missing",
+  "Accessibility is missing",
+  "posting events is missing",
+  "the point is on Clawtrate's own window",
+  "Clawtrate is in front for typing",
+  "the point could not be checked against Clawtrate's windows",
+  "a point off the captured screen",
+  "the pointer off the selected screen",
+  "an invalid request",
+  "the action failed",
+] as const;
+export type RefusalKind = (typeof REFUSAL_KINDS)[number];
+
+const KIND_OF: Record<keyof typeof REFUSALS, RefusalKind> = {
+  locked: "the desktop is locked",
+  unknown: "the desktop session could not be verified",
+  busy: "another use holds the computer",
+  stopped: "the person stopped the use",
+  screen: "Screen Recording is missing",
+  accessibility: "Accessibility is missing",
+  postEvent: "posting events is missing",
+  ownWindow: "the point is on Clawtrate's own window",
+  ownFocus: "Clawtrate is in front for typing",
+  unchecked: "the point could not be checked against Clawtrate's windows",
+};
+const KIND_BY_MESSAGE = new Map<string, RefusalKind>([
+  ...Object.entries(REFUSALS).map(
+    ([key, make]) => [make().message, KIND_OF[key as keyof typeof REFUSALS]] as const,
+  ),
+  ["INVALID_REQUEST: coordinate is outside the captured screen", "a point off the captured screen"],
+  [
+    "INVALID_REQUEST: the pointer is not on the selected screen",
+    "the pointer off the selected screen",
+  ],
+]);
+
+/** A refusal's own code (the word its text starts with, else its kind) and its fixed kind. */
+export function refusalOf(refusal: ComputerRefusal): NodeRefusal {
+  return {
+    code: /^([A-Z][A-Z_]{2,40}):/.exec(refusal.message)?.[1] ?? refusal.code,
+    kind:
+      KIND_BY_MESSAGE.get(refusal.message) ??
+      (refusal.code === "INVALID_REQUEST" ? "an invalid request" : "the action failed"),
+  };
+}
+
+/** An act's action name, when it is one this node knows; else "another action". */
+function actionOf(paramsJSON: string | null): string {
+  try {
+    const action = (JSON.parse(paramsJSON ?? "") as { action?: unknown }).action;
+    return typeof action === "string" && Object.hasOwn(FIELDS, action) ? action : "another action";
+  } catch {
+    return "another action";
+  }
+}
+
+/** A close of the node's socket: which side closed it, its code, and whether the connect went. */
+export type NodeClose = { by: "the node" | "the gateway"; code: number; connectSent: boolean };
+
+/** The gateway's code for a refused connect: its details' own, else the frame's. */
+function refusalCode(error: unknown): unknown {
+  const { details, gatewayCode } = (error ?? {}) as { details?: unknown; gatewayCode?: unknown };
+  const code = details && typeof details === "object" ? (details as { code?: unknown }).code : null;
+  return typeof code === "string" ? code : gatewayCode;
+}
 
 const nodeTokenKey = (url: string, deviceId: string) =>
   `deviceToken:${encodeURIComponent(url)}:${deviceId}:node`;
@@ -1089,12 +1192,26 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
   } as const;
   /** Counts the connections: an answer goes back only on the one its request came on. */
   let connection = 0;
+  /** The current socket as the node knows it: the code it closed it with, its connect sent. */
+  let mine: { closedWith: number | null; connectSent: boolean } = {
+    closedWith: null,
+    connectSent: false,
+  };
   const answer = async (frame: Record<string, unknown>) => {
     const asked = connection;
     const id = String(frame.id);
     const nodeId = String(frame.nodeId);
     const sessionKey = typeof frame.sessionKey === "string" ? frame.sessionKey : null;
     const paramsJSON = typeof frame.paramsJSON === "string" ? frame.paramsJSON : null;
+    const command: InvokedCommand =
+      frame.command === "screen.snapshot" || frame.command === "computer.act"
+        ? frame.command
+        : "another command";
+    const invoked: InvokedCall = {
+      command,
+      action: command === "computer.act" ? actionOf(paramsJSON) : null,
+    };
+    options.onInvoke?.(invoked, null);
     let result: Record<string, unknown>;
     try {
       const payload =
@@ -1106,28 +1223,50 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
                 throw invalid("INVALID_REQUEST: unknown command");
               })();
       result = { ok: true, payloadJSON: JSON.stringify(payload) };
+      options.onInvoke?.(invoked, "answered");
     } catch (error) {
       const refusal =
         error instanceof ComputerRefusal
           ? error
           : unavailable("UNAVAILABLE: computer action failed");
       result = { ok: false, error: { code: refusal.code, message: refusal.message } };
+      options.onInvoke?.(invoked, refusalOf(refusal));
     }
     // A request's connection that closed took the request with it: its answer is dropped.
     if (asked !== connection) return;
     await protocol.request("node.invoke.result", { id, nodeId, ...result }).catch(() => {});
   };
+  const connectParamsOf = (plan: GatewayBrowserDeviceAuthPlan) => ({
+    minProtocol: PROTOCOL_VERSION,
+    maxProtocol: PROTOCOL_VERSION,
+    client: { ...client, instanceId: plan.identity?.deviceId },
+    role: "node",
+    scopes: [],
+    caps: [...COMPUTER_CAPS],
+    commands: [...COMPUTER_COMMANDS],
+    computerUse: computerDescriptor(options.generation),
+    ...(plan.device ? { device: plan.device } : {}),
+    ...(plan.auth ? { auth: plan.auth } : {}),
+  });
   const protocol = new GatewayProtocolClient<GatewayBrowserDeviceAuthPlan>({
     createSocket: (handlers: GatewayProtocolSocketHandlers) => {
       const socket = options.createSocket(options.url);
-      socket.onopen = () => handlers.open();
+      const own: typeof mine = { closedWith: null, connectSent: false };
+      mine = own;
+      socket.onopen = () => {
+        options.onState?.("socket-open");
+        handlers.open();
+      };
       socket.onmessage = (event) => handlers.message(String(event.data));
       socket.onclose = (event) => handlers.close(event.code, event.reason);
       socket.onerror = () => handlers.error(new Error("socket error"));
       return {
         isOpen: () => socket.readyState === 1,
         send: (d) => socket.send(d),
-        close: (c, r) => socket.close(c, r),
+        close: (c, r) => {
+          own.closedWith ??= c ?? 1000;
+          socket.close(c, r);
+        },
       };
     },
     createRequestId: randomId,
@@ -1140,36 +1279,38 @@ export function startComputerNode(options: ComputerNodeOptions): { stop(): void 
         nonce,
         challengeTs: challengeTs ?? null,
       }),
-    buildConnectParams: (plan) => ({
-      minProtocol: PROTOCOL_VERSION,
-      maxProtocol: PROTOCOL_VERSION,
-      client: { ...client, instanceId: plan.identity?.deviceId },
-      role: "node",
-      scopes: [],
-      caps: [...COMPUTER_CAPS],
-      commands: [...COMPUTER_COMMANDS],
-      computerUse: computerDescriptor(options.generation),
-      ...(plan.device ? { device: plan.device } : {}),
-      ...(plan.auth ? { auth: plan.auth } : {}),
-    }),
+    buildConnectParams: (plan) => {
+      mine.connectSent = true;
+      return connectParamsOf(plan);
+    },
+    onConnectPlanError: () => {
+      options.onState?.("connect-unmade");
+      return { closeCode: 1008, closeReason: "connect failed" };
+    },
     onConnectHello: async (hello, { plan }) => {
       await lifecycle.acceptHello(hello, plan);
       // The code is used once; the node's own token is what reconnects.
       bootstrapToken = null;
     },
     onHello: () => options.onState?.("connected"),
-    onConnectFailure: async (_error, { plan }) => {
+    onConnectFailure: async (error, { plan }) => {
       // A refused node is not retried: a new pairing is the person's to start.
       await lifecycle.clearStoredToken(plan).catch(() => {});
       bootstrapToken = null;
-      options.onState?.("pairing-refused");
+      options.onState?.(
+        refusalCode(error) === "PAIRING_REQUIRED" ? "pairing-waits" : "pairing-refused",
+      );
       return { closeCode: 1008, closeReason: "connect refused", stop: true };
     },
     resolveClose: () => ({ retry: true, notify: true }),
-    onClose: () => {
+    onClose: ({ code }) => {
       connection += 1;
       void options.computer.close();
-      options.onState?.("closed");
+      options.onState?.("closed", {
+        by: mine.closedWith === null ? "the gateway" : "the node",
+        code: mine.closedWith ?? code,
+        connectSent: mine.connectSent,
+      });
     },
     onEvent: (event: EventFrame) => {
       if (

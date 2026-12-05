@@ -1,24 +1,10 @@
 - status
 - dialog "Settings":
-  - region "Gateway":
+  - region "T3 Code":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Connected
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: operator.read, operator.write, operator.approvals, operator.questions, operator.admin
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
-    - button "Disconnect"
-    - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device holds admin access, which it asked for to change bots and accounts.
+    - button "Back to Gateway"
+    - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - heading "T3 Code" [level=4]
       - paragraph: On for every bot
       - button "Turn off"
   - status

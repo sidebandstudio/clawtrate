@@ -657,6 +657,7 @@ test("F-142 F-150: a dropped connection ends the view and control at once, and o
     await full(page).getByRole("button", { name: "Close the full view (Esc)" }).click();
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
     await settings.getByRole("button", { name: "Disconnect" }).click();
     await page.keyboard.press("Escape");
     await expect(panel(page).getByTestId("computer-held")).toContainText(

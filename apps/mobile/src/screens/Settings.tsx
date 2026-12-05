@@ -54,7 +54,7 @@ import {
   SettingsRow,
   settingsRowStyle,
 } from "../components/SettingsRows.tsx";
-import { DESKTOP_LICENSES, FONT_LICENSES } from "../font-licenses.ts";
+import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
 import { Button, Choice, Dot, RoundButton, Txt } from "../components/ui.tsx";
@@ -730,16 +730,18 @@ export function Settings({
                 )}
                 {page === "licenses" && (
                   <ScrollView testID="licenses" contentContainerStyle={sheetBody}>
-                    {[...FONT_LICENSES, ...DESKTOP_LICENSES].map((license) => (
-                      <View key={license.name} style={{ gap: S["space-2"] }}>
-                        <Txt weight="medium" accessibilityRole="header">
-                          {license.name}
-                        </Txt>
-                        <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-                          {license.text}
-                        </Txt>
-                      </View>
-                    ))}
+                    {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map(
+                      (license) => (
+                        <View key={license.name} style={{ gap: S["space-2"] }}>
+                          <Txt weight="medium" accessibilityRole="header">
+                            {license.name}
+                          </Txt>
+                          <Txt size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+                            {license.text}
+                          </Txt>
+                        </View>
+                      ),
+                    )}
                   </ScrollView>
                 )}
               </SafeAreaView>

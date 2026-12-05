@@ -2529,6 +2529,8 @@ export const MAX_ACTION_FACTS_CHARS = 2_048;
 
 /** Keys of `details` the reading reads; everything else is left to the raw payload. */
 const DETAIL_KEYS: Record<string, true> = {
+  // The node a `computer` call was sent to, as the gateway's tool names it.
+  node: true,
   status: true,
   ok: true,
   error: true,

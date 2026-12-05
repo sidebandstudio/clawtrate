@@ -4,9 +4,10 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Accounts" [level=3]
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
-    - heading "Couldn't load the gateway's accounts" [level=4]
+    - button "Default model"
+    - paragraph: Couldn't load the gateway's accounts.
     - button "Try again"
+    - button "Connect an account"
   - status
 - region "Conversation":
   - button "Back to bots"

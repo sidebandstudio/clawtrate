@@ -24,6 +24,7 @@
 // newer than the one the viewer drew last. A viewer that draws slowly gets
 // fewer frames; nothing queues.
 
+import { noThisMac, type ThisMacPane } from "./this-mac.ts";
 import { toBase64 } from "./bytes.ts";
 import {
   MAX_COMPUTER_PANES,
@@ -395,6 +396,8 @@ export type ComputerState = {
   control: ControlRecord[];
   /** Each viewer's pane, by viewer id; a viewer's snapshot carries only its own. */
   panes: Record<string, ComputerPane>;
+  /** This Mac for the bot (`this-mac.ts`), when the app runs on the gateway's own computer. */
+  thisMac: ThisMacPane;
 };
 
 export const initialComputerState: ComputerState = {
@@ -404,6 +407,7 @@ export const initialComputerState: ComputerState = {
   desktop: null,
   control: [],
   panes: {},
+  thisMac: noThisMac,
 };
 
 const noControl: ComputerControl = {
@@ -2499,6 +2503,8 @@ export class ComputerViews {
       takeable: null,
       desktop: null,
       control: [],
+      // This Mac is read again for the new gateway (`ThisMac.refresh`).
+      thisMac: state.thisMac,
       panes: Object.fromEntries(
         Object.entries(state.panes).map(([id, pane]) => [
           id,
