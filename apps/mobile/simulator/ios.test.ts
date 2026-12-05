@@ -7835,20 +7835,40 @@ describe("the iOS app", () => {
       const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
         const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
         if (!(await shoot(`computer-${screen}${first}-default`))) return;
-        const captureAx5 = async (suffix: string) => {
+        const captureAx5 = async (suffix: string, inner = false) => {
+          const scrollCard = (target: { id: string; text?: string }, direction: "UP" | "DOWN") =>
+            inner
+              ? [
+                  // On the inner screen, swipe inside Task Details beside the conversation list.
+                  {
+                    repeat: {
+                      times: 8,
+                      while: { notVisible: target },
+                      commands: [
+                        {
+                          swipe: {
+                            from: { id: "task-info-details" },
+                            direction: direction === "DOWN" ? "UP" : "DOWN",
+                          },
+                        },
+                        still,
+                      ],
+                    },
+                  },
+                  see(target),
+                ]
+              : [scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS)];
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
           if (lower) {
-            await steps(`computer-${screen}${suffix}-ax5-scroll`, [
-              scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
-            ]);
+            await steps(`computer-${screen}${suffix}-ax5-scroll`, scrollCard(lower, "DOWN"));
             await shoot(`computer-${screen}${suffix}-ax5-fields`);
           }
           textSize("large");
           if (lower) {
             await steps(`computer-${screen}${suffix}-default-top`, [
               still,
-              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+              ...scrollCard({ id: "phone-computer-card-name" }, "UP"),
               waitFor(password),
             ]);
           }
@@ -7859,7 +7879,7 @@ describe("the iOS app", () => {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
               await shoot(`computer-${screen}-${posture}-default`);
-              await captureAx5(`-${posture}`);
+              await captureAx5(`-${posture}`, true);
             }
           }
         } finally {
