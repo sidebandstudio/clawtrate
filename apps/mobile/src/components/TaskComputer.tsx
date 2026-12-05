@@ -727,7 +727,7 @@ const styles = {
     gap: S["space-2"],
   },
   formButton: { minHeight: 44 },
-  stackedFoot: { flexDirection: "column" },
+  stackedFoot: { flexDirection: "column", flexWrap: "nowrap" },
   trailingButton: { alignSelf: "flex-end" },
   field: {
     fontFamily: FONTS.regular,

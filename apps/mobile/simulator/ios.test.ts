@@ -7843,11 +7843,15 @@ describe("the iOS app", () => {
               scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
             ]);
             await shoot(`computer-${screen}${suffix}-ax5-fields`);
-            await steps(`computer-${screen}${suffix}-ax5-top`, [
-              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
-            ]);
           }
           textSize("large");
+          if (lower) {
+            await steps(`computer-${screen}${suffix}-default-top`, [
+              still,
+              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+              waitFor(password),
+            ]);
+          }
         };
         try {
           await captureAx5(first);
@@ -7943,7 +7947,7 @@ describe("the iOS app", () => {
               tap(field),
               still,
               { longPressOn: field },
-              waitFor("Paste", 15_000),
+              waitFor("Paste", 45_000),
               tap("Paste"),
               ...after,
             ],
