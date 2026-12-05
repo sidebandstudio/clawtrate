@@ -107,8 +107,12 @@ vi.mock("../src/host/index.ts", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** A credential the gateway echoes back: it is never shown. */
-const SECRET = "device-token-7f3a9c2e";
+/**
+ * A credential the gateway echoes back: it is never shown. Not the fake gateway's own device
+ * token ("device-token"): the client takes a token it holds out of a question's text itself,
+ * before this host's redaction sees it.
+ */
+const SECRET = "host-secret-7f3a9c2e";
 const BOT = {
   id: "otto",
   name: "Otto",

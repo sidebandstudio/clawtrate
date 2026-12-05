@@ -2405,6 +2405,38 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ),
   },
   {
+    name: "a question that needs an answer: unanswered it waits, then a late answer goes through",
+    covers: ["#ask-needs", "#late-answer"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-needs");
+      const view = await h.start("questions", key, "#ask-needs");
+      const asked = await question(h, key);
+      same((asked.questions as JsonRecord[])[0]!.questionId, "needs_route", "questionId");
+      // Nobody answers: the gateway ends it after its 30 seconds and tells the bot to go on.
+      await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-needs", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User Which route should I plan for Saturday?",
+        },
+      ]);
+      view.expectEnd("final", "I'll wait for your answer before I plan the route.");
+      // The person answers later, in the words Clawtrate writes.
+      const late = await h.run(
+        "plain",
+        key,
+        'About your question "Which route should I plan for Saturday?": Lake loop',
+      );
+      late.expectCalls([]);
+      late.expectEnd("final", "Got it: Lake loop. Planning that now.");
+    },
+  },
+  {
     name: "several questions in one card",
     covers: ["#ask-many"],
     run: (h) =>
