@@ -45,6 +45,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
+    "F-045:", // pairs with write to change a task's fast mode
     "F-058:", // two tasks running on one bot
     "F-059:", // reads the task back after two turns
   ],
@@ -74,7 +75,8 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
     "F-115: on iPhone, tapping a PDF",
-    "F-043:", // pairs and requests admin for the effort change
+    "F-043: on iPhone, only an admin changes a bot's effort",
+    "F-043: on iPhone, a bot's fast mode",
     "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
@@ -145,7 +147,9 @@ export const OWN_START: readonly string[] = [
   "F-417:", // pairs with write to drag a bot by its handle
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
-  "F-043:", // pairs and requests admin from the profile
+  "F-045:", // pairs with write to change a task's fast mode
+  "F-043: on iPhone, only an admin changes a bot's effort",
+  "F-043: on iPhone, a bot's fast mode",
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile

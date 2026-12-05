@@ -5,14 +5,108 @@
 // gateway, connection target, task and session they belong to, each within its bound.
 
 import {
-  isFast,
+  fastModeStateWords,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
   type FastMode,
   type GatewayStamp,
+  type ReadStamp,
+  type Task,
   type TaskModelPatch,
   type TaskModelTarget,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import { levelWord } from "./bots/words.ts";
+
+/** The words when the gateway's answer, or a read after it, doesn't show the change. */
+export const UNCONFIRMED = "Couldn't confirm the change. Showing what the gateway has.";
+
+/** A pane's read stamp: the gateway, the connection's target, and the hello it was read on. */
+export type PaneRead = GatewayStamp & { connectedAt: number | null };
+
+/**
+ * Where the task's row on screen was read, when that is the live connection: the gateway that
+ * named itself, the connection's target and its hello. Null while the rows on screen are kept
+ * from before (after a reconnect, until the new list arrives), so nothing is offered then.
+ */
+export function liveRead(
+  read: ReadStamp | null,
+  connection: Pick<ConnectionState, "status" | "gatewayId" | "target" | "connectedAt">,
+): PaneRead | null {
+  if (connection.status !== "connected" || read === null || read.gatewayId === null) return null;
+  if (
+    read.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
+  return { gatewayId: read.gatewayId, target: read.target, connectedAt: read.connectedAt };
+}
+
+/** How long a save waits for a read of the row that shows its change, after the gateway took it. */
+const SNAPSHOT_WAIT_MS = 3_000;
+
+/** Whether a row, of the change's own task and session, shows what a patch set. */
+export function shows(
+  row: Task | undefined,
+  patch: TaskModelPatch,
+  target?: TaskModelTarget,
+): boolean {
+  if (!row) return false;
+  if (target && (row.key !== target.key || (row.sessionId ?? null) !== target.sessionId))
+    return false;
+  if (patch.model !== undefined && (row.modelOverride ?? null) !== patch.model) return false;
+  if (patch.thinkingLevel !== undefined && (row.effort ?? null) !== patch.thinkingLevel)
+    return false;
+  if (patch.fastMode !== undefined && (row.fast?.own ?? null) !== patch.fastMode) return false;
+  return true;
+}
+
+/**
+ * The task's row once a read shows the change (the answer to the command can come before the
+ * snapshot that follows it): a row of the same task and session, in rows read on the connection
+ * the change was made on. Undefined when none comes within the wait: the change is then not
+ * confirmed, and nothing is said of it.
+ */
+export function rowAfter(
+  bridge: Pick<ClawtrateBridge, "getState" | "subscribe">,
+  target: TaskModelTarget,
+  patch: TaskModelPatch,
+  read: PaneRead,
+  waitMs = SNAPSHOT_WAIT_MS,
+): Promise<Task | undefined> {
+  const find = (state: ClawtrateState) => {
+    const here = liveRead(state.discovery.tasksRead, state.connection);
+    // Rows read on the connection the change was made on, never a later one.
+    if (
+      here?.gatewayId !== read.gatewayId ||
+      here.target !== read.target ||
+      here.connectedAt !== read.connectedAt
+    )
+      return undefined;
+    const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+    return shows(row, patch, target) ? row : undefined;
+  };
+  return new Promise((resolve) => {
+    let done = false;
+    let unsubscribe = () => {};
+    const finish = (row: Task | undefined) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(row);
+    };
+    const timer = setTimeout(() => finish(undefined), waitMs);
+    const now = find(bridge.getState());
+    if (now) return finish(now);
+    unsubscribe = bridge.subscribe((state) => {
+      const row = find(state);
+      if (row) finish(row);
+    });
+  });
+}
 
 /** How many changes the app keeps, the oldest giving way: as many as the iPhone keeps. */
 export const MAX_MODEL_CHANGES = 128;
@@ -123,7 +217,7 @@ export function modelChangeWords(
   const next = overtaken
     ? " · a message already waiting ran first, so from the turn after it"
     : " · from the next turn";
-  if (patch.fastMode !== undefined) return `Fast mode ${isFast(fast) ? "on" : "off"}${next}`;
+  if (patch.fastMode !== undefined) return `${fastModeStateWords(fast)}${next}`;
   if (patch.model === null) return `Back to ${botName}'s own model and effort${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {
