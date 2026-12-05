@@ -44,7 +44,8 @@ jobs:
           [ "${RUNNER_OS:-}" = "macOS" ] || refuse "not a macOS runner"
           [ "$(/usr/bin/uname -s)" = "Darwin" ] || refuse "not macOS"
           [ "$(/usr/bin/id -un)" = "runner" ] || refuse "not the runner's own account"
-          [ "${HOME:-}" = "/Users/$(/usr/bin/id -un)" ] || refuse "not the runner's own home"
+          homes=/Users
+          [ "${HOME:-}" = "$homes/$(/usr/bin/id -un)" ] || refuse "not the runner's own home"
           echo "A GitHub-hosted macOS runner."
       # Downloaded code runs in this job: no git credential is left on the runner for it.
       - uses: actions/checkout@v7
