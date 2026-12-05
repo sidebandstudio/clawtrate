@@ -2,7 +2,7 @@ import type { Bot, ModelRef } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -14,12 +14,16 @@ export function ProfileEffort({
   shown,
   model,
   effort,
+  levels,
+  retry,
   reread,
 }: {
   bot: Bot;
   shown: ShownStamp;
   model: ModelRef;
   effort: string | null;
+  levels: Read<readonly string[]>;
+  retry: () => void;
   reread: () => void;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
@@ -34,10 +38,6 @@ export function ProfileEffort({
       mounted.current = false;
     };
   }, []);
-  const [levels, retry] = useKeyedRead(JSON.stringify([bot.id, shown, model]), async () =>
-    client.readProfileEfforts(bot.id, editStamp(client.store.get(), shown), model),
-  );
-
   const choose = async (level: string) => {
     const state = client.store.get();
     if (

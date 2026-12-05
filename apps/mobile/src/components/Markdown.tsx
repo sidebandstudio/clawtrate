@@ -38,6 +38,7 @@ import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { HeldContent, useHeldText } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
+import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
 
 /**
@@ -88,6 +89,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             return <Fragment key={index}>{node.text}</Fragment>;
           case "break":
             return <Fragment key={index}>{"\n"}</Fragment>;
+          case "thread":
+            return <Fragment key={index}>{redact(node.title)}</Fragment>;
           case "strong":
             return (
               <Txt key={index} weight="strong" size={TOUCH.bodyText}>
@@ -210,25 +213,26 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
         const busy = tail ? streamingText : undefined;
         switch (block.t) {
           case "p":
-            return (
-              <Txt key={index} size={TOUCH.bodyText} {...held} {...busy}>
-                <Inlines nodes={block.children} />
-                {tail}
-              </Txt>
-            );
           case "h":
             return (
-              <Txt
+              <ThreadLine
                 key={index}
-                size={TOUCH.bodyText}
-                weight="strong"
-                accessibilityRole="header"
-                {...held}
-                {...busy}
-              >
-                <Inlines nodes={block.children} />
-                {tail}
-              </Txt>
+                nodes={block.children}
+                plain={preview}
+                spoken={held}
+                tail={tail}
+                renderText={(nodes, tail) => (
+                  <Txt
+                    size={TOUCH.bodyText}
+                    {...(block.t === "h" ? { weight: "strong", accessibilityRole: "header" } : {})}
+                    {...held}
+                    {...(tail ? busy : {})}
+                  >
+                    <Inlines nodes={nodes} />
+                    {tail}
+                  </Txt>
+                )}
+              />
             );
           case "list":
             return (
@@ -306,13 +310,20 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                             paddingRight: S["space-4"],
                           }}
                         >
-                          <Txt
-                            size={S["text-base"]}
-                            weight={r === 0 ? "medium" : "regular"}
-                            {...held}
-                          >
-                            <Inlines nodes={cell} />
-                          </Txt>
+                          <ThreadLine
+                            nodes={cell}
+                            plain={preview}
+                            spoken={held}
+                            renderText={(nodes) => (
+                              <Txt
+                                size={S["text-base"]}
+                                weight={r === 0 ? "medium" : "regular"}
+                                {...held}
+                              >
+                                <Inlines nodes={nodes} />
+                              </Txt>
+                            )}
+                          />
                         </View>
                       ))}
                     </View>

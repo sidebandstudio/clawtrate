@@ -565,6 +565,9 @@ export function chatRows(
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   const changes = ends.modelChanges ?? [];
+  const effortChanges = changes.filter(
+    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
+  );
   let changeIndex = 0;
   const changesBefore = (at: number) => {
     while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
@@ -572,7 +575,7 @@ export function chatRows(
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,
-        text: modelChangeWords(change.patch, scrub),
+        text: change.text ?? modelChangeWords(change.patch, scrub),
       });
     }
   };
@@ -580,8 +583,8 @@ export function chatRows(
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
       endingRows(run, transcript, botName, ends.writes ?? false, ends.bots).map((row) =>
-        row.kind === "run-line" && changes.length > 0
-          ? { ...row, effort: requestedTaskEffort(changes, run.startedAt, task.effort) }
+        row.kind === "run-line" && effortChanges.length > 0
+          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
           : row,
       ),
     );

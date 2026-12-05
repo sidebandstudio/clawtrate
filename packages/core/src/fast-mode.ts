@@ -46,6 +46,22 @@ export function isFast(mode: FastMode | null | undefined): boolean {
   return mode === true || mode === "auto" || mode === "ultrafast";
 }
 
+export function fastModeStateWords(mode: FastMode | null | undefined): string {
+  return isFast(mode) ? "Fast mode on" : "Fast mode off";
+}
+
+export function taskFastAnnouncement(mode: FastMode | null | undefined): string {
+  return `${fastModeStateWords(mode)} for this task`;
+}
+
+export function fastModeFailure(reason: string): string {
+  return `Couldn't change fast mode: ${reason}`;
+}
+
+export function offersFastMode(model: { supportsFast?: boolean } | null | undefined): boolean {
+  return model?.supportsFast !== false;
+}
+
 const FROM: Record<string, FastFrom> = {
   session: "task",
   agent: "defaults",
@@ -97,6 +113,16 @@ export function taskFastWords(fast: TaskFast, botName: string, which: FastDefaul
   const name = fastModeName(fast.mode);
   const words = name ? `${name} · ${from}` : from;
   return words[0]!.toUpperCase() + words.slice(1);
+}
+
+/** A config read can tell the two defaults apart. A missing read leaves both possible sources. */
+export function taskFastLine(
+  fast: TaskFast | undefined,
+  botName: string,
+  binding: { fast?: FastMode | null } | null | undefined,
+): string | null {
+  if (!fast) return null;
+  return taskFastWords(fast, botName, binding ? (binding.fast != null ? "bot" : "gateway") : null);
 }
 
 /** The line under a bot's switch: a value it doesn't write, or the gateway's default, then the cost. */

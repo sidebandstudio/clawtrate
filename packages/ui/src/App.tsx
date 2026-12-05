@@ -150,6 +150,12 @@ export function App({
     setSettingsOpen(false);
     routinesLink.current?.(botId);
   }, []);
+  // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
+  const botLink = useRef<((botId: string) => void) | null>(null);
+  const openBot = useCallback((botId: string) => {
+    setSettingsOpen(false);
+    botLink.current?.(botId);
+  }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
@@ -200,6 +206,7 @@ export function App({
               atOpenClaw={atOpenClaw}
               onClose={closeSettings}
               onOpenRoutines={screen === "shell" ? openRoutines : null}
+              onOpenBot={screen === "shell" ? openBot : null}
             />
           )}
           {screen === "shell" ? (
@@ -226,6 +233,7 @@ export function App({
                 onOpenSettings={openSettings}
                 inert={covered}
                 routinesLinkRef={routinesLink}
+                botLinkRef={botLink}
               />
             </OpenOpenClawUpdates.Provider>
           ) : (

@@ -7,10 +7,10 @@
 // Back finds its query, scope, results and scroll as they were; so does a chat under the task its
 // Messaged card opened, so Back finds it where it was, the card still open.
 
-import type { ConnectionError } from "@clawtrate/core";
+import type { ConnectionError, ThreadLink } from "@clawtrate/core";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
-import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -42,6 +42,7 @@ import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./com
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
 import { useReduceMotion } from "./components/motion.ts";
+import { ThreadLinksContext } from "./thread-links.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
@@ -74,7 +75,7 @@ import {
 } from "./navigation.ts";
 import { chatPane, panes } from "./presentation/panes.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
-import { keptAfterOpening } from "./lists.ts";
+import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
@@ -172,20 +173,34 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setCodeTarget(null);
     setCodeProblem(null);
   }, []);
-  const openFromPane = useCallback(
-    (target: SearchTarget | { botId: string; key: string }) => {
+  const selectTask = useCallback(
+    (target: SearchTarget | { botId: string; key: string }, list?: Route) => {
       const latest = client.store.get();
-      setPaneSearching(false);
-      setSearching(false);
+      if (!list) {
+        setPaneSearching(false);
+        setSearching(false);
+      }
       setSearchAt("kind" in target && target.kind === "message" ? target : null);
       setArrive(null);
       setUnder(null);
       setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
       setRoute(
-        "key" in target ? conversationRoute(latest, target) : mainRoute(latest, target.botId),
+        "key" in target
+          ? taskFromList(latest, list ?? HOME, target)
+          : mainRoute(latest, target.botId),
       );
     },
     [client, setRoute],
+  );
+  const threadLinks = useMemo(
+    () => ({
+      ...homeThreadList(state, keptBot),
+      open: (link: ThreadLink) =>
+        openHomeThread(client.store.get(), keptBot, link, (botId, key) =>
+          selectTask({ botId, key }, split ? undefined : route),
+        ),
+    }),
+    [state, keptBot, client, selectTask, split, route],
   );
   const endCode = useCallback(() => {
     void setupCodes?.cancel().then(leaveCode, () => {});
@@ -504,11 +519,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
             }
           : undefined
       }
-      onOpenTask={(key) => {
-        setSearchAt(null);
-        setArrive(null);
-        setRoute(taskFromList(state, shown, { botId: listedBot.id, key }));
-      }}
+      onOpenTask={(key) => selectTask({ botId: listedBot.id, key }, shown)}
       onProfile={() => openProfile(listedBot.id)}
       onRoutines={() =>
         setRoute({
@@ -569,7 +580,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           now={now}
           kept={keptBot}
           selectedKey={task?.key ?? null}
-          onOpen={openFromPane}
+          onOpen={selectTask}
           onSearch={() => setPaneSearching(true)}
           onNew={bot && canWrite(state.connection) ? () => newForBot(bot.id) : undefined}
           onNewTask={newForBot}
@@ -583,7 +594,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           now={now}
           covered={false}
           onCancel={() => setPaneSearching(false)}
-          onOpen={openFromPane}
+          onOpen={selectTask}
         />
       )}
     </>
@@ -818,7 +829,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         ),
         covered && coveredKey && (
           <BackLayer key={coveredKey} style={chatStyle} reveal={revealOf(coveredKey)}>
-            {covered}
+            <ThreadLinksContext.Provider value={threadLinks}>{covered}</ThreadLinksContext.Provider>
           </BackLayer>
         ),
         list && (
@@ -948,7 +959,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         ),
         chat && (
           <BackLayer key={chatsTask ? `chat:${chatsTask.key}` : "chat"} style={chatStyle} shown>
-            {chat}
+            <ThreadLinksContext.Provider value={threadLinks}>{chat}</ThreadLinksContext.Provider>
           </BackLayer>
         ),
       ]}

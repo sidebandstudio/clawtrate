@@ -76,6 +76,11 @@ import {
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
 import { MAX_OPENED_PICTURES, MAX_PICTURE_BYTES, MAX_WAITING_PICTURE_OPENS } from "./pictures.ts";
+import {
+  CLAUDE_CODE_SELECTOR,
+  MAX_CLAUDE_CODE_MOVES,
+  MAX_CLAUDE_CODE_UNDO_CHARS,
+} from "./claude-code.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
 import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
@@ -781,6 +786,34 @@ export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
 };
 
 /**
+ * The moves the desktop host keeps for Undo (`ClaudeCodeMoves`), by the host's own id: each its
+ * bot, the model ref and key it wrote, what was there before (at most
+ * `MAX_CLAUDE_CODE_UNDO_CHARS` encoded), the gateway it was made on, and what the page is told of
+ * it (whether it applied, and the plan found).
+ */
+const MODEL_KEY = `anthropic/${"m".repeat(128)}`;
+export const CLAUDE_CODE_MOVE_OWNERS: Record<string, Owner> = {
+  moves: {
+    max: MAX_CLAUDE_CODE_MOVES,
+    each:
+      jsonLength({
+        id: "0".repeat(36),
+        change: {
+          botId: "b".repeat(64),
+          ref: `${MODEL_KEY}@${CLAUDE_CODE_SELECTOR}`,
+          key: MODEL_KEY,
+          before: null,
+        },
+        gatewayId: "g".repeat(ID),
+        move: { id: "0".repeat(36), botId: "b".repeat(64), applied: "unknown", plan: "enterprise" },
+      }) +
+      MAX_CLAUDE_CODE_UNDO_CHARS -
+      jsonLength(null),
+    row: "claudeCodeMoves",
+  },
+};
+
+/**
  * The collection fields of each class whose instances the host keeps, from
  * the registry: what a class's source may declare. A field not named here is
  * found by the source scan.
@@ -797,6 +830,7 @@ export function ownerClassFields(): Record<string, string[]> {
     ProcessTable: new Set(Object.keys(SSH_PROCESS_OWNERS)),
     ForwardSupervisor: new Set(Object.keys(SSH_FORWARD_OWNERS)),
     OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
+    ClaudeCodeMoves: new Set(Object.keys(CLAUDE_CODE_MOVE_OWNERS)),
     DesktopView: new Set(Object.keys(DESKTOP_VIEW_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
@@ -863,6 +897,7 @@ export function ownerRows(viewers: number): Record<string, number> {
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
   add(OPENED_PICTURE_OWNERS, 1);
+  add(CLAUDE_CODE_MOVE_OWNERS, 1);
   add(DESKTOP_VIEW_OWNERS, MAX_COMPUTER_PANES);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
