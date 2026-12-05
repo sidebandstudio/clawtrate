@@ -110,6 +110,9 @@ describe("drafts in a reply", () => {
       "Draft message\nHello\nEnd draft",
       "Draft reply\n> the post\nHello\nEnd draft",
       "Draft email\nTo: \nSubject: Hi\nHello\nEnd draft",
+      // A header-shaped line straight after the fields: the fields are these and no others.
+      "Draft email\nTo: Dana\nSubject: Hi\nCc: Sam\n\nHello\nEnd draft",
+      "Draft message\nTo: Sam\nFrom: Otto\nHello\nEnd draft",
       // Quoted or indented, or inside a fenced block.
       "> Draft post\n> Shipped it.\n> End draft",
       "  Draft post\n  Shipped it.\n  End draft",
@@ -127,11 +130,20 @@ describe("drafts in a reply", () => {
     // holds the inner one, and all of it is text.
     plain(`Draft post for ${"X".repeat(201)}\nDraft post\nShipped it.\nEnd draft`);
     plain("Draft tweet for X\nDraft post\nShipped it.\nEnd draft");
+    // A fence between a refused outer opening and a whole inner draft: still all text.
+    plain("Draft post\n```\ncode\n```\nDraft post\nShipped it.\nEnd draft");
     plain(`Draft post\n${"a".repeat(MAX_DRAFT_BYTES)}\nEnd draft`);
     plain(`Draft post for ${"X".repeat(201)}\nShipped it.\nEnd draft`);
     plain(`Draft reply\nIn reply to Rin\n> ${"q".repeat(2049)}\nHello\nEnd draft`);
     // Within the bound in characters, past it in bytes.
     plain(`Draft post\n${"é".repeat(MAX_DRAFT_BYTES / 2)}\nEnd draft`);
+  });
+
+  it("keeps a colon later in a body as the body's", () => {
+    expect(only("Draft email\nTo: Dana\nSubject: Hi\n\nNote: it moved.\nEnd draft").body).toBe(
+      "Note: it moved.",
+    );
+    expect(only("Draft post\nNote: it moved.\nEnd draft").body).toBe("Note: it moved.");
   });
 
   it("takes no field holding a hidden character, so none can turn the card's words round", () => {
@@ -210,6 +222,21 @@ describe("a draft card's words", () => {
     expect(draftFoldedName(only("Draft post for Bluesky\nHi\nEnd draft"))).toBe("post on Bluesky");
   });
 
+  it("shows no count for X where a domain is written with no scheme, never one that may be short", () => {
+    for (const body of ["Read example.com today", "mail sam@example.org", "HTTPS://example.com"])
+      expect(draftLength(only(`Draft post for X\n${body}\nEnd draft`))).toBeNull();
+    // Only X turns those into links: Bluesky still counts.
+    expect(draftLength(only("Draft post for Bluesky\nexample.com\nEnd draft"))).toEqual({
+      used: 11,
+      limit: 300,
+    });
+    // Sentences, initials and numbers are not domains.
+    expect(draftLength(only("Draft post for X\nShipped. Next, i.e. v1.2\nEnd draft"))).toEqual({
+      used: 24,
+      limit: 280,
+    });
+  });
+
   it("looks a place up only among the places it names, never on an object", () => {
     for (const place of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
       const draft = only(`Draft post for ${place}\nHi\nEnd draft`);
@@ -228,6 +255,22 @@ describe("a draft card's words", () => {
       used: 3 + 23 + 1 + 2 + 1 + 4,
       limit: 280,
     });
+    // In NFC: a letter and its combining accent are one character.
+    expect(draftLength(only("Draft post for X\ncafe\u0301\nEnd draft"))).toEqual({
+      used: 4,
+      limit: 280,
+    });
+    // A keycap is one emoji.
+    expect(draftLength(only("Draft post for X\n1\uFE0F\u20E3\nEnd draft"))).toEqual({
+      used: 2,
+      limit: 280,
+    });
+    // Punctuation after a link is counted beside it.
+    expect(
+      draftLength(
+        only("Draft post for X\nSee https://example.com/a. (https://example.com/b)\nEnd draft"),
+      ),
+    ).toEqual({ used: 4 + 23 + 2 + 1 + 23 + 1, limit: 280 });
     // Bluesky counts what a person sees as one character.
     expect(draftLength(only("Draft post for Bluesky\n👩‍👩‍👧 日本\nEnd draft"))).toEqual({
       used: 4,

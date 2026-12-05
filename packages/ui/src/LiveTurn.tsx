@@ -149,27 +149,30 @@ export function RunReply({ run }: { run: Run }) {
   const streaming = !run.textComplete && !isTerminal(run.state);
   // Cut off only if the reply was not complete when the run stopped or failed.
   const cut = replyCutOff(run);
+  const gatewayCut = run.cut?.includes("text") ?? false;
+  const bubble = (text: string) => (
+    <div className="msg" data-role="assistant">
+      <div
+        className="bubble"
+        data-live="true"
+        data-streaming={streaming || undefined}
+        aria-busy={streaming}
+      >
+        <Markdown text={text} />
+        {streaming && <span className="stream-caret" aria-hidden="true" />}
+      </div>
+    </div>
+  );
   return (
     <div className="turn" data-role="assistant" data-testid="live-turn">
-      {/* A finished draft is a card already; Discard waits for the saved reply. */}
-      <WithDrafts
-        text={run.text}
-        messageId={null}
-        bubble={(text) => (
-          <div className="msg" data-role="assistant">
-            <div
-              className="bubble"
-              data-live="true"
-              data-streaming={streaming || undefined}
-              aria-busy={streaming}
-            >
-              <Markdown text={text} />
-              {streaming && <span className="stream-caret" aria-hidden="true" />}
-            </div>
-          </div>
-        )}
-      />
-      {run.cut?.includes("text") && <LiveCutNotice />}
+      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+          gateway cut short is drawn as text, as its saved row is. */}
+      {gatewayCut ? (
+        bubble(run.text)
+      ) : (
+        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+      )}
+      {gatewayCut && <LiveCutNotice />}
       {cut && <IncompleteCaption />}
     </div>
   );

@@ -8,6 +8,7 @@
     - paragraph: Couldn't load the gateway's accounts.
     - button "Try again"
     - button "Connect an account"
+    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
   - status
 - region "Conversation":
   - button "Back to bots"
