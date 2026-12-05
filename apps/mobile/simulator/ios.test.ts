@@ -1892,6 +1892,8 @@ describe("the iOS app", () => {
       const sizes = ["large", "accessibility-extra-extra-extra-large"] as const;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : [null];
       const latest = { id: "jump-to-latest" };
+      // Target the chat pane on an open Duo, where the sidebar can take the first swipe.
+      const readBack = { swipe: { start: "75%,42%", end: "75%,78%", duration: 650 } };
       try {
         for (const posture of postures) {
           if (posture) await duoPosture(posture);
@@ -1906,16 +1908,17 @@ describe("the iOS app", () => {
             await shoot(size === "large" ? name : `${name}-actions`);
             if (size !== "large") {
               // At AX5 the whole card needs more than one viewport. Read back toward its start.
+              await steps(`${name}-body`, [readBack, still]);
+              await shoot(`${name}-body`);
               await steps(`${name}-top`, [
                 {
-                  scrollUntilVisible: {
-                    element: lead,
-                    direction: "UP",
-                    visibilityPercentage: 10,
-                    timeout: TRANSCRIPT_SCROLL_MS,
+                  repeat: {
+                    times: 5,
+                    while: { notVisible: lead },
+                    commands: [readBack, still],
                   },
                 },
-                still,
+                see(lead),
               ]);
               await shoot(name);
             }
