@@ -1445,16 +1445,54 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await expect(tab.getByRole("button")).toHaveCount(1);
   });
 
+  test("F-141: the row says what its press does before it changes the gateway; the sign-in card says why it asks, and Not now asks nothing until the row is pressed", async ({
+    page,
+  }) => {
+    await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "dark");
+    const row = computerPanel(page).getByTestId("desktop-row");
+    await expect(row.getByTestId("desktop-line")).toHaveText(
+      "Press to show this computer's screen here. Turns on screen viewing on the gateway.",
+    );
+    await row.getByRole("button", { name: /not set up/ }).click();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Needs its login");
+    await expect(row.getByTestId("desktop-line")).toHaveText(
+      "Shows this computer's screen while your bots work.",
+    );
+    const form = row.getByRole("form", { name: /^Sign in to / });
+    await expect(form.getByTestId("desktop-sign-in-why")).toContainText(
+      "It goes only to the gateway, and this device keeps it in its secure storage",
+    );
+    await expect(form.getByLabel(/^Account name on /)).toHaveAttribute(
+      "placeholder",
+      "the short name you log in with",
+    );
+    await form.getByRole("button", { name: "Not now" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(row.getByTestId("desktop-word")).toHaveText("Not signed in");
+    const signIns = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((each) => each.type === "desktopSignIn").length,
+      );
+    expect(await signIns()).toBe(0);
+    await row.getByRole("button", { name: /not signed in/ }).click();
+    await expect(row.getByRole("form", { name: /^Sign in to / })).toBeVisible();
+    await expect(row.getByTestId("desktop-word")).toHaveText("Needs its login");
+    expect(await signIns()).toBe(0);
+  });
+
   test("F-141: the row's one press turns Host Desktop on, and the computer's sign-in shows once", async ({
     page,
   }) => {
     await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=off`, "dark");
     const row = computerPanel(page).getByTestId("desktop-row");
     await row.getByRole("button", { name: /not set up/ }).click();
-    await expect(row.getByTestId("desktop-word")).toHaveText("Sign in");
+    await expect(row.getByTestId("desktop-word")).toHaveText("Needs its login");
     const form = row.getByRole("form", { name: /^Sign in to / });
-    await form.getByPlaceholder("Account name").fill("scripted");
-    await form.getByPlaceholder("Password").fill("not-real");
+    await form.getByLabel(/^Account name on /).fill("scripted");
+    await form.getByLabel("Password").fill("not-real");
     await form.getByRole("button", { name: "Sign in" }).click();
     await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
     await expect(form).toHaveCount(0);
@@ -1519,8 +1557,8 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
     const row = computerPanel(page).getByTestId("desktop-row");
     const form = row.getByRole("form", { name: /^Sign in to/ });
-    await expect(form.getByPlaceholder("Account name")).toHaveCount(0);
-    await form.getByPlaceholder("Password").fill("anything");
+    await expect(form.getByLabel(/^Account name on /)).toHaveCount(0);
+    await form.getByLabel("Password").fill("anything");
     await form.getByRole("button", { name: "Sign in" }).click();
     await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
     await expect(row.locator(".desktop-screen canvas")).toBeVisible();
@@ -1533,11 +1571,11 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=password`, "dark");
     const row = computerPanel(page).getByTestId("desktop-row");
     const form = row.getByRole("form", { name: /^Sign in to/ });
-    await form.getByPlaceholder("Password").fill("wrong");
+    await form.getByLabel("Password").fill("wrong");
     await form.getByRole("button", { name: "Sign in" }).click();
     await expect(form.getByRole("alert")).toHaveText("That password didn't work.");
-    await expect(form.getByPlaceholder("Password")).toBeFocused();
-    await expect(form.getByPlaceholder("Password")).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByLabel("Password")).toBeFocused();
+    await expect(form.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
     await page.keyboard.type("right");
     await page.keyboard.press("Enter");
     await expect(row.getByTestId("desktop-word")).toHaveText("Awake");
@@ -1548,11 +1586,11 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
   }) => {
     await openFixture(page, `${OTTO_COMPUTER}&computer=nopluginempty&desktop=signin`, "dark");
     const form = computerPanel(page).getByRole("form", { name: /^Sign in to/ });
-    await form.getByPlaceholder("Account name").fill("a".repeat(64));
-    await form.getByPlaceholder("Password").fill("secret");
+    await form.getByLabel(/^Account name on /).fill("a".repeat(64));
+    await form.getByLabel("Password").fill("secret");
     await form.getByRole("button", { name: "Sign in" }).click();
     await expect(form.getByRole("alert")).toHaveText("Account name is too long.");
-    await expect(form.getByPlaceholder("Password")).toHaveValue("secret");
+    await expect(form.getByLabel("Password")).toHaveValue("secret");
     expect(await sentOf(page, "desktopSignIn")).toEqual([]);
   });
 
