@@ -4256,8 +4256,10 @@
               <li><b>Pin</b> or <b>Unpin</b> keeps a task at the top of its bot's list.</li>
               <li><b>Mark as read</b> or <b>Mark as unread</b> toggles its unread indicator.</li>
               <li>
-                <b>Copy link</b> copies a link to the task, with its title. In a message to a bot it
-                shows as the task, and opens it.
+                <b>Copy link</b> copies a link to the task with its title. Pasted into a message, it
+                shows as a chip with the task's name instead of an address. The chip follows renames
+                and opens the task when clicked. A new bot's <b>Main</b> conversation gets
+                <b>Copy link</b> once it has been used.
               </li>
               <li>
                 <b>Archive</b> moves a non-primary task under <b>Archived</b>. Open that list and
@@ -4300,8 +4302,23 @@
                 Type <code>/</code> to open <b>Skills and commands</b>. Eligible library skills
                 attach for the next turn with <b>Undo</b>.
               </li>
-              <li>Type <code>@</code> to open <b>Mention a bot or routine</b>.</li>
+              <li>Type <code>@</code> to list bots, routines and tasks.</li>
             </ul>
+            <h4 id="send-steer-queue-and-stop-bring-a-task-into-a-chat">
+              Bring a task into a chat
+            </h4>
+            <p>
+              Drag a task from the sidebar onto a chat, or pick one with <code>@</code>. Its chip
+              sits above the composer alongside attached files, with an × to remove it. Sending lets
+              the bot read that task and answer about it. OpenClaw allows bots to read each other's
+              conversations by default. If your gateway does not, or the task is gone, the bot says
+              so.
+            </p>
+            <p>
+              Chips for archived, deleted or hidden-bot tasks keep the name, say
+              <b>No longer available</b> and open nothing. Chips for tasks on another gateway say
+              <b>On another gateway</b>.
+            </p>
             <h4 id="send-steer-queue-and-stop-guide-a-live-run">Guide a live run</h4>
             <p>
               Steering asks the gateway to fold your new message into a run that is already in
