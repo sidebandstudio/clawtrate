@@ -6,7 +6,7 @@
 // in, desktop and phone, with one "i" open.
 import { test, type Locator, type Page } from "@playwright/test";
 import { checkIns } from "./check-ins-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -364,8 +364,7 @@ for (const size of [WIDE, PHONE]) {
         const settings = await section(page, sectionName);
         if (below) await settings.getByRole("button", { name: below, exact: true }).click();
         await info(settings, about).click();
-        await settle(page);
-        await expect(page).toHaveScreenshot(`settings-info-${name}-dark-${size.name}.png`);
+        await picture(page, `settings-info-${name}-dark-${size.name}.png`);
       });
     }
     test(`F-613: a budget's tokens with its "i" open`, async ({ page }) => {

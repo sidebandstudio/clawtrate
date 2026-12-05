@@ -90,7 +90,9 @@ describe("F-589: the Update OpenClaw button", () => {
   it("F-589: is offered where the gateway reports a newer OpenClaw, with the version it goes to", () => {
     const html = part({});
     expect(html).toContain(">Update OpenClaw to 2026.11.6</button>");
-    expect(part({})).toContain("OpenClaw 2026.11.6 is out.");
+    expect(part({})).toContain(
+      "OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.",
+    );
   });
 
   it("is the page's one filled button only when the app's own Restart or Download isn't (filledUpdate)", () => {
@@ -113,7 +115,9 @@ describe("F-589: the Update OpenClaw button", () => {
     // A host that only reads says it is out, and where it is updated instead: no link out (#796).
     const reads = part({}, { ...info, readOnly: true });
     expect(reads).not.toContain("<button");
-    expect(text(reads)).toContain("OpenClaw 2026.11.6 is out.");
+    expect(text(reads)).toContain(
+      "OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.",
+    );
     expect(text(reads)).toContain(
       "This device only reads, so it doesn't offer the update. Clawtrate offers it on a device that can change the gateway.",
     );
@@ -655,7 +659,7 @@ describe("F-591: the updater lives in Settings › Updates; elsewhere one line l
     const app = createElement("p", null, "The app's updates");
     const html = render(createElement(UpdatesWithOpenClawView, { state: withState(null), app }));
     expect(text(html)).toMatch(
-      /Clawtrate on this device.*The app's updates.*OpenClaw on gateway\.example.*Applies to the gateway, for every device connected to it\..*Update OpenClaw to 2026\.11\.6/,
+      /Clawtrate on this device.*The app's updates.*OpenClaw on gateway\.example.*Updating changes the gateway for every device connected to it\..*Update OpenClaw to 2026\.11\.6/,
     );
     expect(html).toContain('id="settings-openclaw-updates" tabindex="-1"');
     // Nothing to say of OpenClaw: the app's updates alone, still under their label.
@@ -668,12 +672,17 @@ describe("F-591: the updater lives in Settings › Updates; elsewhere one line l
     expect(text(alone)).toBe("Clawtrate on this deviceThe app's updates");
   });
 
-  it("Settings › Updates as cards: OpenClaw's card names its version, then the offer with the page's one filled button", () => {
+  it("Settings › Updates as cards: OpenClaw's card is one row, its version, one grey line and the page's one filled button", () => {
     const html = render(createElement(UpdatesWithOpenClawView, { state: withState(null) }));
-    expect(text(html)).toMatch(
-      /OpenClaw on gateway\.exampleOpenClaw 2026\.10\.6Applies to the gateway, for every device connected to it\.OpenClaw 2026\.11\.6 is out\. The gateway runs 2026\.10\.6\.Update OpenClaw to 2026\.11\.6$/,
+    expect(text(html)).toBe(
+      "OpenClaw on gateway.exampleOpenClaw 2026.10.6OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.Update OpenClaw to 2026.11.6",
     );
+    expect(html).toContain(
+      "<small>OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.</small>",
+    );
+    expect(html).not.toContain("The gateway runs");
     expect(html.match(/<div class="facts settings-card">/g)).toHaveLength(1);
+    expect(html.match(/settings-card-row/g)).toHaveLength(1);
     expect(html).toMatch(/data-variant="primary"[^>]*>Update OpenClaw to 2026\.11\.6</);
   });
 });

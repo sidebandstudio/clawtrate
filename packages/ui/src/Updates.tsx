@@ -151,7 +151,7 @@ function updateRow(
           action: "Restart to Update",
         };
       return {
-        line: `Clawtrate ${offered(state.version)} is downloaded, and its size and checksum match the update source. Installation isn't available from this screen.`,
+        line: `Clawtrate ${offered(state.version)} is downloaded and checked. It can't be installed from this screen.`,
       };
     case "failed":
       if (state.stage === "preferences")
@@ -450,8 +450,10 @@ export function Updates({
     shownAction && shownAction !== "Restart to Update" && !downloadsLine
       ? `Checks ${source} for a newer build.`
       : null;
+  // A checked download, ready or not installable from here: never one that changed since.
   const checkedFact =
-    state.kind === "verified" && restartCapability(s)
+    state.kind === "verified" &&
+    !(s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
       ? "The download's size and checksum match the update source."
       : null;
   const facts = [
