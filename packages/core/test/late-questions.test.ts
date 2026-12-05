@@ -2,6 +2,7 @@
 // answer and a skip as one message each, the answered state read from the conversation, a question
 // left open by a restart, the scrub, and the hint that marks a task "Waiting for you".
 import { describe, expect, it } from "vitest";
+import { projectArgs } from "../src/actions.ts";
 import {
   addOpenQuestion,
   isSkipAnswer,
@@ -30,7 +31,7 @@ function step(over: {
   outcome?: string | null;
   questionId?: string;
   question?: string;
-  timeoutSeconds?: number;
+  timeoutSeconds?: number | undefined;
   startedAt?: number;
 }): Step {
   const outcome = over.outcome === undefined ? "no_answer" : over.outcome;
@@ -113,6 +114,12 @@ describe("each kind's card, once the gateway's wait is over", () => {
       "15 minutes",
       "1 hour",
     ]);
+  });
+
+  it("offers the options the step keeps of the call", () => {
+    const kept = step({});
+    kept.args = projectArgs(kept.args);
+    expect(cards([run([kept])])[0]!.questions[0]!.options).toEqual(["Lake loop", "Ridge trail"]);
   });
 
   it("a question left waiting when its run ended (a gateway restart) is open; one answered, still waiting, or refused is not a late card", () => {

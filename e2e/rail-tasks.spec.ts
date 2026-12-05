@@ -917,7 +917,7 @@ test("a question that needs an answer stays open past its wait, keeps its task w
     timeout: 90_000,
   });
   const card = page.getByTestId("late-question-card");
-  await expect(card).toHaveAttribute("data-state", "open");
+  await expect(card).toHaveAttribute("data-late", "open");
   await expect(page.getByTestId("transcript")).not.toContainText("Expired");
   await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/, {
     timeout: 30_000,
@@ -926,7 +926,7 @@ test("a question that needs an answer stays open past its wait, keeps its task w
   await reload(page);
   await unfold(page, "Pip");
   await taskRow(page, task.title).click();
-  await expect(card).toHaveAttribute("data-state", "open", { timeout: 30_000 });
+  await expect(card).toHaveAttribute("data-late", "open", { timeout: 30_000 });
   await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/);
   // A late answer is one message in the person's own conversation; the bot acts on it.
   await card.getByRole("radio", { name: /Lake loop/ }).click();
@@ -937,7 +937,7 @@ test("a question that needs an answer stays open past its wait, keeps its task w
   await expect(page.getByText("Got it: Lake loop. Planning that now.")).toBeVisible({
     timeout: 60_000,
   });
-  await expect(card).toHaveAttribute("data-state", "answered");
+  await expect(card).toHaveAttribute("data-late", "answered");
   await expect(taskRow(page, task.title)).not.toHaveAccessibleName(/, needs you$/, {
     timeout: 30_000,
   });

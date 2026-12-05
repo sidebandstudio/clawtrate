@@ -2637,7 +2637,24 @@ export function projectArgs(args: unknown): Rec | null {
   if (!r) return null;
   // A patch's input is read for its file lines only.
   const input = typeof r.input === "string" ? patchHeads(r.input) : undefined;
-  const base = input !== undefined ? { ...r, input } : r;
+  // A question's options are kept as their labels, one level up, so a late card can offer them
+  // (`late-questions.ts`) within the depth kept.
+  const questions = Array.isArray(r.questions)
+    ? r.questions.map((each) => {
+        const question = rec(each);
+        return question && Array.isArray(question.options)
+          ? {
+              ...question,
+              options: question.options.map((option) => str(rec(option)?.label) ?? option),
+            }
+          : each;
+      })
+    : undefined;
+  const base = {
+    ...r,
+    ...(input !== undefined ? { input } : {}),
+    ...(questions !== undefined ? { questions } : {}),
+  };
   const attempts: Array<[number, number, number]> = [
     [512, 32, 4],
     [160, 16, 3],

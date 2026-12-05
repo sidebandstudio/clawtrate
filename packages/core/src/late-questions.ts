@@ -116,7 +116,8 @@ function itemsOf(args: RawRecord | null | undefined): LateQuestionItem[] {
     const question = str(item?.question)?.trim();
     if (!item || !question) return [];
     const options = (Array.isArray(item.options) ? item.options : [])
-      .map((option) => str(asRecord(option)?.label)?.trim())
+      // As the bot wrote them, `{label}`, or as the step keeps them, the label alone.
+      .map((option) => (str(option) ?? str(asRecord(option)?.label))?.trim())
       .filter((label): label is string => !!label);
     return [{ id: str(item.id)?.trim() ?? "", question, options }];
   });

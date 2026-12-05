@@ -47,7 +47,9 @@ export function LateQuestionCard({ card, domId }: { card: LateQuestion; domId: s
     <section
       className="card request"
       data-kind="question"
-      data-state={card.state}
+      // Drawn as a question that waits until it is answered; `data-late` says which stage.
+      data-state={settled ? "answered" : "pending"}
+      data-late={card.state}
       data-pending={card.state === "open" ? "true" : undefined}
       id={domId}
       tabIndex={-1}
