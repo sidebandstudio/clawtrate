@@ -17,6 +17,7 @@
       - progressbar "OpenClaw update"
       - text: "Step 6 of 8, restarting: waiting for the gateway to come back"
       - status: "Updating OpenClaw to 2026.11.6: step 6 of 8, restarting."
+    - button "Credits and licenses"
 - region "Conversation":
   - status "Updating OpenClaw to 2026.11.6 · showing saved messages":
     - strong: Updating OpenClaw
