@@ -113,6 +113,12 @@ const SHOTS: Shot[] = [
   { name: "late-question-default", scene: "late-question-default", rows: "F-302" },
   { name: "late-question-plain", scene: "late-question-plain", rows: "F-302" },
   {
+    name: "late-question-closed",
+    scene: "late-question-closed",
+    rows: "F-302",
+    prepare: async () => undefined,
+  },
+  {
     name: "messaged-folded",
     scene: "messaged-working",
     rows: "F-119 F-122",

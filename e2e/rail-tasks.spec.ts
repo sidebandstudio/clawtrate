@@ -908,8 +908,8 @@ test("F-021: a question from a run puts its bot in waiting for you until it is a
   await expect(pip).not.toHaveAccessibleName(/waiting for you/, { timeout: 30_000 });
 });
 
-test("a question that needs an answer stays open past its wait, keeps its task waiting, and takes a late answer", async () => {
-  test.setTimeout(240_000);
+test("F-670: a question that needs an answer stays open past its wait, keeps its task waiting, takes one late answer from two windows, and a reset task no longer waits", async () => {
+  test.setTimeout(420_000);
   const task = await ownTask("pip", "Pip", "Needs me");
   await sendInTask(page, task.title, "#ask-needs");
   // Nobody answers in the gateway's 30 seconds: the bot says it is waiting, the card stays open.
@@ -928,17 +928,52 @@ test("a question that needs an answer stays open past its wait, keeps its task w
   await taskRow(page, task.title).click();
   await expect(card).toHaveAttribute("data-late", "open", { timeout: 30_000 });
   await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/);
-  // A late answer is one message in the person's own conversation; the bot acts on it.
-  await card.getByRole("radio", { name: /Lake loop/ }).click();
+  // The other window shows the same open card.
+  await unfold(second, "Pip");
+  await taskRow(second, task.title).click();
+  const other = second.getByTestId("late-question-card");
+  await expect(other).toHaveAttribute("data-late", "open", { timeout: 30_000 });
+  // Both press, one after the other before either has seen the other's message: one message.
+  await Promise.all([
+    card.getByRole("radio", { name: /Lake loop/ }).click(),
+    other.getByRole("radio", { name: /Ridge trail/ }).click(),
+  ]);
   await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
-    'About your question "Which route should I plan for Saturday?": Lake loop',
+    'About your question "Which route should I plan for Saturday?":',
     { timeout: 30_000 },
   );
-  await expect(page.getByText("Got it: Lake loop. Planning that now.")).toBeVisible({
+  await expect(
+    page.getByText(/^Got it: (Lake loop|Ridge trail)\. Planning that now\.$/),
+  ).toBeVisible({
     timeout: 60_000,
   });
-  await expect(card).toHaveAttribute("data-late", "answered");
+  const history = await gatewayCall<{ messages: Array<{ role: string; content: unknown }> }>(
+    "chat.history",
+    { sessionKey: task.key, limit: 40 },
+  );
+  const late = history.messages.filter(
+    (each) => each.role === "user" && JSON.stringify(each.content).includes("About your question"),
+  );
+  expect(late).toHaveLength(1);
+  // Closed for good: one line, nothing offered.
+  await expect(card).toHaveAttribute("data-late", "closed");
+  await expect(card).toHaveText(/^Pip asked·Which route should I plan for Saturday\?$/);
   await expect(taskRow(page, task.title)).not.toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+
+  // Another task waits the same way, and is reset on the gateway: its new session isn't waiting.
+  const again = await ownTask("pip", "Pip", "Needs me again");
+  await sendInTask(page, again.title, "#ask-needs");
+  // Past its wait, so only the hint keeps it waiting.
+  await expect(page.getByText("I'll wait for your answer before I plan the route.")).toBeVisible({
+    timeout: 90_000,
+  });
+  await expect(taskRow(page, again.title)).toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+  await gatewayCall("sessions.reset", { key: again.key });
+  await expect(taskRow(page, again.title)).not.toHaveAccessibleName(/, needs you$/, {
     timeout: 30_000,
   });
 });

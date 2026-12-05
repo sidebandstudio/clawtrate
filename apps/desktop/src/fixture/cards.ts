@@ -88,6 +88,7 @@ export const CARD_SCENES = [
   "late-question-needs",
   "late-question-default",
   "late-question-plain",
+  "late-question-closed",
   "messaged-started",
   "messaged-approval",
   "messaged-sent",
@@ -825,6 +826,8 @@ function build(
       return { b: lateAsked(now, "default_keep", 3600) };
     case "late-question-plain":
       return { b: lateAsked(now, "keep", 40) };
+    case "late-question-closed":
+      return { b: lateAsked(now, "needs_keep", 3600) };
 
     case "messaged-started":
       return { b: messaged(now) };
@@ -1202,6 +1205,15 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
           },
         ]
       : [];
+  // The person wrote after the question: its card folds to one line.
+  if (name === "late-question-closed")
+    items.push({
+      id: "u-after",
+      role: "user",
+      timestamp: now - MINUTE,
+      blocks: [{ kind: "text", text: "Keep it a week." }],
+      model: null,
+    });
   if (name === "incoming-line") {
     items.push({
       id: "m-late:1",
@@ -1217,6 +1229,8 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
     mcpTools: extra?.mcpTools ?? {},
     interSession,
     sessionKey: task,
+    // A late question's press names the session its record is of.
+    ...(name.startsWith("late-question") ? { sessionId: "s-cache" } : {}),
     status: "ready",
     items,
     error: null,
