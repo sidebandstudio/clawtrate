@@ -908,7 +908,7 @@ test("F-021: a question from a run puts its bot in waiting for you until it is a
   await expect(pip).not.toHaveAccessibleName(/waiting for you/, { timeout: 30_000 });
 });
 
-test("F-670: a question that needs an answer stays open past its wait, keeps its task waiting, takes one late answer from two windows, and a reset task no longer waits", async () => {
+test("F-672: a question that needs an answer stays open past its wait, keeps its task waiting, takes one late answer from two windows, and a reset task no longer waits", async () => {
   test.setTimeout(420_000);
   const task = await ownTask("pip", "Pip", "Needs me");
   await sendInTask(page, task.title, "#ask-needs");
