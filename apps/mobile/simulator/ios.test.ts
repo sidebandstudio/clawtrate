@@ -6341,20 +6341,14 @@ describe("the iOS app", () => {
       { posture: "wide", titles: ["Aspen", "Willow"] },
     ] as const;
     const shootDraft = async (name: string) => {
-      if (!process.env.CLAWTRATE_IOS_SHOTS || !canUnfold) return shoot(name);
-      try {
-        for (const appearance of ["light", "dark"] as const) {
-          simctlOnce(["ui", env.device, "appearance", appearance]);
-          // The Duo can still have the old frame on screen after changing appearance.
-          await until(`the draft to draw in ${appearance}`, async () => {
-            const [red] = screen(390)(12, 36);
-            return red !== undefined && red < 128 === (appearance === "dark");
-          });
-          await shoot(name, appearance);
-        }
-      } finally {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      }
+      if (!canUnfold) return shoot(name);
+      // The Duo can still have the old frame on screen after changing appearance.
+      return shoot(name, (appearance) =>
+        until(`the draft to draw in ${appearance}`, async () => {
+          const [red] = screen(390)(12, 36);
+          return red !== undefined && red < 128 === (appearance === "dark");
+        }),
+      );
     };
     try {
       for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
@@ -6424,23 +6418,34 @@ describe("the iOS app", () => {
           } else {
             // Maestro sees the inner display's hierarchy, but its input still goes to the
             // outer display. Carry the live draft onto the inner display for the layout check.
+            if (posture === "wide" && size === "ax5")
+              await steps(`${name}-dismiss-keyboard`, ["hideKeyboard", still]);
             await duoPosture(posture);
             try {
-              await until(`the ${posture} draft chip to sit above the field`, async () => {
-                const boxes = await layout();
-                const composer = boxes.get("composer")?.[0];
-                const chip = boxes
-                  .get(remove.id)
-                  ?.find(({ text }) => text === `Remove task, ${task.title}`);
-                return (
-                  boxes.has("conversation-list") &&
-                  composer &&
-                  chip &&
-                  chip.y2 <= composer.y1 &&
-                  chip.x1 >= composer.x1 &&
-                  chip.x2 <= composer.x2
-                );
-              });
+              let observed = "";
+              await until(
+                () => `the ${posture} draft chip to sit above the field (${observed})`,
+                async () => {
+                  const boxes = await layout();
+                  const composer = boxes.get("composer")?.[0];
+                  const chip = boxes
+                    .get(remove.id)
+                    ?.find(({ text }) => text === `Remove task, ${task.title}`);
+                  observed = JSON.stringify({
+                    list: boxes.has("conversation-list"),
+                    composer,
+                    chip,
+                  });
+                  return (
+                    boxes.has("conversation-list") &&
+                    composer &&
+                    chip &&
+                    chip.y2 <= composer.y1 &&
+                    chip.x1 >= composer.x1 &&
+                    chip.x2 <= composer.x2
+                  );
+                },
+              );
               await shootDraft(`${name}-draft`);
             } finally {
               await duoPosture("folded");

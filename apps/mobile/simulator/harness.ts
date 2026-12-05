@@ -4122,22 +4122,31 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode. Returns true when it takes
- * a screenshot.
+ * when the caller already checked the rendered pixels in that mode, or a callback
+ * that waits for the screen to draw in each mode. Returns true when it takes a screenshot.
  */
-export async function shoot(name: string, drawn?: "light" | "dark") {
+export async function shoot(
+  name: string,
+  drawn?: "light" | "dark" | ((appearance: "light" | "dark") => Promise<unknown>),
+) {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
-    if (!drawn) {
-      simctl("ui", env.device, "appearance", appearance);
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+  const mode = typeof drawn === "string" ? drawn : null;
+  try {
+    for (const appearance of mode ? [mode] : (["light", "dark"] as const)) {
+      if (!mode) {
+        simctl("ui", env.device, "appearance", appearance);
+        if (typeof drawn === "function") await drawn(appearance);
+        else await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+      screenshot(join(dir, `${name}-${appearance}.png`));
     }
-    screenshot(join(dir, `${name}-${appearance}.png`));
+  } finally {
+    if (!mode) {
+      simctl("ui", env.device, "appearance", "light");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
-  if (drawn) return true;
-  simctl("ui", env.device, "appearance", "light");
-  await new Promise((resolve) => setTimeout(resolve, 1000));
   return true;
 }
