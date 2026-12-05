@@ -34,7 +34,7 @@ import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
+import { planFirst, providerTiles, tileLine, type ProviderTile } from "./provider-tiles.ts";
 import {
   accountName,
   flowWords,
@@ -222,6 +222,9 @@ export function useConnect({
   const [moreTiles, setMoreTiles] = useState(false);
   const [leftTile, setLeftTile] = useState<string | null>(null);
   const firstMoreRef = useRef<HTMLButtonElement>(null);
+  // A plan's tile shows its listed ways first, the rest behind its own "Show more": for this tile.
+  const [moreWays, setMoreWays] = useState<string | null>(null);
+  const firstMoreWayRef = useRef<HTMLButtonElement>(null);
   // Why the last Disconnect of a sign-in's account was refused, said under it.
   const [dropError, setDropError] = useState<string | null>(null);
   // Put back of the model a setup sign-in gave the bot (#932).
@@ -387,6 +390,17 @@ export function useConnect({
   // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
     const tile = tiles.find((each) => each.key === where.tile);
+    // A plan's tile: its listed ways first, every other behind "Show more", as on the first
+    // screen. Any other tile shows all its ways.
+    const ways = tile?.methods ?? [];
+    const planWays = tile?.plan ? ways.filter((each) => each.method.billing === "plan") : ways;
+    const hiddenWays =
+      ways.length - planWays.length + (tile?.keyProvider && planWays !== ways ? 1 : 0);
+    const showWays = hiddenWays === 0 || moreWays === where.tile;
+    const listedWays = showWays
+      ? [...planWays, ...ways.filter((each) => !planWays.includes(each))]
+      : planWays;
+    const firstHiddenWay = planWays.length;
     const back = () => {
       setLeftTile(where.tile);
       setWhere({ view: "methods" });
@@ -398,9 +412,10 @@ export function useConnect({
         <>
           <p className="b-lead">Choose how to sign in.</p>
           <ul className="b-choices" aria-label={`Ways to sign in to ${tile?.name ?? ""}`}>
-            {(tile?.methods ?? []).map(({ method: m, name }) => (
+            {listedWays.map(({ method: m, name }, index) => (
               <li key={m.id}>
                 <button
+                  ref={index === firstHiddenWay ? firstMoreWayRef : undefined}
                   type="button"
                   className="b-choice"
                   data-method={m.id}
@@ -419,9 +434,10 @@ export function useConnect({
                 </button>
               </li>
             ))}
-            {tile?.keyProvider && (
+            {tile?.keyProvider && showWays && (
               <li>
                 <button
+                  ref={listedWays.length === firstHiddenWay ? firstMoreWayRef : undefined}
                   type="button"
                   className="b-choice"
                   data-method="api-key"
@@ -440,6 +456,20 @@ export function useConnect({
               </li>
             )}
           </ul>
+          {!showWays && (
+            <button
+              type="button"
+              className="b-more"
+              onClick={() => {
+                setMoreWays(where.tile);
+                // The button goes once pressed: focus moves to the first way it showed.
+                requestAnimationFrame(() => firstMoreWayRef.current?.focus());
+              }}
+            >
+              Show more
+              <ChevronIcon />
+            </button>
+          )}
         </>
       ),
       foot: admin ? null : (
@@ -454,11 +484,12 @@ export function useConnect({
   }
 
   if (where.view === "methods") {
-    // The first few tiles, the rest behind "Show more"; all of them when the tile last left is
-    // among the rest, so that it can take focus again.
-    const hidden = tiles.slice(FIRST_TILES);
-    const showAll = moreTiles || hidden.some((tile) => tile.key === leftTile);
-    const shown = showAll ? tiles : tiles.slice(0, FIRST_TILES);
+    // The tiles of a plan the person already pays for, the rest behind "Show more"; all of them
+    // when there is no plan's tile, or the tile last left is among the rest, so that it can take
+    // focus again.
+    const { first, rest: hidden } = planFirst(tiles);
+    const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
+    const shown = showAll ? [...first, ...hidden] : first;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -473,15 +504,12 @@ export function useConnect({
       else setWhere({ view: "provider", tile: tile.key });
     };
     const tileButton = (tile: ProviderTile, index: number) => {
-      const notes = [
-        tile.connected ? "Connected" : null,
-        tile.keyProvider && tile.methods.length === 0 ? "API key" : null,
-        tile.perToken ? "Billed per token" : null,
-      ].filter((note) => note !== null);
+      const line = tileLine(tile);
+      const notes = line === null ? [] : [line];
       return (
         <li key={tile.key}>
           <button
-            ref={index === FIRST_TILES ? firstMoreRef : undefined}
+            ref={index === first.length ? firstMoreRef : undefined}
             type="button"
             className="b-tile"
             data-tile={tile.key}

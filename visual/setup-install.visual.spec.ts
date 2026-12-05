@@ -3,7 +3,7 @@
 // approved baseline at 1440 px and the phone, in the default dark theme.
 // The interaction checks cover what the screens say, where the buttons lead and what the host is asked.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, picture, settle, SIZES } from "./fixture.ts";
 
 const STATES = [
   "install-first",
@@ -62,7 +62,7 @@ for (const size of SHOWN) {
         await expect(page.getByTestId("setup")).toBeVisible();
         await settle(page);
         const name = state.replace(/^install-/, "");
-        await expect(page).toHaveScreenshot(`install-${name}-${theme}-${size.name}.png`);
+        await picture(page, `install-${name}-${theme}-${size.name}.png`);
       });
     }
     test("F-501: about setting up OpenClaw", async ({ page }) => {
@@ -70,7 +70,7 @@ for (const size of SHOWN) {
       await page.getByRole("button", { name: "About setting up OpenClaw" }).focus();
       await expect(page.getByRole("note")).toBeVisible();
       await settle(page);
-      await expect(page).toHaveScreenshot(`install-about-${theme}-${size.name}.png`);
+      await picture(page, `install-about-${theme}-${size.name}.png`);
     });
     test("F-504 F-505: the new gateway is connected and asks for an account", async ({ page }) => {
       await openFixture(page, "setup=install-ready", theme);
@@ -80,7 +80,7 @@ for (const size of SHOWN) {
         page.getByTestId("new-bot").getByRole("heading", { name: "Connect an account" }),
       ).toBeVisible();
       await settle(page);
-      await expect(page).toHaveScreenshot(`install-connected-${theme}-${size.name}.png`);
+      await picture(page, `install-connected-${theme}-${size.name}.png`);
     });
   });
 }

@@ -16,10 +16,12 @@ import type {
   ClaudePlanName,
   ConnectionState,
 } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { CheckIcon, WarnIcon } from "../icons.tsx";
+import { WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { Note } from "./parts.tsx";
 import {
   errorText,
@@ -38,26 +40,36 @@ export type ClaudePlanTarget =
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
-/** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
-export function ClaudePlanOffer(props: {
+/**
+ * Where the offer sits on its page. Found (Claude Code signed in to a plan), it comes first: its
+ * row, then `whenFound`, then `before`. Otherwise `instead`, then `before`, then the offer at the
+ * foot. Before the host has said, and where it can't look, only `instead` and `before`.
+ */
+type Placing = {
+  /** What the page shows before the offer's foot section, found or not (the provider tiles). */
+  before?: ReactNode;
+  /** What the found row takes the place of ("No accounts yet"). */
+  instead?: ReactNode;
+  /** What follows the found row only (a quiet Connect an account). */
+  whenFound?: ReactNode;
+  /** Told whether the host found the plan: the page's other buttons turn quiet then. */
+  onFound?: (found: boolean) => void;
+};
+
+type OfferProps = {
   target: ClaudePlanTarget;
   connection: ConnectionState;
   announce: (text: string) => void;
-}) {
+} & Placing;
+
+/** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
+export function ClaudePlanOffer(props: OfferProps) {
   const { connection, target } = props;
   const key = `${connection.gatewayId}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
   return <Offer key={key} {...props} />;
 }
 
-function Offer({
-  target,
-  connection,
-  announce,
-}: {
-  target: ClaudePlanTarget;
-  connection: ConnectionState;
-  announce: (text: string) => void;
-}) {
+function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
   const bridge = useBridge();
   const { check, again: checkAgain } = useClaudeCodeCheck();
   const [openedOn] = useState(() => shownStamp(connection));
@@ -70,9 +82,25 @@ function Offer({
   const bot = target.kind === "bot" ? target.bot : null;
   // Undo only while the host says a move of its making stands for this bot.
   const move = bot ? (standing.findLast((each) => each.botId === bot.id) ?? null) : null;
+  const found = check?.status === "plan";
+  useEffect(() => onFound?.(found), [onFound, found]);
+  const tipId = useId();
+  // Focus follows a move on a bot's Connect page: to the working line, then to its result while
+  // the person is still there.
+  const workingRef = useRef<HTMLParagraphElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusResult = useRef(false);
+  useEffect(() => {
+    if (working) workingRef.current?.focus();
+    else if (focusResult.current) {
+      focusResult.current = false;
+      sectionRef.current?.focus();
+    }
+  }, [working]);
 
-  // Where the host can't look, or before it has said, nothing is offered.
-  if (!check || check.status === "unavailable") return null;
+  // Where the host can't look, or before it has said, nothing is offered. The page's own part
+  // (`before`) keeps one place whatever the check says, so a late answer never redraws it.
+  if (!check || check.status === "unavailable") return placed(null, instead, before, null);
 
   const use = async () => {
     if (target.kind === "choose") {
@@ -91,6 +119,7 @@ function Offer({
     }
     const found = await ask();
     if (!live.current) return;
+    focusResult.current = document.activeElement === workingRef.current;
     setWorking(false);
     const now = found.findLast((each) => each.botId === target.bot.id);
     if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
@@ -122,7 +151,7 @@ function Offer({
   let body: ReactNode;
   if (working && bot)
     body = (
-      <p className="b-lead" role="status" aria-busy="true">
+      <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} ref={workingRef}>
         {W.pointing(bot.name)}
       </p>
     );
@@ -157,28 +186,41 @@ function Offer({
       </Note>
     );
   else if (check.status === "plan") {
+    // Found first: one row, the plan's name, one grey line, the "i" with what changes, and Use.
     const admin = connection.canAdmin;
     body = (
       <>
-        <Note icon={<CheckIcon />} testId="claude-plan-status">
-          <p>{W.signedIn(check.plan)}</p>
-        </Note>
-        <ul className="b-changes" data-testid="claude-plan-changes">
-          {W.changes.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
+        <ul className="b-choices" data-testid="claude-plan-status">
+          <li>
+            <div className="b-choice">
+              <ProviderLogo logo="claude" name="Claude" />
+              <span className="b-choice-text">
+                <span className="b-choice-title">
+                  {W.planChosen(check.plan)}
+                  <InfoTip id={tipId} about={W.changesTitle} />
+                </span>
+                <span className="b-choice-sub b-wrap">{W.foundLine}</span>
+              </span>
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="sm"
+                disabled={!admin}
+                onClick={() => void use()}
+              >
+                {W.useFound}
+              </button>
+            </div>
+          </li>
         </ul>
-        <div className="b-actions">
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            disabled={!admin}
-            onClick={() => void use()}
-          >
-            {W.use}
-          </button>
-        </div>
+        <InfoCard id={tipId} block>
+          <ul className="b-changes" data-testid="claude-plan-changes">
+            {W.changes.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </InfoCard>
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
@@ -212,14 +254,53 @@ function Offer({
     );
   }
 
-  return (
-    <section className="b-plan-offer" data-testid="claude-plan-offer" aria-label={W.title}>
+  if (found)
+    return placed(
+      <section
+        className="b-plan-offer"
+        data-placed="first"
+        data-testid="claude-plan-offer"
+        aria-label={W.title}
+        tabIndex={-1}
+        ref={sectionRef}
+      >
+        {body}
+      </section>,
+      whenFound,
+      before,
+      null,
+    );
+  return placed(
+    null,
+    instead,
+    before,
+    <section
+      className="b-plan-offer"
+      data-testid="claude-plan-offer"
+      aria-label={W.title}
+      tabIndex={-1}
+      ref={sectionRef}
+    >
       <h4 className="b-group">{W.title}</h4>
       <p className="b-hint">{W.entryLine}</p>
       {body}
-    </section>
+    </section>,
   );
 }
+
+/**
+ * The offer's page in four fixed places: the found offer, what goes with it or what it takes the
+ * place of, the page's own part, and the offer at the foot. The page's own part is always third,
+ * so whatever the check answers, and whenever, it is never drawn anew.
+ */
+const placed = (top: ReactNode, beside: ReactNode, page: ReactNode, foot: ReactNode) => (
+  <>
+    {top}
+    {beside}
+    {page}
+    {foot}
+  </>
+);
 
 /** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */
 async function undoMove(

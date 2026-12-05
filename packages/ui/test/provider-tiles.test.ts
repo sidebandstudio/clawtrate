@@ -4,6 +4,7 @@
 // each, without its scripted plugin's provider), and what happens to one the app doesn't know.
 
 import {
+  signInBilling,
   providerName,
   readKeyProviders,
   readMethods,
@@ -12,7 +13,7 @@ import {
   type GatewayAccount,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { FIRST_TILES, KNOWN_PROVIDERS, providerTiles } from "../src/bots/provider-tiles.ts";
+import { KNOWN_PROVIDERS, planFirst, providerTiles, tileLine } from "../src/bots/provider-tiles.ts";
 
 /** OpenClaw 2026.10.6's sign-ins, as its gateway sends them. */
 const OPENCLAW_2026_10_6 = [
@@ -314,16 +315,75 @@ describe("Connect an account: one tile per provider", () => {
     ).toEqual(offered.sort());
   });
 
-  it("shows the first six, most used first, whole rows of one, two or three; the rest wait behind Show more", () => {
-    expect(FIRST_TILES).toBe(6);
-    const names = (capabilities: unknown[]) => shape(capabilities).map((tile) => tile.name);
-    // On 2026.10.6 every tile is among the first; on 2026.11.10 only OpenCode Go waits.
-    expect(names([...OPENCLAW_2026_10_6, ANTHROPIC]).slice(FIRST_TILES)).toEqual([]);
-    expect(names([...OPENCLAW_2026_11_10, ANTHROPIC]).slice(FIRST_TILES)).toEqual(["OpenCode Go"]);
-    // Every tile that was among the first four before Claude came is still among the first.
-    const first = names([...OPENCLAW_2026_11_10, ANTHROPIC]).slice(0, FIRST_TILES);
-    for (const name of ["OpenAI", "GitHub Copilot", "xAI", "OpenRouter"])
-      expect(first, name).toContain(name);
+  it("puts the tiles of a plan's sign-in first, in the app's list's order; every other waits behind Show more", () => {
+    const split = (capabilities: unknown[]) => {
+      const methods = readMethods(capabilities as Record<string, unknown>[]);
+      const { first, rest } = planFirst(providerTiles(methods, [], keysOf(capabilities)));
+      return { first: first.map((tile) => tile.name), rest: rest.map((tile) => tile.name) };
+    };
+    // The gateway lists providers by id; the app's list sets the order whatever the gateway's.
+    const ultra = {
+      provider: "google",
+      loginOptions: [
+        { id: "google/google-ai-ultra", label: "AI Ultra", groupLabel: "Google", kind: "oauth" },
+      ],
+    };
+    const order = {
+      first: ["OpenAI", "Google", "GitHub Copilot", "xAI", "MiniMax", "OpenCode Go"],
+    };
+    expect(split([...OPENCLAW_2026_11_10, ultra, ANTHROPIC])).toMatchObject(order);
+    expect(split([ultra, ...[...OPENCLAW_2026_11_10].reverse(), ANTHROPIC])).toMatchObject(order);
+    // Behind Show more, in the order they have: Claude takes a key alone; OpenRouter's sign-in
+    // saves a key billed per token.
+    expect(split([...OPENCLAW_2026_11_10, ANTHROPIC]).rest).toEqual(["Claude", "OpenRouter"]);
+    // 2026.10.6 has no OpenCode Go sign-in: nothing the gateway doesn't offer is drawn.
+    expect(split(OPENCLAW_2026_10_6).first).not.toContain("OpenCode Go");
+    // A sign-in the list doesn't know, a plugin's own, waits behind Show more.
+    const plugin = {
+      provider: "nimbus",
+      loginOptions: [{ id: "nimbus/nimbus-device", label: "Nimbus", kind: "device-code" }],
+    };
+    expect(split([plugin, ...OPENCLAW_2026_11_10]).rest).toContain("Nimbus");
+  });
+
+  it("knows a sign-in only by its exact id and provider: a plan, per token, or nothing known", () => {
+    expect(signInBilling("openai", "openai/openai")).toBe("plan");
+    expect(signInBilling("openrouter", "openrouter/openrouter-oauth")).toBe("per-token");
+    // On the list, but under another provider than the gateway's.
+    expect(signInBilling("acme", "openai/openai")).toBe(null);
+    expect(signInBilling("acme", "openrouter/openrouter-oauth")).toBe(null);
+    for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"])
+      expect(signInBilling("openai", id), id).toBe(null);
+    // A typed key is never on the list, even with a listed id.
+    const methods = readMethods([
+      {
+        provider: "openai",
+        loginOptions: [{ id: "openai/openai", label: "Key", kind: "secret" }],
+      },
+    ]);
+    expect(methods.every((m) => m.billing === null)).toBe(true);
+  });
+
+  it("draws one grey line on a tile: Connected, else Billed per token where that is known, else none", () => {
+    const tiles = providerTiles(
+      readMethods([...OPENCLAW_2026_11_10, ANTHROPIC]),
+      [account("anthropic:work")],
+      keysOf([...OPENCLAW_2026_11_10, ANTHROPIC]),
+    );
+    const line = (name: string) => tileLine(tiles.find((tile) => tile.name === name)!);
+    // Connected says so and nothing else, a key-only tile too.
+    expect(line("Claude")).toBe("Connected");
+    expect(line("OpenRouter")).toBe("Billed per token");
+    expect(line("OpenAI")).toBe(null);
+    // A sign-in the list doesn't know is never labelled.
+    const plugin = providerTiles(
+      readMethods([
+        { provider: "nimbus", loginOptions: [{ id: "nimbus/x", label: "N", kind: "oauth" }] },
+      ]),
+      [],
+    );
+    expect(tileLine(plugin[0]!)).toBe(null);
+    expect(tileLine({ connected: false, perToken: true })).toBe("Billed per token");
   });
 
   it("says on a provider's tile that the gateway already has an account of it, whichever id it is kept under", () => {
@@ -337,7 +397,7 @@ describe("Connect an account: one tile per provider", () => {
     ]);
   });
 
-  it("marks OpenRouter, whose sign-in saves a key, as billed per token", () => {
+  it("calls a tile billed per token only where every sign-in of it is listed so, or it takes a key alone", () => {
     const tiles = providerTiles(readMethods(OPENCLAW_2026_10_6), []);
     expect(tiles.filter((tile) => tile.perToken).map((tile) => tile.name)).toEqual(["OpenRouter"]);
   });
