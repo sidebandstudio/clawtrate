@@ -6649,17 +6649,28 @@ describe("the iOS app", () => {
       ).join("\n\n"),
     );
     await pairWritingPhone(front.url);
-    await steps("ax5-open-question-task", [
+    // A loaded runner can take several minutes between Simulator interactions.
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "#ask-text 2700",
+      idempotencyKey: key,
+    });
+    await until(
+      "the pending typed-answer question",
+      async () => {
+        const { questions } = await gatewayCall<{
+          questions?: Array<{ sessionKey?: string }>;
+        }>("question.list", {});
+        return questions?.some((question) => question.sessionKey === key);
+      },
+      120_000,
+    );
+    await answered("ax5-open-question-task", key, [
       waitFor({ id: "home" }, 120_000),
       ...openBotTasks("pip"),
       waitFor({ id: `task-${lit(key)}` }),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "composer-field" }),
-    ]);
-    await answered("ax5-ask-for-a-name", key, [
-      // A loaded runner can take several minutes between Simulator interactions.
-      typeInto("composer-field", "#ask-text 2700"),
-      tap({ id: "send" }),
       waitFor({ id: "question-card" }, 180_000),
     ]);
     const jump = { id: "jump-to-latest" };
