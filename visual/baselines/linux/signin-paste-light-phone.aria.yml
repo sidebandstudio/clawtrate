@@ -68,10 +68,10 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Sign in to ChatGPT in the browser":
+- dialog "Sign in to OpenAI":
   - banner:
     - button "Back to sign-in methods"
-    - heading "Sign in to ChatGPT in the browser" [level=2]
+    - heading "Sign in to OpenAI" [level=2]
     - button "Close"
   - text: OpenAI Open a page, then paste a code back here
   - list:

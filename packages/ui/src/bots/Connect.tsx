@@ -425,12 +425,12 @@ export function useConnect({
 
   // --- Choosing how -------------------------------------------------------------
   const tiles = providerTiles(accounts.methods, accounts.accounts, accounts.keyProviders);
-  // A provider as the picker names it: Clawtrate's name for it, or the gateway's own when it has
-  // none (`providerLabel`), never a method's label.
-  const shownName = (provider: string, methodId?: string) =>
-    tiles.find((each) => each.methods.some((way) => way.method.id === methodId))?.name ??
-    tiles.find((each) => each.methods.some((way) => way.method.provider === provider))?.name ??
-    accounts.methods.find((each) => each.provider === provider)?.providerLabel ??
+  // A provider by name: Clawtrate's name for one it knows, the gateway's own (`providerLabel`) for
+  // one it doesn't, never a method's label.
+  const shownName = (provider: string) =>
+    (KNOWN_PROVIDERS.some((each) => each.providers.includes(provider))
+      ? null
+      : accounts.methods.find((each) => each.provider === provider)?.providerLabel) ??
     providerName(provider);
 
   if (waitingForGateway) {
@@ -1138,11 +1138,8 @@ export function useConnect({
   const who = providerName(current?.provider ?? chosen?.provider ?? "");
   const plan = (current?.flow ?? chosen?.flow) === "token";
   // The card's top says the way, so the title names the provider alone (`shownName`).
-  const providerTitle =
-    tiles.find((each) => each.key === where.tile)?.name ??
-    ((current?.provider ?? chosen?.provider)
-      ? shownName(current?.provider ?? chosen?.provider ?? "", where.method)
-      : "");
+  const flowProvider = current?.provider ?? chosen?.provider ?? "";
+  const providerTitle = flowProvider ? shownName(flowProvider) : "";
   const title = plan
     ? "Connect your Claude plan"
     : providerTitle

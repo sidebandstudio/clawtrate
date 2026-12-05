@@ -107,14 +107,12 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Sign in to GitHub Copilot Enterprise":
+- dialog "Sign in to GitHub Copilot":
   - banner:
     - button "Back to sign-in methods"
-    - heading "Sign in to GitHub Copilot Enterprise" [level=2]
+    - heading "Sign in to GitHub Copilot" [level=2]
     - button "Close"
-  - text: GitHub Copilot Your company's GitHub address, then a code
-  - paragraph: Enter your company's GitHub address. The gateway then shows a code to enter there.
-  - text: GitHub Enterprise address
+  - text: GitHub Copilot Your company's GitHub address, then a code GitHub Enterprise address
   - textbox "GitHub Enterprise address":
     - /placeholder: github.example.com
   - paragraph: If your plan belongs to a team or organisation, usage past its allowance may be billed to them.

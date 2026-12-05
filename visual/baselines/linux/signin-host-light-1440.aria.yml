@@ -107,10 +107,10 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Sign in to Sign in with ChatGPT":
+- dialog "Sign in to OpenAI":
   - banner:
     - button "Back to sign-in methods"
-    - heading "Sign in to Sign in with ChatGPT" [level=2]
+    - heading "Sign in to OpenAI" [level=2]
     - button "Close"
   - text: OpenAI Finishes in a browser on the gateway's machine
   - paragraph: "This sign-in finishes on the gateway's machine: OpenAI sends your browser back to an address there. The gateway says:"

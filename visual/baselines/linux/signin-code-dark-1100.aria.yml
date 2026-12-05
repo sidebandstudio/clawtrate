@@ -122,7 +122,7 @@
       - button "Cancel"
       - paragraph: sign-in.example
     - listitem:
-      - paragraph: Enter this code there, and approve.
+      - paragraph: Enter this code there and approve
       - group "Code QK4F 7PZD":
         - code: QK4F-7PZD
         - button "Copy code"
