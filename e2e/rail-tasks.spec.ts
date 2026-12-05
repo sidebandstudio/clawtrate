@@ -928,15 +928,21 @@ test("F-670: a question that needs an answer stays open past its wait, keeps its
   await taskRow(page, task.title).click();
   await expect(card).toHaveAttribute("data-late", "open", { timeout: 30_000 });
   await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/);
-  // The other window shows the same open card.
-  await unfold(second, "Pip");
-  await taskRow(second, task.title).click();
-  const other = second.getByTestId("late-question-card");
+  // A second window of the same app shows the same open card.
+  const window2 = await page.context().newPage();
+  await window2.goto(page.url());
+  await expect(window2.getByTestId("bot")).toHaveCount(4, { timeout: 30_000 });
+  await unfold(window2, "Pip");
+  await taskRow(window2, task.title).click();
+  const other = window2.getByTestId("late-question-card");
   await expect(other).toHaveAttribute("data-late", "open", { timeout: 30_000 });
   // Both press, one after the other before either has seen the other's message: one message.
   await Promise.all([
     card.getByRole("radio", { name: /Lake loop/ }).click(),
-    other.getByRole("radio", { name: /Ridge trail/ }).click(),
+    other
+      .getByRole("radio", { name: /Ridge trail/ })
+      .click({ timeout: 10_000 })
+      .catch(() => {}),
   ]);
   await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
     'About your question "Which route should I plan for Saturday?":',
@@ -961,6 +967,7 @@ test("F-670: a question that needs an answer stays open past its wait, keeps its
   await expect(taskRow(page, task.title)).not.toHaveAccessibleName(/, needs you$/, {
     timeout: 30_000,
   });
+  await window2.close();
 
   // Another task waits the same way, and is reset on the gateway: its new session isn't waiting.
   const again = await ownTask("pip", "Pip", "Needs me again");

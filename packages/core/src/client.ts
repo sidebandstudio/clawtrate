@@ -9303,11 +9303,14 @@ export class ClawtrateClient {
       for (const key of Object.keys(this.state.transcripts)) this.reconcileOpenQuestionsOf(key);
   }
 
-  /** A task's session as its list row says, or undefined when the list doesn't hold it. */
+  /**
+   * A task's incarnation as its list row says (`sessionOfRow`: its session id and, where the
+   * gateway gives one, its `lifecycleRevision`, which a reset changes while the id stays), or
+   * undefined when the list doesn't hold it.
+   */
   private rowSession(key: string): string | null | undefined {
     const row = this.rows.get(capId(key, MAX_ID_CHARS));
-    if (!row) return undefined;
-    return typeof row.sessionId === "string" ? row.sessionId : null;
+    return row ? sessionOfRow(row) : undefined;
   }
 
   /**
@@ -9366,8 +9369,9 @@ export class ClawtrateClient {
   private reconcileOpenQuestionsOf(key: string): void {
     const hint = this.state.openQuestions;
     const transcript = this.state.transcripts[key];
-    if (!transcript || !hint || hint.kept === null || !transcript.sessionId) return;
-    const session = transcript.sessionId;
+    // The incarnation the list shows: a reset keeps the session id and changes its revision.
+    const session = this.rowSession(key);
+    if (!transcript || !hint || hint.kept === null || !session) return;
     const open = selectLateQuestions(transcript).some((card) => card.state === "open");
     const now = this.now();
     if (reconcileOpenQuestion(hint.open, key, session, open, now) !== null)

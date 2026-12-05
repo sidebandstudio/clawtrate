@@ -2,7 +2,8 @@
 // (`late-questions.ts`). Once the gateway's question has ended, nothing the task list reads says a
 // question is open, so the app keeps a hint with the person's preferences on the gateway
 // (`users.prefs`, key `clawtrate.openQuestions`): one entry a task, `{ key, session, since }`, the
-// task's key, the gateway's own session id for it and a time. Nothing the bot wrote is in it.
+// task's key, its incarnation (the gateway's session id and its `lifecycleRevision`, which a
+// reset changes while the id stays) and a time. Nothing the bot wrote is in it.
 //
 // It is believed only for the same session: a list row whose session id differs is not waiting,
 // and the entry goes at the next write. The card is always drawn from the conversation's own
