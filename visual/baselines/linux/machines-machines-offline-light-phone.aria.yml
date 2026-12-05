@@ -8,6 +8,7 @@
     - button "The gateway's machine Connected"
     - button "media-box Last seen Today 5:11 PM"
     - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
+    - heading "Paired devices" [level=4]
     - button "Paired devices 2"
   - status
 - region "Conversation":
