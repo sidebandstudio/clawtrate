@@ -117,6 +117,9 @@ test("a thread dragged into another bot's chat is read by that bot through the g
         `#read-thread What happened in it\\?\\n\\n\\[${LINKED}\\]\\(clawtrate://thread/[0-9a-f]{64}/${LINKED_KEY}\\)`,
       ),
     );
+  const gateway = /clawtrate:\/\/thread\/([0-9a-f]{64})\//.exec(
+    (await modelCopy(READER_KEY))!,
+  )![1]!;
   // Marlow read Pip's thread with the gateway's own tool and answered from it.
   await expect(
     page.getByTestId("transcript-turn").filter({ hasText: `That thread's last answer: ${ANSWER}` }),
@@ -127,4 +130,19 @@ test("a thread dragged into another bot's chat is read by that bot through the g
     .filter({ hasText: "What happened in it?" });
   await expect(mine.locator(".thread-link")).toHaveText(LINKED);
   await expect(mine).not.toContainText("clawtrate://");
+
+  // A drop for a task the list doesn't hold, under the app's own drag type: no chip, nothing sent.
+  const sent = await page.locator('[data-testid="transcript-turn"][data-role="user"]').count();
+  await page.evaluate((data) => {
+    const transfer = new DataTransfer();
+    transfer.setData("application/x-clawtrate-thread", data);
+    const box = document.querySelector(".composer-box")!;
+    for (const name of ["dragover", "drop"])
+      box.dispatchEvent(
+        new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+      );
+  }, `[Not listed](clawtrate://thread/${gateway}/agent:pip:not-listed-${RUN})`);
+  await expect(page.getByTestId("thread-chip")).toHaveCount(0);
+  await field.press("Enter");
+  await expect(page.locator('[data-testid="transcript-turn"][data-role="user"]')).toHaveCount(sent);
 });

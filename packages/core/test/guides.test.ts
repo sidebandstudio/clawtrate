@@ -158,10 +158,10 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_880);
+    expect(GUIDES_SIZE).toBe(4_682);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444), and version 6's on a
-    // linked thread past 4,600.
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_000);
+    // linked task past 4,600.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_700);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -619,7 +619,10 @@ describe("the gateway's length limit", () => {
     for (const content of [long, olderSection("## Old\n") + long])
       for (const bot of [undefined, "pip"]) {
         const files = fakeFiles({ pip: content });
-        await keepGuidesCurrent(files.request, bot);
+        // Logged, as a refused write is.
+        expect((await keepGuidesCurrent(files.request, bot)).errors).toEqual([
+          "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.",
+        ]);
         expect(files.sets).toEqual([]);
       }
     // A lowered limit counts: 8,000 characters fit 10,000 whole; with the section they wouldn't.
@@ -1543,10 +1546,10 @@ describe("the sections earlier builds wrote", () => {
     expect(inner(v5).replace(paragraph, "")).toBe(inner(v4));
   });
 
-  it("version 6 adds only the paragraph on a thread the person links, which reads its escapes", () => {
+  it("version 6 adds only the paragraph on a task the person links, which reads its escapes", () => {
     const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
     const paragraph =
-      "**A thread your person links.** A `clawtrate://thread/` link names one of your person's threads in Clawtrate: its last part, after the gateway's 64-character identity and a `/`, is that thread's session key, once its `%XX` escapes are read as the characters they stand for (`%20` is a space). To see what's in the thread, call `sessions_history` with that key. If the read is refused or the thread is gone, say so plainly.\n\n";
+      "**Linked tasks.** In a `clawtrate://thread/<gateway>/<key>` link, `<key>` with its `%XX` escapes decoded (`%20` is a space) is a session key: read it with `sessions_history`. If that's refused or the session is gone, say so.\n\n";
     expect(WHERE_GUIDE).toContain(paragraph);
     // The link it names is the one Clawtrate writes.
     expect(paragraph).toContain(THREAD_LINK_PREFIX);
