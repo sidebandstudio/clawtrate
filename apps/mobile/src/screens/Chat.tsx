@@ -1723,7 +1723,7 @@ export function Chat({
           onLayout={({ nativeEvent }) => setNoticeHeight(nativeEvent.layout.height)}
           style={{
             flexGrow: 0,
-            flexShrink: tightChat ? 0 : 1,
+            flexShrink: 0,
             maxHeight: windowHeight * 0.2,
             zIndex: 3,
             backgroundColor: c.bg,
