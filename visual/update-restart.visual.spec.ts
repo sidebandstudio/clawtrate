@@ -7,10 +7,11 @@ import {
   contextFor,
   expect,
   openFixture,
+  OTTO_DISK,
+  picture,
   settle,
   showList,
   SIZES,
-  OTTO_DISK,
   THEMES,
 } from "./fixture.ts";
 
@@ -55,17 +56,18 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
           await page.getByRole("button", { name: "Restart to Update", exact: true }).click();
         const panel = page.getByRole(state === "confirmation" ? "alertdialog" : "dialog");
         await expect(panel).toBeVisible();
+        // No row of the page under the pointer the clicks left behind.
         await settle(page);
         expect(
           await panel.evaluate(
             (el) =>
               el.scrollWidth <= el.clientWidth &&
-              [...el.querySelectorAll("p,dd")].every(
+              [...el.querySelectorAll("p,dd,small")].every(
                 (row) => row.scrollWidth <= row.clientWidth + 1,
               ),
           ),
         ).toBe(true);
-        await expect(panel).toHaveScreenshot(`restart-${state}-${size.name}.png`);
+        await picture(panel, `restart-${state}-${size.name}.png`);
       });
     }
   });
@@ -92,12 +94,12 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
           await panel.evaluate(
             (el) =>
               el.scrollWidth <= el.clientWidth &&
-              [...el.querySelectorAll("p,dd")].every(
+              [...el.querySelectorAll("p,dd,small")].every(
                 (row) => row.scrollWidth <= row.clientWidth + 1,
               ),
           ),
         ).toBe(true);
-        await expect(panel).toHaveScreenshot(`restart-inspection-failed-${size.name}-${theme}.png`);
+        await picture(panel, `restart-inspection-failed-${size.name}-${theme}.png`);
       });
     });
 
@@ -261,7 +263,7 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             });
           });
         expect(await fixed()).toEqual([true, true, true, true]);
-        await expect(dialog).toHaveScreenshot(`restart-full-outbox-${size.name}-${height}.png`);
+        await picture(dialog, `restart-full-outbox-${size.name}-${height}.png`);
         await page.evaluate((length) => {
           const { clawtrateFixture } = window as unknown as {
             clawtrateFixture: { setState: (update: (s: ClawtrateState) => ClawtrateState) => void };

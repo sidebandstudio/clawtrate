@@ -98,7 +98,8 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
-import { listedThreads, ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
+import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
+import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -150,6 +151,7 @@ export function Shell({
   onOpenSettings,
   inert = false,
   routinesLinkRef,
+  botLinkRef,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -165,6 +167,8 @@ export function Shell({
   inert?: boolean;
   /** Set to what opens a bot's routines, for Settings, which is outside the shell. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
+  /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
+  botLinkRef?: RefObject<((botId: string) => void) | null>;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -891,6 +895,16 @@ export function Shell({
     routinesLinkRef.current = (botId) => openRoutines({ ...ROUTINES_HOME, bot: botId });
     return () => {
       routinesLinkRef.current = null;
+    };
+  });
+  useEffect(() => {
+    if (!botLinkRef) return;
+    botLinkRef.current = (botId) => {
+      setRoutines(null);
+      selection.selectBot(botId);
+    };
+    return () => {
+      botLinkRef.current = null;
     };
   });
   const closeRoutines = () => {

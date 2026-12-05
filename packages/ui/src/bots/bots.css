@@ -122,6 +122,15 @@
   font-size: 0.92em;
 }
 
+/* What a bot on Claude Code does differently (#1657): a short list, said before it is chosen. */
+.b-changes {
+  margin: 0 0 var(--space-4);
+  padding-left: 1.2em;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
 /* A small grey word above a group, as in the rail and the Work pane. */
 .b-group {
   margin: 18px 2px 8px;
@@ -2666,4 +2675,40 @@ pre.instructions-text {
 .b-note pre.instructions-text {
   margin: 8px 0;
   max-height: 200px;
+}
+
+/* OpenClaw's offer as a card row: what is out on the left, the one filled button on the right. */
+.b-update-place > .b-update {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.b-update.b-update-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+.b-update-row > .settings-card-text {
+  font-size: var(--text-md);
+}
+
+.b-update-row > .button {
+  flex: none;
+}
+
+.settings-cards > .b-update-section {
+  margin-top: 0;
+}
+
+/* On a card too narrow for the offer beside its button, the button goes under it. */
+@container (max-width: 400px) {
+  .b-update.b-update-row {
+    flex-wrap: wrap;
+  }
+
+  .b-update-row > .settings-card-text {
+    flex-basis: 100%;
+  }
 }

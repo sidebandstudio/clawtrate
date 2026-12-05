@@ -7,6 +7,16 @@
 // in an error. `withoutSecret` takes it out of anything the gateway answers.
 
 import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
+import {
+  CLAUDE_CODE_SOURCE_REFUSED,
+  CLAUDE_PROVIDER,
+  claudeCodeRoute,
+  pickClaudeModel,
+  restoredAsBefore,
+  routedAsWritten,
+  undoClaudeCodeRoute,
+  type ClaudeCodeChange,
+} from "./claude-code.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import {
   ACCOUNT_READ_CONCURRENCY,
@@ -4085,6 +4095,97 @@ export class AccountsEngine {
   }
 
   /** The bot's model and effort, keeping its account. `beforeSend` as for `changeAccount`. */
+  // Claude Code (#1657) ------------------------------------------------------------------
+
+  /**
+   * Point one bot at Claude Code on the gateway's Mac: an Anthropic model the gateway lists for it
+   * (`pickClaudeModel`), with no fallbacks and the `claude-cli` runtime, in one write held to the
+   * config it was made from (`claudeCodeRoute`). Once the gateway has taken the write, the change
+   * comes back whatever happens after, for Undo: `applied` is `yes` when a read of the config the
+   * running gateway applied runs the bot as written, `no` when the read shows it not applied yet,
+   * and `unknown` when the read after it failed. A write the gateway refused throws, with nothing
+   * to undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    this.requireAdmin("Changing a bot's settings");
+    const { ctx, check } = this.checked(beforeSend);
+    const binding = this.ctx.get().bindings.find((b) => b.botId === botId);
+    const current =
+      binding?.provider && binding.model ? `${binding.provider}/${binding.model}` : null;
+    const model = pickClaudeModel(
+      await ctx.request("models.list", { agentId: botId, view: "all", provider: CLAUDE_PROVIDER }),
+      current,
+    );
+    if (!model) throw new Error("The gateway lists no Claude models for this bot.");
+    let refused: "bot" | "name" | "size" | "source" | null = null;
+    // Kept from the moment the gateway took the write (or may have), so it outlives a failed read.
+    let taken: ClaudeCodeChange | null = null;
+    let result: { config: RawRecord | null; applied: boolean } | null = null;
+    try {
+      result = await this.patchFrom(
+        (read) => {
+          const route = claudeCodeRoute(read, botId, model);
+          if ("refused" in route) {
+            refused = route.refused;
+            return null;
+          }
+          return route;
+        },
+        ctx,
+        (sent) => void (taken = sent.change),
+        (sent) => void (taken = sent.change),
+      );
+    } catch (error) {
+      if (taken === null) throw error;
+    }
+    if (refused === "bot") throw new Error("The gateway's settings don't have this bot.");
+    if (refused === "size") throw new Error("This bot's model setting is too large to undo.");
+    if (refused === "source") throw new Error(CLAUDE_CODE_SOURCE_REFUSED);
+    const change = taken as ClaudeCodeChange | null;
+    if (refused || !change) throw new Error("This bot or its model can't be written as a setting.");
+    this.rereadSoon(this.resets);
+    const read = result as { config: RawRecord | null; applied: boolean } | null;
+    // A gateway that went away after taking it: the change stands, and whether it applied isn't known.
+    let gone = false;
+    try {
+      check();
+    } catch {
+      gone = true;
+    }
+    if (!read || gone || !read.config) return { change, applied: "unknown" };
+    return {
+      change,
+      applied: read.applied && routedAsWritten(read.config, change) ? "yes" : "no",
+    };
+  }
+
+  /**
+   * Undo of `useClaudeCode`: each setting the write made goes back only while it is still what the
+   * write put there (`undoClaudeCodeRoute`); `kept` names those changed since, left as they are.
+   * `restored` only when a read of the config the running gateway applied after it has the bot's
+   * settings as they were before the write.
+   */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+    this.requireAdmin("Changing a bot's settings");
+    const { ctx, check } = this.checked(beforeSend);
+    let undo: ReturnType<typeof undoClaudeCodeRoute> | null = null;
+    const { config, applied } = await this.patchFrom((read) => {
+      undo = undoClaudeCodeRoute(read, change);
+      return undo.patch ? { patch: undo.patch, replacePaths: undo.replacePaths } : null;
+    }, ctx);
+    check();
+    this.rereadSoon(this.resets);
+    const made = undo as ReturnType<typeof undoClaudeCodeRoute> | null;
+    const kept = made?.kept ?? [];
+    return { kept, restored: kept.length === 0 && applied && restoredAsBefore(config, change) };
+  }
+
   async setModel(
     botId: string,
     model: string,

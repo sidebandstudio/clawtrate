@@ -175,6 +175,18 @@ export const holdFromStart = (page: Page) =>
   });
 
 /**
+ * A picture of the page or of a part of it, with the pointer rested at (0, 0) first, so no row is
+ * drawn hovered because of where a click left the pointer. Every picture of Settings › Updates
+ * goes through it.
+ */
+export async function picture(target: Page | Locator, name: string): Promise<void> {
+  const page = "mouse" in target ? target : target.page();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await expect(target).toHaveScreenshot(name);
+}
+
+/**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
  * drawn two more frames. `page.clock` swaps the page's requestAnimationFrame for a timer that
  * fires whether or not anything was drawn, so a busy runner could reach the screenshot with

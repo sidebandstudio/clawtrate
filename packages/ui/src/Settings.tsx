@@ -27,7 +27,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Updates } from "./Updates.tsx";
+import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -1016,6 +1016,7 @@ export function Settings({
   updateReading,
   onClose,
   onOpenRoutines = null,
+  onOpenBot = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -1031,6 +1032,8 @@ export function Settings({
   onClose: () => void;
   /** Closes Settings and opens a bot's routines; null when the shell isn't shown. */
   onOpenRoutines?: ((botId: string) => void) | null;
+  /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
+  onOpenBot?: ((botId: string) => void) | null;
 }) {
   const send = useCommand();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -1216,6 +1219,7 @@ export function Settings({
     info,
     announce,
     toNav,
+    openBot: onOpenBot,
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
@@ -1617,19 +1621,26 @@ export function Settings({
           back: toNav,
           foot: null,
           body: (
-            <>
-              <UpdatesWithOpenClaw
-                app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-              />
-              <div className="facts">
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
+            <UpdatesWithOpenClaw
+              filled={
+                filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
+                "openclaw"
+              }
+              app={
+                <Updates
+                  waitingMessages={waitingMessages}
+                  {...updateReading}
+                  last={
+                    <OpenRow
+                      name={SETTINGS_PAGES.credits[1]}
+                      page="credits"
+                      onOpen={() => openPage("credits")}
+                      testId="credits-open"
+                    />
+                  }
                 />
-              </div>
-            </>
+              }
+            />
           ),
         };
       case "gateway":

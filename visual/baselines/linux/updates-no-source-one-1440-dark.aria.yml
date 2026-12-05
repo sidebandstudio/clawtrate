@@ -11,13 +11,8 @@
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
-    - group "Update status":
-      - term: Updates
-      - definition: "This copy can't check for updates: no update source is set up for it."
-    - status: "This copy can't check for updates: no update source is set up for it."
+    - heading "Clawtrate on this device" [level=4]
+    - group "Update status": "Clawtrate 0.1.0 This copy can't check for updates: no update source is set up for it."
+    - group: Build details
     - button "Credits and licenses"
+    - status: "This copy can't check for updates: no update source is set up for it."

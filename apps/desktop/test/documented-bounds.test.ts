@@ -57,6 +57,7 @@ import * as botRequests from "../../../packages/core/src/bot-requests.ts";
 import * as bounds from "../../../packages/core/src/bounds.ts";
 import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
+import * as claudeCode from "../../../packages/core/src/claude-code.ts";
 import * as client from "../../../packages/core/src/client.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
@@ -389,6 +390,7 @@ const constantModules = {
   bounds,
   bridge,
   chatFiles,
+  claudeCode,
   client,
   computer,
   computerLimits,
