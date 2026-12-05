@@ -3,6 +3,7 @@
 // positive evidence that its wait ran out; one gateway record is one call's; a press is one
 // message whose id the call fixes, on the gateway, session, run and call it was drawn from; the
 // bot's text is scrubbed whole before it is cut; the hint is one entry a task, tied to its session.
+import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import {
   askUserQuestionId,

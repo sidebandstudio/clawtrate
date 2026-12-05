@@ -6,7 +6,6 @@
 // to the next action, else to the reply that follows, else to the run's end.
 
 import { KIND_PHRASES, PHRASES, RUN_LINE, durationWords } from "./action-words.ts";
-import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import {
   kindOf,
   lineOf,
