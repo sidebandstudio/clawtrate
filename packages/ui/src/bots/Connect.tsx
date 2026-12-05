@@ -34,7 +34,7 @@ import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import { FIRST_TILES, providerTiles, type ProviderTile } from "./provider-tiles.ts";
+import { planFirst, providerTiles, type ProviderTile } from "./provider-tiles.ts";
 import {
   accountName,
   flowWords,
@@ -452,11 +452,12 @@ export function useConnect({
   }
 
   if (where.view === "methods") {
-    // The first few tiles, the rest behind "Show more"; all of them when the tile last left is
-    // among the rest, so that it can take focus again.
-    const hidden = tiles.slice(FIRST_TILES);
-    const showAll = moreTiles || hidden.some((tile) => tile.key === leftTile);
-    const shown = showAll ? tiles : tiles.slice(0, FIRST_TILES);
+    // The tiles of a plan the person already pays for, the rest behind "Show more"; all of them
+    // when there is no plan's tile, or the tile last left is among the rest, so that it can take
+    // focus again.
+    const { first, rest: hidden } = planFirst(tiles, accounts.methods);
+    const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
+    const shown = showAll ? [...first, ...hidden] : first;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -479,7 +480,7 @@ export function useConnect({
       return (
         <li key={tile.key}>
           <button
-            ref={index === FIRST_TILES ? firstMoreRef : undefined}
+            ref={index === first.length ? firstMoreRef : undefined}
             type="button"
             className="b-tile"
             data-tile={tile.key}

@@ -182,9 +182,39 @@ export type SignInMethod = {
   /** The gateway's kind: `device-code`, `oauth` or `secret`. */
   kind: string;
   flow: SignInFlow;
-  /** Subscriptions first; a sign-in that saves a key billed per token second. */
-  group: "subscription" | "token";
+  /** A sign-in to a plan the person already pays for, by `PLAN_SIGN_INS`: shown first. */
+  plan: boolean;
 };
+
+/**
+ * The gateway's sign-ins that are a plan the person already pays for: signing in this way never
+ * charges the person per token unless they themselves turn extra usage on with the provider. Each
+ * is here by its exact id, with the providers the gateway lists it under, and only when OpenClaw's
+ * own text, or the provider's own public page, says so. A typed key is never here, and
+ * any sign-in not here, one the app doesn't know included, is not a plan.
+ */
+export const PLAN_SIGN_INS: ReadonlyMap<string, readonly string[]> = new Map([
+  // "Sign in with Codex auth for ChatGPT/Codex subscription use" (OpenClaw, providers/openai.md).
+  ["openai/openai", ["openai"]],
+  ["openai/openai-device-code", ["openai"]],
+  ["openai/openai-token-sharing", ["openai"]],
+  // A monthly allowance; extra usage only on a budget the person sets (GitHub's Copilot billing).
+  ["github-copilot/github-copilot", ["github-copilot"]],
+  ["github-copilot/github-copilot-enterprise", ["github-copilot"]],
+  // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
+  ["xai/xai-oauth", ["xai"]],
+  // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
+  ["minimax/minimax-global-oauth", ["minimax-portal"]],
+  ["minimax/minimax-cn-oauth", ["minimax-portal"]],
+  // "on your Google AI Ultra plan at no extra cost" (providers/google.md, 2026.12.1 on).
+  ["google/google-ai-ultra", ["google"]],
+  // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md).
+  ["opencode-go/opencode-go-console", ["opencode-go"]],
+]);
+
+/** Whether the gateway's sign-in `id` for `provider` is on `PLAN_SIGN_INS`, exactly. */
+export const isPlanSignIn = (provider: string, id: string): boolean =>
+  PLAN_SIGN_INS.get(id)?.includes(provider) === true;
 
 export type KeyProvider = {
   provider: string;
@@ -1121,7 +1151,7 @@ export function setupTokenMethods(capabilities: RawRecord[], offersSetup: boolea
       hint: null,
       kind: "secret",
       flow: "token",
-      group: "subscription",
+      plan: false,
     },
   ];
 }
@@ -1148,8 +1178,8 @@ export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
         hint: str(option.hint),
         kind,
         flow,
-        // OpenRouter's sign-in saves a key billed per token.
-        group: provider === "openrouter" ? "token" : "subscription",
+        // A typed key is never a plan's sign-in.
+        plan: kind !== "secret" && isPlanSignIn(provider, id),
       });
     }
   }

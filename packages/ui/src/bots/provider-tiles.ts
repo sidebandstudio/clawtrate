@@ -1,7 +1,9 @@
 // Connect an account's tiles (bots.md section 5): the gateway's sign-in methods grouped by
 // provider. The table is the one place that says which provider a method belongs to, its name and
 // logo, and the order and plain names of its methods, the usual one first. A provider or method
-// the table doesn't have still shows, under the gateway's own name, after the ones it has.
+// the table doesn't have still shows, under the gateway's own name, after the ones it has. The
+// tiles with a sign-in to a plan the person already pays for (`SignInMethod.plan`) come first, in
+// the gateway's order (`planFirst`); the rest wait behind "Show more".
 
 import {
   providerName,
@@ -93,9 +95,6 @@ export const KNOWN_PROVIDERS: readonly Known[] = [
   },
 ];
 
-/** How many tiles show before "Show more": whole rows of one, two or three columns. */
-export const FIRST_TILES = 6;
-
 export type TileMethod = { method: SignInMethod; name: string };
 
 export type ProviderTile = {
@@ -107,8 +106,10 @@ export type ProviderTile = {
   methods: TileMethod[];
   /** The gateway already has an account of this provider. */
   connected: boolean;
-  /** Every method of it saves a key billed per token (OpenRouter's), or it takes a key. */
+  /** It takes only a key, billed per token. */
   perToken: boolean;
+  /** One of its methods signs in to a plan the person already pays for. */
+  plan: boolean;
   /** The tile also takes this provider's key, in the API key path: alone, when it has no sign-in. */
   keyProvider: string | null;
 };
@@ -140,6 +141,7 @@ export function providerTiles(
           methods: [],
           connected,
           perToken: true,
+          plan: false,
           keyProvider: byKey.provider,
         });
       continue;
@@ -157,7 +159,8 @@ export function providerTiles(
         .sort((a, b) => rank(a) - rank(b))
         .map((m) => ({ method: m, name: entry.methods[rank(m)]?.name ?? m.label })),
       connected,
-      perToken: own.every((m) => m.group === "token"),
+      perToken: false,
+      plan: own.some((m) => m.plan),
       keyProvider: entry.byKey
         ? (keyProviders.find((each) => entry.providers.includes(each.provider))?.provider ?? null)
         : null,
@@ -175,13 +178,30 @@ export function providerTiles(
         logo: null,
         methods: [],
         connected: accounts.some((a) => a.provider === m.provider),
-        perToken: true,
+        perToken: false,
+        plan: false,
         keyProvider: null,
       };
       others.push(tile);
     }
     tile.methods.push({ method: m, name: m.label });
-    tile.perToken &&= m.group === "token";
+    tile.plan ||= m.plan;
   }
   return [...known, ...others];
+}
+
+/**
+ * The tiles with a plan's sign-in, first, in the order the gateway lists their first such sign-in
+ * (`methods`); then every other tile, in the order it had.
+ */
+export function planFirst(
+  tiles: readonly ProviderTile[],
+  methods: readonly SignInMethod[],
+): { first: ProviderTile[]; rest: ProviderTile[] } {
+  const at = (tile: ProviderTile) =>
+    Math.min(...tile.methods.filter((m) => m.method.plan).map((m) => methods.indexOf(m.method)));
+  return {
+    first: tiles.filter((tile) => tile.plan).sort((a, b) => at(a) - at(b)),
+    rest: tiles.filter((tile) => !tile.plan),
+  };
 }

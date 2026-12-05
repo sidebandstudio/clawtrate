@@ -1503,7 +1503,7 @@ const signInMethod = object<SignInMethod>()({
   hint: NAME,
   kind: ENUM,
   flow: ENUM,
-  group: ENUM,
+  plan: FLAG,
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
 const catalogModel = object<CatalogModel>()({

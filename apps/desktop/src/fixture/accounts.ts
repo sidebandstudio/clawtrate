@@ -18,6 +18,7 @@
 //   keyread=fail              a key saved directly whose read afterwards fails
 //   keyfails=1                xAI's key goes through a sign-in that refuses it
 //   plugin=1                  a plugin's provider the app has no name or logo for, with two sign-ins
+//   ultra=1                   the gateway also offers Google's AI Ultra plan sign-in (2026.12.1 on)
 //   plan=1                    the gateway offers its plan's setup token beside the key (#932);
 //                             otherwise, as the app ships, Claude takes a key alone. A pasted
 //                             token shorter than 20 characters is refused, as a malformed one is
@@ -103,6 +104,8 @@ import {
   type LockEvidence,
   type MissingStep,
   type SignInState,
+  isPlanSignIn,
+  type SignInMethod,
 } from "@clawtrate/core";
 
 export type AccountParams = {
@@ -134,6 +137,8 @@ export type AccountParams = {
   keyfails: boolean;
   /** A plugin adds a provider Clawtrate has no name or logo for. */
   plugin: boolean;
+  /** The gateway also offers Google's AI Ultra plan sign-in, as 2026.12.1 and later do. */
+  ultra: boolean;
   /** The gateway offers its setup sign-in, and with it a Claude plan's setup token (#932). */
   plan: boolean;
   /** A key saved directly whose read afterwards fails; Check again reads it. */
@@ -219,6 +224,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
     plugin: params.get("plugin") === "1",
+    ultra: params.get("ultra") === "1",
     plan: params.has("plan") ? params.get("plan") === "1" : SETUP_TOKEN_SIGN_IN_ENABLED,
     keyread: params.get("keyread") === "fail",
     picturesave:
@@ -327,6 +333,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   labels: null,
   keyfails: false,
   plugin: false,
+  ultra: false,
   plan: SETUP_TOKEN_SIGN_IN_ENABLED,
   keyread: false,
   picturesave: null,
@@ -559,162 +566,167 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
     mainShared: !params.kept,
     defaultModelAccounts: sharedAccountIds(accounts),
     accounts,
-    methods: [
-      {
-        id: "xai/xai-oauth",
-        provider: "xai",
-        providerLabel: "xAI (Grok)",
-        label: "xAI",
-        hint: "SuperGrok or X Premium",
-        kind: "device-code",
-        flow: "code",
-        group: "subscription",
-      },
-      {
-        id: "openai/openai-device-code",
-        provider: "openai",
-        providerLabel: "OpenAI",
-        label: "ChatGPT",
-        hint: "Plus, Pro or Business",
-        kind: "device-code",
-        flow: "code",
-        group: "subscription",
-      },
-      {
-        id: "openai/openai",
-        provider: "openai",
-        providerLabel: "OpenAI",
-        label: "ChatGPT in the browser",
-        hint: "Plus, Pro or Business",
-        kind: "oauth",
-        flow: "paste",
-        group: "subscription",
-      },
-      {
-        id: "openai/openai-token-sharing",
-        provider: "openai",
-        providerLabel: "OpenAI",
-        label: "Sign in with ChatGPT",
-        hint: "on the gateway's machine",
-        kind: "oauth",
-        flow: "host",
-        group: "subscription",
-      },
-      {
-        id: "github-copilot/github-copilot",
-        provider: "github-copilot",
-        providerLabel: "Copilot",
-        label: "GitHub Copilot",
-        hint: "Copilot subscription",
-        kind: "device-code",
-        flow: "code",
-        group: "subscription",
-      },
-      {
-        id: "github-copilot/github-copilot-enterprise",
-        provider: "github-copilot",
-        providerLabel: "Copilot",
-        label: "GitHub Copilot Enterprise",
-        hint: "Your company's GitHub",
-        kind: "device-code",
-        flow: "domain",
-        group: "subscription",
-      },
-      {
-        id: "minimax/minimax-global-oauth",
-        provider: "minimax-portal",
-        providerLabel: "MiniMax",
-        label: "MiniMax",
-        hint: "Coding plan",
-        kind: "device-code",
-        flow: "code",
-        group: "subscription",
-      },
-      {
-        id: "minimax/minimax-cn-oauth",
-        provider: "minimax-portal",
-        providerLabel: "MiniMax",
-        label: "MiniMax China",
-        hint: "Coding plan",
-        kind: "device-code",
-        flow: "code",
-        group: "subscription",
-      },
-      {
-        id: "opencode-go/opencode-go-console",
-        provider: "opencode-go",
-        providerLabel: "OpenCode Go",
-        label: "OpenCode Go",
-        hint: "Go plan",
-        kind: "oauth",
-        flow: "paste",
-        group: "subscription",
-      },
-      {
-        id: "openrouter/openrouter-oauth",
-        provider: "openrouter",
-        providerLabel: "OpenRouter",
-        label: "OpenRouter",
-        hint: "Credits",
-        kind: "oauth",
-        flow: "paste",
-        group: "token",
-      },
-      // A Claude plan's setup token, through the gateway's setup sign-in.
-      ...(params.plan
-        ? [
-            {
-              id: "anthropic/setup-token",
-              provider: "anthropic",
-              providerLabel: "Anthropic",
-              label: "Claude plan setup token",
-              hint: null,
-              kind: "secret",
-              flow: "token" as const,
-              group: "subscription" as const,
-            },
-          ]
-        : []),
-      // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
-      ...(params.plugin
-        ? [
-            {
-              id: "nimbus/nimbus-device",
-              provider: "nimbus",
-              providerLabel: "Nimbus Cloud",
-              label: "Nimbus device login",
-              hint: null,
-              kind: "device-code",
-              flow: "code" as const,
-              group: "subscription" as const,
-            },
-            {
-              id: "nimbus/nimbus-browser",
-              provider: "nimbus",
-              providerLabel: "Nimbus Cloud",
-              label: "Nimbus in the browser",
-              hint: null,
-              kind: "oauth",
-              flow: "paste" as const,
-              group: "subscription" as const,
-            },
-          ]
-        : []),
-      ...(params.keyfails
-        ? [
-            {
-              id: "xai/xai-api-key",
-              provider: "xai",
-              providerLabel: "xAI (Grok)",
-              label: "xAI API key",
-              hint: null,
-              kind: "api-key",
-              flow: "key" as const,
-              group: "token" as const,
-            },
-          ]
-        : []),
-    ],
+    methods: (
+      [
+        {
+          id: "xai/xai-oauth",
+          provider: "xai",
+          providerLabel: "xAI (Grok)",
+          label: "xAI",
+          hint: "SuperGrok or X Premium",
+          kind: "device-code",
+          flow: "code",
+        },
+        {
+          id: "openai/openai-device-code",
+          provider: "openai",
+          providerLabel: "OpenAI",
+          label: "ChatGPT",
+          hint: "Plus, Pro or Business",
+          kind: "device-code",
+          flow: "code",
+        },
+        {
+          id: "openai/openai",
+          provider: "openai",
+          providerLabel: "OpenAI",
+          label: "ChatGPT in the browser",
+          hint: "Plus, Pro or Business",
+          kind: "oauth",
+          flow: "paste",
+        },
+        {
+          id: "openai/openai-token-sharing",
+          provider: "openai",
+          providerLabel: "OpenAI",
+          label: "Sign in with ChatGPT",
+          hint: "on the gateway's machine",
+          kind: "oauth",
+          flow: "host",
+        },
+        {
+          id: "github-copilot/github-copilot",
+          provider: "github-copilot",
+          providerLabel: "Copilot",
+          label: "GitHub Copilot",
+          hint: "Copilot subscription",
+          kind: "device-code",
+          flow: "code",
+        },
+        {
+          id: "github-copilot/github-copilot-enterprise",
+          provider: "github-copilot",
+          providerLabel: "Copilot",
+          label: "GitHub Copilot Enterprise",
+          hint: "Your company's GitHub",
+          kind: "device-code",
+          flow: "domain",
+        },
+        ...(params.ultra
+          ? [
+              {
+                id: "google/google-ai-ultra",
+                provider: "google",
+                providerLabel: "Google",
+                label: "Sign in with Google (AI Ultra)",
+                hint: "Use your Google AI Ultra plan",
+                kind: "oauth",
+                flow: "paste" as const,
+              },
+            ]
+          : []),
+        {
+          id: "minimax/minimax-global-oauth",
+          provider: "minimax-portal",
+          providerLabel: "MiniMax",
+          label: "MiniMax",
+          hint: "Coding plan",
+          kind: "device-code",
+          flow: "code",
+        },
+        {
+          id: "minimax/minimax-cn-oauth",
+          provider: "minimax-portal",
+          providerLabel: "MiniMax",
+          label: "MiniMax China",
+          hint: "Coding plan",
+          kind: "device-code",
+          flow: "code",
+        },
+        {
+          id: "opencode-go/opencode-go-console",
+          provider: "opencode-go",
+          providerLabel: "OpenCode Go",
+          label: "OpenCode Go",
+          hint: "Go plan",
+          kind: "oauth",
+          flow: "paste",
+        },
+        {
+          id: "openrouter/openrouter-oauth",
+          provider: "openrouter",
+          providerLabel: "OpenRouter",
+          label: "OpenRouter",
+          hint: "Credits",
+          kind: "oauth",
+          flow: "paste",
+        },
+        // A Claude plan's setup token, through the gateway's setup sign-in.
+        ...(params.plan
+          ? [
+              {
+                id: "anthropic/setup-token",
+                provider: "anthropic",
+                providerLabel: "Anthropic",
+                label: "Claude plan setup token",
+                hint: null,
+                kind: "secret",
+                flow: "token" as const,
+              },
+            ]
+          : []),
+        // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
+        ...(params.plugin
+          ? [
+              {
+                id: "nimbus/nimbus-device",
+                provider: "nimbus",
+                providerLabel: "Nimbus Cloud",
+                label: "Nimbus device login",
+                hint: null,
+                kind: "device-code",
+                flow: "code" as const,
+              },
+              {
+                id: "nimbus/nimbus-browser",
+                provider: "nimbus",
+                providerLabel: "Nimbus Cloud",
+                label: "Nimbus in the browser",
+                hint: null,
+                kind: "oauth",
+                flow: "paste" as const,
+              },
+            ]
+          : []),
+        ...(params.keyfails
+          ? [
+              {
+                id: "xai/xai-api-key",
+                provider: "xai",
+                providerLabel: "xAI (Grok)",
+                label: "xAI API key",
+                hint: null,
+                kind: "api-key",
+                flow: "key" as const,
+              },
+            ]
+          : []),
+      ] satisfies Array<Omit<SignInMethod, "plan">>
+    ).map((method) => ({
+      ...method,
+      // As the gateway's list is read: a plan's sign-in only by its exact id, never a typed key.
+      plan: method.kind !== "secret" && isPlanSignIn(method.provider, method.id),
+    })),
     keyProviders: [
       { provider: "openai", hasKey: false, method: null },
       { provider: "anthropic", hasKey: !none, method: null },
