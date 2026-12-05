@@ -9245,15 +9245,15 @@ export class ClawtrateClient {
       throw new Error("This chat has changed. Open it again.");
     // A press of this card already on its way, from here or anywhere: the same message, once.
     const id = lateAnswerId(at.sessionId, at.runId, at.toolCallId);
-    // The same press already in the outbox: on its way, nothing more; failed or not sent, it goes
-    // again through that message's own retry, under the same id; cancelled, the card says why.
+    // A press already in the outbox under this id: on its way, nothing more, whatever was pressed
+    // (it may be with the gateway, and the card is closed while it is). Cancelled, the card says
+    // why. Failed or not sent, the message that goes is this press's: the same words go again
+    // through that message's own retry; other words take its place under the same id.
     const earlier = transcript.outbox.find((message) => message.id === id);
     if (earlier) {
       if (onItsWay(earlier.status) || earlier.status === "handled") return id;
       if (earlier.status === "cancelled")
         throw new Error("Your answer was cancelled. Write it in the conversation instead.");
-      this.retryMessage(key, id);
-      return id;
     }
     if (transcript.items.some((item) => item.idempotencyKey === `${id}:user`))
       throw new Error("That question has an answer.");
@@ -9262,6 +9262,13 @@ export class ClawtrateClient {
     );
     if (!card || card.state === "closed") throw new Error("That question is no longer open.");
     const text = lateQuestionMessage(card, choice, (each) => this.scrub(each));
+    if (earlier) {
+      if (earlier.text === text.trim()) {
+        this.retryMessage(key, id);
+        return id;
+      }
+      this.deleteMessage(key, id);
+    }
     return this.queueMessage(key, text, {}, undefined, undefined, undefined, id);
   }
 

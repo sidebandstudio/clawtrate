@@ -504,7 +504,7 @@ describe("the press, through the client", () => {
     client.stop();
   });
 
-  it("a first press that failed: a second press sends it again once, with the same id", async () => {
+  it("a first press that failed, then the same choice: it goes again once, with the same id", async () => {
     const { client, gateway, stamp, at, sent, transcript } = await late();
     const accept = gateway.handlers["chat.send"];
     gateway.handlers["chat.send"] = () => {
@@ -516,12 +516,37 @@ describe("the press, through the client", () => {
     );
     expect(sent()).toHaveLength(1);
     gateway.handlers["chat.send"] = accept!;
-    expect(await client.answerLateQuestion(KEY, at, { answers: [{ option: 0 }] }, stamp)).toBe(id);
+    expect(await client.answerLateQuestion(KEY, at, { answers: [{ option: 1 }] }, stamp)).toBe(id);
     await until(() => sent().length === 2);
     await sleep(30);
     expect(sent().map((each) => each.idempotencyKey)).toEqual([id, id]);
-    // The message that goes is the first press's: the same id is the same message.
+    // The same choice again: the failed message goes again through its own retry.
     expect(sent()[1]).toMatchObject({ message: `About your question "${ROUTE}": Ridge trail` });
+    client.stop();
+  });
+
+  it("a first press that failed, then another choice: the message that goes carries the new one", async () => {
+    const { client, gateway, stamp, at, sent, transcript } = await late();
+    const accept = gateway.handlers["chat.send"];
+    gateway.handlers["chat.send"] = () => {
+      throw new Error("The gateway refused the message.");
+    };
+    const id = await client.answerLateQuestion(KEY, at, { answers: [{ option: 0 }] }, stamp);
+    await until(() =>
+      transcript().outbox.some((each) => each.id === id && each.status === "failed"),
+    );
+    const before = sent().length;
+    gateway.handlers["chat.send"] = accept!;
+    expect(await client.answerLateQuestion(KEY, at, { answers: [{ option: 1 }] }, stamp)).toBe(id);
+    await until(() => sent().length === before + 1);
+    await sleep(30);
+    expect(sent().slice(before)).toEqual([
+      expect.objectContaining({
+        message: `About your question "${ROUTE}": Ridge trail`,
+        idempotencyKey: id,
+      }),
+    ]);
+    expect(transcript().outbox.filter((each) => each.id === id)).toHaveLength(1);
     client.stop();
   });
 
