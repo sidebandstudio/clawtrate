@@ -1,0 +1,101 @@
+// The fast mode switch (core's `fast-mode.ts`): one on a task, in its Details under Model and
+// Effort, and one on a bot, under its Model and Effort. Each shows the setting in effect and where
+// it comes from, never a speed. The line under the bot's is the one place that says what it costs.
+
+import {
+  botFastWords,
+  FAST_MODE_LABEL,
+  isFast,
+  type BotBinding,
+  type FastMode,
+} from "@clawtrate/core";
+import { useState } from "react";
+
+/** One switch row: its name, the switch, and its line under it. */
+export function FastSwitch({
+  id,
+  on,
+  line,
+  disabled,
+  testId,
+  onSwitch,
+}: {
+  id: string;
+  on: boolean;
+  line: string | null;
+  disabled: boolean;
+  testId: string;
+  onSwitch: (on: boolean) => void;
+}) {
+  return (
+    <>
+      <div className="facts b-notify" data-testid={testId}>
+        <div>
+          <span className="b-notify-name" id={`${id}-label`}>
+            {FAST_MODE_LABEL}
+          </span>
+          <button
+            type="button"
+            className="b-switch"
+            role="switch"
+            aria-checked={on}
+            aria-labelledby={`${id}-label`}
+            aria-describedby={line ? `${id}-line` : undefined}
+            disabled={disabled}
+            data-testid={`${testId}-switch`}
+            onClick={() => onSwitch(!on)}
+          />
+        </div>
+      </div>
+      {line && (
+        <p className="b-hint" id={`${id}-line`} data-testid={`${testId}-line`}>
+          {line}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * A bot's switch: on while the bot's own `fastModeDefault`, else the gateway's default, runs fast.
+ * Below admin access it shows the setting and is not offered, as Effort is.
+ */
+export function BotFastMode({
+  binding,
+  gatewayDefault,
+  admin,
+  save,
+}: {
+  binding: Pick<BotBinding, "fast">;
+  gatewayDefault: FastMode | null;
+  admin: boolean;
+  save: (on: boolean) => Promise<void>;
+}) {
+  const own = binding.fast ?? null;
+  // While a press goes, the switch shows what was chosen; then what the gateway has.
+  const [going, setGoing] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const on = going ?? isFast(own ?? gatewayDefault);
+  return (
+    <FastSwitch
+      id="bot-fast"
+      testId="bot-fast-mode"
+      on={on}
+      line={error ?? botFastWords(own, gatewayDefault)}
+      disabled={!admin || going !== null}
+      onSwitch={(next) => {
+        setError(null);
+        setGoing(next);
+        save(next).then(
+          () => setGoing(null),
+          (failure: unknown) => {
+            setGoing(null);
+            setError(
+              `Couldn't change fast mode: ${failure instanceof Error ? failure.message : String(failure)}`,
+            );
+          },
+        );
+      }}
+    />
+  );
+}

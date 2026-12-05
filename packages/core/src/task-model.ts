@@ -4,7 +4,12 @@ import { asRecord, rowBotOf, sessionRowKey, type RawRecord } from "./mapping.ts"
 import { answerLost } from "./task-actions.ts";
 
 export type TaskModelTarget = { key: string; botId: string; sessionId: string | null };
-export type TaskModelPatch = { model?: string | null; thinkingLevel?: string | null };
+/** `fastMode`: the task's fast mode switch, `true` or `false`, or null to inherit again. */
+export type TaskModelPatch = {
+  model?: string | null;
+  thinkingLevel?: string | null;
+  fastMode?: boolean | null;
+};
 export type TaskModelReceipt = { at: number; patch: TaskModelPatch; previousEffort: string | null };
 export type TaskModels = { status: "ready"; models: CatalogModel[] } | { status: "unsupported" };
 
@@ -45,7 +50,7 @@ export async function writeTaskModel(
   target: TaskModelTarget,
   patch: TaskModelPatch,
 ): Promise<"saved" | "unconfirmed"> {
-  const { model, thinkingLevel } = patch;
+  const { model, thinkingLevel, fastMode } = patch;
   try {
     const answer = asRecord(
       await request("sessions.patch", {
@@ -53,6 +58,7 @@ export async function writeTaskModel(
         ...(target.sessionId === null ? {} : { expectedSessionId: target.sessionId }),
         ...(model === undefined ? {} : { model }),
         ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+        ...(fastMode === undefined ? {} : { fastMode }),
       }),
     );
     return answer?.ok === true ? "saved" : "unconfirmed";

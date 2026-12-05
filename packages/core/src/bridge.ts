@@ -619,6 +619,8 @@ export type BridgeCommand =
       effort: string;
       stamp: GatewayStamp;
     }
+  /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
+  | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1079,6 +1081,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
+  setBotFastMode: void;
   allowBotModel: void;
   undoModelAllowed: void;
   clearBotOrder: void;
@@ -2129,6 +2132,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         effort: id(command.effort, "effort"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "setBotFastMode":
+      if (typeof command.on !== "boolean") throw new Error("invalid fast mode");
+      return {
+        type: "setBotFastMode",
+        botId: botId(command.botId),
+        on: command.on,
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoModelAllowed":
       return {
         type: "undoModelAllowed",
@@ -2778,7 +2789,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const stamp = gatewayStampOf(command.stamp);
       if (command.type === "listTaskModels") return { type: command.type, task, stamp };
       const input = asRecord(command.patch);
-      if (!input || Object.keys(input).some((key) => key !== "model" && key !== "thinkingLevel"))
+      if (
+        !input ||
+        Object.keys(input).some(
+          (key) => key !== "model" && key !== "thinkingLevel" && key !== "fastMode",
+        )
+      )
         throw new Error("invalid model change");
       const patch: TaskModelPatch = {};
       if ("model" in input) {
@@ -2799,6 +2815,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if ("thinkingLevel" in input)
         patch.thinkingLevel =
           input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
+      if ("fastMode" in input) {
+        if (input.fastMode !== null && typeof input.fastMode !== "boolean")
+          throw new Error("invalid fast mode");
+        patch.fastMode = input.fastMode;
+      }
       if (Object.keys(patch).length === 0) throw new Error("empty model change");
       const connectedAt: unknown = command.connectedAt;
       if (connectedAt === undefined) return { type: command.type, task, stamp, patch };
@@ -3625,6 +3646,8 @@ class ViewerSession implements BridgeSession {
           command.effort,
           command.stamp,
         );
+      case "setBotFastMode":
+        return client.setBotFastMode(command.botId, command.on, command.stamp);
       case "allowBotModel":
         return client.allowBotModel(
           command.botId,

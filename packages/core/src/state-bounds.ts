@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
@@ -1118,6 +1119,7 @@ const task = flagged<Task>()({
   effort: NAME,
   modelOverride: text(MAX_TASK_LINE_CHARS),
   inheritedModel: text(MAX_TASK_LINE_CHARS),
+  fast: object<TaskFast>()({ mode: ENUM, from: ENUM, own: ENUM }),
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
@@ -1336,6 +1338,9 @@ const SESSION_ROW_FIELDS = [
 
 /** The phone's task model picker reads these fields alongside the rail. */
 const TASK_MODEL_ROW_FIELDS = [
+  "effectiveFastMode",
+  "effectiveFastModeSource",
+  "fastMode",
   "model",
   "modelOverrideSource",
   "modelProvider",
@@ -1507,6 +1512,8 @@ const catalogModel = object<CatalogModel>()({
   available: FLAG,
   levels: list(MAX_EFFORT_LEVELS, ENUM),
   defaultLevel: ENUM,
+  supportsFast: FLAG,
+  fast: ENUM,
 });
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({
@@ -1542,6 +1549,7 @@ const binding = object<BotBinding>()({
   suffixLost: FLAG,
   accountMissing: FLAG,
   effort: ENUM,
+  fast: ENUM,
   order: storedOrder,
   evidence: lockEvidence,
   fallbacksUnwritten: FLAG,
@@ -1638,6 +1646,7 @@ const modelDefaults = object<ModelDefaults>()({
     from: text(MAX_BACKUPS_SOURCE_CHARS),
   }),
   thinking: ENUM,
+  fast: ENUM,
   reloadOff: FLAG,
 });
 const defaultsChange = flagged<DefaultsChange>()({

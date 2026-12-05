@@ -37,6 +37,7 @@ import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
+import { BotFastMode } from "./FastModeSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -734,6 +735,23 @@ export function BotSettings({
             {/* With no Model menu, the update line stands here (#590). */}
             <UpdateOpenClawNote />
           </>
+        )}
+        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
+        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+          <BotFastMode
+            binding={binding}
+            gatewayDefault={accounts.defaults?.fast ?? null}
+            admin={admin}
+            save={async (on) => {
+              await bridge.invoke({
+                type: "setBotFastMode",
+                botId: bot.id,
+                on,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(on ? "Fast mode on" : "Fast mode off");
+            }}
+          />
         )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />

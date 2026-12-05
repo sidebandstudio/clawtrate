@@ -4,6 +4,7 @@ export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
 export * from "./mapping.ts";
+export * from "./fast-mode.ts";
 export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";

@@ -139,6 +139,7 @@ import {
   type NoAllow,
 } from "./model-allow.ts";
 import { cleanLine } from "./gateway-names.ts";
+import { fastSwitchWrite, readFastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
@@ -1228,6 +1229,7 @@ export class AccountsEngine {
       suffixLost: mode === "gateway" && intent?.mode === "account",
       accountMissing: mode === "account" && !listed.has(base.account!),
       effort: typeof entry?.thinkingDefault === "string" ? entry.thinkingDefault : null,
+      fast: readFastMode(entry?.fastModeDefault),
       order,
       evidence: evaluateOrder(
         before?.evidence ?? unreadEvidence,
@@ -4172,6 +4174,63 @@ export class AccountsEngine {
         throw new Error(
           "The bot's model has changed since this was shown, so nothing was changed.",
         );
+      this.setWrite({
+        what: "model",
+        target: botId,
+        status: "saved",
+        error: null,
+        at: this.ctx.now(),
+      });
+    } catch (error) {
+      this.setWrite({
+        what: "model",
+        target: botId,
+        status: "failed",
+        error: errorText(error),
+        at: this.ctx.now(),
+      });
+      throw error;
+    }
+    await this.checkLock(botId);
+  }
+
+  /**
+   * The bot's fast mode alone (`fast-mode.ts`): `agents.entries.<bot>.fastModeDefault`, never
+   * `agents.defaults` and never a model's `params`. Kept only while it differs from the gateway's
+   * default in the config the patch is held to: turning to that clears the bot's own, turning away
+   * writes `true` or `false`. Nothing is written when nothing would change. `beforeSend` as for
+   * `changeAccount`.
+   */
+  async setFastMode(
+    botId: string,
+    on: boolean,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<void> {
+    this.requireAdmin("Changing a bot's settings");
+    this.setWrite({
+      what: "model",
+      target: botId,
+      status: "saving",
+      error: null,
+      at: this.ctx.now(),
+    });
+    try {
+      const { ctx, check } = this.checked(beforeSend);
+      await this.patchFrom((read) => {
+        const agents = asRecord(asRecord(read?.config)?.agents);
+        const entry = asRecord(asRecord(agents?.entries)?.[botId]);
+        const value = fastSwitchWrite(
+          readFastMode(asRecord(agents?.defaults)?.fastModeDefault) ?? false,
+          on,
+        );
+        const own = entry?.fastModeDefault;
+        if (value === null ? own === undefined : own === value) return null;
+        return {
+          patch: { agents: { entries: { [botId]: { fastModeDefault: value } } } },
+          replacePaths: [],
+        };
+      }, ctx);
+      check();
       this.setWrite({
         what: "model",
         target: botId,
