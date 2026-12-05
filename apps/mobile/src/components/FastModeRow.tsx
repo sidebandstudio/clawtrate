@@ -45,6 +45,7 @@ export function FastModeRow({
         testID={id}
         accessibilityLabel={FAST_MODE_LABEL}
         accessibilityRole="switch"
+        accessibilityState={{ checked: on, disabled }}
         value={on}
         disabled={disabled}
         onValueChange={onSwitch}

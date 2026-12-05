@@ -7792,8 +7792,8 @@ describe("the iOS app", () => {
       see(line),
       tap({ id: "back", text: "Back to task info" }),
       tap({ id: "back", text: "Back to chat" }),
+      waitFor({ id: "task-model-change", text: "Fast mode off · from the next turn" }),
       see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
-      see({ id: "task-model-change", text: "Fast mode off · from the next turn" }),
     ]);
     expect(await session()).toMatchObject({
       fastMode: false,
@@ -7842,9 +7842,22 @@ describe("the iOS app", () => {
       tap({ id: "bot-name", text: name }),
       waitFor({ id: "bot-profile" }),
       scrollTo(toggle, "DOWN"),
-      see({ ...toggle, checked: false, enabled: false }),
+      still,
+      see({ ...toggle, checked: false }),
       see(cost),
     ]);
+    // The native switch can report the enclosing view's enabled state in Maestro.
+    // Tap its exact position and check that it stays off and sends nothing.
+    const box = (await layout()).get(toggle.id)?.[0];
+    expect(box).toBeDefined();
+    const point = `${Math.round((box!.x1 + box!.x2) / 2)},${Math.round((box!.y1 + box!.y2) / 2)}`;
+    await steps("bot-fast-mode-disabled-tap", [
+      tap({ point }),
+      still,
+      see({ ...toggle, checked: false }),
+    ]);
+    expect(writes).toEqual([]);
+    expect(await setting()).toBeUndefined();
     await shoot("bot-fast-disabled");
     await steps("bot-fast-mode-request-admin", [
       scrollTo({ id: "bot-job-access-ask" }, "UP"),
@@ -7865,14 +7878,14 @@ describe("the iOS app", () => {
       waitFor({ ...toggle, checked: true, enabled: true }),
       see(cost),
     ]);
-    expect(await setting()).toBe(true);
+    await until("the gateway's bot setting is on", async () => (await setting()) === true);
     await shoot("bot-fast-on");
     await steps("bot-fast-mode-off", [
       tap(toggle),
       waitFor({ ...toggle, checked: false, enabled: true }),
       see(cost),
     ]);
-    expect(await setting()).toBe(false);
+    await until("the gateway's bot setting is off", async () => (await setting()) === false);
     expect(writes).toEqual(
       [true, false].map((fastModeDefault) => ({
         agents: { entries: { [agentId]: { fastModeDefault } } },

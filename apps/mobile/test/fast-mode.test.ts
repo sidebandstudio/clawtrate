@@ -207,6 +207,7 @@ it("F-043: the bot shows its setting below admin and writes nothing", async () =
   const { send } = await botView(false);
   const toggle = host("bot-fast-mode");
   expect(toggle.props).toMatchObject({ value: true, disabled: true });
+  expect(toggle.props.accessibilityState).toEqual({ checked: true, disabled: true });
   expect(host("bot-fast-mode-line").children).toEqual([
     `On by the gateway's default. ${FAST_MODE_COST}`,
   ]);
