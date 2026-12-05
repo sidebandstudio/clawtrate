@@ -2,7 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
-import type { ClaudeCodeChange } from "./claude-code.ts";
+import { CLAUDE_PROVIDER, type ClaudeCodeChange } from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -10000,6 +10000,31 @@ export class ClawtrateClient {
   ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
     await this.requireSameGateway(stamp);
     return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+  }
+
+  /**
+   * First-bot setup's and New bot's bot made on the plan (#1657): made with a Claude model the
+   * gateway lists, on no account of the gateway's, on the gateway `stamp` names. The desktop host
+   * then points it at Claude Code as `useClaudeCode` does.
+   */
+  async createClaudeCodeBot(
+    input: { name: string; avatar: string | null; job?: string },
+    stamp: GatewayStamp,
+  ): Promise<CreatedBot> {
+    await this.requireSameGateway(stamp);
+    const model = await this.accounts.claudeModelForNewBot();
+    return this.createBot(
+      {
+        name: input.name,
+        avatar: input.avatar,
+        account: null,
+        provider: CLAUDE_PROVIDER,
+        model,
+        effort: null,
+        ...(input.job === undefined ? {} : { job: input.job }),
+      },
+      stamp,
+    );
   }
 
   /** Undo of `useClaudeCode`, on the same gateway, for the host's own record of the move. */

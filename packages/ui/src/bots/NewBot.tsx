@@ -6,8 +6,10 @@
 import type {
   AccountsState,
   Bot,
+  ClaudeCodeMade,
   ConnectionState,
   GatewayAccount,
+  GatewayStamp,
   HostInfo,
 } from "@clawtrate/core";
 import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
@@ -17,6 +19,8 @@ import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
+import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
+import { requestBotSettings } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
@@ -119,6 +123,7 @@ export function NewBot({
   info,
   first = false,
   onClose,
+  onDeleteBot = null,
   onCreated,
 }: {
   accounts: AccountsState;
@@ -127,6 +132,8 @@ export function NewBot({
   info: HostInfo;
   first?: boolean;
   onClose: () => void;
+  /** Opens Delete bot… (with its own confirmation) for a bot this dialog made; absent where none. */
+  onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
   /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
   onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
 }) {
@@ -796,6 +803,51 @@ export function NewBot({
     }
   };
 
+  // The bot made on the person's Claude plan instead (#1657): its name, picture and job as Create
+  // sends them, a Claude model the gateway lists, and the host's move after.
+  const makeOnPlan = async (stamp: GatewayStamp): Promise<ClaudeCodeMade> => {
+    const avatar = draft.picture
+      ? await pictureFor(draft.picture, previewRef.current?.querySelector("svg"))
+      : null;
+    // A picture chosen that can't be drawn makes nothing, as for Create.
+    if (draft.picture && !avatar) throw new Error(PICTURE_FAILED);
+    return bridge.invoke({
+      type: "createClaudeCodeBot",
+      name: name.trim(),
+      avatar,
+      ...(first ? {} : { job: cleanJob(draft.job) }),
+      stamp,
+    });
+  };
+  const openMade = (botId: string) => {
+    remember(first ? FIRST_KEPT : KEPT, null);
+    void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+    onCreated(botId);
+  };
+  const planOffer = (
+    <ClaudePlanOffer
+      target={{
+        kind: "make",
+        name,
+        make: makeOnPlan,
+        onOpen: openMade,
+        // After Undo, the app's own next steps for the bot made here: its Connect page, or Delete.
+        onConnect: (botId) => {
+          openMade(botId);
+          requestBotSettings(botId, "connect");
+        },
+        onDelete: onDeleteBot
+          ? (botId) => {
+              remember(first ? FIRST_KEPT : KEPT, null);
+              onDeleteBot({ id: botId, name: name.trim(), isDefault: false });
+            }
+          : null,
+      }}
+      connection={connection}
+      announce={announce}
+    />
+  );
+
   let head: ReactNode;
   let body: ReactNode;
   let foot: ReactNode;
@@ -955,6 +1007,7 @@ export function NewBot({
             </p>
           </Note>
         )}
+        {!partial && ready && canSubmitHere && admin && !firstChoice && !nameIt && planOffer}
         {checking && <p role="status">Checking this account…</p>}
         {(problem === "unusable" || problem === "unchecked") && (
           <Note tone="warn" testId="first-account-check">
@@ -1246,6 +1299,7 @@ export function NewBot({
             )}
           </div>
         )}
+        {!loading && !failed && shared.length === 0 && !partial && planOffer}
         <AccountChoices
           label="Accounts"
           list={loading || failed ? [] : shared}
@@ -1490,7 +1544,10 @@ export function NewBot({
                 </h2>
                 {close}
               </header>
-              <div className="b-body">{view.body}</div>
+              <div className="b-body">
+                {view.body}
+                {first && view.top && planOffer}
+              </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}
             </div>

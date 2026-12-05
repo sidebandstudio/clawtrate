@@ -10,7 +10,7 @@
 // bot at Claude Code and its Undo. Whether the bot then answers is the person's to see, in its own
 // conversation, where any failure shows as every failure does.
 
-import { readCatalog, type CatalogModel } from "./accounts.ts";
+import { readCatalog, type CatalogModel, type MissingStep } from "./accounts.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 
 /** The provider whose models Claude Code runs. */
@@ -360,6 +360,18 @@ export type ClaudeCodeMove = {
   botId: string;
   applied: "yes" | "no" | "unknown";
   plan: ClaudePlanName | null;
+};
+
+/**
+ * A bot made on the plan (first-bot setup, New bot): the bot, what of its making did not land, and
+ * the move onto Claude Code, made only once the bot was made whole (null otherwise), or why a bot
+ * made whole wasn't moved after all (the plan gone, the page or the gateway left).
+ */
+export type ClaudeCodeMade = {
+  botId: string;
+  missing: MissingStep[];
+  move: ClaudeCodeMove | null;
+  notMoved: string | null;
 };
 
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */

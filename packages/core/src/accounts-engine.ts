@@ -4098,6 +4098,19 @@ export class AccountsEngine {
   // Claude Code (#1657) ------------------------------------------------------------------
 
   /**
+   * The model a bot made on the plan is made with: a Claude model the gateway lists, as
+   * `useClaudeCode` chooses one for a bot with none of its own. Throws when there is none.
+   */
+  async claudeModelForNewBot(): Promise<string> {
+    const model = pickClaudeModel(
+      await this.ctx.request("models.list", { view: "all", provider: CLAUDE_PROVIDER }),
+      null,
+    );
+    if (!model) throw new Error("The gateway lists no Claude models for a bot.");
+    return model;
+  }
+
+  /**
    * Point one bot at Claude Code on the gateway's Mac: an Anthropic model the gateway lists for it
    * (`pickClaudeModel`), with no fallbacks and the `claude-cli` runtime, in one write held to the
    * config it was made from (`claudeCodeRoute`). Once the gateway has taken the write, the change

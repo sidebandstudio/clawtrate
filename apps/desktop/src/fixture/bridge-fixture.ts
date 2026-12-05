@@ -33,6 +33,9 @@ import {
   type ApprovalCard,
   type BridgeCommand,
   type BridgeResultFor,
+  type ClaudeCodeCheck,
+  type ClaudeCodeMade,
+  type ClaudeCodeMove,
   type ClawtrateBridge,
   noDesktopUpdates,
   HostReplyLost,
@@ -1364,6 +1367,36 @@ export function createFixtureBridge(
         ),
       });
       return;
+    }
+    // A bot made on the plan (#1657): only while the check finds the plan, made as New bot makes
+    // one, then moved as any bot, as the desktop host does.
+    if (command.type === "createClaudeCodeBot") {
+      sent.push(command);
+      const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
+      if (found.status !== "plan")
+        throw new Error(
+          "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
+        );
+      const made = (await apply(
+        {
+          type: "createBot",
+          name: command.name,
+          avatar: command.avatar,
+          account: null,
+          provider: "anthropic",
+          model: "claude-sonnet-5-5",
+          effort: null,
+          ...(command.job === undefined ? {} : { job: command.job }),
+          stamp: command.stamp,
+        },
+        view,
+      )) as Pick<ClaudeCodeMade, "botId" | "missing">;
+      if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
+      const move = claudeCode(
+        { type: "useClaudeCode", botId: made.botId, stamp: gatewayStamp(state.connection) },
+        state,
+      ) as ClaudeCodeMove;
+      return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
     const claude = claudeCode(command, state);
