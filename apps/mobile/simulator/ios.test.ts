@@ -7770,14 +7770,14 @@ describe("the iOS app", () => {
     await steps("task-fast-mode-open", [
       waitFor({ id: `bot-${agentId}` }, 120_000),
       ...openBotTasks(agentId),
-      scrollTo({ id: `task-${lit(key)}` }, "DOWN"),
+      scrollTo({ id: `task-${lit(key)}` }, "DOWN", SETTINGS_SCROLL_MS),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "title-pill" }),
       ...chatAction("Task details"),
       waitFor({ id: "task-model-row" }),
       tap({ id: "task-model-row" }),
       waitFor({ id: "task-model-page" }),
-      scrollTo(toggle, "DOWN"),
+      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
       still,
       see({ ...toggle, checked: false }),
     ]);
@@ -7860,7 +7860,7 @@ describe("the iOS app", () => {
       ...chatTasks(),
       tap({ id: "bot-name", text: name }),
       waitFor({ id: "bot-profile" }),
-      scrollTo(toggle, "DOWN"),
+      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
       still,
       see({ ...toggle, checked: false }),
       see(cost),
@@ -7876,7 +7876,7 @@ describe("the iOS app", () => {
     expect(await setting()).toBeUndefined();
     await shoot("bot-fast-disabled");
     await steps("bot-fast-mode-request-admin", [
-      scrollTo({ id: "bot-job-access-ask" }, "UP"),
+      scrollTo({ id: "bot-job-access-ask" }, "UP", SETTINGS_SCROLL_MS),
       tap({ id: "bot-job-access-ask" }),
     ]);
     const admin = await until("the phone's admin request", async () =>
@@ -7887,7 +7887,7 @@ describe("the iOS app", () => {
     await openclaw(["devices", "approve", admin.requestId!, "--json"]);
     await steps("bot-fast-mode-admin", [
       scrollTo({ id: "profile-edit" }, "UP", 120_000),
-      scrollTo(toggle, "DOWN"),
+      scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
       still,
       waitFor({ ...toggle, enabled: true }),
     ]);

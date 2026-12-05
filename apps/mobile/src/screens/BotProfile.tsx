@@ -484,11 +484,11 @@ export function BotProfile({
                     </Result>
                   )}
                 </Section>
-                {settings.status === "ready" && (!modelKey || details.status !== "loading") && (
+                {settings.status === "ready" && (
                   <ProfileFastMode
                     key={settingsKey}
                     botId={bot.id}
-                    shown={identityStamp}
+                    shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
                     setting={settings.value}
                     model={details.status === "ready" ? details.value : null}
                   />
