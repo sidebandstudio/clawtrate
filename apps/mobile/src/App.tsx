@@ -110,6 +110,8 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const now = useMinuteClock();
   const theme = useTheme();
   const shape = useWindowShape();
+  const layout = panes(shape);
+  const split = layout.kind === "split";
   const [route, setRoute] = useState<Route>(HOME);
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
@@ -137,6 +139,15 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const [searching, setSearching] = useState(false);
   const [paneSearching, setPaneSearching] = useState(false);
   const [listHidden, setListHidden] = useState(false);
+  const paneGateway = JSON.stringify([state.connection.target, state.connection.gatewayId]);
+  const [listGateway, setListGateway] = useState(paneGateway);
+  if (listGateway !== paneGateway) {
+    setListGateway(paneGateway);
+    setListHidden(false);
+    setPaneSearching(false);
+  } else if (!split && paneSearching) {
+    setPaneSearching(false);
+  }
   const reduceMotion = useReduceMotion(shape?.hasHinge === true);
   const [searchAt, setSearchAt] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
@@ -144,8 +155,6 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   // The chat a Messaged card's "Open in <bot>" opened another over, and the run of the card the
   // one on top opens at.
   const [under, setUnder] = useState<Route | null>(null);
-  // A main chat stays mounted under the task list it opened, ready for Back or an edge swipe.
-  const [listMain, setListMain] = useState<Route | null>(null);
   const [preview, setPreview] = useState<{ layer: string; reveal: BackReveal } | null>(null);
   const showPreview = (layer: string) => (reveal: BackReveal | null) =>
     setPreview((before) => (reveal ? { layer, reveal } : before?.layer === layer ? null : before));
@@ -161,6 +170,21 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setCodeTarget(null);
     setCodeProblem(null);
   }, []);
+  const openFromPane = useCallback(
+    (target: SearchTarget | { botId: string; key: string }) => {
+      const latest = client.store.get();
+      setPaneSearching(false);
+      setSearching(false);
+      setSearchAt("kind" in target && target.kind === "message" ? target : null);
+      setArrive(null);
+      setUnder(null);
+      setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
+      setRoute(
+        "key" in target ? conversationRoute(latest, target) : mainRoute(latest, target.botId),
+      );
+    },
+    [client],
+  );
   const endCode = useCallback(() => {
     void setupCodes?.cancel().then(leaveCode, () => {});
   }, [setupCodes, leaveCode]);
@@ -183,7 +207,6 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setPaneSearching(false);
     setListHidden(false);
     setUnder(null);
-    setListMain(null);
   };
 
   const addGateway = () => {
@@ -394,29 +417,25 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
-  const mainUnder =
-    listMain && listMain.name === "task" && bot?.id === listMain.botId
-      ? routeTask(state, listMain)
-      : undefined;
-  const mainUnderKey = mainUnder ? `chat:${mainUnder.key}` : null;
-  if (listMain && (shown.name === "home" || !mainUnder)) setListMain(null);
-  const layout = panes(shape);
-  const split = layout.kind === "split";
+  const chatUnderTasks =
+    shown.name === "bot" && shown.returnTo ? routeTask(state, shown.returnTo) : undefined;
+  const chatUnderTasksKey = chatUnderTasks ? `chat:${chatUnderTasks.key}` : null;
   const show = panesFor(shown, split, searching);
   const statusInList = statusPane(show) === "list";
   const conversations = split && show.chat === "task" && bot !== undefined;
   const hidden = conversations && !!task && listHidden;
-  const toggleList = () => {
+  const toggleList = (after: () => void) => {
     if (paneSearching) {
       Keyboard.dismiss();
       setPaneSearching(false);
     }
     if (!reduceMotion) {
-      LayoutAnimation.configureNext({
-        duration: 260,
-        update: { type: LayoutAnimation.Types.easeInEaseOut },
-      });
-    }
+      LayoutAnimation.configureNext(
+        { duration: 260, update: { type: LayoutAnimation.Types.easeInEaseOut } },
+        after,
+        after,
+      );
+    } else requestAnimationFrame(after);
     setListHidden(!listHidden);
   };
   // Each pane keeps its key whichever way the window is split, so folding or
@@ -434,11 +453,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   };
   const listLeft = split ? layout.list.x : 0;
   const chatLeft = split ? chatPane(layout, hidden).x : 0;
-  const listBack = bot
-    ? shown.name === "bot" && mainUnder
-      ? listMain!
-      : backFromTaskList(state, shown, bot.id, searching)
-    : HOME;
+  const listBack = bot ? backFromTaskList(state, shown, bot.id, searching) : HOME;
   const backFromList = () => {
     setSearchAt(null);
     setArrive(null);
@@ -516,16 +531,6 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute(mainRoute(state, botId));
   };
-  const openFromPane = (target: SearchTarget | { botId: string; key: string }) => {
-    setPaneSearching(false);
-    setSearching(false);
-    setSearchAt("kind" in target && target.kind === "message" ? target : null);
-    setArrive(null);
-    setUnder(null);
-    setListMain(null);
-    setKeptBot(keptAfterOpening(state, keptBot, target.botId));
-    setRoute("key" in target ? conversationRoute(state, target) : mainRoute(state, target.botId));
-  };
   const newForBot = (botId: string) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setUnder(null);
@@ -556,14 +561,13 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         accessibilityElementsHidden={paneSearching}
       >
         <ConversationList
+          key={paneGateway}
           state={state}
           seen={seen}
           now={now}
           kept={keptBot}
           selectedKey={task?.key ?? null}
-          onOpen={(target) => {
-            if (target.key !== task?.key) openFromPane(target);
-          }}
+          onOpen={openFromPane}
           onSearch={() => setPaneSearching(true)}
           onNew={bot && canWrite(state.connection) ? () => newForBot(bot.id) : undefined}
           onNewTask={newForBot}
@@ -588,8 +592,8 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       onBack={backFromList}
       onPreview={
         listBack.name === "task"
-          ? mainUnderKey && !split
-            ? showPreview(mainUnderKey)
+          ? chatUnderTasksKey && !split
+            ? showPreview(chatUnderTasksKey)
             : undefined
           : searching
             ? showPreview("search")
@@ -664,7 +668,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
   const profileChat = profile?.fromChat ? routeTask(state, profile.fromChat) : undefined;
-  const keptChat = profileChat ?? beneathTask ?? mainUnder;
+  const keptChat = profileChat ?? beneathTask ?? chatUnderTasks;
   const keptChatBot = profileChat ? profileBot : beneathTask ? beneathBot : bot;
   const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
@@ -759,8 +763,11 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         onTasks={
           task.isMain || split
             ? () => {
-                setListMain(shown);
-                setRoute({ name: "bot", botId: bot.id });
+                setRoute({
+                  name: "bot",
+                  botId: bot.id,
+                  ...(shown.name === "task" ? { returnTo: shown } : {}),
+                });
               }
             : undefined
         }

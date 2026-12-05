@@ -1,6 +1,6 @@
 import type { Bot } from "@clawtrate/core";
-import { useCallback, useState, type ComponentRef, type Ref } from "react";
-import { Pressable, View } from "react-native";
+import { useCallback, useRef, useState, type ComponentRef, type Ref } from "react";
+import { AccessibilityInfo, Pressable, View } from "react-native";
 import type { AvatarState } from "../../../../packages/ui/src/live.ts";
 import { replyMotion } from "../presentation/avatar-motion.ts";
 import { useRuntime } from "../runtime.ts";
@@ -41,10 +41,15 @@ export function ChatHeader({
   onProfile?: (() => void) | undefined;
   onMore: () => void;
   moreRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
-  sidebar?: { hidden: boolean; toggle: () => void } | undefined;
+  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
+  const sidebarButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const focusSidebar = () => {
+    if (sidebarButton.current)
+      AccessibilityInfo.sendAccessibilityEvent(sidebarButton.current, "focus");
+  };
   const front = useInFront(visible);
   const reduce = useReduceMotion(front);
   const moving = front && !reduce;
@@ -90,9 +95,11 @@ export function ChatHeader({
       {!vertical && <BackButton label={back} onPress={onBack} />}
       {sidebar && (
         <RoundButton
+          ref={sidebarButton}
           testID="conversation-list-toggle"
           label={sidebar.hidden ? "Show conversations" : "Hide conversations"}
-          onPress={sidebar.toggle}
+          expanded={!sidebar.hidden}
+          onPress={() => sidebar.toggle(focusSidebar)}
         >
           <SidebarIcon color={c.text} />
         </RoundButton>

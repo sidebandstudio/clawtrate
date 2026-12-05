@@ -30,7 +30,7 @@ export type RoutinesRoute = {
 
 export type Route =
   | { name: "home" }
-  | { name: "bot"; botId: string }
+  | { name: "bot"; botId: string; returnTo?: Extract<Route, { name: "task" }> }
   | ProfileRoute
   | RoutinesRoute
   | { name: "task"; botId: string; key: string; from: "routines"; routine: RoutinesRoute }
@@ -85,7 +85,10 @@ export function backFromTaskList(
   botId: string,
   searching: boolean,
 ): Route {
-  return route.name === "bot" ? mainRoute(state, botId, searching ? "search" : undefined) : HOME;
+  if (route.name !== "bot") return HOME;
+  const saved = route.returnTo;
+  if (saved?.botId === botId && routeTask(state, saved)) return saved;
+  return mainRoute(state, botId, searching ? "search" : undefined);
 }
 
 /** Where Back goes. */
