@@ -5,13 +5,13 @@ import {
   draftReplying,
   type Draft,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Animated, Pressable, View, type ViewStyle } from "react-native";
 import { draftCount } from "../presentation/draft-card.ts";
 import { copyAndSay } from "../screens/SelectText.tsx";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon } from "./icons.tsx";
-import type { DraftControls } from "./MessageActions.tsx";
+import { DraftReaction } from "./MessageActions.tsx";
 import { useReduceMotion } from "./motion.ts";
 import { Button, Dot, Txt } from "./ui.tsx";
 
@@ -23,14 +23,9 @@ const wrap: ViewStyle = {
 };
 const shrink = { flexShrink: 1 };
 
-export function DraftCard({
-  draft,
-  controls,
-}: {
-  draft: Draft;
-  controls?: DraftControls | undefined;
-}) {
+export function DraftCard({ draft }: { draft: Draft }) {
   const { c } = useTheme();
+  const controls = useContext(DraftReaction);
   const discarded = controls?.discarded ?? false;
   const [seen, setSeen] = useState(discarded);
   const [reading, setReading] = useState(false);

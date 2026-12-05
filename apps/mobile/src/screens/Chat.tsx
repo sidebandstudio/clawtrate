@@ -577,25 +577,23 @@ function RowView({
             bubbleKey={row.id}
             testID="turn-bot"
             style={{ gap: S["space-2"] }}
-            renderDrafts={(controls) => (
-              <>
-                {parts.map((part, index) =>
-                  part.type === "draft" ? (
-                    <DraftCard key={index} draft={part.draft} controls={controls} />
-                  ) : part.text.trim() ? (
-                    <View key={index} style={bubble}>
-                      <Markdown
-                        text={part.text}
-                        streaming={row.streaming === true}
-                        onScreen={onScreen}
-                      />
-                    </View>
-                  ) : null,
-                )}
-                {ringed}
-              </>
+            hasDraft
+          >
+            {parts.map((part, index) =>
+              part.type === "draft" ? (
+                <DraftCard key={index} draft={part.draft} />
+              ) : part.text.trim() ? (
+                <View key={index} style={bubble}>
+                  <Markdown
+                    text={part.text}
+                    streaming={row.streaming === true}
+                    onScreen={onScreen}
+                  />
+                </View>
+              ) : null,
             )}
-          />
+            {ringed}
+          </HeldMessage>
         );
       const shown =
         row.cut === "gateway" && text.endsWith(GATEWAY_CUT_NOTE)

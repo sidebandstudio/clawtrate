@@ -585,17 +585,19 @@ export function HeldMessage(
   if (!env || !messageId)
     return (
       <View testID={testID} style={style}>
-        {props.renderDrafts ? props.renderDrafts() : children}
+        {children}
       </View>
     );
   return <HeldBubble {...props} env={env} messageId={messageId} />;
 }
 
-export type DraftControls = {
+type DraftControls = {
   discarded: boolean;
   busy: boolean;
   change?: ((remove: boolean) => void) | undefined;
 };
+
+export const DraftReaction = createContext<DraftControls | undefined>(undefined);
 
 type Held = {
   env: MessageEnv;
@@ -609,8 +611,8 @@ type Held = {
   side: "user" | "bot";
   testID: string;
   style: StyleProp<ViewStyle>;
-  children?: ReactNode;
-  renderDrafts?: (controls?: DraftControls) => ReactNode;
+  children: ReactNode;
+  hasDraft?: boolean;
 };
 
 function HeldBubble(props: Held) {
@@ -624,7 +626,7 @@ function HeldBubble(props: Held) {
     testID,
     style,
     children,
-    renderDrafts,
+    hasDraft = false,
   } = props;
   const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
@@ -686,6 +688,13 @@ function HeldBubble(props: Held) {
         act: () => live.current?.react(emoji),
       })),
     );
+  const changeDraft = (remove: boolean) => {
+    if (writingDraft.current || !env.writable()) return;
+    writingDraft.current = true;
+    react(DRAFT_DISCARD_EMOJI, remove, () => {
+      writingDraft.current = false;
+    });
+  };
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
@@ -738,26 +747,24 @@ function HeldBubble(props: Held) {
       >
         <HeldText.Provider value={parts ? spoken : null}>
           <HeldPress.Provider value={parts ? press : null}>
-            {renderDrafts
-              ? renderDrafts({
+            {hasDraft ? (
+              <DraftReaction.Provider
+                value={{
                   discarded: draftDiscarded(listed),
                   busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
-                  change: reacts
-                    ? (remove) => {
-                        if (writingDraft.current || !env.writable()) return;
-                        writingDraft.current = true;
-                        react(DRAFT_DISCARD_EMOJI, remove, () => {
-                          writingDraft.current = false;
-                        });
-                      }
-                    : undefined,
-                })
-              : children}
+                  change: reacts ? changeDraft : undefined,
+                }}
+              >
+                {children}
+              </DraftReaction.Provider>
+            ) : (
+              children
+            )}
           </HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
       <Reactions
-        shown={reactionBadges(shown, renderDrafts !== undefined)}
+        shown={reactionBadges(shown, hasDraft)}
         side={side}
         reacts={reacts}
         onPress={(emoji) => env.writable() && react(emoji)}
