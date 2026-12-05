@@ -1,9 +1,22 @@
 // The words of "Where a bot runs" and Settings, Machines (controls.md sections
 // 14 and 15): the row's value as the stored setting by itself, a machine's
-// state as last seen, and an approvals file's levels as stored.
+// state as last seen, an approvals file's levels as stored, and the workspace
+// folder and its saves in words when its path may be in the person's home.
 import { describe, expect, it } from "vitest";
 import type { CommandPlace, NodeFacts } from "@clawtrate/core";
 import { hostWords, levelsWords, nodeState, runsOnValue } from "../src/machines/words.ts";
+import { folderWords, savedWords } from "../src/machines/RunsOn.tsx";
+
+/** Synthetic paths that start from a root, a home, a drive or a share. */
+const ROOTED = [
+  "\\\\sentinel-host\\share\\otto",
+  "\\\\?\\C:\\Users\\sentinel\\otto",
+  "\\Users\\sentinel\\otto",
+  "C:\\Users\\sentinel\\otto",
+  "D:projects\\otto",
+  "/var/sentinel/otto",
+  "~/otto",
+];
 
 const node: NodeFacts = {
   id: "node-media-box",
@@ -68,5 +81,37 @@ describe("the machines' words", () => {
     expect(levelsWords({ security: "deny", ask: "always" })).toBe("security deny, ask always");
     expect(levelsWords({ security: null, ask: "always" })).toBe("security not set, ask always");
     expect(levelsWords({ security: null, ask: null })).toBe("No levels set");
+  });
+
+  it("F-274: a UNC, root-relative, drive or home workspace path is the bot's workspace in words; a relative one is shown as it is (#1495)", () => {
+    for (const path of ROOTED) expect(folderWords(path, "Otto"), path).toBe("Otto's workspace");
+    expect(folderWords("workspaces/otto", "Otto")).toBe("workspaces/otto");
+    expect(folderWords("workspaces\\otto", "Otto")).toBe("workspaces\\otto");
+  });
+
+  it("F-274: a save announces a rooted path in words and keeps confirmed, other and unconfirmed apart (#1495)", () => {
+    for (const path of ROOTED) {
+      expect(savedWords({ workspace: path, asTyped: true }, "Otto")).toBe(
+        "Saved. Otto's workspace is the path you entered.",
+      );
+      expect(savedWords({ workspace: path, asTyped: false }, "Otto")).toBe(
+        "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
+      );
+    }
+    // D:/Workspaces/Otto for a typed D:\Workspaces\Otto may be the same folder: only the spelling is said.
+    const respelled = savedWords({ workspace: "D:/Workspaces/Otto", asTyped: false }, "Otto");
+    expect(respelled).toBe(
+      "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
+    );
+    expect(respelled).not.toMatch(/other|another|different folder|Workspaces/);
+    expect(savedWords({ workspace: null, asTyped: false }, "Otto")).toBe(
+      "The gateway accepted the workspace change. The current workspace could not be confirmed.",
+    );
+    expect(savedWords({ workspace: "workspaces/otto-2", asTyped: true }, "Otto")).toBe(
+      "Saved. Otto's workspace: workspaces/otto-2",
+    );
+    expect(savedWords({ workspace: "workspaces/otto-2", asTyped: false }, "Otto")).toBe(
+      "The gateway accepted the workspace change. It now lists Otto's workspace as workspaces/otto-2.",
+    );
   });
 });

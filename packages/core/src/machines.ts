@@ -558,6 +558,110 @@ export function workspacePath(value: unknown): string | null {
     : null;
 }
 
+/**
+ * Whether a path starts from a root, a home, a drive or a share rather than a folder: `/`, `~`,
+ * `C:` (a slash after it or not), `\\server\share` and Windows' root-relative `\folder`. Such a
+ * path may be in the person's home, so Clawtrate never writes it out on its own (#1495); a
+ * relative one is shown. `withoutPaths` finds the same starts inside a message.
+ */
+export function isRootedPath(path: string): boolean {
+  return /^\s*(?:[/\\~]|[A-Za-z]:)/.test(path);
+}
+
+/** Each quote that can open a path in a message, and the marks that close it. */
+const QUOTES: Record<string, string> = {
+  "'": "'",
+  '"': '"',
+  "`": "`",
+  "‘": "’",
+  "’": "’",
+  "“": "”",
+  "”": "”",
+  "„": "“”",
+  "«": "»",
+  "»": "«",
+  "‹": "›",
+  "›": "‹",
+};
+
+/**
+ * Where a path from a root starts in a message: at its start, or after a space, a quote or a
+ * mark, then the starts `isRootedPath` reads, each followed by a name: `/` or `\`, `~` and a
+ * slash or a letter, a drive letter and its colon. So " / " between words, "~5 s" and
+ * "step a: done" are not paths.
+ */
+const PATH_START =
+  /(^|[\s([{<=,;:|'"`‘’“”„«»‹›])(?:[/\\](?=[^\s'"`‘’“”„«»‹›])|~(?=[/\\A-Za-z_])|[A-Za-z]:(?=[^\s'"`‘’“”„«»‹›]))/g;
+
+/**
+ * A message with each path from a root in it replaced by "[not shown]", which says that words
+ * were left out but not what they were (#1495). A quoted path runs to the quote that closes it,
+ * one followed by a space, a mark or the end, so a quote inside a name doesn't end it. An
+ * unquoted one runs to the next space and on over words that hold a slash or a backslash, and
+ * leaves the marks that end a sentence. Every other word stays as the gateway wrote it.
+ */
+export function withoutPaths(text: string): string {
+  let out = "";
+  let from = 0;
+  for (const match of text.matchAll(PATH_START)) {
+    const lead = match[1] ?? "";
+    const start = match.index + lead.length;
+    if (start < from) continue;
+    const closers = QUOTES[lead];
+    let cut = start;
+    let end = text.length;
+    if (closers) {
+      cut = start - 1;
+      for (let at = start; at < text.length; at += 1)
+        if (
+          closers.includes(text[at]!) &&
+          /^(?:[\s.,;:!?)\]}>-]|$)/.test(text.slice(at + 1, at + 2))
+        ) {
+          end = at + 1;
+          break;
+        }
+    } else {
+      const rest = text.slice(start);
+      let span = /^\S+/.exec(rest)?.[0] ?? "";
+      // A word after a space is more of the path while it holds a slash, up to a comma or semicolon.
+      while (!/[,;]$/.test(span)) {
+        const more = /^\s+(?=\S*[/\\])(?=\S*[^\s/\\])\S+/.exec(rest.slice(span.length));
+        if (!more) break;
+        span += more[0];
+      }
+      end = start + span.replace(/[.,;:!?)\]}>'"`’”»›]+$/, "").length;
+    }
+    out += `${text.slice(from, cut)}[not shown]`;
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
+/**
+ * What is said of a workspace change the gateway refused, in its words (`answer`), or whose
+ * answer was lost (null), #848: that files may remain, then what it lists now. The gateway's
+ * words are kept but for each path from a root in them, such as the folder a file error resolved
+ * a relative path to, which may be in the person's home (#1495). A rooted path the gateway lists
+ * is compared with the typed one as text only: another spelling may still be the same folder.
+ * The fixture says its refusals with this too.
+ */
+export function workspaceRefusal(answer: string | null, typed: string, now: string | null): string {
+  const said =
+    answer === null
+      ? "Clawtrate didn't get the gateway's answer, so it can't say whether the workspace changed. The gateway may have created the folder or files. "
+      : `The gateway answered: ${withoutPaths(answer.replace(/\.$/, ""))}. It may have created the folder or files before answering. `;
+  return (
+    said +
+    (now === null
+      ? "The current workspace could not be confirmed."
+      : !isRootedPath(now)
+        ? `The gateway now lists the workspace as ${now}.`
+        : now === typed
+          ? "The gateway now lists the workspace as the path you entered."
+          : "The path the gateway now lists for the workspace isn't spelled the way you entered it.")
+  );
+}
+
 /** `agents.list`: each bot's workspace folder as the gateway reports it. */
 export function readWorkspaces(value: unknown): Map<string, string> {
   const out = new Map<string, string>();
@@ -1108,12 +1212,11 @@ export class MachinesEngine {
       if (!(error instanceof GatewayProtocolRequestError) && now === path)
         return { workspace: now, asTyped: true };
       throw new PlacementWriteError(
-        (error instanceof GatewayProtocolRequestError
-          ? `The gateway answered: ${errorText(error).replace(/\.$/, "")}. It may have created the folder or files before answering. `
-          : "Clawtrate didn't get the gateway's answer, so it can't say whether the workspace changed. The gateway may have created the folder or files. ") +
-          (now === null
-            ? "The current workspace could not be confirmed."
-            : `The gateway now lists the workspace as ${now}.`),
+        workspaceRefusal(
+          error instanceof GatewayProtocolRequestError ? errorText(error) : null,
+          path,
+          now,
+        ),
       );
     }
     const workspace = await reported().catch(() => null);

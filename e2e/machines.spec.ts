@@ -503,8 +503,9 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   await expect(page.locator('label[for="m-workspace"]')).toContainText(`Now: ${OTTO}'s workspace`);
   await field.fill(moved);
   await page.getByRole("button", { name: "Save folder" }).click();
+  // The path is absolute, so the save says it in words; the gateway's read below is the path itself.
   await expect(page.getByTestId("work-announcer")).toHaveText(
-    `Saved. ${OTTO}'s workspace: ${moved}`,
+    `Saved. ${OTTO}'s workspace is the path you entered.`,
     {
       timeout: 30_000,
     },
@@ -520,7 +521,15 @@ test("F-274: admin chooses a new workspace folder for Otto; the gateway creates 
   await page.getByRole("button", { name: "Change…" }).click();
   await field.fill(join(file, "child"));
   await page.getByRole("button", { name: "Save folder" }).click();
-  await expect(page.locator("#m-workspace-error")).toContainText("ENOTDIR", { timeout: 30_000 });
+  const refusal = page.locator("#m-workspace-error");
+  await expect(refusal).toContainText("ENOTDIR", { timeout: 30_000 });
+  // The gateway's error names the folder it tried, under the instance's own: that path isn't written out.
+  await expect(refusal).toContainText("[not shown]");
+  await expect(refusal).toContainText(
+    "The path the gateway now lists for the workspace isn't spelled the way you entered it.",
+  );
+  await expect(page.getByTestId("runs-on-page")).not.toContainText(moved);
+  await expect(field).toHaveValue(join(file, "child"));
   const after = await admin.request<{ agents: Json[] }>("agents.list", {});
   expect(after.agents.find((agent) => agent.id === "otto")?.workspace).toBe(moved);
   expect(await copiedFolder(page)).toBe(moved);

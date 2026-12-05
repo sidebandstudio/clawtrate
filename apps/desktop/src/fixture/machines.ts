@@ -23,6 +23,7 @@
 //                     a test holds answers
 
 import {
+  workspaceRefusal,
   type ApprovalsFile,
   type BridgeCommand,
   type ClawtrateState,
@@ -457,8 +458,14 @@ export function machineCommands(now: number, params: MachineParams) {
       case "setBotWorkspace":
         return later(300, () => {
           if (params.write === "refused")
+            // A file error naming the folder the gateway resolved, outside Otto's, in curly quotes
+            // and with no slash after its drive, then advice that is safe to show.
             throw new Error(
-              `The gateway answered: workspace path is not usable. It may have created the folder or files before answering. It now reports the workspace as ${w.workspaces[command.botId] ?? "none"}.`,
+              workspaceRefusal(
+                "EACCES: permission denied, mkdir “D:sentinel\\workspaces\\otto\\child” / check folder permissions",
+                command.path,
+                w.workspaces[command.botId] ?? null,
+              ),
             );
           refuse();
           w.workspaces[command.botId] = command.path;
