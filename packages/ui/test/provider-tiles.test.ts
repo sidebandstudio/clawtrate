@@ -4,7 +4,7 @@
 // each, without its scripted plugin's provider), and what happens to one the app doesn't know.
 
 import {
-  isPlanSignIn,
+  signInBilling,
   providerName,
   readKeyProviders,
   readMethods,
@@ -13,7 +13,7 @@ import {
   type GatewayAccount,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { KNOWN_PROVIDERS, planFirst, providerTiles } from "../src/bots/provider-tiles.ts";
+import { KNOWN_PROVIDERS, planFirst, providerTiles, tileLine } from "../src/bots/provider-tiles.ts";
 
 /** OpenClaw 2026.10.6's sign-ins, as its gateway sends them. */
 const OPENCLAW_2026_10_6 = [
@@ -315,18 +315,27 @@ describe("Connect an account: one tile per provider", () => {
     ).toEqual(offered.sort());
   });
 
-  it("puts the tiles of a plan's sign-in first, in the gateway's order; every other waits behind Show more", () => {
+  it("puts the tiles of a plan's sign-in first, in the app's list's order; every other waits behind Show more", () => {
     const split = (capabilities: unknown[]) => {
       const methods = readMethods(capabilities as Record<string, unknown>[]);
-      const { first, rest } = planFirst(providerTiles(methods, [], keysOf(capabilities)), methods);
+      const { first, rest } = planFirst(providerTiles(methods, [], keysOf(capabilities)));
       return { first: first.map((tile) => tile.name), rest: rest.map((tile) => tile.name) };
     };
-    // The gateway lists providers by id: its order, not the app's table, sets the first screen's.
-    expect(split([...OPENCLAW_2026_11_10, ANTHROPIC])).toEqual({
-      first: ["GitHub Copilot", "MiniMax", "OpenAI", "OpenCode Go", "xAI"],
-      // OpenRouter's sign-in saves a key billed per token; Claude takes a key alone.
-      rest: ["Claude", "OpenRouter"],
-    });
+    // The gateway lists providers by id; the app's list sets the order whatever the gateway's.
+    const ultra = {
+      provider: "google",
+      loginOptions: [
+        { id: "google/google-ai-ultra", label: "AI Ultra", groupLabel: "Google", kind: "oauth" },
+      ],
+    };
+    const order = {
+      first: ["OpenAI", "Google", "GitHub Copilot", "xAI", "MiniMax", "OpenCode Go"],
+    };
+    expect(split([...OPENCLAW_2026_11_10, ultra, ANTHROPIC])).toMatchObject(order);
+    expect(split([ultra, ...[...OPENCLAW_2026_11_10].reverse(), ANTHROPIC])).toMatchObject(order);
+    // Behind Show more, in the order they have: Claude takes a key alone; OpenRouter's sign-in
+    // saves a key billed per token.
+    expect(split([...OPENCLAW_2026_11_10, ANTHROPIC]).rest).toEqual(["Claude", "OpenRouter"]);
     // 2026.10.6 has no OpenCode Go sign-in: nothing the gateway doesn't offer is drawn.
     expect(split(OPENCLAW_2026_10_6).first).not.toContain("OpenCode Go");
     // A sign-in the list doesn't know, a plugin's own, waits behind Show more.
@@ -337,21 +346,44 @@ describe("Connect an account: one tile per provider", () => {
     expect(split([plugin, ...OPENCLAW_2026_11_10]).rest).toContain("Nimbus");
   });
 
-  it("knows a plan's sign-in only by its exact id and provider: a name of the object's own is none", () => {
-    expect(isPlanSignIn("openai", "openai/openai")).toBe(true);
-    expect(isPlanSignIn("openrouter", "openrouter/openrouter-oauth")).toBe(false);
+  it("knows a sign-in only by its exact id and provider: a plan, per token, or nothing known", () => {
+    expect(signInBilling("openai", "openai/openai")).toBe("plan");
+    expect(signInBilling("openrouter", "openrouter/openrouter-oauth")).toBe("per-token");
     // On the list, but under another provider than the gateway's.
-    expect(isPlanSignIn("acme", "openai/openai")).toBe(false);
+    expect(signInBilling("acme", "openai/openai")).toBe(null);
+    expect(signInBilling("acme", "openrouter/openrouter-oauth")).toBe(null);
     for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"])
-      expect(isPlanSignIn("openai", id), id).toBe(false);
-    // A typed key is never a plan's sign-in, even with a listed id.
+      expect(signInBilling("openai", id), id).toBe(null);
+    // A typed key is never on the list, even with a listed id.
     const methods = readMethods([
       {
         provider: "openai",
         loginOptions: [{ id: "openai/openai", label: "Key", kind: "secret" }],
       },
     ]);
-    expect(methods.every((m) => !m.plan)).toBe(true);
+    expect(methods.every((m) => m.billing === null)).toBe(true);
+  });
+
+  it("draws one grey line on a tile: Connected, else Billed per token where that is known, else none", () => {
+    const tiles = providerTiles(
+      readMethods([...OPENCLAW_2026_11_10, ANTHROPIC]),
+      [account("anthropic:work")],
+      keysOf([...OPENCLAW_2026_11_10, ANTHROPIC]),
+    );
+    const line = (name: string) => tileLine(tiles.find((tile) => tile.name === name)!);
+    // Connected says so and nothing else, a key-only tile too.
+    expect(line("Claude")).toBe("Connected");
+    expect(line("OpenRouter")).toBe("Billed per token");
+    expect(line("OpenAI")).toBe(null);
+    // A sign-in the list doesn't know is never labelled.
+    const plugin = providerTiles(
+      readMethods([
+        { provider: "nimbus", loginOptions: [{ id: "nimbus/x", label: "N", kind: "oauth" }] },
+      ]),
+      [],
+    );
+    expect(tileLine(plugin[0]!)).toBe(null);
+    expect(tileLine({ connected: false, perToken: true })).toBe("Billed per token");
   });
 
   it("says on a provider's tile that the gateway already has an account of it, whichever id it is kept under", () => {
@@ -365,9 +397,9 @@ describe("Connect an account: one tile per provider", () => {
     ]);
   });
 
-  it("calls no sign-in billed per token: only a provider that takes a key alone says so", () => {
+  it("calls a tile billed per token only where every sign-in of it is listed so, or it takes a key alone", () => {
     const tiles = providerTiles(readMethods(OPENCLAW_2026_10_6), []);
-    expect(tiles.filter((tile) => tile.perToken)).toEqual([]);
+    expect(tiles.filter((tile) => tile.perToken).map((tile) => tile.name)).toEqual(["OpenRouter"]);
   });
 
   it("leaves a method that takes a typed key to the API key path", () => {

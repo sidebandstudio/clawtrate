@@ -585,11 +585,11 @@ describe("the accounts as each bot sees them", () => {
     expect(accounts().labels).toBe(true);
     expect(accounts().mainShared).toBe(true);
     expect(accounts().defaultModel).toBe("acme/dev-1");
-    // None of acme's sign-ins is on the list of plans: none is shown first.
-    expect(accounts().methods.map((m) => [m.id, m.flow, m.plan])).toEqual([
-      [CHOICES.device, "code", false],
-      [CHOICES.browser, "paste", false],
-      [CHOICES.key, "key", false],
+    // None of acme's sign-ins is on the list: nothing is known of how it is paid for.
+    expect(accounts().methods.map((m) => [m.id, m.flow, m.billing])).toEqual([
+      [CHOICES.device, "code", null],
+      [CHOICES.browser, "paste", null],
+      [CHOICES.key, "key", null],
     ]);
     expect(accounts().keyProviders).toEqual([
       { provider: "acme", hasKey: true, method: CHOICES.key },

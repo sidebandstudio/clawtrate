@@ -4,7 +4,16 @@
 // Account page in each state. The fixture's accounts are made up
 // (apps/desktop/src/fixture/accounts.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
@@ -589,7 +598,7 @@ for (const size of SIZES) {
           await openFixture(page, scene.query, theme);
           await scene.ready(page);
           await settle(page);
-          await expect(page).toHaveScreenshot(`${scene.name}-${theme}-${size.name}.png`);
+          await picture(page, `${scene.name}-${theme}-${size.name}.png`);
         });
       }
     });
@@ -624,6 +633,6 @@ test.describe("1440 dark", () => {
     await expect(found.locator("[data-found]")).toHaveCount(2);
     await found.scrollIntoViewIfNeeded();
     await settle(page);
-    await expect(page).toHaveScreenshot("settings-accounts-found-dark-1440.png");
+    await picture(page, "settings-accounts-found-dark-1440.png");
   });
 });

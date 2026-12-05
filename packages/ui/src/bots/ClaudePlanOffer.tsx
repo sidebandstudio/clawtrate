@@ -16,7 +16,7 @@ import type {
   ClaudePlanName,
   ConnectionState,
 } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -85,15 +85,22 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   const found = check?.status === "plan";
   useEffect(() => onFound?.(found), [onFound, found]);
   const tipId = useId();
+  // Focus follows a move on a bot's Connect page: to the working line, then to its result while
+  // the person is still there.
+  const workingRef = useRef<HTMLParagraphElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+  const focusResult = useRef(false);
+  useEffect(() => {
+    if (working) workingRef.current?.focus();
+    else if (focusResult.current) {
+      focusResult.current = false;
+      sectionRef.current?.focus();
+    }
+  }, [working]);
 
-  // Where the host can't look, or before it has said, nothing is offered.
-  if (!check || check.status === "unavailable")
-    return (
-      <>
-        {instead}
-        {before}
-      </>
-    );
+  // Where the host can't look, or before it has said, nothing is offered. The page's own part
+  // (`before`) keeps one place whatever the check says, so a late answer never redraws it.
+  if (!check || check.status === "unavailable") return placed(null, instead, before, null);
 
   const use = async () => {
     if (target.kind === "choose") {
@@ -112,6 +119,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     }
     const found = await ask();
     if (!live.current) return;
+    focusResult.current = document.activeElement === workingRef.current;
     setWorking(false);
     const now = found.findLast((each) => each.botId === target.bot.id);
     if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
@@ -143,7 +151,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   let body: ReactNode;
   if (working && bot)
     body = (
-      <p className="b-lead" role="status" aria-busy="true">
+      <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} ref={workingRef}>
         {W.pointing(bot.name)}
       </p>
     );
@@ -247,32 +255,52 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   }
 
   if (found)
-    return (
-      <>
-        <section
-          className="b-plan-offer"
-          data-placed="first"
-          data-testid="claude-plan-offer"
-          aria-label={W.title}
-        >
-          {body}
-        </section>
-        {whenFound}
-        {before}
-      </>
-    );
-  return (
-    <>
-      {instead}
-      {before}
-      <section className="b-plan-offer" data-testid="claude-plan-offer" aria-label={W.title}>
-        <h4 className="b-group">{W.title}</h4>
-        <p className="b-hint">{W.entryLine}</p>
+    return placed(
+      <section
+        className="b-plan-offer"
+        data-placed="first"
+        data-testid="claude-plan-offer"
+        aria-label={W.title}
+        tabIndex={-1}
+        ref={sectionRef}
+      >
         {body}
-      </section>
-    </>
+      </section>,
+      whenFound,
+      before,
+      null,
+    );
+  return placed(
+    null,
+    instead,
+    before,
+    <section
+      className="b-plan-offer"
+      data-testid="claude-plan-offer"
+      aria-label={W.title}
+      tabIndex={-1}
+      ref={sectionRef}
+    >
+      <h4 className="b-group">{W.title}</h4>
+      <p className="b-hint">{W.entryLine}</p>
+      {body}
+    </section>,
   );
 }
+
+/**
+ * The offer's page in four fixed places: the found offer, what goes with it or what it takes the
+ * place of, the page's own part, and the offer at the foot. The page's own part is always third,
+ * so whatever the check answers, and whenever, it is never drawn anew.
+ */
+const placed = (top: ReactNode, beside: ReactNode, page: ReactNode, foot: ReactNode) => (
+  <>
+    {top}
+    {beside}
+    {page}
+    {foot}
+  </>
+);
 
 /** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */
 async function undoMove(

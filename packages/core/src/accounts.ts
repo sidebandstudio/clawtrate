@@ -182,39 +182,63 @@ export type SignInMethod = {
   /** The gateway's kind: `device-code`, `oauth` or `secret`. */
   kind: string;
   flow: SignInFlow;
-  /** A sign-in to a plan the person already pays for, by `PLAN_SIGN_INS`: shown first. */
-  plan: boolean;
+  /** What `SIGN_IN_BILLING` says of it: a plan, billed per token, or nothing known. */
+  billing: SignInBilling;
 };
 
+/** What the app knows of how a sign-in is paid for: a plan, per token, or (null) nothing. */
+export type SignInBilling = "plan" | "per-token" | null;
+
 /**
- * The gateway's sign-ins that are a plan the person already pays for: signing in this way never
- * charges the person per token unless they themselves turn extra usage on with the provider. Each
- * is here by its exact id, with the providers the gateway lists it under, and only when OpenClaw's
- * own text, or the provider's own public page, says so. A typed key is never here, and
- * any sign-in not here, one the app doesn't know included, is not a plan.
+ * The gateway's sign-ins whose billing the app knows, each by its exact id with the providers the
+ * gateway lists it under, and each only where OpenClaw's own text or the provider's own public
+ * page says so. `plan`: signing in this way never charges per token unless extra usage is on with
+ * the provider, turned on by the person or by the team or organisation that pays for their seat.
+ * `per-token`: the sign-in saves a key billed per token. The plans' order here is the order their
+ * tiles are drawn in. A typed key is never here; any sign-in not here, one the app doesn't know
+ * included, is neither.
  */
-export const PLAN_SIGN_INS: ReadonlyMap<string, readonly string[]> = new Map([
+export const SIGN_IN_BILLING: ReadonlyMap<
+  string,
+  { providers: readonly string[]; billing: "plan" | "per-token" }
+> = new Map([
   // "Sign in with Codex auth for ChatGPT/Codex subscription use" (OpenClaw, providers/openai.md).
-  ["openai/openai", ["openai"]],
-  ["openai/openai-device-code", ["openai"]],
-  ["openai/openai-token-sharing", ["openai"]],
-  // A monthly allowance; extra usage only on a budget the person sets (GitHub's Copilot billing).
-  ["github-copilot/github-copilot", ["github-copilot"]],
-  ["github-copilot/github-copilot-enterprise", ["github-copilot"]],
-  // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
-  ["xai/xai-oauth", ["xai"]],
-  // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
-  ["minimax/minimax-global-oauth", ["minimax-portal"]],
-  ["minimax/minimax-cn-oauth", ["minimax-portal"]],
+  ["openai/openai", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-device-code", { providers: ["openai"], billing: "plan" }],
+  ["openai/openai-token-sharing", { providers: ["openai"], billing: "plan" }],
   // "on your Google AI Ultra plan at no extra cost" (providers/google.md, 2026.12.1 on).
-  ["google/google-ai-ultra", ["google"]],
-  // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md).
-  ["opencode-go/opencode-go-console", ["opencode-go"]],
+  ["google/google-ai-ultra", { providers: ["google"], billing: "plan" }],
+  // A monthly allowance; extra usage only on a budget the person sets (GitHub's Copilot billing
+  // for individuals). For an organisation or enterprise, paid usage past the allowance starts on
+  // and the organisation pays (GitHub's billing for organisations and enterprises). The app can't
+  // tell a team seat from a personal plan at sign-in, so both stay plans.
+  ["github-copilot/github-copilot", { providers: ["github-copilot"], billing: "plan" }],
+  ["github-copilot/github-copilot-enterprise", { providers: ["github-copilot"], billing: "plan" }],
+  // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
+  ["xai/xai-oauth", { providers: ["xai"], billing: "plan" }],
+  // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
+  ["minimax/minimax-global-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  ["minimax/minimax-cn-oauth", { providers: ["minimax-portal"], billing: "plan" }],
+  // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md). A Teams plan starts
+  // with Extra Usage on (opencode.ai, Go's usage beyond limits); a team seat can't be told from a
+  // personal plan at sign-in, so it stays a plan.
+  ["opencode-go/opencode-go-console", { providers: ["opencode-go"], billing: "plan" }],
+  // It "exchanges the code for an OpenRouter API key" (providers/openrouter.md), and OpenRouter
+  // bills a key's use per token (openrouter.ai/pricing).
+  ["openrouter/openrouter-oauth", { providers: ["openrouter"], billing: "per-token" }],
 ]);
 
-/** Whether the gateway's sign-in `id` for `provider` is on `PLAN_SIGN_INS`, exactly. */
-export const isPlanSignIn = (provider: string, id: string): boolean =>
-  PLAN_SIGN_INS.get(id)?.includes(provider) === true;
+/** What `SIGN_IN_BILLING` says of the gateway's sign-in `id` for `provider`, exactly. */
+export function signInBilling(provider: string, id: string): SignInBilling {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.providers.includes(provider) ? known.billing : null;
+}
+
+/** A listed sign-in's place in `SIGN_IN_BILLING`: the order the plans' tiles are drawn in. */
+export const signInRank = (id: string): number => {
+  const at = [...SIGN_IN_BILLING.keys()].indexOf(id);
+  return at < 0 ? Infinity : at;
+};
 
 export type KeyProvider = {
   provider: string;
@@ -1156,7 +1180,7 @@ export function setupTokenMethods(capabilities: RawRecord[], offersSetup: boolea
       hint: null,
       kind: "secret",
       flow: "token",
-      plan: false,
+      billing: null,
     },
   ];
 }
@@ -1184,7 +1208,7 @@ export function readMethods(capabilities: RawRecord[]): SignInMethod[] {
         kind,
         flow,
         // A typed key is never a plan's sign-in.
-        plan: kind !== "secret" && isPlanSignIn(provider, id),
+        billing: kind === "secret" ? null : signInBilling(provider, id),
       });
     }
   }

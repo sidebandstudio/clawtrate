@@ -283,8 +283,8 @@ describe("a Claude plan's setup token (#932)", () => {
     expect(offered.accounts().methods.find((m) => m.id === SETUP_TOKEN_METHOD)).toMatchObject({
       provider: "anthropic",
       flow: "token",
-      // A typed token: never on the list of plans this round.
-      plan: false,
+      // A typed token: never on the list.
+      billing: null,
     });
     offered.client.stop();
     const not = await accountsClient({

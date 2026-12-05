@@ -450,4 +450,35 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await done(page).getByRole("button", { name: W.undo }).click();
     await expect(done(page)).toHaveText(W.undone("Otto", RESTORED));
   });
+
+  for (const place of [PLACES[0]!, PLACES[2]!])
+    for (const claude of ["plan", "not-found", "signed-out", "unavailable"])
+      test(`F-644: ${place.name}: a key being typed stays, with its focus, when the check answers ${claude} late`, async ({
+        page,
+      }) => {
+        await place.open(page, `${claude}&claudelate=1`);
+        await page.getByText("Use an API key instead").click();
+        const key = page.getByTestId("api-key");
+        await key.click();
+        await key.pressSequentially("made-up-key");
+        await page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { answerClaudeCheck: () => void } }
+          ).clawtrateFixture.answerClaudeCheck(),
+        );
+        await expect
+          .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
+          .toBeGreaterThan(0);
+        if (claude !== "unavailable") await expect(offer(page)).toBeVisible();
+        await expect(key).toHaveValue("made-up-key");
+        await expect(key).toBeFocused();
+      });
+
+  test("F-644: after Use on a bot's Connect page, focus is on the result", async ({ page }) => {
+    await PLACES[2]!.open(page, "plan");
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
+    await expect(offer(page)).toBeFocused();
+  });
 });

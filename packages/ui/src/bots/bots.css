@@ -1023,6 +1023,11 @@ select.input {
   margin: 18px 0 0;
 }
 
+/* The key's field, scrolled into view or focused, keeps its focus ring clear of the sheet's edge. */
+.b-disclosure .input {
+  scroll-margin-block: 12px;
+}
+
 .b-disclosure > summary {
   display: flex;
   align-items: center;

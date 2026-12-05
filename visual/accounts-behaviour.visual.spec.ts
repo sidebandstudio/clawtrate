@@ -427,6 +427,29 @@ test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google a
   }
 });
 
+test("F-474: on a plan's ways, a sign-in the list doesn't hold waits behind Show more, and starts what it started before", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&passkey=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^OpenAI\b/ })
+    .click();
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to OpenAI" });
+  await expect(ways.locator("[data-method]")).toHaveCount(3);
+  await expect(ways.locator('[data-method="openai/openai-passkey"]')).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Show more" }).click();
+  const passkey = ways.locator('[data-method="openai/openai-passkey"]');
+  await expect(passkey).toBeFocused();
+  await passkey.click();
+  expect((await sent(page)).find((each) => each.type === "startSignIn")).toMatchObject({
+    methodId: "openai/openai-passkey",
+  });
+});
+
 test("F-474: Connect an account is a grid of providers, each named, reached by keyboard in reading order", async ({
   page,
 }) => {

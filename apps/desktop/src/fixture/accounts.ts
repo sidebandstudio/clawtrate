@@ -19,6 +19,8 @@
 //   keyfails=1                xAI's key goes through a sign-in that refuses it
 //   plugin=1                  a plugin's provider the app has no name or logo for, with two sign-ins
 //   ultra=1                   the gateway also offers Google's AI Ultra plan sign-in (2026.12.1 on)
+//   passkey=1                 OpenAI also offers a sign-in the app's list doesn't hold
+//   claudelate=1              the check of Claude Code answers when the test calls answerClaudeCheck()
 //   plan=1                    the gateway offers its plan's setup token beside the key (#932);
 //                             otherwise, as the app ships, Claude takes a key alone. A pasted
 //                             token shorter than 20 characters is refused, as a malformed one is
@@ -104,7 +106,7 @@ import {
   type LockEvidence,
   type MissingStep,
   type SignInState,
-  isPlanSignIn,
+  signInBilling,
 } from "@clawtrate/core";
 
 export type AccountParams = {
@@ -128,6 +130,10 @@ export type AccountParams = {
   firstmsg: string | null;
   /** Claude Code on the gateway's Mac and the host's moves onto it (#1657, `claude-code.ts`). */
   claude: string | null;
+  /** The host's check of Claude Code answers only once `answerClaudeCheck()` is called. */
+  claudelate: boolean;
+  /** OpenAI also offers a sign-in the app's list doesn't hold, `openai/openai-passkey`. */
+  passkey: boolean;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -221,6 +227,8 @@ export function accountParams(params: URLSearchParams): AccountParams {
     newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
     claude: params.get("claude"),
+    claudelate: params.get("claudelate") === "1",
+    passkey: params.get("passkey") === "1",
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -330,6 +338,8 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   newbot: null,
   firstmsg: null,
   claude: null,
+  claudelate: false,
+  passkey: false,
   admin: null,
   bot: null,
   defacct: false,
@@ -578,7 +588,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "SuperGrok or X Premium",
         kind: "device-code",
         flow: "code",
-        plan: isPlanSignIn("xai", "xai/xai-oauth"),
+        billing: signInBilling("xai", "xai/xai-oauth"),
       },
       {
         id: "openai/openai-device-code",
@@ -588,7 +598,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Plus, Pro or Business",
         kind: "device-code",
         flow: "code",
-        plan: isPlanSignIn("openai", "openai/openai-device-code"),
+        billing: signInBilling("openai", "openai/openai-device-code"),
       },
       {
         id: "openai/openai",
@@ -598,8 +608,22 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Plus, Pro or Business",
         kind: "oauth",
         flow: "paste",
-        plan: isPlanSignIn("openai", "openai/openai"),
+        billing: signInBilling("openai", "openai/openai"),
       },
+      ...(params.passkey
+        ? [
+            {
+              id: "openai/openai-passkey",
+              provider: "openai",
+              providerLabel: "OpenAI",
+              label: "Sign in with a passkey",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              billing: signInBilling("openai", "openai/openai-passkey"),
+            },
+          ]
+        : []),
       {
         id: "openai/openai-token-sharing",
         provider: "openai",
@@ -608,7 +632,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "on the gateway's machine",
         kind: "oauth",
         flow: "host",
-        plan: isPlanSignIn("openai", "openai/openai-token-sharing"),
+        billing: signInBilling("openai", "openai/openai-token-sharing"),
       },
       {
         id: "github-copilot/github-copilot",
@@ -618,7 +642,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Copilot subscription",
         kind: "device-code",
         flow: "code",
-        plan: isPlanSignIn("github-copilot", "github-copilot/github-copilot"),
+        billing: signInBilling("github-copilot", "github-copilot/github-copilot"),
       },
       {
         id: "github-copilot/github-copilot-enterprise",
@@ -628,7 +652,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Your company's GitHub",
         kind: "device-code",
         flow: "domain",
-        plan: isPlanSignIn("github-copilot", "github-copilot/github-copilot-enterprise"),
+        billing: signInBilling("github-copilot", "github-copilot/github-copilot-enterprise"),
       },
       ...(params.ultra
         ? [
@@ -640,7 +664,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: "Use your Google AI Ultra plan",
               kind: "oauth",
               flow: "paste" as const,
-              plan: isPlanSignIn("google", "google/google-ai-ultra"),
+              billing: signInBilling("google", "google/google-ai-ultra"),
             },
           ]
         : []),
@@ -652,7 +676,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Coding plan",
         kind: "device-code",
         flow: "code",
-        plan: isPlanSignIn("minimax-portal", "minimax/minimax-global-oauth"),
+        billing: signInBilling("minimax-portal", "minimax/minimax-global-oauth"),
       },
       {
         id: "minimax/minimax-cn-oauth",
@@ -662,7 +686,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Coding plan",
         kind: "device-code",
         flow: "code",
-        plan: isPlanSignIn("minimax-portal", "minimax/minimax-cn-oauth"),
+        billing: signInBilling("minimax-portal", "minimax/minimax-cn-oauth"),
       },
       {
         id: "opencode-go/opencode-go-console",
@@ -672,7 +696,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Go plan",
         kind: "oauth",
         flow: "paste",
-        plan: isPlanSignIn("opencode-go", "opencode-go/opencode-go-console"),
+        billing: signInBilling("opencode-go", "opencode-go/opencode-go-console"),
       },
       {
         id: "openrouter/openrouter-oauth",
@@ -682,7 +706,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Credits",
         kind: "oauth",
         flow: "paste",
-        plan: isPlanSignIn("openrouter", "openrouter/openrouter-oauth"),
+        billing: signInBilling("openrouter", "openrouter/openrouter-oauth"),
       },
       // A Claude plan's setup token, through the gateway's setup sign-in.
       ...(params.plan
@@ -695,7 +719,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "secret",
               flow: "token" as const,
-              plan: false,
+              billing: null,
             },
           ]
         : []),
@@ -710,7 +734,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "device-code",
               flow: "code" as const,
-              plan: isPlanSignIn("nimbus", "nimbus/nimbus-device"),
+              billing: signInBilling("nimbus", "nimbus/nimbus-device"),
             },
             {
               id: "nimbus/nimbus-browser",
@@ -720,7 +744,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "oauth",
               flow: "paste" as const,
-              plan: isPlanSignIn("nimbus", "nimbus/nimbus-browser"),
+              billing: signInBilling("nimbus", "nimbus/nimbus-browser"),
             },
           ]
         : []),
@@ -734,7 +758,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "api-key",
               flow: "key" as const,
-              plan: isPlanSignIn("xai", "xai/xai-api-key"),
+              billing: signInBilling("xai", "xai/xai-api-key"),
             },
           ]
         : []),
