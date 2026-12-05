@@ -611,6 +611,10 @@ const ask = (questions: unknown[], timeoutSeconds = 600): Step[] => [
   answerText,
 ];
 
+/** `#draft-reply`'s answer: a reply drafted for X, marked as the guide teaches (`drafts.ts`). */
+export const DRAFT_REPLY =
+  "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme.\n\nEnd draft\n\nWant it shorter?";
+
 export const SCENARIOS: Scenario[] = [
   {
     name: "help",
@@ -751,6 +755,13 @@ export const SCENARIOS: Scenario[] = [
         return [say(id ? `[[reply_to:${id}]] ${text}` : text)];
       },
     ],
+  },
+  {
+    name: "draft-reply",
+    phrase: "draft a reply for me",
+    summary:
+      "A reply drafted for somewhere else, marked as Clawtrate's guide teaches, between two lines of the bot's own.",
+    steps: () => [say(DRAFT_REPLY)],
   },
   {
     name: "read-six",

@@ -481,6 +481,7 @@ import {
   SESSION_ROW,
   WORST_STATE_CHARS,
 } from "./state-bounds.ts";
+import { DRAFT_DISCARD_EMOJI } from "./drafts.ts";
 import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
@@ -18548,7 +18549,11 @@ function reactionsOf(summary: unknown, selfId: string | null): MessageReaction[]
       selfId !== null && identities.some((each: unknown) => asRecord(each)?.id === selfId);
     out.push({ emoji, count, mine });
   }
-  return out.sort((a, b) => b.count - a.count).slice(0, MAX_REACTIONS_PER_MESSAGE);
+  const kept = out.sort((a, b) => b.count - a.count).slice(0, MAX_REACTIONS_PER_MESSAGE);
+  // The person's own discard of a draft is the card's state, not only a badge: never cut off.
+  const discard = out.find((each) => each.emoji === DRAFT_DISCARD_EMOJI && each.mine);
+  if (discard && !kept.includes(discard)) kept[kept.length - 1] = discard;
+  return kept;
 }
 
 function validTurnLimit(minutes: number): boolean {

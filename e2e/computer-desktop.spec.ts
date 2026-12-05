@@ -223,10 +223,10 @@ test("F-141, F-142: a computer that signs in with an Apple account is set up on 
 
   // The first press switches Host Desktop on; the computer asks for its account once.
   await row.getByRole("button", { name: /not set up/ }).click();
-  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  await expect(word).toHaveText("Needs its login", { timeout: 30_000 });
   const form = row.getByRole("form", { name: /^Sign in to / });
-  await form.getByPlaceholder("Account name").fill(DESKTOP_ACCOUNT.username);
-  await form.getByPlaceholder("Password").fill(DESKTOP_ACCOUNT.password);
+  await form.getByLabel(/^Account name on /).fill(DESKTOP_ACCOUNT.username);
+  await form.getByLabel("Password").fill(DESKTOP_ACCOUNT.password);
   await form.getByRole("button", { name: "Sign in" }).click();
   await expect(word).toHaveText("Awake", { timeout: 30_000 });
   await expect(form).toHaveCount(0);
@@ -257,15 +257,15 @@ test("F-141, F-142: a computer that signs in with a VNC password asks for the pa
   const word = row.getByTestId("desktop-word");
   await expect(word).toHaveText("Not set up", { timeout: 30_000 });
   await row.getByRole("button", { name: /not set up/ }).click();
-  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  await expect(word).toHaveText("Needs its login", { timeout: 30_000 });
   const form = row.getByRole("form", { name: /^Sign in to / });
-  await expect(form.getByPlaceholder("Account name")).toHaveCount(0);
-  const password = form.getByPlaceholder("Password");
+  await expect(form.getByLabel(/^Account name on /)).toHaveCount(0);
+  const password = form.getByLabel("Password");
   await expect(password).toHaveAttribute("aria-invalid", "true");
   // A wrong password is refused too, and the form asks again.
   await password.fill("not-the-password");
   await form.getByRole("button", { name: "Sign in" }).click();
-  await expect(word).toHaveText("Sign in", { timeout: 30_000 });
+  await expect(word).toHaveText("Needs its login", { timeout: 30_000 });
   await expect(password).toHaveAttribute("aria-invalid", "true");
   await password.fill(vnc.password);
   await form.getByRole("button", { name: "Sign in" }).click();

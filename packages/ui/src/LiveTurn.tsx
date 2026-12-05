@@ -31,6 +31,7 @@ import {
   turnErrorOf,
 } from "./live.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
+import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 
@@ -150,17 +151,24 @@ export function RunReply({ run }: { run: Run }) {
   const cut = replyCutOff(run);
   return (
     <div className="turn" data-role="assistant" data-testid="live-turn">
-      <div className="msg" data-role="assistant">
-        <div
-          className="bubble"
-          data-live="true"
-          data-streaming={streaming || undefined}
-          aria-busy={streaming}
-        >
-          <Markdown text={run.text} />
-          {streaming && <span className="stream-caret" aria-hidden="true" />}
-        </div>
-      </div>
+      {/* A finished draft is a card already; Discard waits for the saved reply. */}
+      <WithDrafts
+        text={run.text}
+        messageId={null}
+        bubble={(text) => (
+          <div className="msg" data-role="assistant">
+            <div
+              className="bubble"
+              data-live="true"
+              data-streaming={streaming || undefined}
+              aria-busy={streaming}
+            >
+              <Markdown text={text} />
+              {streaming && <span className="stream-caret" aria-hidden="true" />}
+            </div>
+          </div>
+        )}
+      />
       {run.cut?.includes("text") && <LiveCutNotice />}
       {cut && <IncompleteCaption />}
     </div>
