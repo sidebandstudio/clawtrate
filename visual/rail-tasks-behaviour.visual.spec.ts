@@ -1008,9 +1008,9 @@ test("on a read-only connection the rail offers none of the task actions", async
     ).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
     await expect(page.getByTestId("archived-group")).toHaveCount(0);
-    // A task's menu offers only Copy conversation ID.
+    // A task's menu offers only Copy link.
     await taskMenu(page, "Certificate renewal");
-    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy conversation ID"]);
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link"]);
     await page.keyboard.press("Escape");
     // Double-click and F2 open the task, not a field.
     await taskRow(page, "Certificate renewal").dblclick();

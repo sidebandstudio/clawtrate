@@ -1143,6 +1143,56 @@ textarea {
   text-underline-offset: 2px;
 }
 
+/* A thread's link: the thread, inline in the sentence, its title now (ThreadLink.tsx). */
+.thread-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-selected);
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  vertical-align: bottom;
+}
+
+button.thread-link {
+  cursor: pointer;
+}
+
+button.thread-link:hover {
+  background: var(--bg-hover);
+}
+
+.thread-link .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.thread-link b {
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.thread-link span {
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.msg[data-role="user"] .thread-link {
+  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .thread-link span {
+  color: inherit;
+  opacity: 0.8;
+}
+
 .md blockquote {
   padding-left: 12px;
   border-left: 2px solid var(--border-strong);

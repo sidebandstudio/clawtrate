@@ -7,7 +7,7 @@
 // the gateway part only says where the thread lives, and opening one is the same act as pressing
 // that thread in the list, offered only for a thread the list holds on that same gateway.
 //
-// Parts of the label handling follow T3 Code's thread links (MIT, see THIRD_PARTY_NOTICES.md).
+// The title as a link's text is ported (MIT; THIRD_PARTY_NOTICES.md).
 
 import { utf8Bytes } from "./bytes.ts";
 import type { Task } from "./types.ts";
@@ -90,7 +90,9 @@ export function taskLinkMarkdown(
   task: Pick<Task, "key" | "title">,
   gatewayId: string | null,
 ): string | null {
-  return gatewayId === null ? null : threadLinkMarkdown({ gateway: gatewayId, key: task.key }, task.title);
+  return gatewayId === null
+    ? null
+    : threadLinkMarkdown({ gateway: gatewayId, key: task.key }, task.title);
 }
 
 /** What a chip says for a link it can't open. */

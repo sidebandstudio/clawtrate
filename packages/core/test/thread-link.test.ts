@@ -60,7 +60,10 @@ describe("thread links", () => {
 
   it("writes no link for a key or identity that can't be one", () => {
     expect(threadLinkHref({ gateway: GATEWAY, key: "" })).toBeNull();
-    expect(threadLinkHref({ gateway: GATEWAY, key: "agent:pip:\ud800" }), "a lone surrogate").toBeNull();
+    expect(
+      threadLinkHref({ gateway: GATEWAY, key: "agent:pip:\ud800" }),
+      "a lone surrogate",
+    ).toBeNull();
     expect(threadLinkHref({ gateway: GATEWAY, key: "\udc00x" })).toBeNull();
     expect(threadLinkHref({ gateway: GATEWAY.toUpperCase(), key: KEY })).toBeNull();
     expect(threadLinkHref({ gateway: GATEWAY.slice(1), key: KEY })).toBeNull();
@@ -138,9 +141,12 @@ describe("a thread link's chip", () => {
       botId: "marlow",
       title: "Cover letter, second draft",
     });
-    expect(threadChip({ gateway: GATEWAY, key: "agent:pip:main" }, "Pip", GATEWAY, tasks)).toEqual(
-      { state: "open", key: "agent:pip:main", botId: "pip", title: "Pip" },
-    );
+    expect(threadChip({ gateway: GATEWAY, key: "agent:pip:main" }, "Pip", GATEWAY, tasks)).toEqual({
+      state: "open",
+      key: "agent:pip:main",
+      botId: "pip",
+      title: "Pip",
+    });
   });
 
   it("opens nothing the list doesn't hold on the same gateway: a link never widens access", () => {
