@@ -31,6 +31,7 @@ import {
   type LayoutRectangle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import {
   DESKTOP_WORDS,
@@ -344,8 +345,12 @@ export function TaskComputer({
     [],
   );
   const status = failed ? "unreachable" : desktop.status;
-  const [notNow, setNotNow] = useState(false);
-  if (notNow && status !== "sign-in") setNotNow(false);
+  // Keep the choice when a file opens or Task Details closes, for this task and gateway.
+  const [notNow, setNotNow] = useView<boolean>(
+    taskKey,
+    JSON.stringify(["desktop-sign-in", opened.gatewayId, opened.target]),
+    false,
+  );
   const open = inFront && online && (status === "connecting" || status === "live") && n !== 0;
   const live = open && status === "live" && painted === n;
   const stage = useRef<ComponentRef<typeof View>>(null);

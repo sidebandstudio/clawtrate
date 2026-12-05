@@ -135,6 +135,10 @@ async function mount(desktop: DesktopPane) {
     send,
     update,
     picture,
+    unmount: async () => {
+      await act(() => drawn.unmount());
+      renders.splice(renders.indexOf(drawn), 1);
+    },
     item: (id: string) => drawn!.root.findByProps({ testID: id }),
     shown: (id: string) => drawn!.root.findAllByProps({ testID: id }).length > 0,
   };
@@ -197,11 +201,19 @@ it("F-660: the password card explains where the password stays and shows a refus
 });
 
 it("F-660: Not now leaves the login closed until the row is pressed", async () => {
-  const view = await mount(accountSignIn);
+  let view = await mount(accountSignIn);
   view.send.mockClear();
   expect(view.item("phone-computer-not-now").props.label).toBe("Not now");
   await act(() => view.item("phone-computer-not-now").props.onPress({ nativeEvent: {} }));
   await view.update({ ...accountSignIn });
+  expect(view.item("phone-computer-state").props.children).toBe("Not signed in");
+  expect(view.shown("phone-computer-password")).toBe(false);
+  expect(view.send).not.toHaveBeenCalled();
+
+  // Opening a task file removes the computer row until Task Details opens again.
+  await view.unmount();
+  view = await mount(accountSignIn);
+  view.send.mockClear();
   expect(view.item("phone-computer-state").props.children).toBe("Not signed in");
   expect(view.shown("phone-computer-password")).toBe(false);
   await act(() => view.item("phone-computer-open").props.onPress({ nativeEvent: {} }));
