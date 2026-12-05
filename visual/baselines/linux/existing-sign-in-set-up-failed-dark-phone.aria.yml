@@ -7,7 +7,6 @@
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
     - status:
       - paragraph: Claude Code didn't finish installing.
-      - paragraph: The installer stopped before it finished.
       - paragraph: Try again, or install it from Claude Code's setup page, then press Check again.
     - button "Try again"
     - button "Check again"
