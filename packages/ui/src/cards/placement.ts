@@ -10,14 +10,16 @@
 // the streaming reply. An inter-session message that started a run here is
 // drawn as a "Message from <bot>" card in its own place.
 
-import type {
-  BotMessageCard,
-  InterSessionMessage,
-  McpCallCard,
-  SelectedCards,
-  StartedTaskCard,
-  TaskActivity,
-  TranscriptItem,
+import {
+  type BotMessageCard,
+  type InterSessionMessage,
+  type LateQuestion,
+  type McpCallCard,
+  type QuestionCard,
+  type SelectedCards,
+  type StartedTaskCard,
+  type TaskActivity,
+  type TranscriptItem,
 } from "@clawtrate/core";
 
 export type CardRef =
@@ -25,7 +27,8 @@ export type CardRef =
   | { kind: "question"; id: string }
   | { kind: "bot-message"; id: string }
   | { kind: "t3-code"; id: string }
-  | { kind: "started-task"; id: string };
+  | { kind: "started-task"; id: string }
+  | { kind: "late-question"; id: string };
 
 export type CardPlacement = {
   /** Every card of a run, in order, by run id: for a transcript that draws runs itself. */
@@ -43,6 +46,21 @@ export type PlacementInput = Pick<TaskActivity, "runs" | "approvals" | "question
   interSession: InterSessionMessage[];
 };
 
+/**
+ * Whether a late card is the gateway's question card of the same call: the same run and the same
+ * questions' ids (the gateway's question names no tool call).
+ */
+export function coversQuestion(
+  late: Pick<LateQuestion, "runId" | "questions">,
+  card: Pick<QuestionCard, "runId" | "questions">,
+): boolean {
+  return (
+    late.runId === card.runId &&
+    late.questions.length === card.questions.length &&
+    late.questions.every((each, index) => each.id === card.questions[index]?.id)
+  );
+}
+
 /** Only T3 Code calls get a card of their own; other tool servers' calls stay steps. */
 export function codingCalls(selected: SelectedCards): McpCallCard[] {
   return selected.mcpCalls.filter((card) => card.codingAgent);
@@ -52,6 +70,7 @@ export function placeCards(
   input: PlacementInput,
   selected: SelectedCards,
   startedTasks: StartedTaskCard[] = [],
+  lateQuestions: LateQuestion[] = [],
 ): CardPlacement {
   const items = new Set(input.items.map((item) => item.id));
   const afterItem = new Map<string, CardRef[]>();
@@ -90,6 +109,16 @@ export function placeCards(
   for (const card of selected.botMessages) pushCall(card, "bot-message");
   for (const card of codingCalls(selected)) pushCall(card, "t3-code");
   for (const card of startedTasks) pushCall(card, "started-task");
+  for (const card of lateQuestions)
+    arrivals.push({
+      at: timeOf(card.askedAt),
+      kind: 0,
+      order: stepOrder.get(card.stepId) ?? 0,
+      runId: card.runId,
+      ref: { kind: "late-question", id: card.id },
+    });
+  // The gateway's card of a question whose wait is over gives way to the late card of its call.
+
   input.approvals.forEach((card, order) =>
     arrivals.push({
       at: timeOf(card.createdAt),
@@ -99,15 +128,17 @@ export function placeCards(
       ref: { kind: "approval", id: card.id },
     }),
   );
-  input.questions.forEach((card, order) =>
+  input.questions.forEach((card, order) => {
+    if (card.status !== "pending" && lateQuestions.some((late) => coversQuestion(late, card)))
+      return;
     arrivals.push({
       at: timeOf(card.createdAt),
       kind: 1,
       order: 1_000 + order,
       runId: card.runId,
       ref: { kind: "question", id: card.id },
-    }),
-  );
+    });
+  });
   const byTime = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
   arrivals.sort((a, b) => byTime(a.at, b.at) || a.kind - b.kind || a.order - b.order);
   for (const arrival of arrivals) add(arrival.runId, arrival.ref);

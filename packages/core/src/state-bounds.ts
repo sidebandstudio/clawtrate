@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import {
   MAX_SKILL_NAME_CHARS,
@@ -1924,6 +1925,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   routines: ROUTINES,
   retention: retentionAlarm,
   sidebar,
+  openQuestions: object<NonNullable<ClawtrateState["openQuestions"]>>()({
+    kept: ENUM,
+    open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, id: ID, since: NUMBER })),
+  }),
   computer: COMPUTER,
   setup,
   help: HELP,

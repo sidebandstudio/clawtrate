@@ -908,6 +908,41 @@ test("F-021: a question from a run puts its bot in waiting for you until it is a
   await expect(pip).not.toHaveAccessibleName(/waiting for you/, { timeout: 30_000 });
 });
 
+test("a question that needs an answer stays open past its wait, keeps its task waiting, and takes a late answer", async () => {
+  test.setTimeout(240_000);
+  const task = await ownTask("pip", "Pip", "Needs me");
+  await sendInTask(page, task.title, "#ask-needs");
+  // Nobody answers in the gateway's 30 seconds: the bot says it is waiting, the card stays open.
+  await expect(page.getByText("I'll wait for your answer before I plan the route.")).toBeVisible({
+    timeout: 90_000,
+  });
+  const card = page.getByTestId("late-question-card");
+  await expect(card).toHaveAttribute("data-late", "open");
+  await expect(page.getByTestId("transcript")).not.toContainText("Expired");
+  await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+  // The app starts again: the card is drawn from the conversation's own record.
+  await reload(page);
+  await unfold(page, "Pip");
+  await taskRow(page, task.title).click();
+  await expect(card).toHaveAttribute("data-late", "open", { timeout: 30_000 });
+  await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/);
+  // A late answer is one message in the person's own conversation; the bot acts on it.
+  await card.getByRole("radio", { name: /Lake loop/ }).click();
+  await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
+    'About your question "Which route should I plan for Saturday?": Lake loop',
+    { timeout: 30_000 },
+  );
+  await expect(page.getByText("Got it: Lake loop. Planning that now.")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(card).toHaveAttribute("data-late", "answered");
+  await expect(taskRow(page, task.title)).not.toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+});
+
 test("F-014 F-016: a bot's pin and its section are kept on the gateway for the user: they survive a reload and the second device shows them", async () => {
   await botRow(page, "Pip").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click();

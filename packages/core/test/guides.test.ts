@@ -145,7 +145,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v6 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v7 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -157,10 +157,10 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_924);
+    expect(GUIDES_SIZE).toBe(5_464);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
-    // past 4,900.
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_000);
+    // past 4,900, version 7's on asking past 5,400.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_500);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -292,7 +292,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(6);
+    expect(GUIDES_VERSION).toBe(7);
   });
 });
 
@@ -1497,7 +1497,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1546,9 +1546,20 @@ describe("the sections earlier builds wrote", () => {
     const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
     const paragraph =
       "**Drafts.** When you draft something for your person to send elsewhere, put one draft in a reply, as a block: a line `Draft post for <place>` (or `reply`, `email`, `message`; the place is optional), then for a reply `In reply to <name> (@handle)` and the text it answers as `> ` lines, for an email `To: ` and `Subject: ` lines, for a message a `To: ` line, then the exact text and a line `End draft`, with blank lines between. Keep your own words outside the block.\n\n";
-    expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    expect(v6).toContain(`${paragraph}Only a message your person sent`);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v5));
+    expect(inner(v6).replace(paragraph, "")).toBe(inner(v5));
+  });
+
+  it("version 7 adds only the paragraph on asking: the hour, the two kinds, two answers", () => {
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    const paragraph =
+      "**Asking your person.** Every `ask_user` call sets `timeoutSeconds: 3600` and offers two or more answers. Start an `id` with `needs_` if you can't go on without the answer (goes out, costs, deletes, can't be undone, no safe default): with no answer, whatever the tool says, do nothing more on it, say you're waiting and stop; don't re-ask. Otherwise use `default_`, first option being what you'll do; with no answer, do it and say so. A later message starting `About your question` is their answer; a skip means do nothing that needed it.\n\n";
+    expect(WHERE_GUIDE.split(paragraph)).toHaveLength(2);
+    expect(paragraph.trim().length).toBeLessThanOrEqual(540);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v6));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

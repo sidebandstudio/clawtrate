@@ -85,6 +85,9 @@ export const CARD_SCENES = [
   "question-cancelled",
   "question-closed-ended",
   "question-closed-failed",
+  "late-question-needs",
+  "late-question-default",
+  "late-question-plain",
   "messaged-started",
   "messaged-approval",
   "messaged-sent",
@@ -380,6 +383,44 @@ function asked(now: number, questions: unknown[] = [KEEP]): Builder {
   return new Builder(CARD_TASK, now)
     .start(now - 3 * MINUTE)
     .question(questionRecord(now, questions));
+}
+
+/**
+ * A question whose wait is over with no answer, as the conversation records it: the bot's
+ * `ask_user` call and the gateway's `no_answer` (`late-questions.ts`), then its run's end.
+ */
+function lateAsked(now: number, id: string, timeoutSeconds: number): Builder {
+  const details = { status: "no_answer" };
+  return new Builder(CARD_TASK, now)
+    .start(now - 70 * MINUTE)
+    .toolStart(
+      "ask_user",
+      "call_keep",
+      {
+        questions: [
+          {
+            id,
+            header: "Cache",
+            question: "How long should I keep the old cache?",
+            options: [{ label: "A week" }, { label: "Two weeks" }],
+          },
+        ],
+        timeoutSeconds,
+      },
+      now - 69 * MINUTE,
+    )
+    .toolResult(
+      "ask_user",
+      "call_keep",
+      {
+        content: text(
+          `No answer arrived; proceed with best judgment.\n\n${JSON.stringify(details, null, 2)}`,
+        ),
+        details,
+      },
+      now - 9 * MINUTE,
+    )
+    .end(now - 9 * MINUTE);
 }
 
 /** The gateway's `question.resolved` event, `{id, status, answers?}`, applied as the engine applies it. */
@@ -777,6 +818,13 @@ function build(
           })
           .update(closeQuestions),
       };
+
+    case "late-question-needs":
+      return { b: lateAsked(now, "needs_keep", 3600) };
+    case "late-question-default":
+      return { b: lateAsked(now, "default_keep", 3600) };
+    case "late-question-plain":
+      return { b: lateAsked(now, "keep", 40) };
 
     case "messaged-started":
       return { b: messaged(now) };

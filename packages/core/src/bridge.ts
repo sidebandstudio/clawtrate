@@ -253,6 +253,17 @@ export type BridgeCommand =
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
     }
+  /**
+   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message in
+   * fixed words, which core writes from the question's own record.
+   */
+  | {
+      type: "answerLateQuestion";
+      key: string;
+      stepId: string;
+      questionIndex: number;
+      choice: { option: number } | { text: string } | "skip";
+    }
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
@@ -985,6 +996,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   requestFullControl: void;
   dismissFullControl: void;
   sendMessage: { messageId: string };
+  answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
   readBotVoice: BotVoiceAnswer;
@@ -2456,6 +2468,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
       };
     }
+    case "answerLateQuestion": {
+      const index = command.questionIndex;
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 2)
+        throw new Error("invalid question");
+      const raw = command.choice;
+      let choice: { option: number } | { text: string } | "skip";
+      if (raw === "skip") choice = "skip";
+      else {
+        const given = asRecord(raw);
+        if (
+          typeof given?.option === "number" &&
+          Number.isInteger(given.option) &&
+          given.option >= 0
+        )
+          choice = { option: given.option };
+        else if (typeof given?.text === "string") choice = { text: messageText(given.text) };
+        else throw new Error("invalid answer");
+      }
+      return {
+        type: "answerLateQuestion",
+        key: sessionKey(command.key),
+        stepId: id(command.stepId, "step id"),
+        questionIndex: index,
+        choice,
+      };
+    }
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
@@ -3734,6 +3772,15 @@ class ViewerSession implements BridgeSession {
           throw error;
         }
       }
+      case "answerLateQuestion":
+        return {
+          messageId: client.answerLateQuestion(
+            this.mine(command.key),
+            command.stepId,
+            command.questionIndex,
+            command.choice,
+          ),
+        };
       case "retryMessage":
         return client.retryMessage(this.mine(command.key), command.messageId);
       case "deleteMessage":

@@ -8,7 +8,8 @@ import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixtur
 
 const CARD =
   '[data-testid="approval-card"], [data-testid="question-card"], [data-testid="messaged-card"], ' +
-  '[data-testid="t3-card"], [data-testid="received-card"], [data-testid="incoming-line"]';
+  '[data-testid="t3-card"], [data-testid="received-card"], [data-testid="incoming-line"], ' +
+  '[data-testid="late-question-card"]';
 
 type Shot = {
   name: string;
@@ -108,6 +109,9 @@ const SHOTS: Shot[] = [
   { name: "question-cancelled", scene: "question-cancelled", rows: "F-302" },
   { name: "question-closed-ended", scene: "question-closed-ended", rows: "F-302" },
   { name: "question-closed-failed", scene: "question-closed-failed", rows: "F-302" },
+  { name: "late-question-needs", scene: "late-question-needs", rows: "F-302" },
+  { name: "late-question-default", scene: "late-question-default", rows: "F-302" },
+  { name: "late-question-plain", scene: "late-question-plain", rows: "F-302" },
   {
     name: "messaged-folded",
     scene: "messaged-working",
@@ -183,9 +187,11 @@ function testIdOf(scene: string): string {
   const prefix = scene.split("-")[0];
   return prefix === "incoming"
     ? "incoming-line"
-    : prefix === "t3"
-      ? "t3-card"
-      : `${prefix === "messaged" ? "messaged" : prefix}-card`;
+    : prefix === "late"
+      ? "late-question-card"
+      : prefix === "t3"
+        ? "t3-card"
+        : `${prefix === "messaged" ? "messaged" : prefix}-card`;
 }
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
