@@ -168,7 +168,11 @@ function Column({
  * the screen's bottom edge. Decoration only; below 640 points of height they
  * are not shown, so the form fits by itself.
  */
+/** The creatures side by side at 60%, each overlapping its neighbours by 6 points a side. */
+const ENSEMBLE_WIDTH = ENSEMBLE.reduce((sum, { size }) => sum + Math.round(size * 0.6) - 12, 0);
+
 function Ensemble() {
+  const { width } = useWindowDimensions();
   return (
     <View
       testID="ensemble"
@@ -177,7 +181,9 @@ function Ensemble() {
       pointerEvents="none"
       style={{
         flexDirection: "row",
-        justifyContent: "center",
+        // Edge to edge: spread across a screen wider than they are, centred and cut off on one
+        // narrower.
+        justifyContent: width > ENSEMBLE_WIDTH ? "space-between" : "center",
         alignItems: "flex-end",
         overflow: "hidden",
         height: 90,
