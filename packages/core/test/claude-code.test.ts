@@ -720,6 +720,71 @@ describe("the writes of a bot made or moved on the plan", () => {
     client.stop();
   });
 
+  it("F-644: the plan is asked after the move's config read, right before its config.patch: signed out during the read, nothing goes out", async () => {
+    const { client, fake, stamp } = await ready();
+    let signedIn = true;
+    const plan = async () => {
+      if (!signedIn)
+        throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+    };
+    const read = fake.gateway.handlers["config.get"]!;
+    const out = held();
+    fake.gateway.handlers["config.get"] = async (params) => {
+      await out.promise;
+      return read(params);
+    };
+    const reads = fake.gateway.calls("config.get").length;
+    const moved = client.useClaudeCode("otto", stamp, { ready: plan });
+    await waitFor(() => fake.gateway.calls("config.get").length > reads);
+    signedIn = false;
+    out.release();
+    await expect(moved).rejects.toThrow("isn't signed in to a Claude plan now");
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: the plan is asked after every wait of a creation, right before agents.create: signed out during it, no bot", async () => {
+    for (const wait of ["identity", "picker read", "refresh"] as const) {
+      const { client, fake, stamp } = await ready();
+      let signedIn = true;
+      const plan = async () => {
+        if (!signedIn)
+          throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+      };
+      const out = held();
+      let started: () => boolean;
+      if (wait === "identity") {
+        const asked = fake.gateway.calls("gateway.identity.get").length;
+        fake.identityReply = out.promise.then(() => ({ deviceId: "gateway-a" }));
+        // As right after a connect: the gateway's identity not read yet on this connection.
+        (client as unknown as { gatewayIdentity: unknown }).gatewayIdentity = null;
+        started = () => fake.gateway.calls("gateway.identity.get").length > asked;
+      } else if (wait === "picker read") {
+        fake.holdPicker = out.promise;
+        const picks = fake.gateway.calls("models.list").length;
+        void client.refreshAccounts().catch(() => {});
+        await waitFor(() => fake.gateway.calls("models.list").length > picks);
+        started = () => true;
+      } else {
+        fake.holdRefresh = out.promise;
+        void client.refreshModels("anthropic", stamp).catch(() => {});
+        started = () => true;
+      }
+      const made = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, {
+        ready: plan,
+      });
+      await waitFor(started);
+      // Held there, the plan goes.
+      await new Promise<void>((done) => setTimeout(() => done(), 20));
+      signedIn = false;
+      fake.identityReply = null;
+      out.release();
+      await expect(made, wait).rejects.toThrow("isn't signed in to a Claude plan now");
+      expect(fake.gateway.calls("agents.create"), wait).toEqual([]);
+      client.stop();
+    }
+  });
+
   it("F-644: the guard stops the new bot's first task too, once the bot is made", async () => {
     const { client, fake, stamp } = await ready();
     let here = true;

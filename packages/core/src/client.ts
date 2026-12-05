@@ -9885,6 +9885,7 @@ export class ClawtrateClient {
     input: CreateBotInput,
     stamp?: GatewayStamp,
     guard?: () => void,
+    ready?: () => Promise<void>,
   ): Promise<CreatedBot> {
     const bound = stamp === undefined ? undefined : await this.requireSameGateway(stamp);
     // The connection the bot is made on: its guides go there or nowhere.
@@ -9892,7 +9893,7 @@ export class ClawtrateClient {
     const epoch = this.epoch;
     const target = this.target;
     // Checked there: both known and current. The whole write stays bound to them.
-    const created = await this.accounts.createBot(input, bound, guard);
+    const created = await this.accounts.createBot(input, bound, guard, ready);
     const gatewayId = bound?.gatewayId ?? this.state.connection.gatewayId;
     const request = (method: string, params: unknown) => {
       if (!protocol || this.protocol !== protocol || this.epoch !== epoch || this.target !== target)
@@ -10064,8 +10065,7 @@ export class ClawtrateClient {
   ): Promise<CreatedBot> {
     await this.requireSameGateway(stamp);
     const model = await this.accounts.claudeModelForNewBot();
-    // The caller's last word before the first write, after the wait for the catalog.
-    await hooks.ready?.();
+    // The caller's last word comes right before `agents.create`, after every wait of the creation.
     return this.createBot(
       {
         name: input.name,
@@ -10079,6 +10079,7 @@ export class ClawtrateClient {
       },
       stamp,
       hooks.guard,
+      hooks.ready,
     );
   }
 

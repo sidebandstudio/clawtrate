@@ -802,6 +802,22 @@ export function NewBot({
       if (!stands() || missing.length > 0) return;
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
+      // Made on the plan (the engine's record of the creation): whole now, it is moved onto the
+      // plan as the Create it finishes would have, and the made bot's card says how that went.
+      if (partial.onPlan) {
+        let notMoved: string | null = null;
+        try {
+          await bridge.invoke({
+            type: "useClaudeCode",
+            botId,
+            stamp: { gatewayId: now$.current.gatewayId, target },
+          });
+        } catch (error) {
+          notMoved = errorText(error);
+        }
+        if (stands()) setMadeOnPlan({ botId, notMoved });
+        return;
+      }
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
       if (first) onCreated(botId);
       else onCreated(botId, undefined, setupFor(botId, draft.job, null));

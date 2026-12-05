@@ -385,6 +385,21 @@ const draftOf = (input: CreateBotInput, name: string) =>
   ]);
 
 /** A creation of that name is in doubt, and this press isn't its very draft: nothing is sent. */
+/**
+ * The caller's last word before one write (#1657): awaited right before each request of `method`,
+ * after every other wait. A throw there is a request not sent.
+ */
+type LastWord = { method: string; ready: () => Promise<void> };
+
+async function lastWord(last: LastWord): Promise<void> {
+  try {
+    await last.ready();
+  } catch (error) {
+    if (error instanceof Error) Object.defineProperty(error, NOT_SENT, { value: true });
+    throw error;
+  }
+}
+
 export const mayExistAlready = (name: string) =>
   `A bot named ${name} may already have been made. Check your bots, then try again.`;
 
@@ -3104,6 +3119,7 @@ export class AccountsEngine {
     run: (ctx: AccountsContext, mark: WriteMark) => Promise<T>,
     dispatching?: () => void,
     guard?: () => void,
+    last?: LastWord,
   ): Promise<T> {
     const base = this.ctx;
     // This write's own mark and context: another write, refused or not, never touches them.
@@ -3145,6 +3161,8 @@ export class AccountsEngine {
       ...base,
       request: async (method, params, options) => {
         await check();
+        // The caller's last word, the last thing awaited before this write: then the guard.
+        if (last?.method === method) await lastWord(last);
         guarded();
         dispatching?.();
         return base.request(method, params, options);
@@ -3226,11 +3244,16 @@ export class AccountsEngine {
     }
   }
 
-  /** `guard`, when given, is asked right before each request goes out: a throw stops it there. */
+  /**
+   * `guard`, when given, is asked right before each request goes out: a throw stops it there.
+   * `ready`, when given, is awaited right before `agents.create` and before the guard: a throw is
+   * a creation refused, with nothing sent.
+   */
   async createBot(
     input: CreateBotInput,
     binding?: WriteBinding,
     guard?: () => void,
+    ready?: () => Promise<void>,
   ): Promise<CreatedBot> {
     requireModelId(input.model);
     // The picker read already under way is answered before anything is written: a new bot's
@@ -3239,7 +3262,13 @@ export class AccountsEngine {
     // And a Refresh under way, whole: an account read can take the picker's place in the wait
     // while the refresh it held back is still to ask (#565).
     await this.refreshing?.promise.catch(() => {});
-    return this.boundTo(binding, (ctx, mark) => this.create(ctx, input, mark), undefined, guard);
+    return this.boundTo(
+      binding,
+      (ctx, mark) => this.create(ctx, input, mark),
+      undefined,
+      guard,
+      ready ? { method: "agents.create", ready } : undefined,
+    );
   }
 
   private async create(
@@ -3319,6 +3348,7 @@ export class AccountsEngine {
         ...(input.verifyAccountModel && ref.account ? { accountChecked: ref.account } : {}),
         missing: [],
         uncertain: false,
+        ...(input.onPlan ? { onPlan: true as const } : {}),
       },
     }));
     if (this.slowTimer) clearTimeout(this.slowTimer);
@@ -3818,6 +3848,8 @@ export class AccountsEngine {
           ? { accountChecked: account }
           : {}),
         uncertain: false,
+        // Made on the plan, by this creation's own record: kept through a Finish.
+        ...(this.planned?.onPlan || a.creation?.onPlan ? { onPlan: true as const } : {}),
       },
     }));
     await this.load();
@@ -4069,19 +4101,24 @@ export class AccountsEngine {
    * The context a bot setting writes through: `beforeSend` runs before each request, told
    * whether this setting has sent a write yet, and `check` runs it between steps.
    */
-  private checked(beforeSend?: (sent: boolean) => void): {
+  private checked(
+    beforeSend?: (sent: boolean) => void,
+    last?: LastWord,
+  ): {
     ctx: AccountsContext;
     check: () => void;
   } {
-    if (!beforeSend) return { ctx: this.ctx, check: () => {} };
+    if (!beforeSend && !last) return { ctx: this.ctx, check: () => {} };
     const base = this.ctx;
     let wrote = false;
-    const check = () => beforeSend(wrote);
+    const check = () => beforeSend?.(wrote);
     return {
       check,
       ctx: {
         ...base,
         request: async (method, params, options) => {
+          // The caller's last word, the last thing awaited before this write: then the check.
+          if (last?.method === method) await lastWord(last);
           try {
             check();
           } catch (error) {
@@ -4182,7 +4219,11 @@ export class AccountsEngine {
     ready?: () => Promise<void>,
   ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
     this.requireAdmin("Changing a bot's settings");
-    const { ctx, check } = this.checked(beforeSend);
+    // The caller's last word right before the write, after the catalog and the config reads.
+    const { ctx, check } = this.checked(
+      beforeSend,
+      ready ? { method: "config.patch", ready } : undefined,
+    );
     const binding = this.ctx.get().bindings.find((b) => b.botId === botId);
     const current =
       binding?.provider && binding.model ? `${binding.provider}/${binding.model}` : null;
@@ -4191,8 +4232,6 @@ export class AccountsEngine {
       current,
     );
     if (!model) throw new Error("The gateway lists no Claude models for this bot.");
-    // The caller's last word before the write, after the wait for the catalog (#1657).
-    await ready?.();
     let refused: "bot" | "name" | "size" | "source" | null = null;
     // Kept from the moment the gateway took the write (or may have), so it outlives a failed read.
     let taken: ClaudeCodeChange | null = null;
