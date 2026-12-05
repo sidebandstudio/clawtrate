@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,6 +90,7 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
+  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
   refuseWindows,
@@ -98,9 +99,12 @@ import {
   type InstancePaths,
   type RunResult,
 } from "./env.ts";
+import { DESKTOP_RECORD_FILE } from "./scripted-desktop.ts";
 import {
   BROWSER_PORT_OFFSET,
+  DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
+  T3_CODE_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
   isNamedInstancePort,
   profileArgs,
@@ -366,6 +370,12 @@ export function browserPorts(ports: InstancePorts, bots: readonly string[]) {
   };
 }
 
+/** The port of T3 Code's HTTP stand-in on an instance started with `--with-t3-code-sign-in`. */
+export const t3CodePort = (ports: InstancePorts) => ports.gatewayPort + T3_CODE_PORT_OFFSET;
+export const t3CodeAddress = (ports: InstancePorts) => `http://127.0.0.1:${t3CodePort(ports)}/mcp`;
+/** The run folder's file naming that address, for a host of the same checkout. */
+export const T3_CODE_ADDRESS_FILE = "t3-code-address";
+
 /** The block offsets an instance with `count` bot browsers also needs free. */
 export const browserPortOffsets = (count: number) => [
   PROVIDER_PORT_OFFSET + PAGES_PORT_OFFSET,
@@ -492,6 +502,12 @@ export type StartOptions = {
    */
   messageTool?: boolean;
   /**
+   * The `computer` tool offered to every bot, and image input for the scripted model, which the
+   * gateway requires before it offers that tool; named instances only. A bot drives a paired node
+   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   */
+  computer?: boolean;
+  /**
    * The gateway's OpenAI-compatible HTTP API (`POST /v1/chat/completions`), on the gateway's own
    * loopback port with its token; named instances only. Another tool's sessions come from it.
    */
@@ -507,6 +523,19 @@ export type StartOptions = {
    * offered to every bot; named instances only. The coding agent stays as it is beside it.
    */
   t3Code?: boolean;
+  /**
+   * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
+   * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
+   * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
+   * instances only. Not with `t3Code`.
+   */
+  t3CodeSignIn?: boolean;
+  /**
+   * What listens on the instance's desktop port (`desktop.host.port`): the scripted desktop
+   * signing in with an Apple account (`account`, the default) or a VNC password (`password`), or
+   * nothing (`none`), for a real VNC server of your own on that port (README, "A real desktop").
+   */
+  desktop?: "account" | "password" | "none";
   /**
    * The plugins the desktop app carries that the start installed through its install engine
    * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
@@ -574,6 +603,9 @@ export function devConfig(
       ...(options.httpApi ? { http: { endpoints: { chatCompletions: { enabled: true } } } } : {}),
     },
     discovery: { mdns: { mode: "off" } },
+    // Host Desktop stays off until the app turns it on, and then attaches only to this
+    // instance's own port: never to this computer's own screen sharing on its default port.
+    desktop: { host: { enabled: false, port: ports.gatewayPort + DESKTOP_PORT_OFFSET } },
     update: { checkOnStart: false },
     // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
     // the system's file-event service was busy (#914).
@@ -596,7 +628,7 @@ export function devConfig(
               id: MODEL_ID,
               name: "Scripted dev model",
               reasoning: true,
-              input: ["text"],
+              input: options.computer ? ["text", "image"] : ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128000,
               maxTokens: 8192,
@@ -667,11 +699,12 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        ...(options.computer ? ["computer"] : []),
         // A tool only the running version has that a scenario uses (versions.ts).
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
-        ...(options.t3Code ? [`${T3_CODE_SERVER}__*`] : []),
+        ...(options.t3Code || options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -684,6 +717,7 @@ export function devConfig(
           !(browsers && tool === "browser") &&
           !(options.images && tool === "image_generate") &&
           !(options.messageTool && tool === "message") &&
+          !(options.computer && tool === "computer") &&
           !(options.skillReview && form.skillReviewTools.includes(tool)),
       ),
     },
@@ -905,6 +939,18 @@ export function devConfigContract(
       ...(bot.theme === undefined ? {} : { theme: bot.theme }),
     });
   }
+  // T3 Code's entry as the app writes it (packages/core/src/t3-code.ts), off or on, and only at
+  // the instance's own stand-in.
+  if (options.t3CodeSignIn) {
+    const mcp = contract.mcp!.servers as Record<string, Contract>;
+    mcp[T3_CODE_SERVER] = optional({
+      enabled: matching("true or false", (value) => typeof value === "boolean"),
+      url: t3CodeAddress(ports),
+      transport: "streamable-http",
+      auth: "oauth",
+      toolFilter: { include: ["t3_thread_send"] },
+    });
+  }
   // A plugin the start installed through the app's engine: its entry as the engine writes it
   // (packages/core/src/plugin-install.ts, `entryShape`), off or on, with its grants or without.
   const pluginEntries = contract.plugins!.entries as Record<string, Contract>;
@@ -915,6 +961,12 @@ export function devConfigContract(
       config: optional({}),
     });
   }
+  // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
+  // instance's scripted desktop, never this computer's own screen sharing.
+  (contract.desktop!.host as Record<string, unknown>).enabled = matching(
+    "true or false",
+    (value) => typeof value === "boolean",
+  );
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
   (contract as Record<string, unknown>).meta = optional({
@@ -1005,12 +1057,15 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "renewTimeoutMs" &&
         key !== "images" &&
         key !== "messageTool" &&
+        key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "t3Code" &&
+        key !== "t3CodeSignIn" &&
         key !== "browser" &&
         key !== "installPlugins" &&
         key !== "withNpm" &&
+        key !== "desktop" &&
         key !== "openclaw" &&
         key !== "standIns",
     ) ||
@@ -1019,13 +1074,16 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
     !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
+    ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
       !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
     !recordedStandIns((recorded as StartOptions).standIns)
@@ -1556,18 +1614,26 @@ export async function start(
     images?: boolean;
     /** The message tool for every bot (`StartOptions.messageTool`). */
     messageTool?: boolean;
+    /** The computer tool for every bot (`StartOptions.computer`). */
+    computer?: boolean;
     /** The gateway's HTTP API (`StartOptions.httpApi`). */
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
     /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
     t3Code?: boolean;
+    /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
+    t3CodeSignIn?: boolean;
+    iosT3ProofCa?: string;
+    iosT3ProofOrigin?: string;
     /** The gateway's own browser without a plugin (`StartOptions.browser`). */
     browser?: boolean;
     /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
     installPlugins?: string[];
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
     withNpm?: boolean;
+    /** What listens on the instance's desktop port (`StartOptions.desktop`). */
+    desktop?: "account" | "password" | "none";
   } = {},
 ): Promise<void> {
   assertInstanceStateDir(inst.stateDir, inst.name, inst.home);
@@ -1587,6 +1653,8 @@ export async function start(
   if (options.messageTool && inst.name === null) {
     throw new Error("the default instance never offers the message tool; use --instance <name>");
   }
+  if (options.computer && inst.name === null)
+    throw new Error("the default instance never offers the computer tool; use --instance <name>");
   if (options.httpApi && inst.name === null) {
     throw new Error("the default instance never serves the HTTP API; use --instance <name>");
   }
@@ -1596,6 +1664,38 @@ export async function start(
   if (options.t3Code && inst.name === null) {
     throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
   }
+  let iosT3ProofAuthority: string | undefined;
+  if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
+    const origin = URL.parse(options.iosT3ProofOrigin ?? "");
+    const ownAddress = Object.values(networkInterfaces()).some((interfaces) =>
+      interfaces?.some(
+        (address) =>
+          !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
+      ),
+    );
+    // The iPhone check proves its stand-in this way; the hosted T3 Code check, the real one.
+    if (
+      !mayTrustCheckName(inst.name) ||
+      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
+      !options.iosT3ProofCa ||
+      !origin ||
+      origin.protocol !== "https:" ||
+      origin.origin !== options.iosT3ProofOrigin ||
+      Number(origin.port) < 49152 ||
+      !ownAddress
+    ) {
+      throw new Error(
+        "The T3 Code proof needs a named iPhone instance, its CA and its local HTTPS fixture.",
+      );
+    }
+    iosT3ProofAuthority = origin.host;
+  }
+  if (options.t3CodeSignIn && inst.name === null)
+    throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
+  if (options.t3CodeSignIn && options.t3Code)
+    throw new Error(
+      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
+    );
   if (options.installPlugins?.length && inst.name === null)
     throw new Error("the default instance loads no plugins; use --instance <name>");
   if (options.browser && inst.name === null)
@@ -1617,14 +1717,17 @@ export async function start(
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
     ...(options.messageTool ? { messageTool: true } : {}),
+    ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.t3Code ? { t3Code: true } : {}),
+    ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
     ...(options.browser ? { browser: true } : {}),
     ...(options.installPlugins?.length
       ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
       : {}),
     ...(npmWanted(options) ? { withNpm: true } : {}),
+    ...(options.desktop && options.desktop !== "account" ? { desktop: options.desktop } : {}),
   };
   // A test's stand-ins, refused here if they name a folder outside the temporary folder.
   const standIns = standInsDir(process.env);
@@ -1674,16 +1777,17 @@ export async function start(
         const picked =
           inst.name === null
             ? DEFAULT_PORTS
-            : await choosePorts(
-                inst.name,
-                inst.home,
-                undefined,
-                browserPortOffsets(browserBots.length),
-              );
+            : await choosePorts(inst.name, inst.home, undefined, [
+                ...browserPortOffsets(browserBots.length),
+                DESKTOP_PORT_OFFSET,
+                ...(startOptions.t3CodeSignIn ? [T3_CODE_PORT_OFFSET] : []),
+              ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
+          picked.gatewayPort + DESKTOP_PORT_OFFSET,
           ...(browsing ? browserPortsOf(picked) : []),
+          ...(startOptions.t3CodeSignIn ? [t3CodePort(picked)] : []),
         ]) {
           if (await inst.listening(port)) {
             throw new Error(`port ${port} is in use by a process this tool did not start`);
@@ -1743,10 +1847,23 @@ export async function start(
                 : {}),
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
+              // The computer Host Desktop attaches to, on the port the config names.
+              ...(startOptions.desktop === "none"
+                ? {}
+                : {
+                    SCRIPTED_DESKTOP_PORT: String(ports.gatewayPort + DESKTOP_PORT_OFFSET),
+                    SCRIPTED_DESKTOP_RECORD: join(inst.runDir, DESKTOP_RECORD_FILE),
+                    SCRIPTED_DESKTOP_KIND: startOptions.desktop ?? "account",
+                  }),
               // The pages the development browser may open, when there is one.
               ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
                 : {}),
+              // T3 Code's stand-in, signed in to over HTTP (t3-code-http.ts).
+              ...(startOptions.t3CodeSignIn
+                ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
+                : {}),
+              ...(iosT3ProofAuthority ? { SCRIPTED_T3_HTTPS_AUTHORITY: iosT3ProofAuthority } : {}),
             },
           },
         ),
@@ -1760,12 +1877,21 @@ export async function start(
         const { pagesPort } = browserPorts(ports, browserBots);
         await waitForStart(scriptedWatch(inst, "the scripted pages", pagesPort), SCRIPTED_START_MS);
       }
+      if (startOptions.t3CodeSignIn) {
+        await waitForStart(
+          scriptedWatch(inst, "T3 Code's stand-in", t3CodePort(ports)),
+          SCRIPTED_START_MS,
+        );
+        // Where a host of this checkout finds it (`readDevConnection`), once the instance is proven.
+        writeFileAtomic(join(inst.runDir, T3_CODE_ADDRESS_FILE), `${t3CodeAddress(ports)}\n`);
+      }
 
       const gatewayLog = openSync(join(inst.runDir, "gateway.log"), "w");
       spawnRecorded(inst, runId, "gateway", () =>
         runner.spawnGated(
           ["gateway", "run", "--port", String(ports.gatewayPort), "--bind", "loopback"],
           { stdio: ["ignore", gatewayLog, gatewayLog] },
+          options.iosT3ProofCa,
         ),
       );
       closeSync(gatewayLog);
@@ -1801,6 +1927,7 @@ export async function start(
     if (options.node) {
       console.log(`  machine         ${SCRIPTED_NODE_NAME}, node host pid ${marker?.nodePid}`);
     }
+    if (startOptions.t3CodeSignIn) console.log(`  T3 Code         ${t3CodeAddress(ports)}`);
     if (browsing) {
       const { pagesPort, botCdpPorts } = browserPorts(ports, browserBots);
       console.log(`  scripted pages  http://127.0.0.1:${pagesPort}/scripted/pages/sign-in`);
@@ -2126,6 +2253,7 @@ async function stopProcess(target: StopTarget, identify: Identify): Promise<bool
  */
 async function stopLocked(inst: DevInstance): Promise<void> {
   if (!lstatOrNull(inst.runFile)) {
+    forgetStandInAddress(inst);
     console.log(
       `Nothing to stop: this checkout has no running processes on record for ${label(inst)}.`,
     );
@@ -2148,6 +2276,7 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     // The folder is gone or holds another run: the file proves nothing about
     // any process, so it is dropped and nothing is signalled.
     rmSync(inst.runFile, { force: true });
+    forgetStandInAddress(inst);
     console.log(
       `Discarded this checkout's stale run file for ${label(inst)}: ` +
         `${marker ? "its folder now holds another run" : "its folder is gone"}. Nothing was signalled.`,
@@ -2208,6 +2337,12 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     );
   }
   rmSync(inst.runFile, { force: true });
+  forgetStandInAddress(inst);
+}
+
+/** T3 Code's stand-in goes with the run, so no later run finds its address. */
+function forgetStandInAddress(inst: DevInstance): void {
+  rmSync(join(inst.runDir, T3_CODE_ADDRESS_FILE), { force: true });
 }
 
 function lstatOrNull(path: string) {
@@ -2281,6 +2416,8 @@ export async function status(
   const owner = ownership(runner.stateDir);
   log(`instance    ${inst.name ?? "(default)"}`);
   log(`state dir   ${runner.stateDir} (${owner})`);
+  if (connection)
+    log(`desktop     127.0.0.1:${Number(new URL(connection.url).port) + DESKTOP_PORT_OFFSET}`);
   const marker = owner === "owned" ? readMarker(runner.stateDir) : null;
   for (const role of ["provider", "gateway", "node"] as const) {
     if (role === "node" && marker?.nodePid === undefined && marker?.nodePending !== true) continue;
@@ -3938,11 +4075,17 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 
 const USAGE =
   "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>]\n" +
+  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
+
+const desktopKind = (value: string) => {
+  if (value !== "account" && value !== "password" && value !== "none")
+    throw new Error(`--desktop takes account, password or none, not ${JSON.stringify(value)}`);
+  return value;
+};
 
 export async function main(
   argv: string[],
@@ -3967,10 +4110,15 @@ export async function main(
       "renew-timeout-ms": { type: "string" },
       "with-images": { type: "boolean", default: false },
       "with-message-tool": { type: "boolean", default: false },
+      "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "with-t3-code": { type: "boolean", default: false },
+      "with-t3-code-sign-in": { type: "boolean", default: false },
+      "ios-t3-proof-ca": { type: "string" },
+      "ios-t3-proof-origin": { type: "string" },
       "with-npm": { type: "boolean", default: false },
+      desktop: { type: "string" },
       agent: { type: "string" },
       provider: { type: "string" },
     },
@@ -3987,12 +4135,17 @@ export async function main(
       "first-bot",
       "with-images",
       "with-message-tool",
+      "with-computer",
       "with-http-api",
       "with-skill-review",
       "with-t3-code",
+      "with-t3-code-sign-in",
+      "ios-t3-proof-ca",
+      "ios-t3-proof-origin",
       "with-browser",
       "with-npm",
       "renew-timeout-ms",
+      "desktop",
     ] as const) {
       if (values[option] !== undefined && values[option] !== false)
         throw new Error(`--${option} is a start option; ${command} does not take it`);
@@ -4075,10 +4228,17 @@ export async function main(
         node: values["with-node"],
         images: values["with-images"],
         messageTool: values["with-message-tool"],
+        computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         t3Code: values["with-t3-code"],
+        t3CodeSignIn: values["with-t3-code-sign-in"],
+        ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
+        ...(values["ios-t3-proof-origin"]
+          ? { iosT3ProofOrigin: values["ios-t3-proof-origin"] }
+          : {}),
         withNpm: values["with-npm"],
+        ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
     case "stop":

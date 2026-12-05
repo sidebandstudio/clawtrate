@@ -3,31 +3,26 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Gateway":
     - button "Close settings"
     - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Connected
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: operator.read, operator.write, operator.approvals, operator.questions, operator.admin, operator.pairing
-    - term: Access
-    - definition: Full control
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
-    - button "Connect a phone"
+    - heading "This gateway" [level=4]
+    - text: This computer Connected
+    - button "Details"
+    - text: Use another gateway The gateway keeps this device's pairing while you are away.
+    - button "Switch"
+    - text: Disconnect Stop using this gateway on this device.
+    - button "Disconnect"
+    - heading "Phone" [level=4]
+    - text: Connect a phone Scan a code with Clawtrate on your iPhone.
+    - button "Show code"
     - dialog "Connect a phone":
       - heading "Connect a phone" [level=2]
       - paragraph: Make a code here, then scan or paste it in Clawtrate on the phone and approve the phone here. It connects to 127.0.0.1:18789.
@@ -39,18 +34,10 @@
         - listitem: Answer a bot's questions
       - button "Make a code"
       - button "Close"
-    - button "Disconnect"
-    - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected.
-    - region "T3 Code":
-      - heading "T3 Code" [level=4]
-      - term: State
-      - definition: Not connected
-      - text: MCP URL
-      - button "About T3 Code's MCP URL"
-      - textbox "MCP URL About T3 Code's MCP URL":
-        - /placeholder: https://code.example.net/mcp
-      - button "Connect"
+    - heading "Connected services" [level=4]
+    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
+    - heading "Advanced" [level=4]
+    - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
   - status
 - navigation "Bots":
   - button "Routines"

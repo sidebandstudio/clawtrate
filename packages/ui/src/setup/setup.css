@@ -288,7 +288,8 @@
   color: var(--text-muted);
 }
 
-.s-code-field {
+/* Over `.input` wherever the two stylesheets land in the bundle. */
+.input.s-code-field {
   height: auto;
   min-height: 0;
   padding-block: var(--space-2);

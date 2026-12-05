@@ -72,6 +72,37 @@ export const SEND_PICTURE_AFTER = "That is the route for Saturday.";
 export const SEND_KEYED_TEXT = "The Saturday hike moved to Sunday at 9.";
 export const SEND_KEYED_KEY =
   "skill-workshop-notice:skill-workshop-review:5e1f0c2a-7b3d-4e8f-9a6b-1c2d3e4f5a6b";
+/** What `#computer` types. */
+export const COMPUTER_TEXT = "typed by the bot";
+/** The `computer` tool's latest screenshot, from its result text: its size and frame id. */
+type Shot = { width: number; height: number; frameId: string };
+const SHOT = /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/;
+/** OpenClaw's answer when the screen is as its previous frame was: no picture, no size. */
+const UNCHANGED = /screen unchanged since previous frame \(frameId ([0-9a-f-]{36})\)/;
+const shotIn = (text: string): Shot | undefined => {
+  const found = SHOT.exec(text);
+  return found
+    ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+    : undefined;
+};
+/**
+ * This turn's latest screenshot. When OpenClaw answered that the screen is unchanged, it is the
+ * frame it names, whose size is that frame's screenshot earlier in the conversation, as a model
+ * would read it there.
+ */
+export const latestShot = (ctx: PlanContext): Shot | undefined => {
+  const latest = [...ctx.results]
+    .reverse()
+    .find(({ name, text }) => name === "computer" && (SHOT.test(text) || UNCHANGED.test(text)));
+  if (!latest) return undefined;
+  const shot = shotIn(latest.text);
+  if (shot) return shot;
+  const frameId = UNCHANGED.exec(latest.text)![1];
+  return [...(ctx.history ?? [])]
+    .reverse()
+    .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
+    .find((earlier) => earlier?.frameId === frameId);
+};
 /** An address outside loopback, in a documentation range nothing answers. */
 export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
 /** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
@@ -1726,10 +1757,20 @@ export const SCENARIOS: Scenario[] = [
     name: "t3-send",
     phrase: "hand this to the t3 code thread",
     bots: "any bot, on an instance started with `--with-t3-code`",
-    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain.`,
+    summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain. \`#t3-send <thread> <message>\` sends that one word to that thread instead, as the hosted check does on a real T3 Code.`,
     steps: () => [
       think("This is a coding change. I will send it to the T3 Code thread."),
-      tool(T3_SEND_TOOL, { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE, mode: "queue" }),
+      {
+        kind: "tool-from",
+        build: (ctx) => {
+          const [, threadId, message] = /#t3-send\s+(\S+)\s+(\S+)/.exec(ctx.prompt ?? "") ?? [];
+          return tool(T3_SEND_TOOL, {
+            threadId: threadId ?? T3_THREADS[0],
+            message: message ?? T3_SEND_MESSAGE,
+            mode: "queue",
+          });
+        },
+      },
       (ctx) => {
         const result = lastResult(ctx, T3_SEND_TOOL);
         return [
@@ -1830,6 +1871,103 @@ export const SCENARIOS: Scenario[] = [
       browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account` })),
       afterBrowser("Opened the scripted account."),
     ],
+  },
+  {
+    name: "computer",
+    phrase: "use the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, then at the points after it, in thousandths of the screenshot (`#computer <x> <y> <to x> <to y>`), clicks, types the computer text, scrolls down and drags to the second point.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [arg];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer <x> <y> <to x> <to y>, in thousandths.")];
+      const act = (args: (at: Shot) => Record<string, unknown>): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot ? tool("computer", args(shot)) : say("The screenshot had no size.");
+        },
+      });
+      const px = (shot: Shot, mx: number, my: number) => [
+        Math.round((shot.width * mx) / 1000),
+        Math.round((shot.height * my) / 1000),
+      ];
+      return [
+        tool("computer", { action: "screenshot" }),
+        act((s) => ({ action: "left_click", coordinate: px(s, x!, y!), frameId: s.frameId })),
+        act(() => ({ action: "type", text: COMPUTER_TEXT })),
+        act((s) => ({
+          action: "scroll",
+          coordinate: px(s, x!, y!),
+          scrollDirection: "down",
+          scrollAmount: 3,
+          frameId: s.frameId,
+        })),
+        act((s) => ({
+          action: "left_click_drag",
+          startCoordinate: px(s, x!, y!),
+          coordinate: px(s, toX!, toY!),
+          frameId: s.frameId,
+        })),
+        (ctx) => {
+          const calls = ctx.results.filter((r) => r.name === "computer");
+          const refused = calls.find((r) => /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text));
+          return [
+            say(
+              refused
+                ? `The computer refused: ${refused.text.slice(0, 200)}`
+                : `Used the computer: ${calls.length} calls.`,
+            ),
+          ];
+        },
+      ];
+    },
+  },
+  {
+    name: "computer-hold",
+    phrase: "hold the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, presses the left button at the first point (thousandths of the screenshot), moves to the second with it held, waits 20 seconds, then lets go: a drag held across turns, for a Stop to end.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (_arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer-hold <x> <y> <to x> <to y>, in thousandths.")];
+      const at = (mx: number, my: number, action: string): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot
+            ? tool("computer", {
+                action,
+                coordinate: [
+                  Math.round((shot.width * mx) / 1000),
+                  Math.round((shot.height * my) / 1000),
+                ],
+                frameId: shot.frameId,
+              })
+            : say("The screenshot had no size.");
+        },
+      });
+      return [
+        tool("computer", { action: "screenshot" }),
+        at(x!, y!, "left_mouse_down"),
+        at(toX!, toY!, "mouse_move"),
+        tool("computer", { action: "wait", duration: 20 }),
+        at(toX!, toY!, "left_mouse_up"),
+        (ctx) => {
+          const refused = ctx.results.find(
+            (r) => r.name === "computer" && /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text),
+          );
+          return [
+            say(
+              refused ? `The computer refused: ${refused.text.slice(0, 200)}` : "Held and let go.",
+            ),
+          ];
+        },
+      ];
+    },
   },
   {
     name: "browse-outside",

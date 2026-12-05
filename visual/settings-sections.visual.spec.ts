@@ -1,0 +1,269 @@
+// Settings' frame (bots.md section 7): six sections, Accounts first; a row that holds more opens a
+// page one level down, which slides in and back, while a section change cross-fades; the list's
+// foot shows the app's version. Where each way into Settings lands. Pictures: the list with
+// Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
+import { test, type Page } from "@playwright/test";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+
+const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
+// As the desktop app offers them: notifications and Connect a phone.
+const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed&notify=on&phone=made`;
+
+async function open(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  return settings;
+}
+
+const heading = (page: Page) =>
+  page.getByRole("dialog", { name: "Settings" }).locator("#b-section-title");
+
+for (const size of [WIDE, PHONE]) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`settings sections ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("the list, with Accounts open the first time", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        if (size.phone) {
+          // A phone shows the list first, with the version at its foot.
+          await expect(settings.getByTestId("settings-version")).toHaveText("Clawtrate 0.1.0");
+          await settle(page);
+          await expect(page).toHaveScreenshot(`settings-sections-list-${theme}-${size.name}.png`);
+          await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+        }
+        await expect(heading(page)).toHaveText("Accounts");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`settings-sections-accounts-${theme}-${size.name}.png`);
+      });
+
+      if (theme === "light") return;
+
+      for (const [name, open_] of [
+        ["general", ["General"]],
+        ["computer", ["Computer"]],
+        ["usage", ["Usage"]],
+        ["machine", ["Computer", "media-box"]],
+        ["gateway", ["Gateway"]],
+        ["details", ["Gateway", "Details"]],
+        ["page", ["Accounts", "Default model"]],
+      ] as const) {
+        test(`${open_.join(" › ")}`, async ({ page }) => {
+          await openFixture(page, ADMIN, theme);
+          const settings = await open(page);
+          // A row with a value is named by its name and its value.
+          for (const each of open_)
+            await settings
+              .getByRole("button", { name: new RegExp(`^${each}`) })
+              .first()
+              .click();
+          await expect(heading(page)).toHaveText(open_.at(-1)!);
+          await settle(page);
+          await expect(page).toHaveScreenshot(
+            `settings-sections-${name}-${theme}-${size.name}.png`,
+          );
+        });
+      }
+    });
+  }
+}
+
+/** What a first level may never show or say: addresses, ids, scopes, protocols, hooks. */
+const MACHINE_WORDS = [
+  /\b\d{1,3}(\.\d{1,3}){3}\b/,
+  /:\d{4,5}\b/,
+  /wss?:\/\//,
+  /\boperator\./,
+  /protocol \d/i,
+  /\bhook\b/i,
+  /scopes?\b/i,
+  /\b[0-9a-f]{8}\b/,
+  /\b[a-z][a-z-]*:[a-z][\w-]*\b/,
+  /system\.run|node ID|allowlist|approvals file/i,
+];
+
+/**
+ * A section's first level against the row rule, in the page: each row holding more than one grey
+ * line or value, the sentences outside an "i" other than what failed or is asking, the
+ * monospaced ids, and what it shows and says (accessible names and titles included).
+ */
+function rowRule(view: Element) {
+  const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
+  const outsideI = (each: Element) => !each.closest(".info-tip-card");
+  const rows = [
+    ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
+  ].filter((row) => shown(row) && outsideI(row));
+  // Every grey line and every value a row holds: a row's action is not one of them.
+  const SECOND =
+    "small, .b-choice-sub, .b-hint, .b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  const crowded = rows
+    .filter((row) => [...row.querySelectorAll(SECOND)].filter(shown).length > 1)
+    .map((row) => (row as HTMLElement).innerText);
+  const prose = [...view.querySelectorAll("p")]
+    .filter(
+      (each) =>
+        shown(each) &&
+        !each.closest(".info-tip-card, [role=alert], [role=status], .form-error, .b-note"),
+    )
+    .map((each) => (each as HTMLElement).innerText);
+  const mono = [...view.querySelectorAll(".mono, code")].filter(shown).length;
+  const names = [...view.querySelectorAll("[aria-label], [title], [alt]")]
+    .filter(outsideI)
+    .flatMap((each) =>
+      ["aria-label", "title", "alt"].map((name) => each.getAttribute(name)).filter(Boolean),
+    ) as string[];
+  // What failed says where it failed, in the words the connection gave: that is the task, and it
+  // is left out of the words checked here.
+  let text = (view as HTMLElement).innerText;
+  for (const alert of view.querySelectorAll("[role=alert]"))
+    text = text.replace((alert as HTMLElement).innerText, "");
+  return { crowded, prose, mono, names, text };
+}
+
+test.describe("settings sections, how they move and where they open", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("a page slides in with focus on its heading, back returns focus to its row, and a section cross-fades", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    const view = settings.locator(".b-view");
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await expect(view).toHaveAttribute("data-move", "cross");
+    const details = settings.getByRole("button", { name: "Details", exact: true });
+    await details.click();
+    await expect(view).toHaveAttribute("data-move", "in");
+    await expect(heading(page)).toBeFocused();
+    await expect(heading(page)).toHaveText("Details");
+    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(view).toHaveAttribute("data-move", "back");
+    await expect(details).toBeFocused();
+    // Only transform and opacity move, for a fifth of a second at most.
+    const motion = await view.evaluate((each) => {
+      const style = getComputedStyle(each);
+      return { name: style.animationName, duration: parseFloat(style.animationDuration) };
+    });
+    expect(motion.name).toBe("b-view-back");
+    expect(motion.duration).toBeLessThanOrEqual(0.2);
+    const frames = await page.evaluate(() =>
+      [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .filter((rule): rule is CSSKeyframesRule => rule instanceof CSSKeyframesRule)
+        .filter((rule) => rule.name.startsWith("b-view-"))
+        .flatMap((rule) => [...rule.cssRules].map((frame) => (frame as CSSKeyframeRule).style))
+        .flatMap((style) => [...style]),
+    );
+    expect(new Set(frames)).toEqual(new Set(["opacity", "transform"]));
+  });
+
+  test("under reduced motion nothing moves", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await settings.getByRole("button", { name: "Details", exact: true }).click();
+    await expect(
+      settings.locator(".b-view").evaluate((each) => getComputedStyle(each).animationName),
+    ).resolves.toBe("none");
+  });
+
+  test("Settings opens on Accounts the first time, then on the section shown last, at its first level", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await expect(heading(page)).toHaveText("Accounts");
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await settings.getByRole("button", { name: "Details", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await open(page);
+    await expect(heading(page)).toHaveText("Gateway");
+  });
+
+  test("the search palette's rows open their sections", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    for (const [query, section] of [
+      ["machines", "Computer"],
+      ["quiet hours", "General"],
+      ["default model", "Accounts"],
+    ] as const) {
+      await page.keyboard.press("ControlOrMeta+K");
+      await page.keyboard.type(query);
+      await page.getByRole("option", { name: new RegExp(`^Setting ${section}`) }).click();
+      await expect(heading(page)).toHaveText(section);
+      await page.keyboard.press("Escape");
+    }
+  });
+
+  // The row rule: a row is a name and at most one short grey line or value; an explanation is
+  // behind its "i"; no address, id, scope, protocol or hook on the first level, seen or spoken.
+  // It is walked in the states that test it most: offline and trying again, the accounts' read
+  // failed, and the default model on an account with no label.
+  for (const [state, query] of [
+    ["as it opens", ADMIN],
+    ["offline and trying again", `scene=offline-unreachable&${OTTO_DISK}&access=admin`],
+    ["with the accounts' read failed", `${ADMIN}&accounts=error`],
+    ["with the default model on an unlabeled account", `${ADMIN}&defacct=1&labels=none`],
+  ] as const)
+    test(`every section but Updates keeps the row rule on its first level, ${state}`, async ({
+      page,
+    }) => {
+      await openFixture(page, query, "dark");
+      const settings = await open(page);
+      for (const section of ["Accounts", "General", "Computer", "Usage", "Gateway"]) {
+        await settings.getByRole("button", { name: section, exact: true }).click();
+        await expect(heading(page)).toHaveText(section);
+        await settle(page);
+        const found = await settings.locator(".b-view").evaluate(rowRule);
+        expect(found.crowded, section).toEqual([]);
+        expect(found.prose, section).toEqual([]);
+        expect(found.mono, section).toBe(0);
+        for (const word of MACHINE_WORDS)
+          for (const said of [found.text, ...found.names])
+            expect(said, `${section}: ${word}`).not.toMatch(word);
+      }
+    });
+
+  // The Gateway as cards: four labels in order, at most one filled button (Show code), and T3
+  // Code a row of Connected services that opens its card, its state a dot and words.
+  test("the Gateway is cards under their labels, with one filled button, and T3 Code opens its card", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    const body = settings.locator(".b-section-body");
+    await expect(body.locator("h4.b-group")).toHaveText([
+      "This gateway",
+      "Phone",
+      "Connected services",
+      "Advanced",
+    ]);
+    const filled = body.locator('.button[data-variant="primary"]');
+    await expect(filled).toHaveCount(1);
+    await expect(filled).toHaveText("Show code");
+    await settings.getByRole("button", { name: /^T3 Code/ }).click();
+    await expect(heading(page)).toHaveText("T3 Code");
+    const card = settings.getByTestId("t3-connect");
+    await expect(card.getByTestId("t3-state")).toHaveText("Not connected");
+    await expect(card.locator(".settings-card-dot")).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
+    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
+  });
+
+  test("a device asking opens the Gateway, where it is", async ({ page }) => {
+    await openFixture(page, "scene=devices-asking", "dark");
+    await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
+    await expect(heading(page)).toHaveText("Gateway");
+    await expect(
+      page
+        .getByRole("dialog", { name: "Settings" })
+        .getByRole("heading", { name: "Devices asking" }),
+    ).toBeVisible();
+  });
+});

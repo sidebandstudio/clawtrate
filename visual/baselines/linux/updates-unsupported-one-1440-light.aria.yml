@@ -1,15 +1,13 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
@@ -23,3 +21,4 @@
       - term: Updates
       - definition: This build can't check for updates on this system.
     - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.
+    - button "Credits and licenses"

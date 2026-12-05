@@ -149,6 +149,12 @@
       - radio "Pink"
       - radio "Sky"
       - radio "Lime" [checked]
+      - radio "Black"
+      - radio "White"
+      - radio "Grey"
+      - radio "Teal"
+      - radio "Navy"
+      - radio "Magenta"
     - button "Use your own picture"
   - contentinfo:
     - button "Next"

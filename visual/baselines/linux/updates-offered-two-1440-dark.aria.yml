@@ -1,15 +1,13 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
@@ -29,4 +27,7 @@
       - definition: Clawtrate 0.2.0 is offered by the update source.
       - button "Download"
       - paragraph: Downloads Clawtrate 0.2.0, only when you choose to.
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Clawtrate 0.2.0 is offered by the update source.
+    - button "Credits and licenses"

@@ -13,6 +13,7 @@ import {
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
 import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
+import { taskFastOf } from "./fast-mode.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
@@ -287,7 +288,7 @@ export function titledByGateway(key: string): boolean {
 export type TaskTitleNames = {
   /** A name a model wrote for the task, when the client has one the row doesn't carry. */
   generated?: string | null;
-  /** The title the client made from the task's first message (`firstMessageTitles`). */
+  /** The floor: the name made from the task's first message (`firstMessageTitles`, `plainTaskName`). */
   firstMessage?: string | null;
 };
 
@@ -301,7 +302,9 @@ export type TaskTitleNames = {
  * 3. A real title the gateway supplied: its derived title, else its display name, each without
  *    the marker on a message from Clawtrate; never its placeholder (`isPlaceholderName`), which
  *    its derived title then repeats.
- * 4. The name made from the task's first message, on a task the gateway titles itself.
+ * 4. The floor: the name the task's first message makes with no model (`plainTaskName`), when
+ *    the client knows that message, on a task the gateway titles itself. It is made when the row
+ *    is drawn and stored nowhere.
  * 5. The key's own: Main, New task.
  */
 export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {}): string {
@@ -314,6 +317,7 @@ export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {
     generatedName(row, key) ??
     supplied(row.derivedTitle) ??
     supplied(row.displayName) ??
+    // Only where the key's own name would be "New task" or the gateway's: elsewhere the key names it.
     (titledByGateway(key) ? str(names.firstMessage) : null) ??
     fallbackTitle(key)
   );
@@ -349,7 +353,12 @@ export function isExcludedSessionKey(key: string): boolean {
  * which the gateway already shows below its own title.
  */
 export function generatedName(row: RawRecord, key: string): string | null {
-  return /^agent:[^:]+:dashboard:/u.test(key) ? str(row.autoLabel) : null;
+  return namedInAutoLabel(key) ? str(row.autoLabel) : null;
+}
+
+/** Whether a task's `autoLabel` is its name (`generatedName`): only then does Clawtrate write it. */
+export function namedInAutoLabel(key: string): boolean {
+  return /^agent:[^:]+:dashboard:/u.test(key);
 }
 
 /** The bot a session row belongs to: its own `agentId`, else the one its key names. */
@@ -368,6 +377,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
   if (!botId) return null;
   const channel = externalChannelOf(row);
   const lastInteractionAt = num(row.lastInteractionAt);
+  const runStartedAt = num(row.startedAt);
   const model = str(row.model);
   const provider = str(row.modelProvider);
   const modelRef = model && provider ? `${provider}/${model}` : null;
@@ -379,6 +389,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
     ...(lastInteractionAt !== null ? { lastInteractionAt } : {}),
+    ...(runStartedAt !== null ? { runStartedAt } : {}),
     status: taskStatus(row),
     ...settingUpOf(row),
     unread: row.unread === true,
@@ -394,6 +405,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
         : { inheritedModel: modelRef }
       : {}),
     ...(str(row.thinkingLevel) ? { effort: str(row.thinkingLevel)! } : {}),
+    ...taskFastOf(row),
     ...(isOtherToolSession(row) ? { otherTool: true as const } : {}),
     ...(channel ? { channel } : {}),
     ...startedByOf(row),
@@ -1192,6 +1204,7 @@ export function mapHistory(
           if (blocks.length === 0 && pictures.length === 0 && files.length === 0) return;
           currentRun = runId;
           item = { id, role: "assistant", timestamp, blocks, model: str(message.model) };
+          if (runId !== null) item.runId = runId;
           if (runId?.startsWith(REPORT_RUN_PREFIX)) item.reportRunId = runId;
           // A row that names no run, not even as a reply kept after an abort, is no run's reply.
           if (runId === null && str(asRecord(message.openclawAbort)?.runId) === null) {

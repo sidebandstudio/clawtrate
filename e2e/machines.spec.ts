@@ -131,13 +131,27 @@ async function copiedFolder(page: Page): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
 
-/** Settings, Machines. */
-async function machines(page: Page) {
+/** Settings › Computer, and from there a machine's page by its name, or "devices". */
+async function machines(page: Page, to?: string) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Machines", exact: true }).click();
-  await expect(page.getByTestId("machine-list")).toBeVisible({ timeout: 30_000 });
+  await settings.getByRole("button", { name: "Computer", exact: true }).click();
+  await expect(page.getByTestId("machine-rows")).toBeVisible({ timeout: 30_000 });
+  if (to) await machinePage(page, to);
   return settings;
+}
+
+/** From Computer's first level, a machine's page by its name, or the paired devices. */
+async function machinePage(page: Page, to: string) {
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await (
+    to === "devices"
+      ? settings.getByTestId("paired-devices")
+      : settings.locator(`[data-machine="${to}"] button`)
+  ).click();
+  await expect(settings.locator("#b-section-title")).toHaveText(
+    to === "devices" ? "Paired devices" : to,
+  );
 }
 
 test.beforeAll(async ({ accountsInstance, browser }) => {
@@ -316,6 +330,8 @@ test("F-157: with device access alone, the gateway lists this device's own recor
     },
   );
   await approve();
+  // The new access reads Computer again, at its first level; the devices are one level down.
+  await settings.getByTestId("paired-devices").click({ timeout: 30_000 });
   const list = settings.getByTestId("device-list");
   await expect(list).toBeVisible({ timeout: 30_000 });
   // The gateway holds other paired devices (the admin client, the reader), and lists none of them.
@@ -531,10 +547,11 @@ test("F-156: admin sets media-box's defaults to Ask every time; the file reads b
 /** The defaults checks, over the file as it was at `was`; the test puts the file back after. */
 async function defaultsChecks(was: string) {
   const page = writer.page;
-  const settings = await machines(page);
-  await expect(page.locator('[data-machine="media-box"]').first()).toContainText(
-    `Connected · Lists no system.run command · Node ID stored in the settings of ${OTTO}`,
-  );
+  const settings = await machines(page, "media-box");
+  const facts = settings.getByTestId("machine-list");
+  await expect(facts).toContainText("Connected");
+  await expect(facts).toContainText("Lists no system.run command");
+  await expect(facts).toContainText(`Node ID stored in the settings of ${OTTO}`);
   const file = settings.locator('[data-testid="approvals-file"][data-machine="media-box"]');
   await file.getByRole("radio", { name: "Ask every time" }).click();
   await expect(settings.getByTestId("b-announcer")).toHaveText("Saved. media-box: Ask every time", {
@@ -583,16 +600,15 @@ test("F-157: machines and paired devices as last seen; with admin, a machine and
   );
   await gone.close();
   const page = writer.page;
-  const settings = await machines(page);
+  const settings = await machines(page, "devices");
   const list = settings.getByTestId("device-list");
   await expect(list.locator("dt").first()).toHaveText("This device");
   await expect(list).toContainText("Clawtrate old laptop");
   await expect(list).toContainText(/Last seen/);
-  // Rename the machine, read back, and back again.
-  await settings
-    .locator('[data-machine="media-box"]')
-    .getByRole("button", { name: "Rename" })
-    .click();
+  // Rename the machine, on its page, read back, and back again.
+  await settings.getByRole("button", { name: "Back to Computer" }).click();
+  await machinePage(page, "media-box");
+  await settings.getByRole("button", { name: "Rename" }).click();
   await settings.getByRole("textbox", { name: "New name for media-box" }).fill("media-shelf");
   await page.keyboard.press("Enter");
   try {
@@ -605,6 +621,8 @@ test("F-157: machines and paired devices as last seen; with admin, a machine and
   } finally {
     await admin.request("node.rename", { nodeId, displayName: "media-box" });
   }
+  await settings.getByRole("button", { name: "Back to Computer" }).click();
+  await machinePage(page, "devices");
   // Rename the offline device, then remove it after the confirmation.
   const row = list.locator("div", { hasText: "Clawtrate old laptop" }).last();
   await row.getByRole("button", { name: "Rename" }).click();
@@ -637,16 +655,19 @@ test("F-157: machines and paired devices as last seen; with admin, a machine and
 test("F-157: a read-only connection sees the machines, and paired devices and approvals files only say which access they need", async () => {
   const page = reader.page;
   const settings = await machines(page);
-  await expect(settings.getByTestId("machine-list")).toContainText("media-box");
-  await expect(settings.getByTestId("devices-unavailable")).toHaveText(
-    "Seeing paired devices needs device access.",
-  );
+  await expect(settings.getByTestId("machine-rows")).toContainText("media-box");
   await expect(settings.getByTestId("approvals-unavailable").first()).toHaveText(
     "Seeing a machine's approvals needs admin access.",
   );
-  await expect(settings.getByRole("radiogroup")).toHaveCount(0);
-  await expect(settings.getByRole("button", { name: "Rename" })).toHaveCount(0);
   await expect(settings.getByTestId("device-bar")).toContainText("This connection only reads.");
   await shots(page, "machines-read-only");
+  await machinePage(page, "media-box");
+  await expect(settings.getByRole("radiogroup")).toHaveCount(0);
+  await expect(settings.getByRole("button", { name: "Rename" })).toHaveCount(0);
+  await settings.getByRole("button", { name: "Back to Computer" }).click();
+  await machinePage(page, "devices");
+  await expect(settings.getByTestId("devices-unavailable")).toHaveText(
+    "Seeing paired devices needs device access.",
+  );
   await page.keyboard.press("Escape");
 });

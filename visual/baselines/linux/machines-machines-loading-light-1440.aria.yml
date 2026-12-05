@@ -3,18 +3,16 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Machines":
+    - paragraph: Clawtrate 0.1.0
+  - region "Computer":
     - button "Close settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
   - status
 - navigation "Bots":
   - button "Routines"
@@ -146,6 +144,8 @@
     - 'button "Model: gpt-5.5"': Model gpt-5.5
     - 'button "Effort: Medium"': Effort Medium
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
     - heading "Memory" [level=3]
     - button "Memory"
     - heading "Usage" [level=3]

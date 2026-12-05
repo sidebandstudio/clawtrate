@@ -454,9 +454,10 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&accounts=error`,
     ready: async (page) => {
       await accounts(page);
-      await expect(
-        page.getByRole("heading", { name: "Couldn't load the gateway's accounts" }),
-      ).toBeVisible();
+      // One line with Try again; Connect an account stays below it.
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("accounts-failed")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Connect an account" })).toBeVisible();
     },
   },
   {
@@ -592,3 +593,35 @@ for (const size of SIZES) {
     });
   }
 }
+
+test.describe("1440 dark", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+  test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    // Settings on another section never asks the gateway's finder; Accounts does.
+    const finds = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
+      );
+    // Settings opens on Accounts the first time; then on the Gateway, the section shown last.
+    await accounts(page);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await page.keyboard.press("Escape");
+    const before = await finds();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    expect(await finds()).toBe(before);
+    await page.keyboard.press("Escape");
+    await accounts(page);
+    expect(await finds()).toBeGreaterThan(before);
+    const found = page.getByTestId("found");
+    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await found.scrollIntoViewIfNeeded();
+    await settle(page);
+    await expect(page).toHaveScreenshot("settings-accounts-found-dark-1440.png");
+  });
+});

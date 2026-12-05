@@ -71,7 +71,8 @@ export const APPROVED_ELSEWHERE_LINE =
   "A device was approved while this code was shown, so the code isn't shown any more.";
 export const MISMATCH_LINE =
   "The gateway's answer didn't agree with its own code, so no code is shown.";
-export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Machines.";
+export const REMOVE_FAILED_LINE =
+  "Clawtrate couldn't remove it. Remove it in Settings, Computer, Paired devices.";
 
 const ADDRESS_WORDS: Record<PhoneCode["address"]["kind"], string> = {
   tailscale: "a Tailscale name",
@@ -121,25 +122,46 @@ const phoneStampOf = (connection: {
   hello: connection.hello,
 });
 
-/** Settings, Gateway: the button, on a host that makes codes, for a device with admin. */
+/** Settings › Gateway: the row, on a host that makes codes, for a device with admin. */
+/** Whether Connect a phone is offered: on a host that makes codes, for a connected device with admin. */
+export function phoneOffered(
+  info: { setup?: { phone?: boolean } | null; readOnly?: boolean },
+  connection: { status: string; canAdmin: boolean },
+): boolean {
+  return (
+    !!info.setup?.phone &&
+    !info.readOnly &&
+    connection.status === "connected" &&
+    connection.canAdmin
+  );
+}
+
 export function ConnectPhoneButton() {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const [open, setOpen] = useState(false);
-  if (
-    !bridge.info.setup?.phone ||
-    bridge.info.readOnly ||
-    connection.status !== "connected" ||
-    !connection.canAdmin
-  )
-    return null;
+  if (!phoneOffered(bridge.info, connection)) return null;
+  // The Gateway's Phone card: what it is on the left, the page's one filled button on the right.
   return (
-    <>
-      <button type="button" className="button" onClick={() => setOpen(true)}>
-        Connect a phone
+    <div className="settings-card-row" data-testid="connect-phone-row">
+      <span className="settings-card-text">
+        <span className="settings-card-title" id="connect-phone-title">
+          Connect a phone
+        </span>
+        <small>Scan a code with Clawtrate on your iPhone.</small>
+      </span>
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-size="sm"
+        aria-describedby="connect-phone-title"
+        onClick={() => setOpen(true)}
+      >
+        Show code
       </button>
       {open && <ConnectPhoneDialog onClose={() => setOpen(false)} />}
-    </>
+    </div>
   );
 }
 

@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_ID, CLIENT_MODE } from "../packages/core/src/client.ts";
+import { plainTaskName } from "../packages/core/src/task-names.ts";
 import { admitsDeviceToken as admits } from "../tools/dev-gateway/src/device-token.ts";
 import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
 import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
@@ -475,7 +476,123 @@ test("F-054: a small model names a new task, the same name on every device (#750
   }
 });
 
-test("F-054: a new task's first message titles it, never the name the gateway gives a task it can't title (#741)", async () => {
+test("F-054: Regenerate name puts a model's name back over a typed one, and says when the name already fits (#1673)", async () => {
+  test.setTimeout(240_000);
+  // A small model that writes titles, as in the case above (#750). Put back afterwards.
+  type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
+  type Provider = { models: Record<string, unknown>[] };
+  const got = await gatewayCall<Config>("config.get", {});
+  const own = got.config.models.providers.scripted!.models;
+  const small = { ...own[0]!, id: "dev-2", name: "Scripted small model" };
+  await gatewayCall("config.patch", {
+    raw: JSON.stringify({
+      models: { providers: { scripted: { models: [...own, small] } } },
+      agents: { defaults: { utilityModel: "scripted/dev-2" } },
+    }),
+    baseHash: got.hash,
+  });
+  try {
+    const before = new Set((await listed("pip")).map((row) => row.key));
+    await botRow(page, "Pip").first().click();
+    await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New task for Pip" }).click();
+    await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
+    await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
+    const words = `Water the tomato beds ${STAMP}`;
+    await page.getByTestId("composer-input").fill(words);
+    await page.getByTestId("composer-input").press("Enter");
+    let key = "";
+    await gateway
+      .poll(
+        async () => {
+          key = (await listed("pip")).find((row) => !before.has(row.key))?.key ?? "";
+          return key;
+        },
+        { timeout: 20_000 },
+      )
+      .toMatch(/^agent:pip:dashboard:/);
+    made.add(key);
+    const named = async () => (await listed("pip")).find((each) => each.key === key);
+    // 1. The model's name, by itself: not the name made with no model.
+    let name = "";
+    await gateway
+      .poll(
+        async () => {
+          const row = await named();
+          name = row?.autoLabel ?? "";
+          return name !== "" && name !== plainTaskName(words) && row?.label === undefined;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    const row = page.locator(`.task[data-key="${key}"]`);
+    await expect(row).toContainText(name, { timeout: 20_000 });
+    // 2. Renamed by hand, then "Regenerate name": the typed name gives way to the model's.
+    const typed = `Typed ${STAMP}`;
+    await taskMenu(page, name);
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.getByRole("textbox", { name: `Rename ${name}` }).fill(typed);
+    await page.keyboard.press("Enter");
+    await gateway.poll(async () => (await named())?.label, { timeout: 20_000 }).toBe(typed);
+    await expect(row).toContainText(typed, { timeout: 20_000 });
+    // The bot's reply is in the history first, so both presses read the same conversation.
+    await gateway
+      .poll(
+        async () => {
+          const history = await gatewayCall<{ messages?: { role?: string }[] }>("chat.history", {
+            sessionKey: key,
+            limit: 50,
+          });
+          return (history.messages ?? []).some((each) => each.role === "assistant");
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    await taskMenu(page, typed);
+    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+    let again = "";
+    await gateway
+      .poll(
+        async () => {
+          const each = await named();
+          again = each?.autoLabel ?? "";
+          return each?.label === undefined && again !== "" && again !== typed;
+        },
+        { timeout: 60_000, intervals: [1_000] },
+      )
+      .toBe(true);
+    // The row itself changes, on this device and the other.
+    await expect(row).toContainText(again, { timeout: 5_000 });
+    await expect(row).not.toContainText(typed);
+    await expect(row).not.toHaveAttribute("aria-busy", "true");
+    await unfold(second, "Pip");
+    await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(again, {
+      timeout: 20_000,
+    });
+    // 3. Pressed again: the same name comes, so one line says it fits, and nothing changes.
+    await taskMenu(page, again);
+    await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+    await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.", {
+      timeout: 60_000,
+    });
+    await expect(row).not.toHaveAttribute("aria-busy", "true");
+    await expect(row).toContainText(again);
+    const after = await named();
+    expect([after?.autoLabel, after?.label]).toEqual([again, undefined]);
+  } finally {
+    const now = await gatewayCall<Config>("config.get", {});
+    await gatewayCall("config.patch", {
+      raw: JSON.stringify({
+        models: { providers: { scripted: { models: own } } },
+        agents: { defaults: { utilityModel: null } },
+      }),
+      baseHash: now.hash,
+      replacePaths: ["models.providers.scripted.models"],
+    });
+  }
+});
+
+test("F-054: a task the gateway's models can't name gets a name with no model, and Regenerate name answers from its menu (#741, #1673)", async () => {
   test.setTimeout(180_000);
   const before = new Set((await listed("pip")).map((row) => row.key));
   await botRow(page, "Pip").first().click();
@@ -484,8 +601,8 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
   // The new task is the one open, not the bot's main conversation, before anything is typed (#1376).
   await expect(page.locator(".title-pill-task")).toHaveText("New task", { timeout: 20_000 });
   await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 20_000 });
-  // The scripted model answers this only with reasoning, so the gateway's model makes the task no
-  // title and the gateway names it one of its own: an adjective and a crustacean.
+  // The scripted model answers this only with reasoning, and its provider has no small model: the
+  // gateway's title call answers nothing, and the gateway names the task one of its own names.
   const words = `Plan the spring garden beds ${STAMP} #think-only`;
   await page.getByTestId("composer-input").fill(words);
   await page.getByTestId("composer-input").press("Enter");
@@ -500,31 +617,35 @@ test("F-054: a new task's first message titles it, never the name the gateway gi
     )
     .toMatch(/^agent:pip:dashboard:/);
   made.add(key);
-  let name = "";
-  await gateway
-    .poll(
-      async () => {
-        const row = (await describe(key)) as (Row & { displayName?: string }) | null;
-        name = row?.displayName ?? "";
-        return row?.label === undefined && /^[a-z]+-[a-z]+$/.test(name);
-      },
-      { timeout: 120_000, intervals: [2_000] },
-    )
-    .toBe(true);
-  // The person who sent it sees its words, in the header and the sidebar, and never the name.
+  // The floor: the name the message's opening words make, shown and kept nowhere.
+  const plain = plainTaskName(words)!;
   const row = page.locator(`.task[data-key="${key}"]`);
-  await expect(page.locator(".title-pill-task")).toHaveText(words, { timeout: 20_000 });
-  await expect(row).toContainText(words);
-  await expect(row).not.toContainText(name);
-  await reload(page);
-  await unfold(page, "Pip");
-  await expect(page.locator(`.task[data-key="${key}"]`)).toContainText(words, { timeout: 20_000 });
-  // A device that hasn't read the message yet shows a task with no title, not the name.
+  await expect(page.locator(".title-pill-task")).toHaveText(plain, { timeout: 20_000 });
+  await expect(row).toContainText(plain);
+  // The other device shows it too once it reads the list, never the gateway's own or "New task".
+  await reload(second);
   await unfold(second, "Pip");
-  await expect(second.locator(`.task[data-key="${key}"]`)).toContainText("New task", {
+  await expect(second.locator(`.task[data-key="${key}"]`)).toContainText(plain, {
     timeout: 20_000,
   });
-  await expect(second.locator(`.task[data-key="${key}"]`)).not.toContainText(name);
+  // Regenerate name with no model that names: the row works, then one line says why.
+  await taskMenu(page, plain);
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The bot's model didn't write a name.",
+    { timeout: 60_000 },
+  );
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(row).toContainText(plain);
+  // Nothing was written to the task: no name a model didn't write.
+  const kept = (await listed("pip")).find((each) => each.key === key);
+  expect([kept?.autoLabel, kept?.label]).toEqual([undefined, undefined]);
+  // Nothing was written to the gateway's settings for naming: this bot isn't on Codex.
+  const after = await gatewayCall<{ config: { agents?: { defaults?: { models?: object } } } }>(
+    "config.get",
+    {},
+  );
+  expect(after.config.agents?.defaults?.models ?? {}).not.toHaveProperty(["openai/gpt-6-luna"]);
 });
 
 test("F-055: two tasks of one bot never show each other's messages", async () => {
@@ -1045,7 +1166,7 @@ test("a read-only connection offers none of the task actions on a real gateway",
   const first = second.getByRole("list", { name: "Pip's tasks" }).getByTestId("task").first();
   await first.focus();
   await second.keyboard.press("Shift+F10");
-  await expect(second.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy conversation ID"]);
+  await expect(second.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link"]);
   await second.keyboard.press("Escape");
   await second.keyboard.press("F2");
   await expect(second.getByTestId("task-rename")).toHaveCount(0);
@@ -1082,15 +1203,21 @@ test("F-456: Re-pair in Settings: pending, then refused, the old authorization s
   const host = hosts[1]!;
   const settings = second.getByRole("dialog", { name: "Settings" });
   await second.keyboard.press("ControlOrMeta+,");
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "Details", exact: true }).click();
+  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
+  const stateIs = async (words: string) => {
+    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(settings.getByTestId("gateway-state")).toHaveText(words, { timeout: 20_000 });
+    await settings.getByRole("button", { name: "Details", exact: true }).click();
+  };
   await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
   const oldToken = storedToken(host);
   expect(await admitsDeviceToken(host, oldToken)).toBe(true);
 
   // Refused on the gateway's machine: the error shows and the old authorization stays.
   await settings.getByRole("button", { name: "Re-pair" }).click();
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Pairing pending", {
-    timeout: 20_000,
-  });
+  await stateIs("Pairing pending");
   const pending =
     parseJsonOutput<{ pending?: Array<{ requestId: string }> }>(
       await openclaw(["devices", "list", "--json"]),
@@ -1101,23 +1228,21 @@ test("F-456: Re-pair in Settings: pending, then refused, the old authorization s
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
     { timeout: 20_000 },
   );
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
   expect(storedToken(host)).toBe(oldToken);
   expect(await admitsDeviceToken(host, oldToken)).toBe(true);
 
   // Approved: the new authorization is stored and works; the old one no longer does.
   await settings.getByRole("button", { name: "Re-pair" }).click();
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Pairing pending", {
-    timeout: 20_000,
-  });
+  await stateIs("Pairing pending");
   await expect
     .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
     .toMatch(/^Approved /m);
   await expect(settings.getByTestId("granted-scopes")).toContainText("operator.write", {
     timeout: 30_000,
   });
-  await expect(settings.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(settings.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
   const newToken = storedToken(host);
   expect(newToken).not.toBe(oldToken);

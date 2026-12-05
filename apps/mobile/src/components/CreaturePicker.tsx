@@ -1,6 +1,7 @@
 import {
-  AVATAR_COLOR_NAMES,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_COLORS,
+  AVATAR_EDGE,
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   avatarVariation,
@@ -166,27 +167,26 @@ export function CreaturePicker({
           }),
         ]),
       )}
-      {group(
-        "Colour",
-        [AVATAR_COLOR_NAMES.slice(0, 4), AVATAR_COLOR_NAMES.slice(4)].map((row) =>
-          row.map((color) =>
-            radio(
-              color,
-              COLOR_WORDS[color]!,
-              color === choice.color,
-              () => onChoose({ ...choice, color }),
-              <View
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: AVATAR_COLORS[color],
-                }}
-              />,
-            ),
+      {group("Colour", [
+        AVATAR_ALL_COLOR_NAMES.map((color) =>
+          radio(
+            color,
+            COLOR_WORDS[color]!,
+            color === choice.color,
+            () => onChoose({ ...choice, color }),
+            <View
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 16,
+                backgroundColor: AVATAR_COLORS[color],
+                borderColor: AVATAR_EDGE[color],
+                borderWidth: AVATAR_EDGE[color] ? 1 : 0,
+              }}
+            />,
           ),
         ),
-      )}
+      ])}
     </>
   );
 }

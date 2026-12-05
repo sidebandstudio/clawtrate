@@ -18,8 +18,10 @@ import {
   SCENARIOS,
   selectScenarios,
   SHELL_COMMANDS,
+  T3_SEND_MESSAGE,
   type PlanContext,
 } from "../src/scenarios.ts";
+import { T3_THREADS } from "../src/t3-code-mcp.ts";
 import {
   DELIVERY_FAILED_SECONDS,
   isSessionStateNotice,
@@ -120,6 +122,19 @@ describe("scenario selection", () => {
     expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
       { kind: "tool", name: "read", arguments: { path: "notes" } },
     ]);
+  });
+
+  it("#t3-send goes to the stand-in's first thread, or to the thread and word after it", () => {
+    const send = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    expect(send("#t3-send")).toMatchObject({
+      arguments: { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE },
+    });
+    expect(send("#t3-send thread-1 marker-2")).toMatchObject({
+      arguments: { threadId: "thread-1", message: "marker-2", mode: "queue" },
+    });
   });
 
   it("reads and edits each path when #edit-path names two", () => {

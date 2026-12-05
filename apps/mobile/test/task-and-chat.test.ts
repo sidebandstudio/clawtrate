@@ -66,16 +66,21 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
+    StyleSheet: { absoluteFill: { position: "absolute", top: 0, left: 0, bottom: 0, right: 0 } },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
     KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { dismiss: () => {} },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 720, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -89,6 +94,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
@@ -163,6 +169,7 @@ beforeEach(() => {
   native.copied = [];
   native.announced = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
 const shown: ReactTestRenderer[] = [];
 afterEach(async () => {
@@ -386,7 +393,7 @@ const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
 
-it("F-059: the open task needs both context counts of its own, and its header follows later runs", async () => {
+it("F-059: Task details needs both context counts of its own and follows later runs", async () => {
   const { client, gateway } = await phone();
   try {
     const drawn = await draw(client);
@@ -402,6 +409,12 @@ it("F-059: the open task needs both context counts of its own, and its header fo
         );
       });
     }
+    expect(all(drawn, "task-context")).toHaveLength(0);
+    const openDetails = async () => {
+      await act(async () => one(drawn, "chat-more").props.onPress({ nativeEvent: {} }));
+      await choose(native.sheets.at(-1)!, "Task details");
+    };
+    await openDetails();
     expect(all(drawn, "task-context")).toHaveLength(0);
     await report(KEY, 21, { totalTokens: 120 });
     await report(BACKUPS, 22, { totalTokens: 400, contextTokens: 32_000 });
@@ -422,6 +435,7 @@ it("F-059: the open task needs both context counts of its own, and its header fo
       `Context: about ${(2_345).toLocaleString()} of ${window} tokens`,
     ]);
     await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
+    await openDetails();
     expect(one(drawn, "task-context").children).toEqual([
       `Context: ${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
     ]);

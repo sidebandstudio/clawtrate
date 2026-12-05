@@ -3,15 +3,13 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
@@ -29,6 +27,7 @@
       - text: Step 6 of 8, restarting
       - paragraph: "Clawtrate keeps waiting, and shows how the update ended when the gateway is back. If the gateway was started by hand, the update may have left it stopped: start it again the way you normally start it."
       - status: Updating OpenClaw to 2026.11.6. This is taking longer than usual.
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

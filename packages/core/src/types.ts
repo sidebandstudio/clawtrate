@@ -18,8 +18,10 @@ import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -255,6 +257,8 @@ export type Task = {
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -286,6 +290,8 @@ export type Task = {
   modelOverride?: string;
   /** The model the gateway lists for a chat that inherits its model. */
   inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with
@@ -488,6 +494,8 @@ export type TranscriptItem = {
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any
@@ -764,6 +772,8 @@ export type ClawtrateState = {
    * each with its baseline, and the last write's outcome. Absent until the first edit.
    */
   gatewaySettings?: GatewaySettingsState;
+  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
+  t3Code?: T3CodeState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
@@ -967,6 +977,14 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, native: null, takeable: null, control: [], panes: {} },
+  computer: {
+    plugin: null,
+    native: null,
+    takeable: null,
+    desktop: null,
+    control: [],
+    panes: {},
+    thisMac: { status: "unavailable", bot: null },
+  },
   usage: initialUsage,
 };

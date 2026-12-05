@@ -51,7 +51,7 @@ No setting or environment variable turns these probes off. The only switch is th
 
 **What a `PATH` can't stop**, and where it stands:
 
-- **`openclaw.setup.detect` and `openclaw.setup.auto`** run programs at absolute paths under `/Applications` and `~/Applications` and read sign-in files under `HOME`. The tool's start, seed and model-list refresh never call them, and neither does any Clawtrate client code. A check that calls them on your computer would reach your own apps.
+- **`openclaw.setup.detect` and `openclaw.setup.auto`** run programs at absolute paths under `/Applications` and `~/Applications` and read sign-in files under `HOME`. The tool's start, seed and model-list refresh never call them, and Clawtrate never calls `openclaw.setup.auto`. Clawtrate asks `openclaw.setup.detect` when an admin opens first setup's account step or Accounts, but only the packaged desktop app asks it by itself: a development build and the web host never ask any gateway unless run with `CLAWTRATE_DEV_FINDER=1`, which only `e2e/accounts-found.spec.ts` sets, on a GitHub-hosted Linux runner. A check that calls them on your computer would reach your own apps.
 - **The login shell.** A command a bot runs on the gateway (only the shell bot's: each one a person approves, and the one the seed runs, which the tool approves itself) gets the login shell's `PATH` in front of the gateway's, on both versions (`dist/bash-tools-*.mjs`). No setting turns that off. The seeded config puts the agent stand-ins in front of it (`tools.exec.pathPrepend`), after a test's own as on the gateway's `PATH`, so a bare `claude` still finds a stand-in, but a command that names a program by its full path runs it. To read that `PATH`, OpenClaw starts `$SHELL -l -c` (here `/bin/sh -l -c`, since the tool passes no `SHELL`) with the process's `HOME` and without `ZDOTDIR` (`dist/shell-env-*.mjs`); the command itself then runs with no profile (`bash --noprofile --norc -c`, `zsh -f -c`, `sh -c`; `dist/shell-utils-*.mjs`). Only the environment import, which the development config refuses (`env.shellEnv`), would start bash with `-lic`. That login shell reads `/etc/profile` and the profile files in its home, so the tool gives OpenClaw a home of the instance's own, `home/` in its state folder, with none in it (`gatewayHome` in [`env.ts`](../../tools/dev-gateway/src/env.ts)): nothing your own profile calls runs.
 - **Your home** still reaches OpenClaw as `OPENCLAW_HOME`, which OpenClaw resolves its own folders and some lookups from (`dist/home-dir-*.mjs`), so an instance's state folder stays directly under it. What OpenClaw takes from the process's `HOME` (`os.homedir()`), such as the login shell above, `~/.local/bin`, `~/Applications`, `~/.claude` and the default folders of Codex's, Gemini's and MiniMax's sign-ins, is the instance's own home instead. The development plugins check the same two: the state folder directly in `OPENCLAW_HOME`, the gateway's `HOME` inside it. OpenClaw reads Codex's `auth.json` and the Gemini and MiniMax CLI credential files only for a provider or runtime of theirs (`dist/model-auth-*.mjs`, `dist/cli-auth-epoch-*.mjs`, `dist/store-*.mjs`) or for `openclaw.setup.detect`, and the development config uses none of them. A test can give the whole tool a home of its own, as the spec below does.
 - **A `~` in the config** is expanded against `OPENCLAW_HOME` too, which is your home: a file or command secret provider, a workspace, a plugin or a skill folder named with `~` would reach your own files or run your own program. The development config names none of them, and must not: a test refuses a generated config with a `~` path or a secret provider.
@@ -180,6 +180,8 @@ pnpm dev-gateway start --instance pictures --with-images --with-message-tool
 
 A development gateway denies the `message` tool. `--with-message-tool` (named instances only) offers it to every bot. No channel is configured, so a `send` that names no channel or target is the gateway's reply in the bot's own task: it stages the media and writes the message as a row of its own in the run, with the picture. Send `#send-picture` to Pip: it sends the trail map from its workspace this way, then says one more line. `pnpm e2e` starts its main instance with it, and `pnpm scenarios` runs its check on the image instance.
 
+A development gateway also denies the `computer` tool. `--with-computer` (named instances only) offers it to every bot and lets the scripted model take images, which the gateway requires before it offers that tool. A bot drives a paired node that declares `computer.act` and `screen.snapshot`. `e2e-packaged/computer/check.ts` pairs this computer's node with a node-only setup code and sends `#computer` to Marlow. With `--hands double` nothing is captured, clicked or typed. On a GitHub-hosted Mac, `computer.yml` runs the same check with the native helper and a test window.
+
 ## The T3 Code stand-in
 
 ```bash
@@ -187,6 +189,31 @@ pnpm dev-gateway start --instance t3 --with-t3-code
 ```
 
 `--with-t3-code` (named instances only) runs a stand-in for T3 Code's tool server, `tools/dev-gateway/src/t3-code-mcp.ts`, as `mcp.servers.t3code` beside the coding agent, and offers its tools to every bot. It mirrors the send tool of T3 Code 0.1.8-nightly.20261109.4433 ([research](../research/provider-accounts-and-t3-code.md), B.2 and B.6): `t3_thread_send {threadId, environmentId?, message, mode?, freshContext?, clientRequestId?}`, answered with `{threadId, link, messageId, runId, status, delivery}` as structured content and the same JSON as text, or with T3 Code's failure, `{_tag: "OrchestratorMcpFailure", code, message}` with `isError: true`. It holds one environment and two seeded threads, numbers its messages and runs in order, keeps them in memory, makes no network request and writes no file; its links use the reserved `.example` domain. A check that passes against it shows that Clawtrate handles that contract, not that a real T3 Code accepts the call. Send `#t3-send` or `#t3-refused`. `pnpm e2e` starts its main instance with it, and `pnpm scenarios` runs its checks on the image instance.
+
+```bash
+pnpm dev-gateway start --instance t3s --with-t3-code-sign-in
+```
+
+`--with-t3-code-sign-in` (named instances only, not with `--with-t3-code`) runs T3 Code's sign-in instead, over HTTP: `tools/dev-gateway/src/t3-code-http.ts`, a stand-in for T3 Code's discovery documents, dynamic registration, approve page, token exchange with PKCE and `/mcp`, following T3 Code's source. It listens on loopback on a port of the instance's own block (printed as `T3 Code` by `start`, and kept in the instance's run folder as `t3-code-address` until the run stops; any other port is refused). No server entry is written: the app writes `mcp.servers.t3code` at that address, and the instance's contract takes that entry, switched off or on, at that address only. Its tools are offered to every bot. Its approve page is one button and always grants full access, so it stands in for a T3 Code browser that is already signed in. `GET /stand-in/log` gives what happened (counts and tool names, never a code, a token or what a call carried), and `POST /stand-in/revoke` withdraws every sign-in.
+
+## The gateway's computer
+
+Every instance's config sets `desktop.host.port` to a port of its own block (the gateway's port plus 8), with Host Desktop off until the app turns it on, so the gateway never looks at this computer's own screen sharing on 5900. What listens there is chosen at `start`:
+
+```bash
+pnpm dev-gateway start --instance desk                       # signs in with an Apple account
+pnpm dev-gateway start --instance desk --desktop password    # signs in with a VNC password
+pnpm dev-gateway start --instance desk --desktop none        # nothing: your own VNC server
+```
+
+The first two run the scripted desktop (`tools/dev-gateway/src/scripted-desktop-server.ts`): a changing picture, sent raw or as ZRLE as the viewer asks, behind either sign-in, with the made-up account in `scripted-desktop.ts`, and a record of the keys and pointer events it receives in the run folder's `desktop-input.jsonl`. With `--desktop none`, put a real VNC server with a password on that port, on loopback only, for example in a container:
+
+```bash
+pnpm dev-gateway status --instance desk     # its "desktop" line is the port
+docker run --rm -p 127.0.0.1:<port>:5900 <an image with x11vnc -passwd or TigerVNC, and a desktop>
+```
+
+The scripted desktop refuses port 5900 and any port below 1024.
 
 ## Another tool's sessions
 
@@ -316,6 +343,8 @@ The scripted model can put a run into every situation the live conversation has 
 | `#browse-sign-in`           | sign in to the scripted account                   | Opens the scripted account's sign-in in a new tab of the bot's own browser; the page keeps that browser signed in.                                                                                                                                                 | a bot with a browser of its own      |
 | `#browse-account`           | open the scripted account                         | Opens the scripted account page in a new tab of the bot's own browser; its title says whether that browser is signed in.                                                                                                                                           | a bot with a browser of its own      |
 | `#browse-outside`           | open an outside address                           | Navigates to an address outside loopback, then to another loopback port, and reads what the tab shows; both are refused.                                                                                                                                           | a bot with a browser of its own      |
+| `#computer`                 | use the computer at the test points               | At the points after it, in thousandths of a first screenshot (`#computer <x> <y> <to x> <to y>`), clicks, types, scrolls and drags.                                                                                                                                | a bot, with `--with-computer`        |
+| `#computer-hold`            | hold the computer at the test points              | Presses at the first point, moves to the second with the button held, waits 20 seconds, then lets go.                                                                                                                                                              | a bot, with `--with-computer`        |
 | `#image`                    | draw the sun over a green hill                    | Asks the image tool for a picture; it arrives in the gateway's next turn in the same task.                                                                                                                                                                         | any bot, with `--with-images`        |
 | `#send-picture`             | send me the trail map                             | Sends the trail map from Pip's workspace with the message tool; it shows as a message in the task with the picture.                                                                                                                                                | Pip, with `--with-message-tool`      |
 | `#send-keyed`               | send it with the note key                         | Sends one line with the message tool under a key of the skill note's shape, then nothing more: the gateway copies it into the task with that key and its own notes' fields.                                                                                        | any, with `--with-message-tool`      |

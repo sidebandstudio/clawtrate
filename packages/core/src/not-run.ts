@@ -32,6 +32,13 @@ export type NotRunKind =
   /** The Codex harness timed out listing its Computer Use plugins before the turn. */
   | "computer-use-timeout"
   /**
+   * The Codex plugin couldn't identify its own processes before the turn, and says to retry: one
+   * it met could not be identified, or its look ran out of time. Sent again once by itself.
+   */
+  | "passing-fault"
+  /** The Codex plugin may not inspect its own processes before the turn. */
+  | "process-permission"
+  /**
    * The gateway was still setting the task up when its message was dispatched (`stillSettingUp`,
    * #1314): the model and account have nothing to do with it. Its words are not shown.
    */
@@ -74,7 +81,12 @@ export function notRunCause(said: string | null | undefined): NotRunCause | null
   if (!words) return { kind: "unsaid", words: null };
   const kind = kindOf(text);
   // An unknown model keeps the gateway's words too: they name the model, and what it suggests.
-  const detail = kind === "other" || kind === "model-unknown" || kind === "computer-use-timeout";
+  const detail =
+    kind === "other" ||
+    kind === "model-unknown" ||
+    kind === "computer-use-timeout" ||
+    kind === "passing-fault" ||
+    kind === "process-permission";
   return { kind, words: detail ? words : null };
 }
 
@@ -87,6 +99,21 @@ function kindOf(text: string): NotRunKind {
     )
   )
     return "computer-use-timeout";
+  // The Codex plugin's `ProcessInspectionError` (its stdio transport), word for word: its
+  // `unavailable` and `deadline` reasons, then `permission`. 2026.10.6 says `ps` where later
+  // versions say native process inspection. The gateway may put its own words around them.
+  if (
+    /\bCannot inspect Codex processes\. (?:Process identity is unavailable or invalid\. Check \/proc on Linux or (?:ps|native process inspection) on macOS, then retry\.|Process inspection exceeded its deadline\. Retry when the host is responsive\.)/.test(
+      text,
+    )
+  )
+    return "passing-fault";
+  if (
+    /\bCannot inspect Codex processes\. Check process inspection permissions \(\/proc on Linux, (?:ps|native process inspection) on macOS\), then retry\./.test(
+      text,
+    )
+  )
+    return "process-permission";
   // `Auth profile "<id>" uses <mode> auth, but <provider>/<api> <reason>.` Only the two
   // requirements read whole are ours to say; any other reason (a consent to give, an operation a
   // sign-in can't do) is the gateway's own, with its own remedy, so its words are shown.
@@ -381,6 +408,29 @@ export function messageTextOf(run: Run, transcript: Transcript): string | null {
 /** The same failed run gets the same retry key on every device. */
 export function notRunRetryKey(task: string, runId: string): string {
   return `retry_${sha256Hex(utf8Bytes(JSON.stringify([task, runId]))).slice(0, 30)}`;
+}
+
+/** A run of a message sent again for one the gateway couldn't run (`notRunRetryKey`). */
+export function isNotRunRetry(runId: string): boolean {
+  return /^retry_[0-9a-f]{30}$/.test(runId);
+}
+
+/**
+ * A message this device sent that the gateway couldn't run for a passing fault of its own: it is
+ * sent again once, by itself, under the key every device's Try again uses, so the gateway runs it
+ * once however many devices or presses send it. Never a message that was itself sent again, nor
+ * one whose run the person asked to stop: Stop wins over the fault.
+ */
+export function resendsByItself(run: Run): boolean {
+  return (
+    run.origin === "local" &&
+    run.stopRequestedAt === null &&
+    !isNotRunRetry(run.id) &&
+    !isNotRunRetry(run.messageId ?? "") &&
+    !run.retryGatewayChanged &&
+    neverRan(run) &&
+    notRunCause(run.error?.message)?.kind === "passing-fault"
+  );
 }
 
 /** The retry still has a run or a keyed message in the transcript. */

@@ -141,9 +141,12 @@ const buttons = (html: string) =>
     ([, attributes, text]) => /aria-label="([^"]*)"/.exec(attributes!)?.[1] ?? text!,
   );
 
-describe("F-506: the button", () => {
+describe("F-506: the row", () => {
   it("shows on a host that makes codes, for a connected device with admin", () => {
-    expect(buttons(render(createElement(ConnectPhoneButton)))).toEqual(["Connect a phone"]);
+    // The Phone card's row: its name on the left, the page's one filled button, Show code.
+    const html = render(createElement(ConnectPhoneButton));
+    expect(html).toContain("Connect a phone");
+    expect(buttons(html)).toEqual(["Show code"]);
   });
 
   it("isn't offered without admin, unconnected, on a read-only host or a host without codes", () => {
@@ -291,7 +294,7 @@ describe("F-506: a code that let a device in by itself", () => {
     expect(removed).toContain("Removed. That device can no longer connect.");
     expect(buttons(removed)).toEqual(["Make a new code", "Close"]);
     expect(REMOVE_FAILED_LINE).toBe(
-      "Clawtrate couldn't remove it. Remove it in Settings, Machines.",
+      "Clawtrate couldn't remove it. Remove it in Settings, Computer, Paired devices.",
     );
     expect(screen({ kind: "used", setupId: "setup-1", use, removal: "failed" })).toContain(
       REMOVE_FAILED_LINE,

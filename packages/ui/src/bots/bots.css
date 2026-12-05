@@ -376,9 +376,10 @@ button.b-job-text {
   object-fit: cover;
 }
 
+/* Two rows of seven. */
 .b-colors {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(7, 32px);
   justify-content: center;
   gap: 6px;
 }
@@ -416,11 +417,14 @@ button.b-job-text {
   border: 0;
   border-radius: 50%;
   background: var(--swatch);
+  /* Black and white carry their creature's edge, so neither vanishes into the page. */
+  box-shadow: inset 0 0 0 1.5px var(--swatch-edge, transparent);
   cursor: pointer;
 }
 
 .b-color[aria-checked="true"] {
   box-shadow:
+    inset 0 0 0 1.5px var(--swatch-edge, transparent),
     0 0 0 3px var(--bg-pane),
     0 0 0 4.5px var(--text-muted);
 }
@@ -583,21 +587,6 @@ button.b-choice:hover {
 
 .b-choice[aria-disabled="true"] {
   cursor: default;
-}
-
-.b-choice-with {
-  display: flex;
-  align-items: center;
-  padding-right: 10px;
-}
-
-.b-choice-with > .b-choice {
-  flex: 1;
-  min-width: 0;
-}
-
-.b-choice-with > .button {
-  flex: none;
 }
 
 .b-choice-text {
@@ -977,23 +966,6 @@ button.b-choice:hover {
 }
 
 /* Settings → Advanced: a switch kept on this device and its name on one line. */
-.device-switch-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-}
-
-.b-field > .device-switch-row {
-  color: var(--text);
-  font-size: var(--text-md);
-}
-
-.device-switch .b-hint {
-  margin: 0;
-}
-
 .b-field-error {
   margin: 0;
   padding: 0 4px;
@@ -1304,6 +1276,55 @@ button.b-open > .icon {
   display: none;
   margin-left: auto;
   color: var(--text-faint);
+}
+
+/* The list's foot: the app's version, quiet, at the end of the list. */
+.b-nav-foot {
+  margin: auto 12px 0;
+  padding-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* What the pane shows: a section's first level, or a page one level down. A page slides in a few
+   points and fades, and back; a section cross-fades. Nothing else in Settings moves. */
+.b-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.b-view[data-move="in"] {
+  animation: b-view-in var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="back"] {
+  animation: b-view-back var(--dur-base) var(--ease-out);
+}
+
+.b-view[data-move="cross"] {
+  animation: b-view-cross var(--dur-quick) var(--ease-out);
+}
+
+@keyframes b-view-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@keyframes b-view-back {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+
+@keyframes b-view-cross {
+  from {
+    opacity: 0;
+  }
 }
 
 .b-section {
@@ -2048,17 +2069,39 @@ button.b-open > .icon {
   height: 48px;
 }
 
+/* Accounts the gateway found arrive after the screen is up: they fade in, and only that. */
+.b-found {
+  margin-bottom: 14px;
+  animation: b-found-in 160ms ease-out;
+}
+
+@keyframes b-found-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Motion: nothing here loops except the waiting dot, which the shell already stops. */
 @media (prefers-reduced-motion: reduce) {
   .b-switch::after,
   .b-disclosure > summary .icon {
     transition: none;
   }
+
+  .b-found,
+  .b-view {
+    animation: none;
+  }
 }
 
 [data-motion="reduce"] .b-switch::after,
 [data-motion="reduce"] .b-disclosure > summary .icon {
   transition: none;
+}
+
+[data-motion="reduce"] .b-found,
+[data-motion="reduce"] .b-view {
+  animation: none;
 }
 
 /* The connect component inside a bot's Settings tab: its actions under its content. */
@@ -2297,8 +2340,7 @@ button.b-open > .icon {
   max-width: 420px;
 }
 
-.b-models-backups,
-.b-models-bots {
+.b-models-backups {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2307,8 +2349,7 @@ button.b-open > .icon {
   list-style: none;
 }
 
-.b-models-backups li,
-.b-models-bots li {
+.b-models-backups li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2317,8 +2358,28 @@ button.b-open > .icon {
   min-height: 32px;
 }
 
+/* Each bot's model: a card of rows, the bot's name and its model on one line. */
+.b-models-bots {
+  list-style: none;
+}
+
+.b-models-bots > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  font-size: var(--text-md);
+}
+
+.b-models-bots > li + li {
+  border-top: 1px solid var(--border);
+}
+
 .b-models-bot {
-  font-weight: var(--weight-medium);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .b-models-line {
@@ -2512,36 +2573,6 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
-/* Settings › OpenClaw's parts, once there are two (gateway-settings.md section 3). */
-.b-parts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 12px;
-}
-
-.b-part {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-
-.b-part[aria-selected="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
-}
-
-.b-part:focus-visible {
-  outline: 2px solid var(--accent-line);
-  outline-offset: 2px;
-}
-
 /* A bot's Notifications switch (docs/design/notifications.md, section 5): its name, a mark while
    the system has notifications off, the "i", and the switch on one row. */
 .b-notify > div {
@@ -2557,6 +2588,25 @@ button.b-open > .icon {
 
 .b-notify-warn {
   color: var(--warn);
+}
+
+/* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
+.b-fast {
+  margin-top: 8px;
+}
+
+.b-fast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.b-fast-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-faint);
 }
 
 /* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,

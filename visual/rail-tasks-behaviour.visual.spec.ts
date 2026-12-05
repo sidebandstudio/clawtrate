@@ -1008,9 +1008,9 @@ test("on a read-only connection the rail offers none of the task actions", async
     ).toHaveCount(0);
     await expect(page.getByTestId("new-task-row")).toHaveCount(0);
     await expect(page.getByTestId("archived-group")).toHaveCount(0);
-    // A task's menu offers only Copy conversation ID.
+    // A task's menu offers only Copy link.
     await taskMenu(page, "Certificate renewal");
-    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy conversation ID"]);
+    await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link"]);
     await page.keyboard.press("Escape");
     // Double-click and F2 open the task, not a field.
     await taskRow(page, "Certificate renewal").dblclick();
@@ -1049,9 +1049,17 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
   await openFixture(page, `scene=main&${OTTO}`, "light");
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
+  await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
+  const stateIs = async (words: string) => {
+    await dialog.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(dialog.getByTestId("gateway-state")).toHaveText(words);
+    await dialog.getByRole("button", { name: "Details", exact: true }).click();
+  };
   await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
   await dialog.getByRole("button", { name: "Re-pair" }).click();
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Pairing pending");
+  await stateIs("Pairing pending");
   await expect(dialog.getByTestId("repair-pending")).toContainText(
     "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
   );
@@ -1082,7 +1090,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     );
   // Rejected: the old authorization stays, and the error shows.
   await setUpgrade({ status: "rejected" });
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("repair-problem")).toHaveText(
     "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
   );
@@ -1095,7 +1103,7 @@ test("F-456: Re-pair sets Pairing pending; on approval the new authorization's s
     "operator.approvals",
     "operator.questions",
   ]);
-  await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
+  await stateIs("Connected");
   await expect(dialog.getByTestId("granted-scopes")).toContainText("operator.write");
   await expect(dialog.getByTestId("repair-problem")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
@@ -1142,4 +1150,50 @@ test.describe("on a phone", () => {
     await expect(page.locator(".composer-input")).toBeFocused();
     await expect(page.locator(".title-pill-task")).toHaveText("New task");
   });
+});
+
+test("Regenerate name (#1673): offered only on a task Clawtrate made; the row works until the answer, a name that fits is said once, and so is a refusal", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=rail-write&${OTTO}`, "light");
+  // Another tool's task: Rename, and no Regenerate.
+  await taskMenu(page, "Certificate renewal");
+  await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Regenerate name" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+  await expect(page.locator(".title-pill-task")).toHaveText("New task");
+  const fixture = (call: "holdRail" | "releaseRail" | "refuse") =>
+    page.evaluate((call) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: Record<"holdRail" | "releaseRail" | "refuse", (type?: string) => void>;
+      };
+      clawtrateFixture[call]("regenerateTaskName");
+    }, call);
+  const row = taskRow(page, "New task");
+  await fixture("holdRail");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(row).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveCount(0);
+  await fixture("releaseRail");
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("rail-notice")).toHaveText("The name already fits this task.");
+  expect(await sent(page, "regenerateTaskName")).toEqual([
+    expect.objectContaining({
+      type: "regenerateTaskName",
+      key: expect.stringMatching(/^agent:otto:dashboard:/) as unknown as string,
+      // The session the row was pressed on goes with the press.
+      sessionId: expect.stringMatching(/^new-/) as unknown as string,
+    }),
+  ]);
+  await fixture("refuse");
+  await taskMenu(page, "New task");
+  await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+  await expect(page.getByTestId("rail-notice")).toHaveText(
+    "Couldn't regenerate the name. The gateway refused the change.",
+  );
+  await expect(page.getByTestId("rail-notice")).toHaveCount(1);
+  await expect(row).toContainText("New task");
 });

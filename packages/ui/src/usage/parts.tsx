@@ -64,7 +64,22 @@ export function Meter({
  * Horizontal bars, one row each: the name, the bar, the figure in text. A
  * figure that couldn't be read is "Unavailable", with no bar.
  */
-export function Bars({ rows, testId }: { rows: BarRow[]; testId?: string }) {
+/** A bar without its own time, for a group whose heading says it. */
+function withoutAge(row: BarRow): BarRow {
+  const { age: _age, ...rest } = row;
+  return rest;
+}
+
+export function Bars({
+  rows,
+  testId,
+  when,
+}: {
+  rows: BarRow[];
+  testId?: string;
+  /** The group's time, said by its heading: a row shows its own only when it differs. */
+  when?: string | null;
+}) {
   return (
     <ul className="c-bars" data-testid={testId}>
       {barRows(rows).map((row) => (
@@ -73,7 +88,7 @@ export function Bars({ rows, testId }: { rows: BarRow[]; testId?: string }) {
           <span className="c-meter-bar" aria-hidden="true">
             {row.width !== null && <span style={{ width: `${row.width}%` }} />}
           </span>
-          <span aria-hidden="true">{barText(row)}</span>
+          <span aria-hidden="true">{barText(row.age === when ? withoutAge(row) : row)}</span>
         </li>
       ))}
     </ul>

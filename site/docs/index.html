@@ -3077,8 +3077,8 @@
             </h4>
             <p>
               Clawtrate treats the gateway's confirmed grant as the limit and requests only held
-              scopes on reconnect. Open <b>Settings</b> → <b>Gateway</b>. Your exact permissions
-              appear under <b>Granted scopes</b>.
+              scopes on reconnect. Open <b>Settings</b> → <b>Gateway</b> → <b>Details</b>. Your
+              exact permissions appear under <b>Granted scopes</b>.
             </p>
             <p>
               A read-only connection can follow bots, read transcripts, actions, files and allowed
@@ -3086,9 +3086,10 @@
               or question cards and live browser watching stay off.
             </p>
             <p>
-              On an eligible gateway with narrower access, open <b>Settings</b> → <b>Gateway</b>.
-              When available, <b>Give this device full control</b> requests full control directly,
-              and <b>Re-pair</b> separately requests sending, stopping and answering permissions.
+              On an eligible gateway with narrower access, open <b>Settings</b> → <b>Gateway</b> →
+              <b>Details</b>. When available, <b>Give this device full control</b> requests full
+              control directly, and <b>Re-pair</b> separately requests sending, stopping and
+              answering permissions.
             </p>
           </section>
           <section
@@ -3733,7 +3734,7 @@
             </p>
             <p>
               OpenClaw's default bot is your Main Bot and cannot be deleted. After creating another
-              bot, open <b>Settings</b> → <b>Advanced</b>. Use <b>Show the gateway's own bot</b> to
+              bot, open <b>Settings</b> → <b>General</b>. Use <b>Show the gateway's own bot</b> to
               show or hide it in the sidebar.
             </p>
             <p>
@@ -3930,7 +3931,7 @@
             <div class="note note-soon">
               <p>
                 A per-bot allow, ask or never editor for individual tools is not in this beta.
-                Adjust command approvals in <b>Settings</b> → <b>Machines</b> and answer approval
+                Adjust command approvals in <b>Settings</b> → <b>Computer</b> and answer approval
                 cards in chat.
               </p>
             </div>
@@ -4254,7 +4255,10 @@
               <li><b>Rename task…</b> sets a custom title.</li>
               <li><b>Pin</b> or <b>Unpin</b> keeps a task at the top of its bot's list.</li>
               <li><b>Mark as read</b> or <b>Mark as unread</b> toggles its unread indicator.</li>
-              <li><b>Copy conversation ID</b> copies the gateway session ID.</li>
+              <li>
+                <b>Copy link</b> copies a link to the task, with its title. In a message to a bot it
+                shows as the task, and opens it.
+              </li>
               <li>
                 <b>Archive</b> moves a non-primary task under <b>Archived</b>. Open that list and
                 choose <b>Restore</b> to bring it back. Archiving a running task asks
@@ -4418,7 +4422,7 @@
               </figcaption>
             </figure>
             <p>
-              Open <b>Settings</b> → <b>Advanced</b> to show more detail. Turn on
+              Open <b>Settings</b> → <b>General</b> to show more detail. Turn on
               <b>Show commands</b> to put action cards inline with their raw calls. Turn on
               <b>Show thinking</b> to show gateway-supplied reasoning during runs and in expandable
               thought lines. Both switches start off.
@@ -5329,8 +5333,8 @@
             </h3>
             <p>
               A check-in is a periodic gateway prompt, sometimes called a heartbeat, that asks a bot
-              to check whether anything needs attention. Open <b>Settings</b> → <b>Check-ins</b> to
-              view each bot's check-ins.
+              to check whether anything needs attention. Open <b>Settings</b> → <b>General</b> →
+              <b>Check-ins</b> to view each bot's check-ins.
             </p>
             <p>
               Where your gateway exposes editable heartbeat settings and you have admin access,
@@ -6323,7 +6327,8 @@
             <p>
               Open <b>Settings</b> from the sidebar gear, the gateway menu, or
               <span class="keys"><kbd>⌘</kbd><kbd>,</kbd></span
-              >. Settings lists nine sections in fixed order.
+              >. Settings lists six sections in fixed order. A row that holds more opens its own
+              page, with a way back.
             </p>
             <div class="table">
               <table>
@@ -6335,43 +6340,34 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td><b>Gateway</b></td>
+                    <td><b>Accounts</b></td>
+                    <td>The <b>Default model</b>, provider sign-ins, API keys and labels</td>
+                  </tr>
+                  <tr>
+                    <td><b>General</b></td>
                     <td>
-                      Address, state, <b>Granted scopes</b>, pairing, phone setup codes and
-                      <b>T3 Code</b>
+                      Display switches, turn time limit, bot voice, <b>Check-ins</b> and quiet hours
                     </td>
                   </tr>
                   <tr>
-                    <td><b>Accounts</b></td>
-                    <td>Provider sign-ins, API keys and labels</td>
-                  </tr>
-                  <tr>
-                    <td><b>OpenClaw</b></td>
-                    <td>Default gateway models, backups and all OpenClaw settings</td>
-                  </tr>
-                  <tr>
-                    <td><b>Conversation</b></td>
-                    <td>Turn time limit and quiet hours</td>
+                    <td><b>Computer</b></td>
+                    <td>Command machines, <b>Paired devices</b> and <b>Approvals files</b></td>
                   </tr>
                   <tr>
                     <td><b>Usage</b></td>
                     <td>Usage totals by bot and warning budgets</td>
                   </tr>
                   <tr>
-                    <td><b>Machines</b></td>
-                    <td>Command machines, <b>Paired devices</b> and <b>Approvals files</b></td>
-                  </tr>
-                  <tr>
-                    <td><b>Check-ins</b></td>
-                    <td>Gateway check-ins per bot</td>
+                    <td><b>Gateway</b></td>
+                    <td>
+                      The connection, phone setup codes, <b>T3 Code</b>,
+                      <b>OpenClaw settings</b> and <b>Details</b> (address, <b>Granted scopes</b>,
+                      pairing)
+                    </td>
                   </tr>
                   <tr>
                     <td><b>Updates</b></td>
                     <td>Clawtrate updates and supported OpenClaw updates</td>
-                  </tr>
-                  <tr>
-                    <td><b>Advanced</b></td>
-                    <td>Five optional display switches</td>
                   </tr>
                 </tbody>
               </table>
@@ -6408,8 +6404,10 @@
             <h4 id="openclaw-models-and-settings-models-and-gateway-settings">
               Models and gateway settings
             </h4>
-            <p>Open <b>Settings</b> → <b>OpenClaw</b> to configure gateway defaults.</p>
-            <p>Under <b>Models</b>:</p>
+            <p>
+              Open <b>Settings</b> → <b>Accounts</b> → <b>Default model</b> to configure gateway
+              defaults:
+            </p>
             <ul>
               <li>Choose the <b>Default model</b> for the gateway.</li>
               <li>Add backups under <b>If it can't answer</b> with <b>Add another</b>.</li>
@@ -6417,15 +6415,15 @@
               <li>Review per-bot summaries under <b>Each bot</b>.</li>
             </ul>
             <p>
-              Under <b>All OpenClaw settings</b>, search the gateway schema with
-              <b>Search OpenClaw's settings</b>. Fields needing a gateway restart carry
+              Under <b>Settings</b> → <b>Gateway</b> → <b>OpenClaw settings</b>, search the gateway
+              schema with <b>Search OpenClaw's settings</b>. Fields needing a gateway restart carry
               <b>Restarts OpenClaw</b>. Apply edits with <b>Save</b> or <b>Save and restart</b>.
             </p>
             <h4 id="openclaw-models-and-settings-machines-and-approval-files">
               Machines and approval files
             </h4>
             <p>
-              Open <b>Settings</b> → <b>Machines</b> to see reported machines. The same page lists
+              Open <b>Settings</b> → <b>Computer</b> to see reported machines. The same page lists
               <b>Paired devices</b>.
             </p>
             <p>
@@ -6452,7 +6450,7 @@
                 >#</a
               >
             </h3>
-            <p>Open <b>Settings</b> → <b>Conversation</b> for two preferences saved on this Mac:</p>
+            <p>Open <b>Settings</b> → <b>General</b> for two preferences saved on this Mac:</p>
             <ul>
               <li>
                 <b>Turn time limit</b> accepts 1 to 1,440 whole minutes, with a default of 50
@@ -7226,7 +7224,12 @@
           <nav aria-label="Project">
             <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
             <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
+            <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
+            <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+              >Notices</a
+            >
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
+            <a href="../fonts/OFL.txt">Font license</a>
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
           </nav>
           <p>Not affiliated with OpenClaw or xAI. No analytics on this site.</p>

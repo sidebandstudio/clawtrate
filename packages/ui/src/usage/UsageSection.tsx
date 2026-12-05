@@ -18,13 +18,16 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { ChevronIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BudgetForm, type BudgetTarget } from "./Budget.tsx";
-import { Bars, PeriodChoice, ShownOnly, useNow, useUsageReport } from "./parts.tsx";
+import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
+  asOf,
   botBars,
+  costShort,
+  figureAge,
   botsLeftOut,
   budgetLine,
-  figureLine,
   full,
   kindWord,
   LIMITS_ERROR,
@@ -35,19 +38,20 @@ import {
   refreshFailed,
   sourceBars,
   sourcesNote,
-  silentLimit,
   stillCounted,
+  tokensText,
   USAGE_COUNTING,
   USAGE_LOADING,
   usageError,
   USAGE_WAITING,
   zoneWords,
+  deviceTimeZone,
 } from "./words.ts";
 import "./usage.css";
 
 /**
- * One provider limit: the share used and the reset first, in larger type over a
- * thicker bar; which provider and window, and the gateway's time, quieter above.
+ * One provider limit as a row of the Provider limits card: which provider and window, its share
+ * and reset as the value, and its bar under them. The gateway's time is the heading's.
  */
 function Limit({
   provider,
@@ -61,11 +65,11 @@ function Limit({
   const words = limitWords(provider, window, updatedAt);
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <div className="c-limit-which">{words.heading}</div>
-      <div className="c-limit-figures">
+      <span className="c-limit-which">{words.heading}</span>
+      <span className="c-limit-figures">
         <span className="c-limit-share">{words.share}</span>
         {words.reset && <span className="c-limit-reset">{words.reset}</span>}
-      </div>
+      </span>
       <div
         className="c-meter-bar"
         role="meter"
@@ -80,53 +84,94 @@ function Limit({
   );
 }
 
-/** The limits providers report: each window with its percentage, its reset and the gateway's time. */
+/** A group's heading, with when its figures are from said once beside it, and its "i". */
+function GroupHeading({
+  name,
+  when,
+  info,
+}: {
+  name: string;
+  when?: string | null;
+  info?: { id: string; text: ReactNode } | null;
+}) {
+  return (
+    <>
+      <h4 className="b-group c-group">
+        <span>
+          {name}
+          {info && <InfoTip id={info.id} about={name} />}
+        </span>
+        {when && <span className="c-group-when">{when}</span>}
+      </h4>
+      {info && <InfoCard id={info.id}>{info.text}</InfoCard>}
+    </>
+  );
+}
+
+/** The limits providers report: one card, a row each window, and the gateway's time once. */
 function Limits() {
   const state = useClawtrateState();
   const limits = state.usage?.limits;
-  if (!limits || limits.status === "unknown")
+  const note = {
+    id: "limits-note",
+    text: "The gateway doesn't say which of your accounts a limit is about, and a limit says nothing about what a run will do.",
+  };
+  if (!limits || limits.status === "unknown" || limits.status === "error")
     return (
-      <p className="b-hint" style={{ marginTop: 0 }}>
-        {LIMITS_LOADING}
-      </p>
-    );
-  if (limits.status === "error")
-    return (
-      <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-error">
-        {LIMITS_ERROR}
-      </p>
+      <>
+        <GroupHeading name="Provider limits" info={note} />
+        <p
+          className="b-hint"
+          role="status"
+          style={{ marginTop: 0 }}
+          data-testid={limits?.status === "error" ? "limits-error" : undefined}
+        >
+          {limits?.status === "error" ? LIMITS_ERROR : LIMITS_LOADING}
+        </p>
+      </>
     );
   const reporting = limits.providers.filter((each) => each.windows.length > 0);
-  const silent = limits.providers.filter((each) => each.windows.length === 0);
+  // With nothing reported, one line says so; a provider that failed to say keeps its row.
+  const silent = limits.providers.filter(
+    (each) => each.windows.length === 0 && (reporting.length > 0 || each.error),
+  );
   return (
-    <div data-testid="limits">
-      {reporting.length === 0 && (
-        <p className="b-hint" style={{ marginTop: 0 }} data-testid="limits-none">
-          {limitsNone(limits.updatedAt)}
-        </p>
-      )}
-      {reporting.flatMap((provider) =>
-        provider.windows.map((window) => (
-          <Limit
-            key={`${provider.provider}:${window.label}`}
-            provider={provider.displayName}
-            window={window}
-            updatedAt={limits.updatedAt}
-          />
-        )),
-      )}
-      {silent.length > 0 && (
-        <p className="b-hint">
-          {silent.map((each) => silentLimit(each.displayName, each.error)).join(" ")}
-        </p>
-      )}
-      {limits.providers.length > 0 && (
-        <p className="b-hint">
-          The gateway doesn't say which of your accounts a limit is about, and a limit says nothing
-          about what a run will do.
-        </p>
-      )}
-    </div>
+    <>
+      <GroupHeading
+        name="Provider limits"
+        when={limits.updatedAt === null || reporting.length === 0 ? null : asOf(limits.updatedAt)}
+        info={note}
+      />
+      <div data-testid="limits">
+        {reporting.length === 0 && (
+          <p className="b-hint" role="status" style={{ marginTop: 0 }} data-testid="limits-none">
+            {limitsNone(limits.updatedAt)}
+          </p>
+        )}
+        {reporting.length + silent.length > 0 && (
+          <div className="facts c-limits">
+            {reporting.flatMap((provider) =>
+              provider.windows.map((window) => (
+                <Limit
+                  key={`${provider.provider}:${window.label}`}
+                  provider={provider.displayName}
+                  window={window}
+                  updatedAt={limits.updatedAt}
+                />
+              )),
+            )}
+            {silent.map((each) => (
+              <div className="c-limit" key={each.provider} data-testid="limit-silent">
+                <span className="c-limit-which">{each.displayName}</span>
+                <span className="c-limit-figures" title={each.error ?? undefined}>
+                  {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -168,7 +213,7 @@ function Budgets({
   const name = (botId: string) => bots.find((bot) => bot.id === botId)?.name ?? botId;
   if (usage?.budgetsStatus === "unavailable")
     return (
-      <p className="b-hint" style={{ marginTop: 0 }}>
+      <p className="b-hint" role="status" style={{ marginTop: 0 }}>
         This gateway keeps no preferences for this connection, so a budget can't be kept.
       </p>
     );
@@ -200,55 +245,77 @@ function Budgets({
   };
   return (
     <>
-      {budgets.length === 0 ? (
-        <p className="b-hint" style={{ marginTop: 0 }} data-testid="budgets-none">
-          No budgets. A budget is a warning: nothing on the gateway stops a bot at it.
-        </p>
-      ) : (
-        <dl className="facts" data-testid="budgets">
-          {budgets.map((budget) => {
-            const count = currentCount(usage, budget, now);
-            const percent = budgetPercent(budget, count?.used ?? null);
-            const line = `${who(budget)} · ${kindWord(budget.period)} · ${budgetLine(budget, count)} · ${zoneWords(budget.timeZone)}${
-              percent !== null && percent >= 100
-                ? " · reached"
-                : percent !== null && percent >= 80
-                  ? ` · ${percent}%`
-                  : ""
-            }`;
-            const main = (
+      <div className="facts" data-testid="budgets">
+        {budgets.length === 0 && (
+          <div data-testid="budgets-none">
+            <span>No budgets</span>
+          </div>
+        )}
+        {budgets.map((budget) => {
+          const count = currentCount(usage, budget, now);
+          const percent = budgetPercent(budget, count?.used ?? null);
+          const reached =
+            percent !== null && percent >= 100
+              ? " · reached"
+              : percent !== null && percent >= 80
+                ? ` · ${percent}%`
+                : "";
+          // The row's value: the count, and the budget's time zone when it isn't this device's.
+          const zone =
+            budget.timeZone === deviceTimeZone() ? "" : ` · ${zoneWords(budget.timeZone)}`;
+          const value = `${budgetLine(budget, count)}${zone}${reached}`;
+          // Said to a screen reader in the same words, with its kind.
+          const line = `${who(budget)} · ${kindWord(budget.period)} · ${value}`;
+          const main = (
+            <>
               <span className="b-row-main">
-                <span>{line}</span>
-                {count?.partial && <small>{PARTIAL_COUNT}</small>}
-                <small>
-                  <ShownOnly />
-                </small>
+                <span>{who(budget)}</span>
+                {count?.partial && <small title={PARTIAL_COUNT}>Partial count</small>}
               </span>
-            );
-            // A saved budget's row opens its own form; read-only, it is a value only.
-            return canSet ? (
-              <div key={budget.id} data-budget={budget.id}>
-                <button
-                  type="button"
-                  className="b-open"
-                  aria-label={`${line}. Shown only. Change.`}
-                  onClick={() => {
-                    setAdding(false);
-                    setEditing(budget.id);
-                  }}
-                >
-                  {main}
-                  <ChevronIcon />
-                </button>
-              </div>
-            ) : (
-              <div className="b-row" key={budget.id} data-budget={budget.id}>
+              <span className="b-open-value">
+                <span>{value}</span>
+              </span>
+            </>
+          );
+          // A saved budget's row opens its own form; read-only, it is a value only.
+          return canSet ? (
+            <div key={budget.id} data-budget={budget.id}>
+              <button
+                type="button"
+                className="b-open"
+                aria-label={`${line}. Shown only. Change.`}
+                onClick={() => {
+                  setAdding(false);
+                  setEditing(budget.id);
+                }}
+              >
                 {main}
-              </div>
-            );
-          })}
-        </dl>
-      )}
+                <ChevronIcon />
+              </button>
+            </div>
+          ) : (
+            <div className="b-row" key={budget.id} data-budget={budget.id}>
+              {main}
+            </div>
+          );
+        })}
+        {canSet && !adding && !edited && (
+          <div>
+            <button
+              type="button"
+              className="b-open"
+              data-testid="budget-add"
+              onClick={() => {
+                setEditing(null);
+                setAdding(true);
+              }}
+            >
+              <span>Add a budget</span>
+              <ChevronIcon />
+            </button>
+          </div>
+        )}
+      </div>
       {canSet && edited && (
         <div data-testid="budget-edit-form">
           <BudgetForm
@@ -266,22 +333,6 @@ function Budgets({
             announce={announce}
             onDone={() => closeEditor(edited.id)}
           />
-        </div>
-      )}
-      {canSet && !adding && !edited && (
-        <div className="b-actions" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-testid="budget-add"
-            onClick={() => {
-              setEditing(null);
-              setAdding(true);
-            }}
-          >
-            Add a budget
-          </button>
         </div>
       )}
       {canSet && adding && (
@@ -365,9 +416,22 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const report = useUsageReport(null, period, true, shown);
   const r = report.report;
+  // When the figures are from, said once by the heading.
+  const when = r ? figureAge(r.figure) : null;
   return (
     <>
-      <h4 className="b-group">By bot</h4>
+      <GroupHeading
+        name="By bot"
+        when={when}
+        info={
+          left > 0
+            ? {
+                id: "usage-bots-note",
+                text: `${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`,
+              }
+            : null
+        }
+      />
       <PeriodChoice value={period} onChange={setPeriod} />
       {report.status === "loading" && report.waiting && (
         <p className="b-hint" role="status" data-testid="usage-waiting">
@@ -380,7 +444,7 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
         </div>
       )}
       {!r && report.status === "error" && (
-        <p className="b-hint" data-testid="usage-error">
+        <p className="b-hint" role="status" data-testid="usage-error">
           {usageError(report.error)}{" "}
           <button type="button" className="link-button" onClick={report.retry}>
             Try again
@@ -398,32 +462,43 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
             </p>
           )}
           {stillCounted(r) && (
-            <p className="b-hint" style={{ marginTop: 0 }} data-testid="usage-counting">
+            <p
+              className="b-hint"
+              role="status"
+              style={{ marginTop: 0 }}
+              data-testid="usage-counting"
+            >
               {USAGE_COUNTING}
             </p>
           )}
           <Bars
+            when={when}
             testId="usage-bots"
             rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
           />
-          <p className="b-hint" data-testid="usage-all-total">
-            Every bot: {figureLine(r.figure)}.
-            {left > 0
-              ? ` ${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`
-              : ""}
-          </p>
-          <h4 className="b-group">By source</h4>
+          <dl className="facts c-total">
+            <div>
+              <dt>Every bot</dt>
+              <dd data-testid="usage-all-total">
+                {`${tokensText(r.figure)} · ${costShort(r.figure.cost, r.figure.counting)}`}
+              </dd>
+            </div>
+          </dl>
+          <GroupHeading
+            name="By source"
+            info={
+              r.sources
+                ? {
+                    id: "usage-sources-note",
+                    text: `Messages from other bots counts only runs a send's result names. The rest is not attributed, never charged to one message.${sourcesNote(r.sources, stillCounted(r))}`,
+                  }
+                : null
+            }
+          />
           {r.sources ? (
-            <>
-              <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
-              <p className="b-hint">
-                Messages from other bots counts only runs a send's result names. The rest is not
-                attributed, never charged to one message.
-                {sourcesNote(r.sources, stillCounted(r))}
-              </p>
-            </>
+            <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
           ) : (
-            <p className="b-hint" style={{ marginTop: 0 }}>
+            <p className="b-hint" role="status" style={{ marginTop: 0 }}>
               Unavailable{r.detailError ? `: ${r.detailError}` : "."}
             </p>
           )}
@@ -454,11 +529,15 @@ export function useUsageSection({
 }): { title: string; back: ReactNode; body: ReactNode; foot: ReactNode } {
   const body = (
     <div className="c-usage" data-testid="usage-section">
-      <h4 className="b-group" style={{ marginTop: 0 }}>
-        Provider limits
-      </h4>
       <Limits />
-      <h4 className="b-group">Budgets</h4>
+      <h4 className="b-group">
+        Budgets
+        <InfoTip id="budgets-note" about="Budgets" />
+      </h4>
+      <InfoCard id="budgets-note">
+        A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts in
+        your time unless it was set in another time zone.
+      </InfoCard>
       <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
       <ByBot bots={bots} shown={shown} />
     </div>

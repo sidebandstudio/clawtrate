@@ -7,7 +7,7 @@
 // where the connection writes (components/TaskActions.tsx).
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { noTasksBody, TASK_WORDS } from "../presentation/summary.ts";
+import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -19,18 +19,13 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { Button, Txt, UnreadDot } from "../components/ui.tsx";
 import { COMPOSER_WORDS } from "../presentation/composer.ts";
-import {
-  TASKS_FAILED,
-  tasksForBotList,
-  taskRows,
-  unreadSeenOnPhone,
-  type TaskRow,
-} from "../lists.ts";
+import { TASKS_FAILED, tasksForBotList, taskRows, unreadSeenOnPhone } from "../lists.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 export function BotTasks({
   state,
+  showStatus = true,
   bot,
   seen,
   now,
@@ -45,6 +40,7 @@ export function BotTasks({
   backLabel = TASK_WORDS.back,
 }: {
   state: ClawtrateState;
+  showStatus?: boolean;
   bot: Bot;
   seen: SeenMap;
   now: number;
@@ -66,15 +62,21 @@ export function BotTasks({
   const { redact } = useRuntime();
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
+  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
   const rows = taskRows(
     tasksForBotList(bot, tasks, onOpenMain !== undefined),
     seen,
     now,
     current,
     unreadSeenOnPhone(state, seen),
-  );
+  ).map((row) => {
+    const regenerating = actions.regenerating(row.task);
+    const rowState = regenerating ? "working" : row.state;
+    const title = actions.title(row.task);
+    const spoken = taskLabel({ ...row.task, title }, rowState, row.unread);
+    return { ...row, regenerating, state: rowState, title, spoken };
+  });
   const stack = stacked(useWindowDimensions().fontScale);
-  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
   const vertical = useVerticalBar();
   const back = redact(backLabel);
   return (
@@ -103,7 +105,7 @@ export function BotTasks({
       <Top
         vertical={vertical}
         state={state}
-        taskKey={null}
+        showStatus={showStatus}
         left={!vertical && <BackButton label={back} onPress={onBack} />}
       />
       <ScrollView
@@ -163,10 +165,10 @@ export function BotTasks({
             key={row.task.key}
             testID={`task-${redact(row.task.key)}`}
             accessibilityRole="button"
-            accessibilityLabel={redact(spokenWith(row, actions.title(row.task)))}
+            accessibilityLabel={redact(row.spoken)}
             accessibilityState={{
               selected: row.task.key === openKey,
-              busy: actions.busy(row.task.key),
+              busy: row.regenerating || actions.busy(row.task.key),
             }}
             {...(row.task.isMain ? {} : actions.row(row.task, row.unread))}
             onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
@@ -193,7 +195,7 @@ export function BotTasks({
                 color={row.unread || row.state === "working" ? "text" : "text-muted"}
                 numberOfLines={stack ? undefined : 1}
               >
-                {redact(actions.title(row.task))}
+                {redact(row.title)}
               </Txt>
               {stack && row.time !== "" && (
                 <Txt
@@ -217,7 +219,11 @@ export function BotTasks({
               </Txt>
             )}
             <View style={{ width: 12, alignItems: "center" }}>
-              {row.state ? <StateMark state={row.state} /> : row.unread ? <UnreadDot /> : null}
+              {row.state ? (
+                <StateMark state={row.state} pulse={row.regenerating} />
+              ) : row.unread ? (
+                <UnreadDot />
+              ) : null}
             </View>
           </Pressable>
         ))}
@@ -244,9 +250,4 @@ export function BotTasks({
       {actions.sheet}
     </SafeAreaView>
   );
-}
-
-/** A row's accessible name with the title it shows: a rename sent from here, at once. */
-function spokenWith(row: TaskRow, title: string): string {
-  return title === row.title ? row.spoken : title + row.spoken.slice(row.title.length);
 }

@@ -313,13 +313,14 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  const { notRun, repeated, cause, title, retry, resend, sending, reason } = turnErrorOf(
+  const { notRun, repeated, cause, title, retry, resend, reason, resentAway } = turnErrorOf(
     run,
     ending,
     transcript,
     taskKey,
     bot.name,
   );
+  if (resentAway) return null;
   const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
@@ -383,7 +384,6 @@ export function RunEnding({
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
-  const retryInFlight = retrying || sending;
   if (dismissed) {
     return (
       <button
@@ -605,7 +605,7 @@ export function RunEnding({
               data-size="sm"
               disabled={
                 changingComputerUse ||
-                retryInFlight ||
+                retrying ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
               onClick={() => {

@@ -34,7 +34,7 @@ import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
+import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
 import {
   callGateway,
   openInstance,
@@ -116,50 +116,60 @@ export async function steps(
     appId?: string;
     /** The whole run's bound, past which the driver is stopped and the steps fail. */
     timeoutMs?: number;
+    /** A screen with a filled sign-in form stays out of uploaded artifacts and failure output. */
+    discardArtifacts?: boolean;
   } = {},
 ): Promise<string> {
-  const dir = join(OUTPUT, name);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "flow.yaml");
-  writeFileSync(
-    file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
-      .map((c) => `- ${JSON.stringify(c)}`)
-      .join("\n")}\n`,
-    { mode: 0o600 },
-  );
-  // The driver's runner is installed once and kept between flows. When it
-  // does not start (a loaded machine), that is no result of the app's: the
-  // flow is run once more, with the runner installed afresh.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const { stdout } = await run(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "test",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-          "--debug-output",
-          dir,
-          file,
-        ],
-        {
-          maxBuffer: 16 * 1024 * 1024,
-          // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
-          timeout: options.timeoutMs ?? 25 * 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
-      return stdout;
-    } catch (error) {
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      const output = `${stdout}${stderr}`;
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
-      throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
-        cause: error,
-      });
+  const dir = options.discardArtifacts
+    ? mkdtempSync(join(tmpdir(), "maestro-private-"))
+    : join(OUTPUT, name);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "flow.yaml");
+    writeFileSync(
+      file,
+      `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+        .map((c) => `- ${JSON.stringify(c)}`)
+        .join("\n")}\n`,
+      { mode: 0o600 },
+    );
+    // The driver's runner is installed once and kept between flows. When it
+    // does not start (a loaded machine), that is no result of the app's: the
+    // flow is run once more, with the runner installed afresh.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const { stdout } = await run(
+          need("CLAWTRATE_IOS_MAESTRO"),
+          [
+            "--device",
+            env.device,
+            "test",
+            attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+            "--debug-output",
+            dir,
+            file,
+          ],
+          {
+            maxBuffer: 16 * 1024 * 1024,
+            // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
+            timeout: options.timeoutMs ?? 25 * 60_000,
+            killSignal: "SIGKILL",
+          },
+        );
+        return stdout;
+      } catch (error) {
+        const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+        const output = `${stdout}${stderr}`;
+        if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
+        if (options.discardArtifacts) break;
+        throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
+          cause: error,
+        });
+      }
     }
+    throw new Error(`Steps "${name}" failed during sign-in.`);
+  } finally {
+    if (options.discardArtifacts) rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -203,16 +213,24 @@ export const see = (selector: Selector | string): Step => ({ assertVisible: sele
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Open a secondary action from the chat's menu. */
+export const chatAction = (action: Selector | string): Step[] => [
+  tap({ id: "chat-more" }),
+  tap(action),
+];
+
+export const chatTasks = (): Step[] => chatAction("Tasks \\(\\d+\\)");
+
 /** Open the bot's task list through its conversation. */
 export const openBotTasks = (botId: string): Step[] => [
   tap({ id: `bot-${botId}` }),
-  tap({ id: "conversation-tasks" }),
+  ...chatTasks(),
 ];
 
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
   tap({ id: "back" }),
-  waitFor({ id: "conversation-tasks" }),
+  waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];
 
@@ -735,7 +753,7 @@ export type SimctlResult = {
 };
 
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
-export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+export type SimctlRunner = (args: string[], limitMs: number, input?: string) => SimctlResult;
 
 /** The most a run may print, the app's log included (`runWithin`). */
 const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
@@ -1510,11 +1528,48 @@ export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
 }
 
-/** Put text on the device's pasteboard. simctl reads it from stdin. */
-export function setPasteboard(text: string) {
-  const args = ["pbcopy", env.device];
-  const limit = simctlLimit(args);
-  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
+/** Put text on the pasteboard and verify it before the named step uses it. */
+export function setPasteboard(
+  step: string,
+  text: string,
+  run: SimctlRunner = xcrunSimctl,
+  pause: (ms: number) => void = sleepSync,
+) {
+  const device = env.device;
+  const attempts = 3;
+  const limit = 15_000;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // A timed-out write may have taken effect. The read-back decides whether to try again.
+    run(["pbcopy", device], limit, text);
+    const read = run(["pbpaste", device], limit);
+    if (exited(read) && read.status === 0 && read.stdout === text) return;
+    if (attempt < attempts) pause(1_000);
+  }
+  // The command output can hold a setup token.
+  throw new Error(
+    `Clipboard step "${step}": simctl pbpaste could not confirm the write after ${attempts} attempts.`,
+  );
+}
+
+/** Clear setup codes even if the write landed but its read-back failed. */
+export async function withSetupCode(
+  step: string,
+  code: string,
+  use: () => Promise<unknown>,
+  write: (step: string, text: string) => void = setPasteboard,
+): Promise<void> {
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    write(step, code);
+    await use();
+  } finally {
+    try {
+      write(`clear ${step}`, "");
+    } catch (error) {
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
@@ -3251,29 +3306,8 @@ function ownAddress(): string {
   return chosen.address;
 }
 
-/**
- * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
- * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
- * the check's own, listening on that address alone and taking connections from this Mac alone.
- * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
- * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
- * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
- * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
- */
-export async function protectedFront(
-  gatewayPort: number,
-  answer: FrontAnswer = () => null,
-  readGatewayLog: () => string | null = gatewayLog,
-  {
-    trust = true,
-    redirectUpgrade,
-    fromPhone,
-  }: {
-    trust?: boolean;
-    redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-  } = {},
-): Promise<Omit<Front, "port"> & { url: string }> {
+/** A throwaway CA and a leaf certificate for this Mac's non-loopback address. */
+export function protectedCertificate() {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
   const file = (name: string) => join(dir, name);
@@ -3317,22 +3351,58 @@ export async function protectedFront(
     ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
     ...["-out", file("cert.pem")],
   ]);
-  if (trust) simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  return {
+    address,
+    ca: file("ca.pem"),
+    server: { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
+    close: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
+ * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
+ * the check's own, listening on that address alone and taking connections from this Mac alone.
+ * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
+ * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
+ * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
+ * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
+ */
+export async function protectedFront(
+  gatewayPort: number,
+  answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = gatewayLog,
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+    fromGateway,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
+    fromGateway?: (frame: RelayFrame) => void;
+  } = {},
+): Promise<Omit<Front, "port"> & { url: string }> {
+  const tls = protectedCertificate();
+  const { address } = tls;
+  if (trust) simctl("keychain", env.device, "add-root-cert", tls.ca);
   const front = await serveFront(
-    createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
+    createHttpsServer(tls.server),
     address,
     gatewayPort,
     answer,
     readGatewayLog,
     redirectUpgrade,
     fromPhone,
+    fromGateway,
   );
   return {
     ...front,
     url: `wss://${address}:${front.port}`,
     close: async () => {
       await front.close();
-      rmSync(dir, { recursive: true, force: true });
+      tls.close();
     },
   };
 }
@@ -3346,6 +3416,9 @@ export type Front = {
   requests: FrontRequest[];
   /** Counts for the setup check. The payload of a credential is never recorded here. */
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  desktopObservers(): number;
+  /** Drops the picture streams while the phone stays connected to the gateway. */
+  dropDesktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3383,6 +3456,7 @@ export async function serveFront(
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
   fromPhone?: (frame: RelayFrame) => RelayFrame | null,
+  fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3411,6 +3485,7 @@ export async function serveFront(
   let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const desktop = new Set<WebSocket>();
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
@@ -3425,6 +3500,27 @@ export async function serveFront(
     }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      if (req.url?.startsWith(`${DESKTOP_OBSERVE_PATH}?`)) {
+        // No RPC tracing on the binary stream. Its ticket and bytes stay between the sockets.
+        desktop.add(phone);
+        for (const [source, target] of [
+          [phone, gateway],
+          [gateway, phone],
+        ] as const) {
+          relays.add(source);
+          source.on("message", (data, binary) => {
+            if (target.readyState === WebSocket.OPEN) target.send(data, { binary });
+          });
+          source.once("close", (code, reason) => {
+            relays.delete(source);
+            desktop.delete(source);
+            if (code === 1006 || target.readyState === WebSocket.CONNECTING) target.terminate();
+            else target.close(code === 1005 ? undefined : code, reason);
+          });
+          source.on("error", () => target.terminate());
+        }
+        return;
+      }
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
@@ -3466,8 +3562,9 @@ export async function serveFront(
         const text = String(data);
         record.trace.reply(text);
         try {
-          const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
-          const token = frame.payload?.auth?.deviceToken;
+          const frame = JSON.parse(text) as RelayFrame;
+          fromGateway?.(frame);
+          const token = (frame.payload?.auth as { deviceToken?: unknown } | undefined)?.deviceToken;
           if (typeof token === "string") issued.push(token);
         } catch {
           // Not a frame of the gateway's protocol: passed on as it is.
@@ -3499,6 +3596,12 @@ export async function serveFront(
     port,
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    desktopObservers: () => desktop.size,
+    dropDesktopObservers: () => {
+      const observers = [...desktop];
+      for (const phone of observers) phone.terminate();
+      return observers.length;
+    },
     dropPhones: () => {
       const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
       for (const phone of connected) phone.terminate();
@@ -4016,7 +4119,8 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode.
+ * when the caller already checked the rendered pixels in that mode. Returns true when it takes
+ * a screenshot.
  */
 export async function shoot(name: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
@@ -4029,7 +4133,8 @@ export async function shoot(name: string, drawn?: "light" | "dark") {
     }
     screenshot(join(dir, `${name}-${appearance}.png`));
   }
-  if (drawn) return;
+  if (drawn) return true;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
 }

@@ -8,7 +8,6 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError } from "@clawtrate/core";
-import { DetailContext, useConversationDetails } from "./conversation-details.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
@@ -36,6 +35,7 @@ import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
+import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -58,10 +58,12 @@ import {
   newTask,
   opened,
   panesFor,
+  statusPane,
   routeTask,
   settled,
   settledUnder,
   sameRoutineGateway,
+  type ProfileRoute,
   type Route,
 } from "./navigation.ts";
 import { panes } from "./presentation/panes.ts";
@@ -93,14 +95,9 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({
-  appearance,
-  showThinking,
-}: {
-  appearance: BubblePreference;
-  showThinking: boolean;
-}) {
+function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
+  const taskSync = useTaskSync(state);
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
@@ -396,6 +393,7 @@ function Screens({
   if (listMain && (shown.name === "home" || !mainUnder)) setListMain(null);
   const layout = panes(shape);
   const show = panesFor(shown, layout.kind === "split", searching);
+  const statusInList = statusPane(show) === "list";
   // Each pane keeps its key whichever way the window is split, so folding or
   // unfolding keeps the chat that is open, scrolled where it was.
   const place = (pane: "list" | "chat"): ViewStyle =>
@@ -415,13 +413,14 @@ function Screens({
     setArrive(null);
     setRoute(listBack);
   };
-  const openProfile = (botId: string, fromHome?: true) => {
+  const openProfile = (botId: string, fromHome?: true, fromChat?: ProfileRoute["fromChat"]) => {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute({
       name: "profile",
       botId,
       page: "overview",
       ...(fromHome ? { fromHome } : {}),
+      ...(fromChat ? { fromChat } : {}),
       target: state.connection.target,
       gatewayId: state.connection.gatewayId,
     });
@@ -437,6 +436,7 @@ function Screens({
       seen={seen}
       now={now}
       openKey={openKey}
+      showStatus={statusInList}
       onBack={backFromList}
       backLabel={
         listBack.name === "task"
@@ -491,6 +491,8 @@ function Screens({
       seen={seen}
       now={now}
       kept={keptBot}
+      showStatus={statusInList}
+      active={show.list === "home" && !newBotOpen && !settingsOpen}
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
@@ -585,8 +587,9 @@ function Screens({
   const profileVisible = shown.name === "profile" && shown.page === "overview";
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
-  const keptChat = beneathTask ?? mainUnder;
-  const keptChatBot = beneathTask ? beneathBot : bot;
+  const profileChat = profile?.fromChat ? routeTask(state, profile.fromChat) : undefined;
+  const keptChat = profileChat ?? beneathTask ?? mainUnder;
+  const keptChatBot = profileChat ? profileBot : beneathTask ? beneathBot : bot;
   const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
     routinePlace && routineBot ? `routines:${routinePlace.target}:${routineBot.id}` : null;
@@ -629,7 +632,7 @@ function Screens({
         state={state}
         bot={keptChatBot}
         task={keptChat}
-        showThinking={showThinking}
+        syncPhase={taskSync.has(keptChat.key) ? "dropped" : "none"}
         now={now}
         onBack={() => {}}
         onRead={onRead}
@@ -663,8 +666,8 @@ function Screens({
         state={state}
         bot={bot}
         task={task}
+        syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
         now={now}
-        showThinking={showThinking}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
         backSwipe={backSwipe}
@@ -673,6 +676,7 @@ function Screens({
         at={searchAt?.key === task.key ? searchAt : null}
         arrive={arrive?.key === task.key ? arrive : null}
         onOpenTask={openFromMessage}
+        onProfile={() => openProfile(bot.id, undefined, shown)}
         setupAsk={setupAsks.forTask(task, state)}
         onTasks={
           task.isMain && !split
@@ -760,7 +764,17 @@ function Screens({
               left={chatLeft}
               reader={readProfile}
               visible={profileVisible && !settingsOpen && !newBotOpen}
-              preview={split ? <NoChat /> : profile.fromHome ? home : botTasks(profileBot, null)}
+              preview={
+                profileChat ? null : split ? (
+                  <NoChat />
+                ) : profile.fromHome ? (
+                  home
+                ) : (
+                  botTasks(profileBot, null)
+                )
+              }
+              {...(profileChat && coveredKey ? { onPreview: showPreview(coveredKey) } : {})}
+              {...(profile.fromChat ? { backLabel: "Back to chat" } : {})}
               {...(profile.fromHome ? { backLabel: TASK_WORDS.back } : {})}
               onBack={() => setRoute(back({ ...profile, page: "overview" }))}
               onRoutines={() =>
@@ -881,9 +895,9 @@ function Screens({
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
+  const [announcement] = useState(createStatusAnnouncement);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
-  const details = useConversationDetails(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
@@ -891,9 +905,9 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <DetailContext.Provider value={details}>
-              <Screens appearance={appearance} showThinking={details.thinking} />
-            </DetailContext.Provider>
+            <StatusAnnouncement.Provider value={announcement}>
+              <Screens appearance={appearance} />
+            </StatusAnnouncement.Provider>
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

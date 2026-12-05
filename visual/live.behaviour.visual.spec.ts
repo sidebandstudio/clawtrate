@@ -2400,12 +2400,16 @@ test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
   await expect(card.getByText(raw, { exact: true })).toBeVisible();
 });
 
-test("F-480 #988: Try again is disabled while the retry is in flight", async ({ page }) => {
+test("F-480 #988: Try again sends the message again, shown once and with no card while it goes", async ({
+  page,
+}) => {
   await open(page, "not-run-other");
   const card = page.getByTestId("turn-error");
-  const again = card.getByRole("button", { name: "Try again" });
-  await again.click();
-  await expect(again).toBeDisabled();
+  const mine = page.locator('.msg[data-role="user"]');
+  const before = await mine.count();
+  await card.getByRole("button", { name: "Try again" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(mine).toHaveCount(before);
 });
 
 test("F-480 #988: Try again on a reply goes as the same reply", async ({ page }) => {
@@ -2448,7 +2452,7 @@ test("F-480 #988: Try again comes back once its queued retry is cancelled", asyn
   const card = page.getByTestId("turn-error");
   const again = card.getByRole("button", { name: "Try again" });
   await again.click();
-  await expect(again).toBeDisabled();
+  await expect(card).toHaveCount(0);
   // The retry is cancelled before it left this device: nothing is on its way.
   await page.evaluate(() =>
     (
@@ -2479,7 +2483,7 @@ test("F-480 #988: Try again comes back once its queued retry is cancelled", asyn
   await expect(again).toBeEnabled();
   // Pressed again, a new attempt starts under the same key.
   await again.click();
-  await expect(again).toBeDisabled();
+  await expect(card).toHaveCount(0);
 });
 
 test("F-480 #988: the card says its retry and setting belong to the previous gateway", async ({

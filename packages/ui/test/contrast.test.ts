@@ -1,6 +1,7 @@
 // C6: secondary text must reach 4.5:1 on every surface it is drawn on, in both themes.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { AVATAR_COLORS, AVATAR_EDGE } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "../src/styles/tokens.css"), "utf8");
@@ -123,4 +124,24 @@ describe("text contrast (C6)", () => {
   it("keeps the smallest text size at 12px", () => {
     expect(block(":root {")["text-xs"]).toBe("12px");
   });
+});
+
+describe("creature colours on the pages they are drawn on", () => {
+  // A creature's body, or the edge drawn round it, reaches 1.5:1 on the sidebar and the pane in
+  // both themes: lime, the faintest of the first eight on the light sidebar, is at 1.53.
+  for (const [name, tokens] of Object.entries(themes))
+    it(`every body, or its edge, reaches 1.5:1 on the ${name} pages`, () => {
+      const low: string[] = [];
+      for (const [color, hex] of Object.entries(AVATAR_COLORS))
+        for (const surface of ["bg-rail", "bg-pane"]) {
+          const page = parse(tokens[surface]!, [0, 0, 0]);
+          const edge = AVATAR_EDGE[color as keyof typeof AVATAR_COLORS];
+          const best = Math.max(
+            contrast(parse(hex, page), page),
+            edge ? contrast(parse(edge, page), page) : 0,
+          );
+          if (best < 1.5) low.push(`${color} on --${surface}: ${best.toFixed(2)}`);
+        }
+      expect(low).toEqual([]);
+    });
 });

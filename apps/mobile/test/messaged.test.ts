@@ -9,6 +9,8 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  GATEWAY_CUT_NOTE,
+  MAX_INTER_SESSION_CHARS,
   type Bot,
   type BridgeCommand,
   type ClawtrateClient,
@@ -23,6 +25,7 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_HISTORY_READ_CHARS } from "../../../packages/core/src/client.ts";
 import {
   agentEvent,
   grantingGateway,
@@ -76,7 +79,9 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -95,6 +100,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       setAccessibilityFocus: () => {},
@@ -102,16 +108,6 @@ vi.mock("react-native", async () => {
       isReduceMotionEnabled: async () => false,
     },
     findNodeHandle: () => null,
-    Animated: {
-      View: "AnimatedView",
-      Value: class {
-        value: number;
-        constructor(value: number) {
-          this.value = value;
-        }
-      },
-      timing: () => ({ start: () => {}, stop: () => {} }),
-    },
   };
 });
 vi.mock("expo-clipboard", () => ({
@@ -764,6 +760,7 @@ async function draw(
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const runtime = {
+    client,
     send: (command: BridgeCommand) => session.apply(command),
     redact,
     redactExcerpt: redact,
@@ -810,6 +807,9 @@ async function draw(
     drawn.renderer = create(tree(screen), { createNodeMock });
   });
   drawn.update = (next) => act(async () => drawn.renderer.update(tree(next)));
+  if (!shown.isMain)
+    for (const line of all(drawn, "run-line"))
+      if (line.props.accessibilityState?.expanded === false) await press(line);
   return drawn;
 }
 
@@ -995,15 +995,15 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
       onTasks: () => {},
       backLabel: `Back to ${SECRET}`,
     });
-    expect(textOf(one(drawn, "task-line"))).toBe("Otto");
+    expect(one(drawn, "title-pill").props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
     // Back's label names a bot, whose name is scrubbed before it is said.
     const back = drawn.renderer.root.findAll((node) => node.props.accessibilityLabel);
     const said = back.map((node) => node.props.accessibilityLabel as string);
     expect(said).toContain(`Back to ${REDACTED}`);
     expect(said.join(" ")).not.toContain(SECRET);
-    const tasks = one(drawn, "conversation-tasks");
-    expect(tasks.props.accessibilityLabel).toBe("Otto's tasks, 1");
-    expect(styleOf(tasks).minHeight).toBeGreaterThanOrEqual(44);
+    const more = one(drawn, "chat-more");
+    expect(more.props.accessibilityLabel).toBe("More chat actions");
     scroll.scrollToEnd.mockClear();
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
@@ -1077,6 +1077,63 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     await press(one(drawn, "messaged-open"));
     expect(drawn.opens).toEqual([{ botId: "otto", key: "agent:otto:plans", runId: null }]);
     client.stop();
+  });
+
+  it.each([
+    { index: 0, sender: "Otto" },
+    { index: 2, sender: "Pip" },
+  ])(
+    "shows and reads the whole shortened incoming message from $sender",
+    async ({ index, sender }) => {
+      const text = `Notes from ${sender}. ${"A".repeat(MAX_INTER_SESSION_CHARS)} The last line.`;
+      const history = RECEIVED.map((row, i) =>
+        i === index ? { ...row, content: [{ type: "text", text }] } : row,
+      );
+      const { client, task: shown } = await chatOn(history, "marlow");
+      try {
+        const drawn = await draw(client, shown, MARLOW);
+        const line = card(drawn, `Message from ${sender}`);
+        await press(line);
+        expect(textOf(one(drawn, "messaged-ellipsis"))).toBe("…");
+        expect(textOf(one(drawn, "messaged-show-all"))).toBe("Show all");
+        expect(all(drawn, "reply-ellipsis")).toHaveLength(0);
+        await press(one(drawn, "messaged-show-all"));
+        await settle(() => all(drawn, "select-text-field").length > 0);
+        expect(one(drawn, "select-text-field").props.value).toBe(text);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("reads the text from the gateway when it shortened an incoming message", async () => {
+    const start = "Here are the measurements.";
+    const whole = `${start} The last reading is 23.`;
+    const row = RECEIVED[2]!;
+    const page = {
+      ...row,
+      content: [{ type: "text", text: start + GATEWAY_CUT_NOTE }],
+      __openclaw: { ...row.__openclaw, truncated: true },
+    };
+    const { client, gateway, task: shown } = await chatOn([page], "marlow");
+    gateway.handlers["chat.history"] = (args) => ({
+      messages: [
+        (args as { maxChars?: number }).maxChars === MAX_HISTORY_READ_CHARS
+          ? { ...row, content: [{ type: "text", text: whole }] }
+          : page,
+      ],
+    });
+    try {
+      const drawn = await draw(client, shown, MARLOW);
+      await press(card(drawn, "Message from Pip"));
+      expect(textOf(one(drawn, "messaged-sent"))).toBe(start);
+      expect(textOf(one(drawn, "messaged-ellipsis"))).toBe("…");
+      await press(one(drawn, "messaged-show-all"));
+      await settle(() => all(drawn, "select-text-field").length > 0);
+      expect(one(drawn, "select-text-field").props.value).toBe(whole);
+    } finally {
+      client.stop();
+    }
   });
 
   it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {

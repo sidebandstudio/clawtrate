@@ -59,9 +59,10 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
+    ...motion,
     View: "View",
-    Animated: { View: "AnimatedView", Value: class {} },
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -83,6 +84,7 @@ vi.mock("react-native", async () => {
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: () => {},
       sendAccessibilityEvent: () => {},
       addEventListener: () => ({ remove: () => {} }),
@@ -324,6 +326,8 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
   await act(async () => {
     renderer = create(tree(first), { createNodeMock });
   });
+  for (const line of all(renderer, "run-line"))
+    if (line.props.accessibilityState?.expanded === false) await press(line);
   /** The chat drawn again, with this bot and state. */
   const redraw = (screen: Screen) => act(async () => renderer.update(tree(screen)));
   let seq = 0;
@@ -362,28 +366,22 @@ const LONG_BOT = {
 };
 
 describe("a bot conversation's bounds on iPhone", () => {
-  it("F-427: reserves room for Back and Tasks and keeps the whole accessible title", async () => {
+  it("F-427: reserves room for Back and More and keeps the whole accessible title", async () => {
     const { client, renderer } = await opened([], { bot: LONG_BOT, onTasks: vi.fn() });
     try {
       const title = one(renderer, "title-pill");
       const row = title.parent!.parent!;
       const back = one(renderer, "back", row);
-      const tasks = one(renderer, "conversation-tasks", row);
+      const more = one(renderer, "chat-more", row);
       expect(back.props.onPress).toBeTypeOf("function");
       expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
-      expect(title.props.style).toMatchObject({ flexShrink: 1 });
+      expect(title.props.style({ pressed: false })).toMatchObject({ flexShrink: 1 });
       expect(title.find((node) => String(node.type) === "Text").props).toMatchObject({
         numberOfLines: 1,
         maxFontSizeMultiplier: 2,
       });
-      expect(tasks.props.accessibilityLabel).toContain(`${LONG_BOT.name}'s tasks, `);
-      expect(tasks.props.style({ pressed: false })).toContainEqual(
-        expect.objectContaining({ flexShrink: 0, maxWidth: "55%" }),
-      );
-      expect(tasks.find((node) => String(node.type) === "Text").props).toMatchObject({
-        numberOfLines: 1,
-        maxFontSizeMultiplier: 2,
-      });
+      expect(more.props.accessibilityLabel).toBe("More chat actions");
+      expect(more.props.onPress).toBeTypeOf("function");
     } finally {
       await act(async () => renderer.unmount());
       client.stop();
@@ -529,6 +527,30 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
 
+  it("keeps an opened live action as drawn while the reply streams", async () => {
+    const { client, renderer, stream, emit } = await opened();
+    await emit("tool", {
+      phase: "start",
+      name: "read",
+      toolCallId: "live-read",
+      args: { path: "backups.md" },
+    });
+    await press(one(renderer, "running"));
+    expect(native.drew).toContain("card live-read");
+    await emit("tool", {
+      phase: "result",
+      name: "read",
+      toolCallId: "live-read",
+      result: "Two backups.",
+    });
+    await stream("Looking at");
+    native.drew = [];
+    await stream(" the backups.");
+    expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
+    await press(one(renderer, "running"));
+    client.stop();
+  });
+
   it("F-439: draws again only the Messaged card whose recipient's run changed, and none while the reply streams", async () => {
     const send = (id: string, agentId: string, runId: string, seq: number) => [
       assistant(`s${seq}`, seq, [
@@ -657,7 +679,7 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
 
-  it("draws a kept row again when what it draws beside itself changes: your pictures coming on screen, the card under it, the connection its bot's files load on, and the bot's name", async () => {
+  it("draws a kept row again when pictures come on screen, the files' connection or the bot's name changes", async () => {
     const shelf = {
       kind: "image",
       fileName: "shelf.png",
@@ -721,7 +743,7 @@ describe("#55: a long chat while a reply streams", () => {
     await redraw({ state: copied });
     expect(host("BotFiles")[0]!.props.drawnOn).not.toBe(read0);
 
-    // The read's card touches the command's under it; without it, it has its own corners.
+    // Actions from separate runs have separate disclosures and keep their own corners.
     const read = () =>
       all(renderer, "action-card").find((node) =>
         (
@@ -730,14 +752,14 @@ describe("#55: a long chat while a reply streams", () => {
       )!;
     const corner = () =>
       (read().props.style as { borderBottomLeftRadius: number }).borderBottomLeftRadius;
-    const touching = corner();
+    const rounded = corner();
     const without = (state: ClawtrateState) => {
       const transcript = state.transcripts[KEY]!;
       const items = transcript.items.filter((item) => !item.id.startsWith("a2"));
       return { ...secure(state), transcripts: { [KEY]: { ...transcript, items } } };
     };
     await redraw({ state: without });
-    expect(corner()).not.toBe(touching);
+    expect(corner()).toBe(rounded);
 
     // The bot is renamed: a reply to its message names it as it is called now.
     await redraw({ state: without, bot: { ...BOT, name: "Pip" } });

@@ -18,11 +18,22 @@ export function neighbour(tasks: Task[], key: string): string | null {
   return tasks[index + 1]?.key ?? tasks[index - 1]?.key ?? null;
 }
 
+/**
+ * Whether a bot's menu offers Copy link for its conversation: only once the gateway lists it. A new
+ * bot's main conversation is a stand-in until then, and its link would open nothing.
+ */
+export function linkOffered(
+  task: Pick<Task, "key"> | null,
+  listed: readonly Pick<Task, "key">[],
+): task is Task {
+  return task !== null && listed.some((each) => each.key === task.key);
+}
+
 export type TaskMenuItem = "rename" | "pin" | "mark" | "copy" | "archive" | "delete";
 
 /**
  * A listed task's menu, in order: Rename, Pin and Mark as unread or read where the connection
- * writes; Copy conversation ID always; Archive and Delete where it writes, but never for a bot's
+ * writes; Copy link always; Archive and Delete where it writes, but never for a bot's
  * main task, which the gateway neither archives nor deletes (F-424).
  */
 export function taskMenuItems(task: Pick<Task, "isMain">, writes: boolean): TaskMenuItem[] {
@@ -42,11 +53,14 @@ export function archivedMenuItems(writes: boolean): ArchivedMenuItem[] {
 
 export const TASK_MENU_WORDS = {
   rename: "Rename",
+  /** Asks the bot's model for a new name from the conversation so far (`regenerateTaskName`). */
+  regenerate: "Regenerate name",
   pin: "Pin",
   unpin: "Unpin",
   markRead: "Mark as read",
   markUnread: "Mark as unread",
-  copyId: "Copy conversation ID",
+  /** Copies the task's link with its title (`taskLinkMarkdown`). */
+  copyLink: "Copy link",
   archive: "Archive",
   stopAndArchive: "Stop and archive…",
   /** The gateway's archive ends whatever runs in the task, also a run started just now. */
@@ -97,6 +111,8 @@ export const TASK_SAID = {
   deleted: (title: string) => `Deleted ${title}.`,
   restored: (title: string) => `Restored ${title}.`,
   renamed: (label: string) => `Renamed to ${label}.`,
+  /** A Regenerate whose model wrote the name the task already has. */
+  nameFits: "The name already fits this task.",
   /** The gateway's archive stopped a run that started while the archive was on its way. */
   stoppedByArchive: "Archived. A run that had just started was stopped.",
 } as const;
@@ -106,6 +122,7 @@ export const TASK_FAILED = {
   archive: (title: string) => `archive ${title}`,
   restore: (title: string) => `restore ${title}`,
   mark: (unread: boolean) => (unread ? "mark it unread" : "mark it read"),
+  regenerate: "regenerate the name",
 } as const;
 
 /** How long the line after an action stays, with its Restore: then it goes. */

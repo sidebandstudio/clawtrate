@@ -1,15 +1,13 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
@@ -29,3 +27,4 @@
       - term: Updates
       - definition: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen.
     - status: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Installation isn't available from this screen. This build can't install updates itself.
+    - button "Credits and licenses"

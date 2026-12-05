@@ -3,40 +3,20 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Gateway":
+    - paragraph: Clawtrate 0.1.0
+  - region "T3 Code":
     - button "Close settings"
-    - heading "Gateway" [level=3]
-    - term: Address
-    - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Connected
-    - term: This device
-    - definition: Clawtrate Web · a41c9e02
-    - term: Granted scopes
-    - definition: operator.read, operator.write, operator.approvals, operator.questions, operator.admin
-    - term: Gateway
-    - definition: OpenClaw 2026.10.6 · protocol 4
-    - button "Disconnect"
-    - button "Use another gateway"
-    - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device holds admin access, which it asked for to change bots and accounts.
+    - button "Back to Gateway"
+    - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - heading "T3 Code" [level=4]
-      - term: State
-      - definition: Not connected
-      - text: MCP URL
-      - button "About T3 Code's MCP URL"
-      - textbox "MCP URL About T3 Code's MCP URL":
-        - /placeholder: https://code.example.net/mcp
-      - button "Connect"
+      - text: T3 Code Your bots can send work to your T3 Code threads. Not connected Clawtrate keeps no T3 Code sign-in. The gateway does.
+      - button "Connect T3 Code"
   - status
 - navigation "Bots":
   - button "Routines"

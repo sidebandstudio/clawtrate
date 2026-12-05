@@ -1,12 +1,13 @@
 // T3 Code in Settings › Gateway: the words an address and a write are refused with, and the part's
 // state in a few words (docs/design/bots.md section 16).
 import { describe, expect, it } from "vitest";
-import { T3_ADDRESS_WORDS, t3Refusal, t3State } from "../src/bots/T3CodeConnect.tsx";
+import { T3_ADDRESS_WORDS, T3_STATE_WORDS, t3Refusal, t3Shown } from "../src/bots/t3-code-words.ts";
 
 describe("T3 Code in Settings", () => {
   it("F-482: an address is refused in a person's words", () => {
     expect(T3_ADDRESS_WORDS).toEqual({
       empty: "Enter T3 Code's MCP URL.",
+      "own-port": "A development build never uses T3 Code's own port.",
       "too-long": "That address is too long.",
       "not-an-address": "That isn't an address the gateway can use.",
       "not-secure": "Use an https address, or http on the gateway's own machine.",
@@ -35,11 +36,57 @@ describe("T3 Code in Settings", () => {
     );
   });
 
-  it("F-482: the state says only what is saved, never that a bot can use T3 Code", () => {
-    const view = { url: "https://code.example.net/mcp", applied: true, receipts: true };
-    expect(t3State({ ...view, entry: "none", url: null })).toBe("Not connected");
-    expect(t3State({ ...view, entry: "ours" })).toBe("Saved");
-    expect(t3State({ ...view, entry: "ours", applied: false })).toBe("Saved, not applied yet");
-    expect(t3State({ ...view, entry: "theirs" })).toBe("Added outside Clawtrate");
+  const view = {
+    entry: "ours" as const,
+    url: "https://code.example.net/mcp",
+    applied: true,
+    receipts: true,
+    on: false,
+    windowAt: null,
+    signedInAt: null,
+    linkSignIn: true,
+  };
+  const NOW = 100 * 24 * 60 * 60_000;
+
+  it("says on for every bot whenever the gateway has the server on, whoever switched it on", () => {
+    for (const entry of ["ours", "theirs"] as const)
+      for (const approving of [false, true])
+        for (const ended of [null, "not-completed", "unreachable"] as const)
+          for (const signedInAt of [null, NOW - 1_000]) {
+            const shown = t3Shown({ ...view, entry, on: true, signedInAt }, NOW, approving, ended);
+            expect(shown === "approving" ? approving && entry === "ours" : shown === "on").toBe(
+              true,
+            );
+          }
+    expect(T3_STATE_WORDS.on).toBe("On for every bot");
+    expect(T3_STATE_WORDS.approving).toBe("Open to every bot only while you sign in");
+  });
+
+  it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
+    const day = 24 * 60 * 60_000;
+    expect(t3Shown({ ...view, signedInAt: NOW - 29 * day }, NOW, false, null)).toBe("connected");
+    expect(t3Shown({ ...view, signedInAt: NOW - 30 * day }, NOW, false, null)).toBe("expired");
+    expect(t3Shown(view, NOW, false, null)).toBe("not-connected");
+    expect(t3Shown({ ...view, entry: "none", url: null }, NOW, false, null)).toBe("not-connected");
+  });
+
+  it("each other state in a few words", () => {
+    expect(t3Shown(view, NOW, false, "not-completed")).toBe("not-completed");
+    expect(t3Shown(view, NOW, false, "unreachable")).toBe("unreachable");
+    expect(t3Shown({ ...view, linkSignIn: false }, NOW, false, null)).toBe("needs-update");
+    expect(t3Shown({ ...view, applied: false }, NOW, false, null)).toBe("unapplied");
+    expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
+    expect(T3_STATE_WORDS).toEqual({
+      "not-connected": "Not connected",
+      approving: "Open to every bot only while you sign in",
+      on: "On for every bot",
+      connected: "Connected",
+      expired: "Sign-in expired",
+      "not-completed": "Sign-in wasn't completed",
+      unreachable: "Couldn't reach T3 Code at this address",
+      "needs-update": "OpenClaw needs an update for this",
+      unapplied: "Saved, not applied yet",
+      theirs: "Added outside Clawtrate",
+    });
   });
 });

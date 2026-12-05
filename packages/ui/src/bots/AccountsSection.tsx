@@ -15,10 +15,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, CheckIcon, ChevronIcon, LockIcon, WarnIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
 import { ClaudePlan } from "./ClaudePlan.tsx";
 import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
+import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
 import {
@@ -40,11 +42,12 @@ type Page =
   | { page: "list" }
   | { page: "existing" }
   | { page: "account"; id: string }
-  | { page: "connect"; startWith: string | null };
+  | { page: "connect"; startWith: string | null; found?: FoundPath };
 
 export function useAccountsSection({
   accounts,
   refreshOnOpen,
+  shown = true,
   bots,
   connection,
   info,
@@ -53,6 +56,8 @@ export function useAccountsSection({
 }: {
   accounts: AccountsState;
   refreshOnOpen: boolean;
+  /** The section is on screen: only then is the gateway's finder asked. */
+  shown?: boolean;
   bots: readonly Bot[];
   connection: ConnectionState;
   info: HostInfo;
@@ -74,6 +79,7 @@ export function useAccountsSection({
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
   const refreshed = useRef(false);
@@ -128,6 +134,7 @@ export function useAccountsSection({
           onDone={() => go({ page: "list" })}
           onLeave={() => go({ page: "list" })}
           {...(page.startWith ? { startWith: page.startWith } : {})}
+          {...(page.found ? { startFound: page.found } : {})}
         >
           {(view) => (
             <>
@@ -412,52 +419,72 @@ export function useAccountsSection({
   }
 
   const groups = accountGroups(accounts.accounts, true);
+  // Found on the gateway's computer, after the accounts it already holds.
+  const found = admin ? foundChoices(accounts, connection) : [];
   const loading = accounts.status === "loading" || accounts.status === "idle";
   // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
   const partial = failedReadsNote(accounts, bots);
+  // The saved accounts couldn't be read: one line with Try again, and what still works below it.
+  const failed = accounts.status === "error" && accounts.accounts.length === 0;
+  const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0 || failed) && (
+    <div>
+      <button
+        type="button"
+        className="b-open"
+        onClick={() => go({ page: "connect", startWith: null })}
+      >
+        <span>Connect an account</span>
+        <ChevronIcon />
+      </button>
+    </div>
+  );
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
+  // page one level down, shown also when there are no accounts.
+  const moreRows = (
+    <dl className="facts settings-more-rows">
+      {connectRow}
+      <div>
+        <button
+          type="button"
+          className="b-open"
+          data-testid="existing-sign-in"
+          aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
+          onClick={() => go({ page: "existing" })}
+        >
+          <span className="settings-card-text">
+            <span>{CLAUDE_PLAN_WORDS.title}</span>
+            <small>{CLAUDE_PLAN_WORDS.entryLine}</small>
+          </span>
+          <ChevronIcon />
+        </button>
+      </div>
+    </dl>
+  );
   const body = (
     <>
-      <div className="b-headrow">
-        <p className="b-lead" style={{ margin: 0 }}>
-          Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees
-          a password or keeps a sign-in.
-        </p>
-        {admin && accounts.accounts.length > 0 && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => go({ page: "connect", startWith: null })}
-          >
-            Connect an account
-          </button>
-        )}
-      </div>
       {loading && accounts.accounts.length === 0 ? (
         <div aria-busy="true" aria-label="Loading accounts" style={{ marginTop: 16 }}>
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
         </div>
-      ) : accounts.status === "error" && accounts.accounts.length === 0 ? (
-        <div className="work-empty">
-          <span className="empty-mark">
-            <WarnIcon />
-          </span>
-          <h4>Couldn't load the gateway's accounts</h4>
-          <div style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => void bridge.send({ type: "refreshAccounts" })}
-            >
-              Try again
-            </button>
-          </div>
-        </div>
       ) : (
         <>
-          {partial && (
+          {failed && (
+            <Note tone="warn" testId="accounts-failed">
+              <p>Couldn't load the gateway's accounts.</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => void bridge.send({ type: "refreshAccounts" })}
+                >
+                  Try again
+                </button>
+              </div>
+            </Note>
+          )}
+          {partial && !failed && (
             <Note tone="warn" testId="accounts-partial">
               <p>{partial}</p>
               <div className="b-actions">
@@ -473,10 +500,22 @@ export function useAccountsSection({
             </Note>
           )}
           {groups.length > 0 ? (
-            groups.map((group) => (
+            groups.map((group, at) => (
               <div key={group.title}>
-                <h4 className="b-group">{group.title}</h4>
-                <ul className="b-choices">
+                <h4 className="b-group">
+                  {group.title}
+                  {/* Who keeps the sign-ins, behind the first group's "i". */}
+                  {at === 0 && <InfoTip id="accounts-note" about="Accounts" />}
+                </h4>
+                {at === 0 && (
+                  <InfoCard id="accounts-note">
+                    Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate
+                    never sees a password or keeps a sign-in.
+                    {!accounts.labels &&
+                      " Labels are shown to admin connections only, so accounts are named by provider and id here."}
+                  </InfoCard>
+                )}
+                <ul className="b-choices settings-account-rows">
                   {group.accounts.map((each) => (
                     <AccountRow
                       key={each.id}
@@ -485,23 +524,12 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
-                      {...(admin
-                        ? {
-                            // Straight to the label field, which takes the focus.
-                            onLabel: () => {
-                              setPage({ page: "account", id: each.id });
-                              setLabel("");
-                              setLabelError(null);
-                              setEditing(true);
-                            },
-                          }
-                        : {})}
                     />
                   ))}
                 </ul>
               </div>
             ))
-          ) : (
+          ) : found.length > 0 || failed ? null : (
             <div className="work-empty">
               <span className="empty-mark">
                 <LockIcon />
@@ -522,31 +550,13 @@ export function useAccountsSection({
               )}
             </div>
           )}
+          <FoundRows
+            choices={found}
+            connection={connection}
+            onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+          />
+          {moreRows}
         </>
-      )}
-      {!loading && (
-        <ul className="b-choices" style={{ marginTop: 18 }}>
-          <li>
-            <button
-              type="button"
-              className="b-choice"
-              data-testid="existing-sign-in"
-              aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
-              onClick={() => go({ page: "existing" })}
-            >
-              <span className="b-choice-text">
-                <span className="b-choice-title">{CLAUDE_PLAN_WORDS.title}</span>
-                <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.entryLine}</span>
-              </span>
-              <ChevronIcon />
-            </button>
-          </li>
-        </ul>
-      )}
-      {!accounts.labels && accounts.accounts.length > 0 && (
-        <p className="b-hint">
-          Labels are shown to admin connections only, so accounts are named by provider and id here.
-        </p>
       )}
     </>
   );

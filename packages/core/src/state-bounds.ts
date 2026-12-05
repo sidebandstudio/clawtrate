@@ -6,6 +6,8 @@
 // characters (`bounds.ts`).
 
 import type { OpenClawUpdate } from "./gateway-update.ts";
+import type { T3CodeView } from "./t3-code.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
 import {
   MAX_UPDATE_NOTE_CHARS,
   MAX_UPDATE_REASON_CHARS,
@@ -22,6 +24,7 @@ import {
   type DeviceRequestsState,
 } from "./device-approval.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
+import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
   HELP_CHECK_IDS,
   MAX_HELP_LINE_CHARS,
@@ -30,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import {
   MAX_SKILL_NAME_CHARS,
   MAX_SKILL_NOTE_AGENT_CHARS,
@@ -188,6 +192,8 @@ import type {
   ComputerView,
   ControlRecord,
 } from "./computer.ts";
+import type { DesktopPane } from "./desktop.ts";
+import type { ThisMacPane } from "./this-mac.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
@@ -221,6 +227,8 @@ export const MAX_NEW_BOT_JOB_CHARS = 1_024;
 export const MAX_T3_ADDRESS_CHARS = 2_048;
 /** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
 export const MAX_T3_HASH_CHARS = 256;
+/** The sign-in link the gateway gave for T3 Code, as the screen hands it back to be compared. */
+export const MAX_T3_LINK_CHARS = 8_192;
 import type {
   Bot,
   ClawtrateState,
@@ -830,6 +838,7 @@ const item = flagged<TranscriptItem>()({
   idempotencyKey: ID,
   owner: FLAG,
   runless: FLAG,
+  runId: ID,
   skillNote,
   brief: FLAG,
   reportRunId: ID,
@@ -1100,6 +1109,7 @@ const task = flagged<Task>()({
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
+  runStartedAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -1111,6 +1121,7 @@ const task = flagged<Task>()({
   effort: NAME,
   modelOverride: text(MAX_TASK_LINE_CHARS),
   inheritedModel: text(MAX_TASK_LINE_CHARS),
+  fast: object<TaskFast>()({ mode: ENUM, from: ENUM, own: ENUM }),
   otherTool: FLAG,
   channel: NAME,
   startedBy: object<TaskStarter>()({ botId: ID, fromKey: ID }),
@@ -1329,6 +1340,9 @@ const SESSION_ROW_FIELDS = [
 
 /** The phone's task model picker reads these fields alongside the rail. */
 const TASK_MODEL_ROW_FIELDS = [
+  "effectiveFastMode",
+  "effectiveFastModeSource",
+  "fastMode",
   "model",
   "modelOverrideSource",
   "modelProvider",
@@ -1441,6 +1455,13 @@ const computerPane = object<ComputerPane>()({
     aborted: FLAG,
     error: COMPUTER_TEXT,
   }),
+  desktop: object<DesktopPane>()({
+    status: ENUM,
+    asks: ENUM,
+    control: FLAG,
+    refused: FLAG,
+    n: NUMBER,
+  }),
 });
 const controlRecord = object<ControlRecord>()({
   agentId: ID,
@@ -1457,8 +1478,10 @@ export const COMPUTER = object<ComputerState>()({
   plugin: FLAG,
   native: FLAG,
   takeable: FLAG,
+  desktop: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
+  thisMac: object<ThisMacPane>()({ status: ENUM, bot: NAME }),
 });
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({
@@ -1492,6 +1515,7 @@ const catalogModel = object<CatalogModel>()({
   available: FLAG,
   levels: list(MAX_EFFORT_LEVELS, ENUM),
   defaultLevel: ENUM,
+  supportsFast: FLAG,
 });
 const pickerCut = object<PickerCut>()({ provider: ID, total: NUMBER });
 const modelAllowlist = object<ModelAllowlist>()({
@@ -1527,6 +1551,7 @@ const binding = object<BotBinding>()({
   suffixLost: FLAG,
   accountMissing: FLAG,
   effort: ENUM,
+  fast: ENUM,
   order: storedOrder,
   evidence: lockEvidence,
   fallbacksUnwritten: FLAG,
@@ -1623,6 +1648,7 @@ const modelDefaults = object<ModelDefaults>()({
     from: text(MAX_BACKUPS_SOURCE_CHARS),
   }),
   thinking: ENUM,
+  fast: ENUM,
   reloadOff: FLAG,
 });
 const defaultsChange = flagged<DefaultsChange>()({
@@ -1694,6 +1720,13 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   clear: orderClear,
   modelsRefused: list(MAX_BOTS, refusedBotModel),
   allowed: modelAllowed,
+  found: object<FoundAccounts>()({
+    on: object<FoundAccounts["on"]>()({ gatewayId: ID, target: NUMBER, connectedAt: NUMBER }),
+    rows: list(
+      MAX_FOUND,
+      object<FoundAccount>()({ kind: ID, provider: ID, where: ENUM, model: ID, label: NAME }),
+    ),
+  }),
 });
 
 /** Setting up on the host's computer (`setup.ts`): fixed facts and a few short names. */
@@ -1859,6 +1892,25 @@ export const HELP: Bound = object<HelpState>()({
   }),
 });
 
+/** T3 Code as the gateway holds it, and this run's sign-in window (`t3-sign-in.ts`). */
+const T3_CODE = object<T3CodeState>()({
+  view: object<T3CodeView>()({
+    entry: ENUM,
+    url: text(MAX_T3_ADDRESS_CHARS),
+    applied: FLAG,
+    receipts: FLAG,
+    on: FLAG,
+    windowAt: NUMBER,
+    signedInAt: NUMBER,
+    linkSignIn: FLAG,
+  }),
+  readFailed: text(MAX_ERROR_JSON_CHARS),
+  waiting: FLAG,
+  ended: ENUM,
+  tried: text(MAX_T3_ADDRESS_CHARS),
+  away: FLAG,
+});
+
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -1890,6 +1942,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   showGatewayBot: FLAG,
   usage: USAGE,
   gatewaySettings: GATEWAY_SETTINGS,
+  t3Code: T3_CODE,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
   botRequestRuns: list(

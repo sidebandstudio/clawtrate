@@ -32,10 +32,11 @@ import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
-import { READS_STORE } from "./reads-store.ts";
+import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
+import { createT3Return, type T3ReturnNavigation } from "./host/t3-return.ts";
 
 export type ProfilePictureSave = {
   gatewayId: string;
@@ -53,6 +54,7 @@ export type Runtime = {
   gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
+  t3Return: () => T3ReturnNavigation | null;
   send: <C extends BridgeCommand>(
     command: C,
     current?: () => boolean,
@@ -114,6 +116,7 @@ let runtime: Runtime | null = null;
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
+  removeLegacyConversationSettings();
   const {
     host,
     createSetupSocket,
@@ -129,8 +132,11 @@ export function startRuntime(): Runtime {
   } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
+  const t3Return = createT3Return();
   const client = new ClawtrateClient(host, {
     ...PHONE_CLIENT,
+    devBuild: __DEV__ || devGateway !== null,
+    catchT3Return: t3Return.catchReturn,
     readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
   });
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
@@ -149,6 +155,10 @@ export function startRuntime(): Runtime {
     if (
       gateways.status().busy &&
       (command.type === "connect" ||
+        ((command.type === "retry" ||
+          command.type === "suspend" ||
+          command.type === "requestAccess") &&
+          command.stamp !== undefined) ||
         command.type === "sendMessage" ||
         command.type === "sendSetupMessage" ||
         command.type === "createTask" ||
@@ -205,6 +215,7 @@ export function startRuntime(): Runtime {
     gateways,
     session,
     devGateway,
+    t3Return: t3Return.navigation,
     send,
     handOver: holds.handOver,
     redact: secrets.redact,

@@ -214,7 +214,8 @@ test("F-620: a change that restarts OpenClaw waits for Save and restart, and com
 
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  await settings.getByRole("button", { name: /^Default model/ }).click();
   const foot = settings.getByTestId("settings-foot");
   await expect(foot).toContainText(`1 change · ${restartSentence(admin.serverVersion)}`);
   await foot.getByRole("button", { name: "Save and restart", exact: true }).click();

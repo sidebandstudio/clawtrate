@@ -380,6 +380,7 @@ export default async function globalSetup() {
     // Every start is a fresh, seeded gateway.
     // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts),
     // and the T3 Code stand-in, for the Messaged T3 Code card (e2e/ui-cards.spec.ts).
+    // Its desktop port is left free: e2e/computer-desktop.spec.ts serves it, in both sign-in kinds.
     await startInstance(
       name,
       "--with-plugin",
@@ -387,6 +388,8 @@ export default async function globalSetup() {
       "--with-images",
       "--with-message-tool",
       "--with-t3-code",
+      "--desktop",
+      "none",
     );
     const mine = listInstances().find((row) => row.name === name);
     if (!mine?.gatewayRunning) throw new Error(`instance ${name} is not running`);

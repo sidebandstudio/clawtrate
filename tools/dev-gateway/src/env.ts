@@ -82,6 +82,28 @@ export function assertInstanceStateDir(
   }
 }
 
+/** The hosted T3 Code check's own instance (t3-code-hosted.ts). */
+export const HOSTED_T3_INSTANCE = "t3-hosted";
+
+/** A GitHub-hosted Linux runner: the only place the hosted T3 Code check runs. */
+export function onHostedRunner(): boolean {
+  return (
+    process.platform === "linux" &&
+    process.env.GITHUB_ACTIONS === "true" &&
+    process.env.RUNNER_ENVIRONMENT === "github-hosted"
+  );
+}
+
+/**
+ * An instance that may trust a check's own HTTPS name (`--ios-t3-proof-ca`): the iPhone check's,
+ * or the hosted T3 Code check's, and that one only on a GitHub-hosted runner.
+ */
+export function mayTrustCheckName(instance: string | null): boolean {
+  return (
+    instance?.startsWith("ios-") === true || (instance === HOSTED_T3_INSTANCE && onHostedRunner())
+  );
+}
+
 /** Variables passed through from the caller's shell. Everything else is dropped. */
 export const PASSTHROUGH_ENV = ["TMPDIR", "LANG", "LC_ALL", "TZ", "USER"] as const;
 
@@ -492,12 +514,28 @@ export class OpenclawRunner {
   }
 
   /** Start a long-running OpenClaw process detached from this one, behind a gate (`gatedSpawn`). */
-  spawnGated(args: string[], options: SpawnOptions): Gated {
+  spawnGated(args: string[], options: SpawnOptions, iosT3ProofCa?: string): Gated {
     this.assertAllowed();
     const { command, args: lead } = this.openclaw();
+    const base = this.baseOptions();
+    if (iosT3ProofCa !== undefined) {
+      if (
+        !mayTrustCheckName(this.instance) ||
+        this.freshRunId === null ||
+        args[0] !== "gateway" ||
+        args[1] !== "run" ||
+        !statSync(iosT3ProofCa).isFile()
+      ) {
+        throw new SpawnRefusedError(
+          "The T3 Code proof needs a new iPhone development gateway and its test CA.",
+        );
+      }
+      base.env.NODE_EXTRA_CA_CERTS = resolve(iosT3ProofCa);
+      base.env.NODE_OPTIONS = `--import=${new URL("./t3-callback-proof.mjs", import.meta.url).href}`;
+    }
     return gatedSpawn(this.spawnImpl, command, [...lead, ...guardArgs(args, this.instance)], {
       ...options,
-      ...this.baseOptions(),
+      ...base,
       detached: true,
     });
   }

@@ -6,6 +6,9 @@ public final class ClawtrateBarModule: Module {
     Name("ClawtrateBar")
     View(ClawtrateBarView.self) {
       Events("onItemPress")
+      Prop("focusItem") { (view: ClawtrateBarView, id: String?) in
+        view.focusItem = id
+      }
       Prop("items") { (view: ClawtrateBarView, items: [ClawtrateBarItem]) in
         view.items = items
       }
@@ -20,7 +23,6 @@ struct ClawtrateBarItem: Record {
   @Field var label: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
-  @Field var badge: Int?
   @Field var enabled: Bool = true
 }
 
@@ -28,6 +30,12 @@ struct ClawtrateBarItem: Record {
 /// UIKit can lay them out with the status items on the device's vertical edge.
 final class ClawtrateBarView: ExpoView {
   let onItemPress = EventDispatcher()
+
+  var focusItem: String? {
+    didSet {
+      if focusItem != nil { updateBar() }
+    }
+  }
 
   var items: [ClawtrateBarItem] = [] {
     didSet { updateBar() }
@@ -128,9 +136,6 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
-      if let badge = item.badge {
-        button.badge = .count(badge)
-      }
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)
@@ -142,6 +147,19 @@ private final class VerticalNavigationController: UINavigationController {
     navigationItem.pinnedTrailingGroup = pinned.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     navigationItem.trailingItemGroups = trailing.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
     updateVisibility()
+    if let id = view.focusItem {
+      view.focusItem = nil
+      DispatchQueue.main.async { [weak self, weak view] in
+        guard let self, let view, self.source === view, !self.isNavigationBarHidden,
+          let item = self.topViewController?.navigationItem else { return }
+        let buttons = item.leadingItemGroups.flatMap(\.barButtonItems)
+          + (item.pinnedTrailingGroup?.barButtonItems ?? [])
+          + item.trailingItemGroups.flatMap(\.barButtonItems)
+        if let button = buttons.first(where: { $0.accessibilityIdentifier == id }) {
+          UIAccessibility.post(notification: .layoutChanged, argument: button)
+        }
+      }
+    }
   }
 
   func removeItems(from view: ClawtrateBarView) {

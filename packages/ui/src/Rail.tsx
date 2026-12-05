@@ -14,6 +14,8 @@ import {
   gatewayAddress,
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
+  namedInAutoLabel,
+  taskLinkMarkdown,
   tasksUnderBot,
 } from "@clawtrate/core";
 import {
@@ -51,6 +53,7 @@ import {
   MoreIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   RestoreIcon,
   SearchIcon,
   SectionIcon,
@@ -93,6 +96,7 @@ import {
   archiveWords,
   deleteQuestion,
   isActive,
+  linkOffered,
   markWords,
   neighbour,
   stopAndArchiveQuestion,
@@ -295,6 +299,8 @@ const SPOKEN: Record<RunState, string> = {
 /** What a bot's rows can do: set only when the connection writes. */
 type TaskActions = {
   renaming: string | null;
+  /** The tasks whose name is being made again ("Regenerate name"). */
+  naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
   endRename: (task: Task, renamed: boolean) => void;
@@ -412,6 +418,8 @@ function TaskRows({
               data-status={task.status}
               data-state={state ?? undefined}
               data-unread={unread}
+              data-naming={actions?.naming.has(task.key) || undefined}
+              aria-busy={actions?.naming.has(task.key) || undefined}
               aria-current={current ? "true" : undefined}
               aria-label={spoken}
               aria-description={
@@ -838,6 +846,7 @@ export function Rail({
    * sends that, since the field stays open while the list is read again, even on another gateway.
    */
   const [renaming, setRenaming] = useState<{ key: string; shown: ShownStamp } | null>(null);
+  const [naming, setNaming] = useState<ReadonlySet<string>>(new Set());
   /**
    * The bot whose name is a field in its row (F-026): where its row was listed and the name it
    * showed when the field opened, which the rename is held to. A refusal that says the bot was
@@ -921,6 +930,15 @@ export function Rail({
    * known first: a row acts with the stamp of its own read, never the connection's at the click.
    */
   const listedOn = (): ShownStamp => discovery.tasksRead ?? shownStamp(connection);
+  /** A task's link with its title, on the gateway its row was read from. */
+  const copyLink = (task: Task) => {
+    const text = taskLinkMarkdown(task, listedOn().gatewayId);
+    void (text === null ? Promise.resolve("failed") : copyText(text)).then((result) =>
+      setAnnouncement(
+        result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
+      ),
+    );
+  };
 
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
     const tasks = tasksByBot[bot.id] ?? [];
@@ -1033,6 +1051,7 @@ export function Rail({
   const taskActions: TaskActions | null = interactive
     ? {
         renaming: renaming?.key ?? null,
+        naming,
         onRename: (task) => {
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
@@ -1053,6 +1072,36 @@ export function Rail({
         onNewTask: newTask,
       }
     : null;
+
+  /**
+   * "Regenerate name": the row shows it working until the answer comes, then one line says when
+   * the name already fits, or why it failed. A new name shows as the row's title.
+   */
+  const regenerate = (task: Task, sessionId: string) => {
+    if (naming.has(task.key)) return;
+    const shown = listedOn();
+    setNaming((now) => new Set(now).add(task.key));
+    void runner
+      .run(TASK_FAILED.regenerate, async () => {
+        const outcome = await bridge.invoke({
+          type: "regenerateTaskName",
+          key: task.key,
+          sessionId,
+          stamp: await screenStamp(bridge, shown),
+        });
+        if (outcome.status === "renamed") setAnnouncement(TASK_SAID.renamed(outcome.name));
+        else if (outcome.status === "unchanged")
+          runner.tell({ text: TASK_SAID.nameFits, tone: "info" });
+        else throw new Error(outcome.reason);
+      })
+      .finally(() =>
+        setNaming((now) => {
+          const next = new Set(now);
+          next.delete(task.key);
+          return next;
+        }),
+      );
+  };
 
   /** Mark unread or read (F-022), on the gateway and in this viewer. */
   // This viewer's own read state follows only once the gateway took the change: a refused or
@@ -1776,21 +1825,13 @@ export function Rail({
             },
           ]
         : []),
-      ...(task
+      ...(linkOffered(task, tasks)
         ? [
             {
               kind: "item" as const,
-              label: "Copy conversation ID",
+              label: TASK_MENU_WORDS.copyLink,
               icon: <CopyIcon />,
-              onSelect: after(() => {
-                void copyText(task.key).then((result) =>
-                  setAnnouncement(
-                    result === "copied"
-                      ? `Copied the conversation ID of ${task.title}.`
-                      : "Couldn't copy the conversation ID.",
-                  ),
-                );
-              }),
+              onSelect: after(() => copyLink(task)),
             },
           ]
         : []),
@@ -1975,6 +2016,21 @@ export function Rail({
             },
           ]
         : []),
+      // Only on a task Clawtrate made: nothing of ours writes to another tool's.
+      // Its session goes with the press, so a task reset meanwhile is never the one renamed.
+      ...(items.includes("rename") && namedInAutoLabel(task.key) && task.sessionId
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.regenerate,
+              icon: <RefreshIcon />,
+              onSelect: () => {
+                closeMenu(true);
+                regenerate(task, task.sessionId!);
+              },
+            },
+          ]
+        : []),
       ...(items.includes("pin")
         ? [
             {
@@ -2012,17 +2068,11 @@ export function Rail({
         : []),
       {
         kind: "item",
-        label: TASK_MENU_WORDS.copyId,
+        label: TASK_MENU_WORDS.copyLink,
         icon: <CopyIcon />,
         onSelect: () => {
           closeMenu(true);
-          void copyText(task.key).then((result) =>
-            setAnnouncement(
-              result === "copied"
-                ? `Copied the conversation ID of ${task.title}.`
-                : "Couldn't copy the conversation ID.",
-            ),
-          );
+          copyLink(task);
         },
       },
       // The gateway never archives or deletes a bot's main session: neither is offered for it.

@@ -13,4 +13,7 @@
       - definition: Clawtrate 0.2.0 is offered by the update source.
       - button "Download"
       - paragraph: Downloads Clawtrate 0.2.0, only when you choose to.
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Clawtrate 0.2.0 is offered by the update source.
+    - button "Credits and licenses"

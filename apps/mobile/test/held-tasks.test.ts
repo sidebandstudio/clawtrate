@@ -12,9 +12,11 @@ import {
   DELETE_NOT_CONFIRMED,
   AttachmentStore,
   createBridgeSession,
+  gatewayStamp,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type TaskNameOutcome,
 } from "@clawtrate/core";
 import { createElement, Fragment, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -35,6 +37,7 @@ import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.t
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createAttached } from "../src/attached.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
+import { REGENERATE_NAME_WAIT_MS } from "../src/components/TaskActions.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
@@ -49,6 +52,7 @@ type Sheet = {
     options: string[];
     cancelButtonIndex?: number;
     destructiveButtonIndex?: number;
+    disabledButtonIndices?: number[];
     userInterfaceStyle?: string;
   };
   choose: (index: number) => void;
@@ -67,6 +71,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   alerts: [] as Asked[],
   reduceMotion: false,
+  animationStarts: 0,
+  animationStops: 0,
   /** The app in front, or not, as iOS reports it. */
   appState: "active",
 }));
@@ -79,6 +85,18 @@ vi.mock("react-native", async () => {
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Modal: "Modal",
+    Animated: {
+      View: "Animated.View",
+      Value: class {
+        setValue() {}
+      },
+      timing: () => ({}),
+      sequence: () => ({}),
+      loop: () => ({
+        start: () => void (native.animationStarts += 1),
+        stop: () => void (native.animationStops += 1),
+      }),
+    },
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
@@ -133,6 +151,7 @@ vi.mock("../src/host/index.ts", () => ({
 /** A credential the gateway echoes back: it is never shown. */
 const SECRET = "device-token-7f3a9c2e";
 const DISK = "agent:otto:disk";
+const DASHBOARD = "agent:otto:dashboard:disk";
 const BACKUPS = "agent:otto:backups";
 const MAIN = "agent:otto:main";
 
@@ -143,6 +162,9 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.alerts = [];
+  native.reduceMotion = false;
+  native.animationStarts = 0;
+  native.animationStops = 0;
 });
 /** Screens drawn in a test, taken down after it so no read of theirs lands later. */
 const shown: ReactTestRenderer[] = [];
@@ -253,6 +275,7 @@ function tasksGateway(initial: Row[], id = { value: "gateway-a" }) {
 }
 
 const DISK_ROW: Row = { key: DISK, sessionId: "s-disk", label: "Disk space", updatedAt: 20 };
+const DASHBOARD_ROW: Row = { ...DISK_ROW, key: DASHBOARD };
 const BACKUPS_ROW: Row = { key: BACKUPS, sessionId: "s-backups", label: "Backups", updatedAt: 10 };
 
 /** A phone paired with write (or only read) and Otto's tasks listed, the gateway named. */
@@ -295,6 +318,7 @@ async function draw(
     refuse?: (c: BridgeCommand) => Error | null;
     /** What the app's runtime answers in place of core's, given core's answer. */
     answer?: (command: BridgeCommand, result: unknown) => unknown;
+    regenerate?: () => Promise<TaskNameOutcome>;
   } = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
@@ -304,6 +328,7 @@ async function draw(
     commands.push(command);
     const refused = screen.refuse?.(command);
     if (refused) return Promise.reject(refused);
+    if (command.type === "regenerateTaskName" && screen.regenerate) return screen.regenerate();
     const applied = session.apply(command);
     return screen.answer ? applied.then((result) => screen.answer!(command, result)) : applied;
   };
@@ -425,37 +450,43 @@ const writes = (gateway: FakeGateway) =>
 const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
 
 describe("touching and holding a task on iPhone", () => {
-  it("F-056 F-022 F-277 F-278: the system's sheet has the task's whole title, Rename, Mark as unread, Archive and Delete, and VoiceOver has the same as actions", async () => {
-    const { client } = await phone();
+  it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Regenerate name after Rename for a task Clawtrate made", async () => {
+    const { client } = await phone([DASHBOARD_ROW, BACKUPS_ROW]);
     const drawn = await draw(client, { dark: true });
-    const sheet = await hold(drawn, DISK);
+    const sheet = await hold(drawn, DASHBOARD);
     expect(sheet?.options).toEqual({
       title: "Disk space",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Mark as unread", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: ["Rename", "Regenerate name", "Mark as unread", "Archive", "Delete…", "Cancel"],
+      cancelButtonIndex: 5,
+      destructiveButtonIndex: 4,
       userInterfaceStyle: "dark",
     });
-    expect(row(drawn, DISK).props.accessibilityActions).toEqual([
+    expect(row(drawn, DASHBOARD).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
+      { name: "regenerate", label: "Regenerate name" },
       { name: "mark", label: "Mark as unread" },
       { name: "archive", label: "Archive: ends anything running in this task." },
       { name: "delete", label: "Delete…" },
     ]);
     // A row's target is the 44-point task row, as before.
-    expect(row(drawn, DISK).props.style({ pressed: false }).minHeight).toBe(44);
+    expect(row(drawn, DASHBOARD).props.style({ pressed: false }).minHeight).toBe(44);
     // Cancel does nothing.
     await choose(sheet!, "Cancel");
     expect(drawn.commands).toEqual([]);
+    expect((await hold(drawn, BACKUPS))?.options.options).not.toContain("Regenerate name");
+    expect(row(drawn, BACKUPS).props.accessibilityActions).not.toContainEqual({
+      name: "regenerate",
+      label: "Regenerate name",
+    });
     client.stop();
   });
 
   it("on a connection that only reads, a hold opens nothing, VoiceOver has no actions, and there is no Archived group", async () => {
-    const { client } = await phone([DISK_ROW], { read: true });
+    const { client } = await phone([DASHBOARD_ROW], { read: true });
     const drawn = await draw(client);
-    expect(await hold(drawn, DISK)).toBeUndefined();
-    expect(row(drawn, DISK).props.accessibilityActions).toBeUndefined();
+    expect(await hold(drawn, DASHBOARD)).toBeUndefined();
+    expect(row(drawn, DASHBOARD).props.accessibilityActions).toBeUndefined();
     expect(all(drawn, "archived-group")).toHaveLength(0);
     client.stop();
   });
@@ -608,6 +639,174 @@ describe("Rename (F-056)", () => {
   });
 });
 
+describe("Regenerate name", () => {
+  it.each([false, true])("shows the working row with Reduce Motion set to %s", async (reduce) => {
+    native.reduceMotion = reduce;
+    const key = DASHBOARD;
+    const { client, gateway, rows } = await phone([DASHBOARD_ROW, BACKUPS_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { dark: !reduce, regenerate: () => pending.promise });
+    const staleAction = row(drawn, key).props.onAccessibilityAction;
+
+    expect(titleOf(drawn, key)).toBe("Disk space");
+    expect(drawn.commands).toEqual([]);
+    const menu = (await hold(drawn, key))!;
+    expect(menu.options.userInterfaceStyle).toBe(reduce ? "light" : "dark");
+    await choose(menu, "Regenerate name");
+    expect(drawn.commands).toEqual([
+      {
+        type: "regenerateTaskName",
+        key,
+        sessionId: "s-disk",
+        stamp: gatewayStamp(client.state.connection),
+      },
+    ]);
+    expect(native.announced).toEqual(["Regenerating name"]);
+    expect(titleOf(drawn, key)).toBe("Disk space");
+    expect(row(drawn, key).props.accessibilityState.busy).toBe(true);
+    expect(row(drawn, key).props.accessibilityLabel).toBe("Disk space, working");
+    expect(row(drawn, BACKUPS).props.accessibilityState.busy).toBe(false);
+    expect(all(drawn, "state-working")).toHaveLength(1);
+    expect(native.animationStarts).toBe(reduce ? 0 : 1);
+    const sheet = (await hold(drawn, key))!;
+    expect(sheet.options.disabledButtonIndices).toEqual([1]);
+    await choose(sheet, "Cancel");
+    await act(async () => staleAction({ nativeEvent: { actionName: "regenerate" } }));
+    expect(drawn.commands).toHaveLength(1);
+    expect(native.announced).toEqual(["Regenerating name"]);
+
+    await act(async () => pending.resolve({ status: "renamed", name: "Disk capacity report" }));
+    expect(row(drawn, key).props.accessibilityState.busy).toBe(false);
+    expect(all(drawn, "state-working")).toHaveLength(0);
+    expect(native.animationStops).toBe(reduce ? 0 : 1);
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    expect(titleOf(drawn, key)).toBe("Disk space");
+
+    const renamed = { ...rows.get(key)!, label: null, autoLabel: "Disk capacity report" };
+    rows.set(key, renamed);
+    gateway.emit("sessions.changed", { ...renamed, sessionKey: key });
+    await settle(() => titleOf(drawn, key) === "Disk capacity report");
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+  });
+
+  it.each([
+    [{ status: "unchanged", name: "Disk space" }, "The name already fits this task."],
+    [
+      { status: "failed", reason: "The task has no messages to name." },
+      "The task has no messages to name.",
+    ],
+  ] as const)("shows the outcome %j once and stops working", async (outcome, line) => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(true);
+
+    await act(async () => pending.resolve(outcome));
+    expect(notice(drawn)).toBe(line);
+    expect(native.announced).toEqual(["Regenerating name", line]);
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
+    expect((await hold(drawn, DASHBOARD))?.options.disabledButtonIndices).toBeUndefined();
+  });
+
+  it("shows the rejection once and stops working", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(true);
+
+    const reason = `The gateway refused the write for ${SECRET}.`;
+    await act(async () => pending.reject(new Error(reason)));
+    const safe = reason.replace(SECRET, REDACTED);
+    expect(notice(drawn)).toBe(safe);
+    expect(native.announced).toEqual(["Regenerating name", safe]);
+    expect(row(drawn, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(titleOf(drawn, DASHBOARD)).toBe("Disk space");
+  });
+
+  it("takes Regenerate name out during reconnect and refuses the option from an older sheet", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const drawn = await draw(client);
+    const menu = (await hold(drawn, DASHBOARD))!;
+    expect(menu.options.options).toContain("Regenerate name");
+
+    await act(async () => {
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, status: "reconnecting", canWrite: false },
+      }));
+    });
+    await choose(menu, "Regenerate name");
+    expect(drawn.commands).toEqual([]);
+    expect(native.announced).toEqual([TASK_ACTION_WORDS.connectionChanged]);
+    const offlineMenu = (await hold(drawn, DASHBOARD))!;
+    expect(offlineMenu.options.options).toContain("Rename");
+    expect(offlineMenu.options.options).not.toContain("Regenerate name");
+  });
+
+  it("clears the working row at the deadline and ignores a late failure", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+      await act(async () => drawn.renderer.unmount());
+      const reopened = await draw(client);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REGENERATE_NAME_WAIT_MS - 1);
+      });
+      expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(true);
+      expect(all(reopened, "task-notice-text")).toHaveLength(0);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(false);
+      expect(notice(reopened)).toBe(TASK_ACTION_WORDS.nameTimedOut);
+      await act(async () => pending.resolve({ status: "failed", reason: "A late failure." }));
+      expect(notice(reopened)).toBe(TASK_ACTION_WORDS.nameTimedOut);
+      expect(native.announced).toEqual(["Regenerating name", TASK_ACTION_WORDS.nameTimedOut]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [{ status: "unchanged", name: "Disk space" }, "The name already fits this task."],
+    [{ status: "failed", reason: "The name couldn't be saved." }, "The name couldn't be saved."],
+  ] as const)("shows %j once on the matching list after it reopens", async (outcome, line) => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    await act(async () => drawn.renderer.unmount());
+
+    const reopened = await draw(client);
+    expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(true);
+    await act(async () => pending.resolve(outcome));
+    expect(row(reopened, DASHBOARD).props.accessibilityState.busy).toBe(false);
+    expect(notice(reopened)).toBe(line);
+    await act(async () => reopened.renderer.unmount());
+    expect(all(await draw(client), "task-notice-text")).toHaveLength(0);
+    expect(native.announced).toEqual(["Regenerating name", line]);
+  });
+
+  it("keeps a result received while the list is closed", async () => {
+    const { client } = await phone([DASHBOARD_ROW]);
+    const pending = deferred<TaskNameOutcome>();
+    const drawn = await draw(client, { regenerate: () => pending.promise });
+    await choose((await hold(drawn, DASHBOARD))!, "Regenerate name");
+    await act(async () => drawn.renderer.unmount());
+    await act(async () => pending.resolve({ status: "unchanged", name: "Disk space" }));
+    expect(native.announced).toEqual(["Regenerating name"]);
+    expect(notice(await draw(client))).toBe(TASK_ACTION_WORDS.nameUnchanged);
+    expect(native.announced).toEqual(["Regenerating name", TASK_ACTION_WORDS.nameUnchanged]);
+  });
+});
+
 describe("Mark as unread and as read (F-022)", () => {
   it("F-022: marking the open chat's task unread from the list is not undone by the chat's own read", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, unread: true, markedUnreadAt: null }]);
@@ -629,7 +828,7 @@ describe("Mark as unread and as read (F-022)", () => {
     // The row says so, and its sheet now offers Mark as read.
     expect(row(drawn, DISK).props.accessibilityLabel).toBe("Disk space, unread");
     const sheet = await hold(drawn, DISK);
-    expect(sheet?.options.options[1]).toBe("Mark as read");
+    expect(sheet?.options.options).toContain("Mark as read");
     await choose(sheet!, "Mark as read");
     await settle(() => client.state.tasksByBot.otto?.[0]?.unread === false);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({ key: DISK, unread: false });
@@ -691,7 +890,7 @@ describe("Archive and Restore (F-277)", () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
     const sheet = (await hold(drawn, DISK))!;
-    expect(sheet.options.options[2]).toBe("Stop and archive…");
+    expect(sheet.options.options).toContain("Stop and archive…");
     expect(sheet.options.message).toBeUndefined();
     const read = gateway.calls("sessions.describe").length;
     await choose(sheet, "Stop and archive…");

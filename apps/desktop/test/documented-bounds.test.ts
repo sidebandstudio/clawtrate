@@ -62,6 +62,7 @@ import * as client from "../../../packages/core/src/client.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
+import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
@@ -393,6 +394,7 @@ const constantModules = {
   client,
   computer,
   computerLimits,
+  desktop,
   diagnostics,
   files,
   gatewaySchema,

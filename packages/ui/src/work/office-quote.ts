@@ -57,6 +57,19 @@ export function deckWhere(deck: Element, range: Range): string | null {
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 
+/** A heading's words as drawn: a soft line break in it (`<br>`) parts the words on either side. */
+function headingText(heading: Element): string {
+  let words = "";
+  const walk = heading.ownerDocument.createTreeWalker(
+    heading,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+  );
+  for (let node = walk.nextNode(); node; node = walk.nextNode())
+    if (node instanceof Text) words += node.data;
+    else if (node instanceof HTMLBRElement) words += " ";
+  return words;
+}
+
 /** Where a selection in a Word document is ("under Costs", "in a table under Costs"), or null. */
 export function documentWhere(doc: Element, range: Range): string | null {
   const texts = selectedTexts(doc, range);
@@ -72,7 +85,7 @@ export function documentWhere(doc: Element, range: Range): string | null {
     else break;
   const table = first.parentElement?.closest("table");
   const inTable = !!table && doc.contains(table) && last.parentElement?.closest("table") === table;
-  return headingWhere(heading?.textContent ?? null, inTable);
+  return headingWhere(heading && headingText(heading), inTable);
 }
 
 /** Where a selection in a drawn presentation or Word document is; undefined for neither. */

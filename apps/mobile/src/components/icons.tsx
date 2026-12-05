@@ -29,6 +29,9 @@ export const SortIcon = (props: IconProps) => <Line d="M3 4.5h10M3 8h7M3 11.5h4"
 export const HandleIcon = (props: IconProps) => <Line d="M2 4.5h12M2 8h12M2 11.5h12" {...props} />;
 export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 export const LinkIcon = (props: IconProps) => <Line d={ICON_PATHS.link} {...props} />;
+export const KeyboardIcon = (props: IconProps) => (
+  <Line d="M2 4h12v8H2zM4 7h.1M6.6 7h.1M9.3 7h.1M12 7h.1M5.5 9.5h5" {...props} />
+);
 export const WarnIcon = (props: IconProps) => (
   <Line d={ICON_PATHS.warn} {...props}>
     {[ICON_PATHS.warnBar, ICON_PATHS.warnDot].map((d) => (

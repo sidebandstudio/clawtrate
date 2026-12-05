@@ -1,4 +1,4 @@
-// F-506: Connect a phone in Settings, Gateway (docs/design/setup.md §12), on the fixture with a
+// F-506: Connect a phone in Settings › Gateway (docs/design/setup.md §12), on the fixture with a
 // made-up code. Each new state in dark, at 1440 px and the phone: what the phone will ask for, the
 // code shown with what holding it gives anyone, the devices asking, the loopback screen, an
 // address Clawtrate's phone refuses, each failure and the code taken off after an approval; the
@@ -22,12 +22,13 @@ const sent = (page: Page) =>
 
 const phoneDialog = (page: Page) => page.getByRole("dialog", { name: "Connect a phone" });
 
-async function openPhone(page: Page, phone: string, theme: Theme, narrow: boolean) {
+async function openPhone(page: Page, phone: string, theme: Theme) {
   await openFixture(page, `scene=phone-code&phone=${phone}`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  if (narrow) await settings.getByRole("button", { name: /^Gateway/ }).click();
-  await settings.getByRole("button", { name: "Connect a phone" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  // The Gateway's Phone card: its one button, Show code.
+  await settings.getByRole("button", { name: "Show code" }).click();
   const dialog = phoneDialog(page);
   await expect(dialog.getByRole("heading", { name: "Connect a phone" })).toBeFocused();
   return dialog;
@@ -37,12 +38,11 @@ const make = (dialog: ReturnType<typeof phoneDialog>) =>
   dialog.getByRole("button", { name: /^Make a (new )?code$/ }).click();
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
-  const narrow = size.phone === true;
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
     test("F-506: before a code is made, what the phone will ask for", async ({ page }) => {
-      const dialog = await openPhone(page, "made", "dark", narrow);
+      const dialog = await openPhone(page, "made", "dark");
       await expect(dialog.getByText("The phone will ask to")).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`phone-offer-dark-${size.name}.png`);
@@ -51,7 +51,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("F-506: the code, with when it expires, where it leads and what holding it means", async ({
       page,
     }) => {
-      const dialog = await openPhone(page, "made", "dark", narrow);
+      const dialog = await openPhone(page, "made", "dark");
       await make(dialog);
       await expect(dialog.getByText(CODE)).toBeVisible();
       await settle(page);
@@ -61,7 +61,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("F-506: the phone asks while the code is shown, and a device asking for more", async ({
       page,
     }) => {
-      const dialog = await openPhone(page, "asking", "dark", narrow);
+      const dialog = await openPhone(page, "asking", "dark");
       await make(dialog);
       await expect(dialog.getByRole("heading", { name: "Devices asking" })).toBeVisible();
       await settle(page);
@@ -69,7 +69,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: a gateway that listens only on its own computer", async ({ page }) => {
-      const dialog = await openPhone(page, "loopback", "dark", narrow);
+      const dialog = await openPhone(page, "loopback", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-loopback")).toBeVisible();
       await settle(page);
@@ -77,7 +77,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: the gateway refused to make a code", async ({ page }) => {
-      const dialog = await openPhone(page, "refused", "dark", narrow);
+      const dialog = await openPhone(page, "refused", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-error")).toBeVisible();
       await settle(page);
@@ -85,7 +85,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: a code that let a device in by itself", async ({ page }) => {
-      const dialog = await openPhone(page, "used", "dark", narrow);
+      const dialog = await openPhone(page, "used", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-used")).toBeVisible({ timeout: 15_000 });
       await settle(page);
@@ -93,7 +93,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: no code for an address Clawtrate's phone refuses", async ({ page }) => {
-      const dialog = await openPhone(page, "unusable", "dark", narrow);
+      const dialog = await openPhone(page, "unusable", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-unusable")).toBeVisible();
       await settle(page);
@@ -101,7 +101,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: the code taken off once the phone is approved here", async ({ page }) => {
-      const dialog = await openPhone(page, "asking", "dark", narrow);
+      const dialog = await openPhone(page, "asking", "dark");
       await make(dialog);
       await dialog.getByRole("button", { name: /Pat's iPhone/ }).click();
       const sheet = page.getByRole("dialog", { name: "A device is asking to use this gateway" });
@@ -112,7 +112,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: the code taken off once a device is approved elsewhere", async ({ page }) => {
-      const dialog = await openPhone(page, "elsewhere", "dark", narrow);
+      const dialog = await openPhone(page, "elsewhere", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-approved-elsewhere")).toBeVisible();
       await expect(dialog.getByLabel("QR code of the setup code")).toHaveCount(0);
@@ -123,7 +123,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("F-506: no code when the gateway's answer disagrees with its own code", async ({
       page,
     }) => {
-      const dialog = await openPhone(page, "mismatch", "dark", narrow);
+      const dialog = await openPhone(page, "mismatch", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-mismatch")).toBeVisible();
       await settle(page);
@@ -131,7 +131,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     });
 
     test("F-506: a code that expired", async ({ page }) => {
-      const dialog = await openPhone(page, "expiring", "dark", narrow);
+      const dialog = await openPhone(page, "expiring", "dark");
       await make(dialog);
       await expect(dialog.getByTestId("phone-expired")).toBeVisible({ timeout: 15_000 });
       await settle(page);
@@ -143,7 +143,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test.use(contextFor(size, "light"));
 
     test("F-506: the code in light, dark squares on a light ground", async ({ page }) => {
-      const dialog = await openPhone(page, "made", "light", narrow);
+      const dialog = await openPhone(page, "made", "light");
       await make(dialog);
       await expect(dialog.getByText(CODE)).toBeVisible();
       await settle(page);
@@ -158,7 +158,7 @@ test.describe("what a person meets", () => {
   test("F-506: the host is asked once per press; No leaves the offer with no code", async ({
     page,
   }) => {
-    const dialog = await openPhone(page, "cancelled", "dark", false);
+    const dialog = await openPhone(page, "cancelled", "dark");
     await make(dialog);
     await expect(dialog.getByRole("button", { name: "Make a code" })).toBeVisible();
     await expect(dialog.getByLabel("QR code of the setup code")).toHaveCount(0);
@@ -168,7 +168,7 @@ test.describe("what a person meets", () => {
   test("F-506: the code is on screen only while it is open, and kept in no page storage", async ({
     page,
   }) => {
-    const dialog = await openPhone(page, "made", "dark", false);
+    const dialog = await openPhone(page, "made", "dark");
     await make(dialog);
     await expect(dialog.getByLabel("QR code of the setup code")).toBeVisible();
     await expect(dialog.getByText(CODE)).toBeVisible();
@@ -180,7 +180,7 @@ test.describe("what a person meets", () => {
     await dialog.getByRole("button", { name: "Done" }).click();
     await expect(phoneDialog(page)).toHaveCount(0);
     // Focus returns to the button that opened it; opening again starts with no code.
-    const button = page.getByRole("button", { name: "Connect a phone" });
+    const button = page.getByRole("button", { name: "Show code" });
     await expect(button).toBeFocused();
     await button.click();
     await expect(phoneDialog(page).getByText(CODE)).toHaveCount(0);
@@ -190,7 +190,7 @@ test.describe("what a person meets", () => {
   test("F-506: an expired code leaves the screen, and Make a new code asks again", async ({
     page,
   }) => {
-    const dialog = await openPhone(page, "expiring", "dark", false);
+    const dialog = await openPhone(page, "expiring", "dark");
     await make(dialog);
     await expect(dialog.getByText(CODE)).toBeVisible();
     await expect(dialog.getByText("This code has expired.")).toBeVisible({ timeout: 15_000 });
@@ -204,7 +204,7 @@ test.describe("what a person meets", () => {
   test("F-506: a code that let a device in leaves the screen, names it, and Remove it removes that device", async ({
     page,
   }) => {
-    const dialog = await openPhone(page, "used", "dark", false);
+    const dialog = await openPhone(page, "used", "dark");
     await make(dialog);
     await expect(
       dialog.getByText("This code let in Spare tablet (reported) without your approval."),
@@ -219,7 +219,7 @@ test.describe("what a person meets", () => {
   });
 
   test("F-506: a code whose use can't be read leaves the screen, saying so", async ({ page }) => {
-    const dialog = await openPhone(page, "unreadable", "dark", false);
+    const dialog = await openPhone(page, "unreadable", "dark");
     await make(dialog);
     await expect(dialog.getByText(CODE)).toBeVisible();
     await expect(
@@ -234,7 +234,7 @@ test.describe("what a person meets", () => {
   test("F-506: the phone's request opens the approve sheet with its codes; one asking for more has no button", async ({
     page,
   }) => {
-    const dialog = await openPhone(page, "asking", "dark", false);
+    const dialog = await openPhone(page, "asking", "dark");
     await make(dialog);
     await expect(
       dialog.getByText("Work laptop (reported). Asks for more than this code allows"),
