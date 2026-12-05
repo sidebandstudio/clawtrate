@@ -695,12 +695,7 @@ function LookResult({
             either: OpenClaw's Windows installer can change Node.js or PATH and installs OpenClaw
             globally.
           </Lede>
-          <Actions>
-            {advanced}
-            <button type="button" className="button" data-size="lg" onClick={onAnother}>
-              Use another computer
-            </button>
-          </Actions>
+          <Actions>{advanced}</Actions>
           <p className="s-links">
             <ExternalLink href={INSTALL_DOCS}>OpenClaw's own install instructions</ExternalLink>
           </p>

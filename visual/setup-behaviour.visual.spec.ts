@@ -259,11 +259,7 @@ untraced(
     await openFixture(page, "setup=windows", "light");
     const panel = page.getByTestId("setup");
     await expect(panel.getByRole("heading", { name: "Use Advanced on Windows" })).toBeVisible();
-    await expect(panel.getByRole("button")).toHaveText([
-      "Back",
-      "Use Advanced",
-      "Use another computer",
-    ]);
+    await expect(panel.getByRole("button")).toHaveText(["Back", "Use Advanced"]);
     const why = panel.getByText(/doesn't set OpenClaw up on Windows/);
     await expect(why).toBeVisible();
     await expect(why).toContainText("Node.js");
