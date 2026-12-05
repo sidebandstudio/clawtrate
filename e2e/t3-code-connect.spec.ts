@@ -18,6 +18,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openClawAtLeast } from "../packages/core/src/gateway-version.ts";
@@ -63,9 +64,8 @@ let host: { child: ChildProcess; url: string } | null = null;
 let page: Page;
 let standIn = "";
 let linkSignIn = false;
-/** This instance's gateway and scripted model ports, for addresses that don't sign in. */
+/** This instance's gateway port: its block holds the addresses that don't sign in. */
 let gatewayPort = 0;
-let providerPort = 0;
 /** The gateway's settings before anything here, and every request the page made beyond the host. */
 let before: Config;
 const outbound: string[] = [];
@@ -180,7 +180,6 @@ test.beforeAll(async ({ browser }) => {
     );
   ownBlock(standIn);
   gatewayPort = mine!.gatewayPort!;
-  providerPort = mine!.providerPort!;
   linkSignIn = openClawAtLeast(
     recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION,
     2026,
@@ -345,37 +344,49 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
     "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.";
   const nobody = `http://127.0.0.1:${gatewayPort + 6}/mcp`;
   await expect(fetchOwn(nobody)).rejects.toThrow();
-  // A name that doesn't resolve, a port nothing listens on, and an address that answers but is not
-  // an MCP sign-in server (this instance's scripted model): the gateway says the same of each.
+  // An address that answers, but not as an MCP sign-in server: every request seen, each a 404.
+  const seen: string[] = [];
+  const notMcp = createServer((request, response) => {
+    seen.push(`${request.method} ${request.url}`);
+    response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => notMcp.listen(gatewayPort + 7, "127.0.0.1", resolve));
+  // A name that doesn't resolve, a port nothing listens on, and that address: the gateway says the
+  // same of each.
   const addresses = [
     "https://t3-nowhere.invalid/mcp",
     nobody,
-    ownBlock(`http://127.0.0.1:${providerPort}/mcp`),
+    ownBlock(`http://127.0.0.1:${gatewayPort + 7}/mcp`),
   ];
-  const starts = () =>
-    readFileSync(join(openInstance(INSTANCE).runDir, "gateway.log"), "utf8").match(
-      /⇄ res [✓✗] mcp\.authLogin /g,
-    )?.length ?? 0;
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   const field = part.getByRole("textbox", {
     name: "Address of T3 Code on the gateway's computer",
   });
-  for (const [index, address] of addresses.entries()) {
-    const was = starts();
-    // The first press carries its address as the card's own would; after it the field is there.
-    if (index === 0) await hostCommand({ type: "connectT3Code", address }, true);
-    else {
-      await field.fill(address);
-      await part.getByRole("button", { name: "Connect T3 Code" }).click();
+  try {
+    for (const [index, address] of addresses.entries()) {
+      // The first press carries its address as the card's own would; after it the field is there.
+      if (index === 0) await hostCommand({ type: "connectT3Code", address }, true);
+      else {
+        await field.fill(address);
+        await part.getByRole("button", { name: "Connect T3 Code" }).click();
+      }
+      // This press's entry, switched off again, before anything shown is read as its answer.
+      await expect
+        .poll(t3Entry, { timeout: 30_000 })
+        .toMatchObject({ enabled: false, url: address });
+      await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeEnabled();
+      await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+      await expect(part.locator(".t3-line")).toHaveText(LINE);
+      await expect(field).toHaveValue(address);
+      await expect(part).not.toContainText("MCP sign-in");
     }
-    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start", { timeout: 30_000 });
-    await expect(part.locator(".t3-line")).toHaveText(LINE);
-    await expect(field).toHaveValue(address);
-    await expect(part).not.toContainText("MCP sign-in");
-    await expect.poll(starts).toBe(was + 1);
-    expect(await t3Entry()).toMatchObject({ enabled: false, url: address });
+  } finally {
+    notMcp.closeAllConnections();
+    await new Promise((resolve) => notMcp.close(resolve));
   }
+  // One press is one start: the address that answers was asked to register this gateway once.
+  expect(seen.filter((each) => each.startsWith("POST ")).length).toBe(1);
   await page.keyboard.press("Escape");
 });
 
