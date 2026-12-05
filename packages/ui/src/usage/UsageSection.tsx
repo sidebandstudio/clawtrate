@@ -71,7 +71,7 @@ function Limit({
       <span className="c-limit-share">
         <span className="c-limit-big">{words.percent}</span> used
       </span>
-      {words.reset && <small className="c-limit-reset">{words.reset}</small>}
+      {words.resetLine && <small className="c-limit-reset">{words.resetLine}</small>}
       <div
         className="c-meter-bar"
         role="meter"

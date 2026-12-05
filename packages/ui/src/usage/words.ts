@@ -55,8 +55,8 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
   const share = `${percent}% used`;
-  const reset = window.resetAt
-    ? `Resets ${new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}.`
+  const day = window.resetAt
+    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
@@ -64,7 +64,10 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
     share,
     // The share alone, the figure the card shows large; "used" follows it.
     percent: `${percent}%`,
-    reset,
+    // Inside a sentence, as the phone's spoken label has it: "…, resets Nov 17."
+    reset: day ? `resets ${day}` : null,
+    // By itself, the card's grey line: a sentence like every other.
+    resetLine: day ? `Resets ${day}.` : null,
     width: Math.min(100, window.usedPercent),
     tone: meterTone(percent, 100),
     spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
