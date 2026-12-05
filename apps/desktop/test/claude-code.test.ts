@@ -33,6 +33,7 @@ import {
   ELSEWHERE,
   isClaudeCodeCommand,
   NO_PLAN_NOW,
+  NO_PLAN_NOW_MADE,
   type ClaudeCodeClient,
 } from "../src/main/claude-code-commands.ts";
 import {
@@ -285,6 +286,8 @@ function host(
     proved?: boolean;
     check?: (() => Promise<ClaudeCodeCheck>) | null;
     undo?: "refused";
+    /** What of a bot made on the plan didn't land. */
+    missing?: Array<"task" | "identity">;
   } = {},
 ) {
   const calls: string[] = [];
@@ -302,6 +305,10 @@ function host(
       calls.push(`undo ${change.botId}`);
       if (options.undo === "refused") throw new Error("The gateway refused the change.");
       return { kept: [], restored: true };
+    },
+    createClaudeCodeBot: async ({ name }) => {
+      calls.push(`make ${name}`);
+      return { botId: name.toLowerCase(), missing: options.missing ?? [] };
     },
   };
   let next = 0;
@@ -324,6 +331,12 @@ const check = { type: "checkClaudeCode" as const };
 const use = (botId = "otto") => ({ type: "useClaudeCode" as const, botId, stamp: STAMP });
 const undo = (id: string, stamp = STAMP) => ({ type: "undoClaudeCode" as const, id, stamp });
 const standing = (stamp = STAMP) => ({ type: "claudeCodeMoves" as const, stamp });
+const make = (name = "Juniper") => ({
+  type: "createClaudeCodeBot" as const,
+  name,
+  avatar: null,
+  stamp: STAMP,
+});
 const page = () => true;
 const UNAVAILABLE = { status: "unavailable", version: null, plan: null };
 
@@ -516,6 +529,77 @@ describe("the commands on the desktop host", () => {
     expect(at.calls.filter((call) => call.startsWith("undo"))).toEqual(["undo pip"]);
     expect(at.moves.get("move-2")).toBeUndefined();
     expect(at.moves.get("move-1")?.change.botId).toBe("otto");
+  });
+
+  it("F-644: a bot is made on the plan only while this host's own check finds the plan, then moved as any bot", async () => {
+    expect(isClaudeCodeCommand(make())).toBe(true);
+    for (const status of ["signed-out", "not-found", "other"] as const) {
+      const none = host({ check: async () => ({ status, version: null, plan: null }) });
+      await expect(answerClaudeCodeCommand(make(), none.parts, page)).rejects.toThrow(
+        NO_PLAN_NOW_MADE,
+      );
+      expect(none.calls).toEqual([]);
+    }
+    // Off this Mac, or for another page: nothing is made.
+    for (const at of [host({ proved: false }), host({ check: null })]) {
+      await expect(answerClaudeCodeCommand(make(), at.parts, page)).rejects.toThrow(ELSEWHERE);
+      expect(at.calls).toEqual([]);
+    }
+    const at = host();
+    expect(await answerClaudeCodeCommand(make(), at.parts, page)).toEqual({
+      botId: "juniper",
+      missing: [],
+      move: { id: "move-1", botId: "juniper", applied: "yes", plan: "pro" },
+      notMoved: null,
+    });
+    // Made, then moved: nothing is asked of the bot.
+    expect(at.calls).toEqual(["make Juniper", "use juniper"]);
+    expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toMatchObject([
+      { id: "move-1", botId: "juniper" },
+    ]);
+  });
+
+  it("F-644: a bot made on the plan that isn't whole is left to New bot's Finish, never moved", async () => {
+    const at = host({ missing: ["identity"] });
+    expect(await answerClaudeCodeCommand(make(), at.parts, page)).toEqual({
+      botId: "juniper",
+      missing: ["identity"],
+      move: null,
+      notMoved: null,
+    });
+    expect(at.calls).toEqual(["make Juniper"]);
+  });
+
+  it("F-644: a bot made whole is moved only once the plan is found again and the context still holds, else it says why", async () => {
+    // The plan gone between the making and the move.
+    let checks = 0;
+    const gone = host({
+      check: async () =>
+        ++checks === 1 ? PLAN_FOUND : { status: "signed-out", version: null, plan: null },
+    });
+    expect(await answerClaudeCodeCommand(make(), gone.parts, page)).toEqual({
+      botId: "juniper",
+      missing: [],
+      move: null,
+      notMoved: NO_PLAN_NOW,
+    });
+    expect(gone.calls).toEqual(["make Juniper"]);
+    // The page gone while the bot was made.
+    let shown = true;
+    const left = host();
+    const createClaudeCodeBot = left.parts.client.createClaudeCodeBot;
+    left.parts.client.createClaudeCodeBot = async (input, stamp) => {
+      const made = await createClaudeCodeBot(input, stamp);
+      shown = false;
+      return made;
+    };
+    expect(await answerClaudeCodeCommand(make(), left.parts, () => shown)).toEqual({
+      botId: "juniper",
+      missing: [],
+      move: null,
+      notMoved: ELSEWHERE,
+    });
+    expect(left.calls).toEqual(["make Juniper"]);
   });
 
   it("F-644: at most a few moves are kept, the latest for each bot standing", () => {

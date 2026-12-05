@@ -58,4 +58,28 @@ export const CLAUDE_PLAN_WORDS = {
         ? `Put back. ${name} runs as it did before.`
         : `Sent back, but Clawtrate couldn't read ${name}'s settings to confirm they are as before.`,
   back: "Back",
+  // Where a person with no account that can answer is stuck (first-bot setup, New bot, and the
+  // Connect page a message that couldn't run leads to): the same choice, and one plain sentence
+  // for what they do when Claude Code isn't there or isn't signed in.
+  offerNotFound:
+    "To use your Claude plan instead, install Claude Code on this Mac and sign in to it there, then come back and press Check again.",
+  offerSignedOut:
+    "To use your Claude plan instead, sign in to Claude Code on this Mac, in Claude Code itself, then come back and press Check again.",
+  offerOther:
+    "Claude Code on this Mac is signed in another way, not with a Claude plan. To use your plan instead, sign in to it with your Claude account, in Claude Code itself, then come back and press Check again.",
+  offerSetupLink: "Claude Code's setup page",
+  offerSignInLink: "Signing in to Claude Code",
+  /** Said beside each link: where it goes, and that it leaves Clawtrate. */
+  offerWhere: "code.claude.com, opens in your browser",
+  making: (name: string) => `Making ${name} and pointing it at Claude Code…`,
+  notWhole: (name: string) =>
+    `${name} was made, but not finished, so it wasn't pointed at Claude Code. Finish it first.`,
+  /**
+   * Undo of a bot made on the plan: it never ran any other way, so it isn't "as before". It is
+   * off Claude Code, with no account that can answer yet; nothing of it is removed.
+   */
+  undoneMade: (name: string) =>
+    `${name} is no longer on your Claude plan, and has no account that can answer yet.`,
+  connectAccount: "Connect an account",
+  deleteBot: "Delete bot…",
 } as const;
