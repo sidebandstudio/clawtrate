@@ -503,7 +503,6 @@ import {
   type SidebarPrefs,
   type SidebarState,
 } from "./sidebar.ts";
-import { isFast, readFastMode } from "./fast-mode.ts";
 import {
   CANT_CHANGE_HERE,
   fitsControl,
@@ -17123,68 +17122,43 @@ export class ClawtrateClient {
         }
       const row = this.taskModelRow(target);
       const previousEffort = typeof row.thinkingLevel === "string" ? row.thinkingLevel : null;
-      // One write, then the whole row read back.
-      const writeAndRead = async (sent: TaskModelPatch) => {
-        const result = await writeTaskModel(
-          (method, params) => this.request(method, params),
-          target,
-          sent,
-        ).catch((error: unknown) => {
-          if (missingTaskModelMethod(error))
-            throw new Error("This gateway is too old to change a chat's model.");
-          throw error;
-        });
-        let described: RawRecord | null = null;
-        try {
-          sameConnection(true);
-          const answer = await this.request("sessions.describe", { key });
-          sameConnection(true);
-          described = asRecord(asRecord(answer)?.session);
-        } catch {
-          // A reconnect reads the list on its own. On this connection try the list again.
-          if (this.state.connection.status === "connected" && this.target === stamp.target)
-            this.scheduleRefresh(this.generation);
-        }
-        if (
-          described &&
-          isTaskModelRow(described, target) &&
-          isTaskModelRow(this.rows.get(key), target)
-        ) {
-          // The read is a whole row. An omitted override clears the cached one.
-          this.rows.set(key, SESSION_ROW(described, this.options.taskModelSettings));
-          this.publishTasks();
-        }
-        return { result, described };
-      };
-      // The fast mode switch keeps the task's own speed only while it differs from what the task
-      // inherits, which only the gateway knows: a task with its own is cleared first, and the
-      // value is written only when the row read back doesn't already run as asked (`fast-mode.ts`).
-      const wanted = patch.fastMode;
-      const ownFast = row.fastMode !== undefined && row.fastMode !== null;
-      let sent: TaskModelPatch =
-        typeof wanted === "boolean" && ownFast ? { ...patch, fastMode: null } : patch;
-      let { result, described } = await writeAndRead(sent);
-      if (
-        typeof wanted === "boolean" &&
-        sent.fastMode === null &&
-        result !== "unconfirmed" &&
-        !(
-          described &&
-          isTaskModelRow(described, target) &&
-          isFast(readFastMode(described.effectiveFastMode)) === wanted
-        )
-      ) {
-        ({ result, described } = await writeAndRead({ fastMode: wanted }));
-        sent = { ...patch, fastMode: wanted };
-      }
+      const result = await writeTaskModel(
+        (method, params) => this.request(method, params),
+        target,
+        patch,
+      ).catch((error: unknown) => {
+        if (missingTaskModelMethod(error))
+          throw new Error("This gateway is too old to change a chat's model.");
+        throw error;
+      });
       const at = this.now();
+      let described: RawRecord | null = null;
+      try {
+        sameConnection(true);
+        const answer = await this.request("sessions.describe", { key });
+        sameConnection(true);
+        described = asRecord(asRecord(answer)?.session);
+      } catch {
+        // A reconnect reads the list on its own. On this connection try the list again.
+        if (this.state.connection.status === "connected" && this.target === stamp.target)
+          this.scheduleRefresh(this.generation);
+      }
+      if (
+        described &&
+        isTaskModelRow(described, target) &&
+        isTaskModelRow(this.rows.get(key), target)
+      ) {
+        // The read is a whole row. An omitted override clears the cached one.
+        this.rows.set(key, SESSION_ROW(described, this.options.taskModelSettings));
+        this.publishTasks();
+      }
       if (result === "unconfirmed")
         throw new OutcomeUnknownError("The gateway didn't confirm the model change.");
       sameConnection(true);
       if (described && !isTaskModelRow(described, target))
         throw new Error("This chat has changed. Open it again.");
       this.taskModelRow(target);
-      return { at, patch: sent, previousEffort };
+      return { at, patch, previousEffort };
     } finally {
       this.taskModelWrites.delete(key);
       this.afterActivity(key);

@@ -254,7 +254,7 @@ async function botFastDefault(value: boolean | null): Promise<void> {
     .toBe(true);
 }
 
-test("a task's fast mode: written for that task alone, read back from the gateway, and cleared when it matches what the task inherits", async () => {
+test("F-045: a task's fast mode: each press written for that task alone, as pressed, and read back from the gateway", async () => {
   test.setTimeout(240_000);
   const sessions = await admin.request<{ sessions: Array<Json & { key: string }> }>(
     "sessions.list",
@@ -273,37 +273,36 @@ test("a task's fast mode: written for that task alone, read back from the gatewa
     effectiveFastModeSource: "default",
   });
 
-  // On, for this task: the gateway keeps it as the task's own.
-  await expect(toggle).toBeEnabled({ timeout: 30_000 });
-  await toggle.click();
-  await expect(line).toHaveText("Set for this task", { timeout: 30_000 });
-  await expect(changeLines().last()).toHaveText("Fast mode on · from the next turn");
-  expect(await row(taskKey)).toMatchObject({
-    fastMode: true,
-    effectiveFastMode: true,
-    effectiveFastModeSource: "session",
-  });
-
-  // Off again, which is what the task inherits: the task's own is cleared, not set to false.
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
-  await expect(line).toHaveCount(0);
-  await expect.poll(async () => (await row(taskKey)).effectiveFastModeSource).toBe("default");
-  expect(await row(taskKey)).not.toHaveProperty("fastMode");
-
   // The bot's own default, set on the gateway: the task shows it and where it comes from. This
   // connection can't read the config, so it names both defaults it may be.
   await botFastDefault(true);
   await turn(composer, "#read One more look.");
   await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
   await expect(line).toHaveText("From Sparrow's or the gateway's default");
-  // Off for this task alone, against an inherited on: written as false.
+
+  // Off, for this task alone: written as false, the task's own from now on.
+  await expect(toggle).toBeEnabled({ timeout: 30_000 });
   await toggle.click();
   await expect(line).toHaveText("Set for this task", { timeout: 30_000 });
-  expect(await row(taskKey)).toMatchObject({ fastMode: false, effectiveFastModeSource: "session" });
-  // On again, which is what it inherits: cleared.
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await row(taskKey)).toMatchObject({
+    fastMode: false,
+    effectiveFastMode: false,
+    effectiveFastModeSource: "session",
+  });
+
+  // On again: written as true, never cleared back to the bot's.
   await toggle.click();
-  await expect(line).toHaveText("From Sparrow's or the gateway's default", { timeout: 30_000 });
-  expect(await row(taskKey)).not.toHaveProperty("fastMode");
+  await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(changeLines().last()).toHaveText("Fast mode on · from the next turn");
+  await expect(line).toHaveText("Set for this task");
+  expect(await row(taskKey)).toMatchObject({
+    fastMode: true,
+    effectiveFastMode: true,
+    effectiveFastModeSource: "session",
+  });
+
+  // The gateway left as it was found.
+  await admin.request("sessions.patch", { key: taskKey, fastMode: null });
   await botFastDefault(null);
 });

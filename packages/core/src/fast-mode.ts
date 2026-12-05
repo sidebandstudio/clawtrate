@@ -1,16 +1,15 @@
 // Fast mode: the same model at a dearer, quicker tier, which spends a plan's limit faster. Off
-// unless the person turns it on. Two switches write it: one task's (`sessions.patch` `fastMode`,
-// through `setTaskModel`) and one bot's (`agents.entries.<bot>.fastModeDefault`, through
-// `setBotFastMode`). Nothing else in Clawtrate writes a speed, never `agents.defaults` and never a
-// model's `params` (fast-mode-writes.test.ts holds every write path).
+// unless the person turns it on. Two switches write it, each what was pressed, `true` or `false`,
+// once: one task's (`sessions.patch` `fastMode`, through `setTaskModel`) and one bot's
+// (`agents.entries.<bot>.fastModeDefault`, through `setBotFastMode`). Neither clears a value or
+// compares with a default. Nothing else in Clawtrate writes a speed, never `agents.defaults` and
+// never a model's `params` (fast-mode-writes.test.ts holds every write path).
 //
 // What is in effect is read from the gateway, never worked out here: each session row carries the
 // task's own override (`fastMode`), what it resolves to (`effectiveFastMode`) and where that came
-// from (`effectiveFastModeSource`), on OpenClaw 2026.10.6, 2026.11.13 and 2026.12.1 alike. What a
-// task would inherit is on no read the app makes (`models.list` doesn't carry it), so the task's
-// switch clears the task's own first and writes a value only when the row read back doesn't already
-// run as asked (`setTaskModel`). The gateway reports its policy, not the tier a provider gave: the
-// words name the setting, never a speed.
+// from (`effectiveFastModeSource`), on OpenClaw 2026.10.6, 2026.11.13 and 2026.12.1 alike. The
+// gateway reports its policy, not the tier a provider gave: the words name the setting, never a
+// speed.
 
 /** A speed as the gateway holds it. The switches write only `true` and `false`. */
 export type FastMode = boolean | "auto" | "ultrafast";
@@ -67,15 +66,6 @@ export function taskFastOf(
   if (mode === null || from === undefined) return {};
   const own = readFastMode(row.fastMode);
   return { fast: { mode, from, ...(own === null ? {} : { own }) } };
-}
-
-/**
- * What a switch writes when turned `on` or off: the override is kept only while it differs from
- * what would be inherited. Turning to what is inherited clears it (`null`); turning away from it
- * writes the value. With what is inherited unknown, the value is written.
- */
-export function fastSwitchWrite(inherited: FastMode | null, on: boolean): boolean | null {
-  return inherited !== null && isFast(inherited) === on ? null : on;
 }
 
 /** The name of a speed the switches don't write, shown as the gateway holds it. */

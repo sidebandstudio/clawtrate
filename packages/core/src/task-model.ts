@@ -4,11 +4,11 @@ import { asRecord, rowBotOf, sessionRowKey, type RawRecord } from "./mapping.ts"
 import { answerLost } from "./task-actions.ts";
 
 export type TaskModelTarget = { key: string; botId: string; sessionId: string | null };
-/** `fastMode`: the task's fast mode switch, `true` or `false`, or null to inherit again. */
+/** `fastMode`: the task's fast mode switch, written as pressed, `true` or `false`. */
 export type TaskModelPatch = {
   model?: string | null;
   thinkingLevel?: string | null;
-  fastMode?: boolean | null;
+  fastMode?: boolean;
 };
 export type TaskModelReceipt = { at: number; patch: TaskModelPatch; previousEffort: string | null };
 export type TaskModels = { status: "ready"; models: CatalogModel[] } | { status: "unsupported" };

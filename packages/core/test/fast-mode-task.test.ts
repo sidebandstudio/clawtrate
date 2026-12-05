@@ -1,5 +1,5 @@
-// A task's fast mode switch through core's `setTaskModel`: the task keeps a speed of its own only
-// while it differs from what it inherits, which only the gateway's row read back says.
+// A task's fast mode switch through core's `setTaskModel`: a press writes what was pressed, once,
+// and the task has its own speed from then on.
 import { gatewayStamp, type TaskModelPatch } from "../src/index.ts";
 import { describe, expect, it } from "vitest";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
@@ -36,7 +36,11 @@ async function setup(botDefault: boolean | null) {
     subscribed: true,
     list: { sessions: [session()], hasMore: false },
   });
-  gateway.handlers["sessions.describe"] = () => ({ session: session() });
+  let readLost = false;
+  gateway.handlers["sessions.describe"] = () => {
+    if (readLost) throw new Error("connection lost");
+    return { session: session() };
+  };
   gateway.handlers["sessions.patch"] = (raw) => {
     const value = (raw as { fastMode?: boolean | null }).fastMode;
     if (value !== undefined) own = value;
@@ -56,38 +60,41 @@ async function setup(botDefault: boolean | null) {
       .map((call) => (call as TaskModelPatch).fastMode)
       .filter((value) => value !== undefined);
   const fast = () => client.state.tasksByBot.otto?.find((each) => each.key === KEY)?.fast;
-  return { client, press, written, fast };
+  const loseReads = () => {
+    readLost = true;
+  };
+  return { client, press, written, fast, session, loseReads };
 }
 
 describe("a task's fast mode switch", () => {
-  it("nothing inherited: on writes true; off clears it back to the bot's", async () => {
+  it("each press is one write of what was pressed, read back as the task's own", async () => {
     const { client, press, written, fast } = await setup(null);
     expect((await press(true)).patch).toEqual({ fastMode: true });
     expect(fast()).toEqual({ mode: true, from: "task", own: true });
-    expect((await press(false)).patch).toEqual({ fastMode: null });
-    expect(written()).toEqual([true, null]);
-    expect(fast()).toEqual({ mode: false, from: "none" });
+    expect((await press(false)).patch).toEqual({ fastMode: false });
+    expect(fast()).toEqual({ mode: false, from: "task", own: false });
+    expect(written()).toEqual([true, false]);
     client.stop();
   });
 
-  it("the bot's default on: off writes false; on clears it, read back as the bot's", async () => {
+  it("the bot's default on: off writes false and nothing else, and on writes true", async () => {
     const { client, press, written, fast } = await setup(true);
     expect(fast()).toEqual({ mode: true, from: "defaults" });
     await press(false);
     expect(fast()).toEqual({ mode: false, from: "task", own: false });
-    expect((await press(true)).patch).toEqual({ fastMode: null });
-    expect(written()).toEqual([false, null]);
-    expect(fast()).toEqual({ mode: true, from: "defaults" });
+    await press(true);
+    expect(written()).toEqual([false, true]);
+    expect(fast()).toEqual({ mode: true, from: "task", own: true });
     client.stop();
   });
 
-  it("a task of its own that the cleared row doesn't run as asked: cleared, then written", async () => {
-    const { client, press, written } = await setup(true);
+  it("its own on over the bot's default on, pressed off with the read after it lost: off", async () => {
+    const { client, press, written, session, loseReads } = await setup(true);
+    await press(true);
+    loseReads();
     await press(false);
-    // Turning it off again from its own "off" is not offered; a second "off" press from another
-    // device's stale screen clears it, reads it back on, and writes false again.
-    expect((await press(false)).patch).toEqual({ fastMode: false });
-    expect(written()).toEqual([false, null, false]);
+    expect(written()).toEqual([true, false]);
+    expect(session()).toMatchObject({ fastMode: false, effectiveFastMode: false });
     client.stop();
   });
 });

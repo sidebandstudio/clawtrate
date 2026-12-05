@@ -90,9 +90,7 @@ export function taskModelAnswer<C extends BridgeCommand>(
         } else if (patch.model !== undefined) next.modelOverride = patch.model;
         if (patch.thinkingLevel === null) delete next.effort;
         else if (patch.thinkingLevel !== undefined) next.effort = patch.thinkingLevel;
-        // Nothing set gives standard here, so clearing the task's own goes back to that.
-        if (patch.fastMode === null) next.fast = { mode: false, from: "none" };
-        else if (patch.fastMode !== undefined)
+        if (patch.fastMode !== undefined)
           next.fast = { mode: patch.fastMode, from: "task", own: patch.fastMode };
         return next;
       }),

@@ -139,7 +139,7 @@ import {
   type NoAllow,
 } from "./model-allow.ts";
 import { cleanLine } from "./gateway-names.ts";
-import { fastSwitchWrite, readFastMode } from "./fast-mode.ts";
+import { readFastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
@@ -4196,10 +4196,9 @@ export class AccountsEngine {
 
   /**
    * The bot's fast mode alone (`fast-mode.ts`): `agents.entries.<bot>.fastModeDefault`, never
-   * `agents.defaults` and never a model's `params`. Kept only while it differs from the gateway's
-   * default in the config the patch is held to: turning to that clears the bot's own, turning away
-   * writes `true` or `false`. Nothing is written when nothing would change. `beforeSend` as for
-   * `changeAccount`.
+   * `agents.defaults` and never a model's `params`. Writes what was pressed, `true` or `false`,
+   * once; nothing when the bot's own value already is that. The bot's shown value is taken from
+   * the config read that confirmed the write. `beforeSend` as for `changeAccount`.
    */
   async setFastMode(
     botId: string,
@@ -4216,21 +4215,21 @@ export class AccountsEngine {
     });
     try {
       const { ctx, check } = this.checked(beforeSend);
-      await this.patchFrom((read) => {
-        const agents = asRecord(asRecord(read?.config)?.agents);
-        const entry = asRecord(asRecord(agents?.entries)?.[botId]);
-        const value = fastSwitchWrite(
-          readFastMode(asRecord(agents?.defaults)?.fastModeDefault) ?? false,
-          on,
-        );
-        const own = entry?.fastModeDefault;
-        if (value === null ? own === undefined : own === value) return null;
-        return {
-          patch: { agents: { entries: { [botId]: { fastModeDefault: value } } } },
-          replacePaths: [],
-        };
-      }, ctx);
+      const own = (read: RawRecord | null) => entryOf(read, botId)?.fastModeDefault;
+      const { config } = await this.patchFrom(
+        (read) =>
+          own(read) === on
+            ? null
+            : {
+                patch: { agents: { entries: { [botId]: { fastModeDefault: on } } } },
+                replacePaths: [],
+              },
+        ctx,
+      );
       check();
+      // A later read that fails leaves the binding as it was: what was saved shows now.
+      if (own(config) === on)
+        ctx.update((a) => this.patchBinding(a, botId, (b) => ({ ...b, fast: on })));
       this.setWrite({
         what: "model",
         target: botId,

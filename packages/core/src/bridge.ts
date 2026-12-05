@@ -2816,8 +2816,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         patch.thinkingLevel =
           input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
       if ("fastMode" in input) {
-        if (input.fastMode !== null && typeof input.fastMode !== "boolean")
-          throw new Error("invalid fast mode");
+        if (typeof input.fastMode !== "boolean") throw new Error("invalid fast mode");
         patch.fastMode = input.fastMode;
       }
       if (Object.keys(patch).length === 0) throw new Error("empty model change");

@@ -26,7 +26,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { levelWord } from "./bots/words.ts";
+import { levelWord, modelsOf } from "./bots/words.ts";
 import { modelChangeWords, nextMade, rememberModelChange } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
 
@@ -258,8 +258,7 @@ export function TaskModel({
         connectedAt: read.connectedAt,
       });
       // The row as core read it back after the change, on the same connection, task and session.
-      // What core wrote: a fast mode press may have cleared the task's own instead.
-      const now = await rowAfter(bridge, target, receipt.patch, read);
+      const now = await rowAfter(bridge, target, patch, read);
       if (scopeNow.current !== mine) return;
       if (!now) {
         setStatus({ kind: "failed", text: UNCONFIRMED });
@@ -325,7 +324,7 @@ export function TaskModel({
     if (!task.fast || modelRow?.supportsFast === false) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
-    // While a press goes, what was chosen; core keeps the task's own only if it differs.
+    // While a press goes, what was chosen.
     const on = typeof going === "boolean" ? going : isFast(fast.mode);
     return (
       <FastSwitch
@@ -367,7 +366,11 @@ export function TaskModel({
             <dd>{effortWord}</dd>
           </div>
         </dl>
-        {fastSwitch(undefined, false)}
+        {/* No model list is read here: the gateway's picker says whether the model takes it. */}
+        {fastSwitch(
+          modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+          false,
+        )}
       </>
     );
 
