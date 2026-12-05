@@ -3,10 +3,10 @@
 // Mac, `setup/claude-code.ts`), the move that points one bot at it, a bot made on the plan
 // (first-bot setup, New bot), its Undo, and which moves of this host's making stand. Each is
 // answered only where this host can look (the packaged Mac app's local connect), only for the
-// app's own page, and only while it is connected
-// now to a gateway proven to be on this Mac (`gatewayOnThisMac`, local connect's proof of the
-// socket), checked at entry and again after every wait. The check is always a value, never a
-// rejection, and only `ClaudeCodeCheck` crosses back. The move is kept here, by an id of the
+// app's own page, and only while it is connected now to a gateway proven to be on this Mac
+// (`gatewayOnThisMac`, local connect's proof of the socket), checked at entry and again after
+// every wait; the client asks the same guard right before each write it sends. The check is
+// always a value, never a rejection, and only `ClaudeCodeCheck` crosses back. The move is kept here, by an id of the
 // host's own: Undo names that id and nothing else, so it can only put back what this host moved,
 // on the gateway it moved it on, and the page draws Undo only from what the host says stands.
 

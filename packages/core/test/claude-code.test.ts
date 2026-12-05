@@ -745,6 +745,19 @@ describe("the writes of a bot made or moved on the plan", () => {
     // The same Create again, the very same draft, may look for its bot and make it.
     expect((await client.createBot(pine, stamp)).botId).toBe("pine");
     client.stop();
+    // On the plan, a press of that name with another draft is refused too.
+    const plan = await ready();
+    plan.fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    const fir = { name: "Fir", avatar: null, job: "Waters the plants" };
+    await expect(plan.client.createClaudeCodeBot(fir, plan.stamp)).rejects.toThrow();
+    const tried = plan.fake.gateway.calls("agents.create").length;
+    await expect(
+      plan.client.createClaudeCodeBot({ ...fir, job: "Plans trips" }, plan.stamp),
+    ).rejects.toThrow(mayExistAlready("Fir"));
+    expect(plan.fake.gateway.calls("agents.create")).toHaveLength(tried);
+    plan.client.stop();
   });
 
   it("F-644: two presses, or two windows, make one bot", async () => {

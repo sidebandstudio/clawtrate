@@ -457,7 +457,9 @@ export class AccountsEngine {
     picture: boolean;
     /** The job New bot was given, cleaned: written into the bot's instructions. */
     job?: string;
-    /** The draft and the way it was made (`draftOf`): what a retry in doubt must be. */
+    /** Made on the person's Claude plan: a retry in doubt must be too. */
+    onPlan?: true;
+    /** The draft and the way it was made (`draftOf`): what a retry on the plan must be. */
     draft?: string;
   } | null = null;
   private readonly ctx: AccountsContext;
@@ -3262,8 +3264,14 @@ export class AccountsEngine {
     )
       throw new Error(`Check whether ${previous.name} was created before making another bot.`);
     const draft = draftOf(input, name);
-    // In doubt, only the very same draft, made the same way, may look for and adopt that bot.
-    if (previous?.status === "failed" && previous.uncertain && this.planned?.draft !== draft)
+    // In doubt, a creation is looked for and adopted only by a press made the same way; on the
+    // plan, only by its very draft. An ordinary retry sends the first attempt's plan, as before.
+    const doubted = previous?.status === "failed" && previous.uncertain ? this.planned : null;
+    if (
+      doubted &&
+      ((doubted.onPlan === true) !== (input.onPlan === true) ||
+        (input.onPlan === true && doubted.draft !== draft))
+    )
       throw new Error(mayExistAlready(name));
     const retryPlan = previous?.status === "failed" && previous.uncertain ? this.planned : null;
     let ref: ModelRef = retryPlan?.ref ?? {
@@ -3291,6 +3299,7 @@ export class AccountsEngine {
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
       ...(job ? { job } : {}),
+      ...(input.onPlan ? { onPlan: true as const } : {}),
       draft,
     };
     this.creating = mark;

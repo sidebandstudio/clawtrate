@@ -1557,7 +1557,8 @@ export function NewBot({
           onClick={() => void (onPlan ? createOnPlan() : create())}
           data-testid="create"
         >
-          {busy || preparing ? "Creating…" : CREATE_AND_SET_UP}
+          {/* On the plan nothing is sent to the bot to set it up: the plain Create. */}
+          {busy || preparing ? "Creating…" : onPlan ? "Create bot" : CREATE_AND_SET_UP}
         </button>
         {!canSubmitHere && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
