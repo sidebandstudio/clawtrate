@@ -389,6 +389,25 @@ describe("F-649: task keys in the iPhone composer", () => {
     client.stop();
   });
 
+  it("brings the matching row into view when the mention heading wraps at AX5", async () => {
+    native.window = { ...native.window, fontScale: 3.1 };
+    const { drawn, client } = await taskPicker();
+    await typeAt(drawn, "@");
+    await flush();
+    await act(async () =>
+      one(drawn, "composer-menu-label").props.onLayout({
+        nativeEvent: { layout: { height: 185 } },
+      }),
+    );
+    scroll.scrollTo.mockClear();
+    await typeAt(drawn, "@Back");
+    expect(rows(drawn)).toEqual([backupRow]);
+    expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 185, animated: false });
+    await typeAt(drawn, "@");
+    expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: false });
+    client.stop();
+  });
+
   it("keeps only the keys across launches and clears only the keys actually sent", async () => {
     const { drawn, client, gateway, store, key, remove } = await taskPicker();
     for (const [query, row] of [

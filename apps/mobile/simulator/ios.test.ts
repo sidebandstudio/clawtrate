@@ -6364,6 +6364,7 @@ describe("the iOS app", () => {
           const chooseTask = [
             typeInto(field.id, `${words} @${query}`),
             waitFor(row, 60_000),
+            ...(size === "ax5" ? [still] : []),
             tap(row),
             waitFor(remove),
             see({ ...field, text: `${lit(words)} ?` }),
