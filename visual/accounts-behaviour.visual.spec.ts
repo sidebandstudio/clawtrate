@@ -22,6 +22,15 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 test.use(contextFor(WIDE, "light"));
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
+
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -376,10 +385,9 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
-  // One tile per provider; OpenRouter's says its sign-in is billed per token.
-  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toContainText(
-    "Billed per token",
-  );
+  // One tile per provider; OpenRouter's sign-in, not a plan's, waits behind Show more.
+  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toHaveCount(0);
+  await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeVisible();
   const disclosure = newBot(page).locator("details.b-disclosure");
   await expect(disclosure).not.toHaveAttribute("open", "");
   await expect(page.getByTestId("api-key")).toBeHidden();
@@ -398,6 +406,50 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
   );
 });
 
+test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google among the plans; one that doesn't shows no Google", async ({
+  page,
+}) => {
+  for (const ultra of [true, false]) {
+    await openFixture(page, `${ADMIN}${ultra ? "&ultra=1" : ""}`, "light");
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Connect another account" }).click();
+    const grid = newBot(page).getByRole("list", { name: "Providers" });
+    await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+    // In the app's list's order, before Show more: Google comes second, after OpenAI.
+    const names = await grid.getByRole("button").allTextContents();
+    // A provider the app has no mark for shows its initial before its name.
+    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(1);
+    else expect(names.some((each) => each.includes("Google"))).toBe(false);
+    await newBot(page).getByRole("button", { name: "Show more" }).click();
+    if (!ultra) await expect(grid.getByRole("button", { name: /Google/ })).toHaveCount(0);
+  }
+});
+
+test("F-474: on a plan's ways, a sign-in the list doesn't hold waits behind Show more, and starts what it started before", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&passkey=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^OpenAI\b/ })
+    .click();
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to OpenAI" });
+  await expect(ways.locator("[data-method]")).toHaveCount(3);
+  await expect(ways.locator('[data-method="openai/openai-passkey"]')).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Show more" }).click();
+  const passkey = ways.locator('[data-method="openai/openai-passkey"]');
+  await expect(passkey).toBeFocused();
+  await passkey.click();
+  expect((await sent(page)).find((each) => each.type === "startSignIn")).toMatchObject({
+    methodId: "openai/openai-passkey",
+  });
+});
+
 test("F-474: Connect an account is a grid of providers, each named, reached by keyboard in reading order", async ({
   page,
 }) => {
@@ -407,28 +459,36 @@ test("F-474: Connect an account is a grid of providers, each named, reached by k
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   const grid = newBot(page).getByRole("list", { name: "Providers" });
-  // The six most used first, each named by its provider; one the gateway has an account of says so.
-  await expect(grid.getByRole("button")).toHaveText([
+  // The plans' tiles first, in the app's list's order, each named by its provider; one the gateway
+  // has an account of says so, and nothing else.
+  const plans = [
     /^OpenAI\s*Connected$/,
-    /^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/,
     /^GitHub Copilot\s*Connected$/,
     /^xAI\s*Connected$/,
-    /^OpenRouter\s*Billed per token$/,
     /^MiniMax$/,
-  ]);
+    /^OpenCode Go$/,
+  ];
+  await expect(grid.getByRole("button")).toHaveText(plans);
   await grid.getByRole("button", { name: /^OpenAI\b/ }).focus();
-  for (const next of [/^Claude/, /^GitHub Copilot/, /^xAI\b/, /^OpenRouter/, /^MiniMax/]) {
+  for (const next of [/^GitHub Copilot/, /^xAI\b/, /^MiniMax/, /^OpenCode Go/]) {
     await page.keyboard.press("Tab");
     await expect(newBot(page).getByRole("button", { name: next })).toBeFocused();
   }
   await page.keyboard.press("Tab");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeFocused();
-  // Show more goes once pressed; focus moves to the first tile it showed.
+  // Show more goes once pressed; focus moves to the first tile it showed. Behind it, a key alone
+  // and a sign-in that isn't a plan's, in the app's order.
   await page.keyboard.press("Enter");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
-  await expect(grid.getByRole("button", { name: /^OpenCode Go/ })).toBeFocused();
+  await expect(grid.getByRole("button")).toHaveText([
+    ...plans,
+    /^Claude\s*Connected$/,
+    /^OpenRouter\s*Billed per token$/,
+  ]);
+  await expect(grid.getByRole("button", { name: /^Claude/ })).toBeFocused();
   // A provider with several methods shows them in the same dialog, the usual one first; nothing
   // starts until one is chosen.
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "MiniMax", level: 2 })).toBeVisible();
@@ -455,9 +515,8 @@ test("F-474 #932: the shipped Claude tile offers only the key and saves no setup
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
-  const grid = newBot(page).getByRole("list", { name: "Providers" });
-  const claude = grid.getByRole("button").nth(1);
-  await expect(claude).toHaveText(/^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/);
+  const claude = await claudeTile(page);
+  await expect(claude).toHaveText(/^Claude\s*Connected$/);
   const dormant = await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture;
     const value = "made-up-plan-input-for-the-disabled-path";
@@ -2420,7 +2479,7 @@ test("#932: a key typed for one provider is never sent as another's: the field e
   // By the Claude tile, which chooses Anthropic.
   await provider.selectOption("openai");
   await field.fill("made-up-key-for-a-check");
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await expect(provider).toHaveValue("anthropic");
   await expect(field).toHaveValue("");
   await newBot(page).getByRole("button", { name: "Save key" }).click();
@@ -2440,7 +2499,7 @@ test("#932: a key typed for one provider is never sent as another's, through Cla
   const provider = newBot(page).getByRole("combobox", { name: "Provider" });
   await expect(provider).toHaveValue("openai");
   await page.getByTestId("api-key").fill("made-up-key-for-a-check");
-  const claude = newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1);
+  const claude = await claudeTile(page);
   // Claude's ways, then Back: the key's field is empty again, still for OpenAI.
   await claude.click();
   await newBot(page).getByRole("button", { name: "Back to providers" }).click();
@@ -2464,7 +2523,7 @@ test("#932: Claude's plan by a setup token: its ways, the plain step, a refusal,
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
   // The plan first, then the key.
   const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
@@ -2520,7 +2579,7 @@ test("#932: the plan's setup sign-in is ended by Cancel, and its key way opens A
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  const claude = newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1);
+  const claude = await claudeTile(page);
   await claude.click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
@@ -2542,7 +2601,7 @@ test("#932: the plan's setup sign-in is ended by Cancel, and its key way opens A
 test("#932: closing Connect on the plan's step ends the setup sign-in", async ({ page }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2576,7 +2635,7 @@ test("#932: without admin access, the plan's way says it needs full control and 
     }));
   });
   await expect(newBot(page).getByTestId("admin-bar")).toBeVisible();
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
   await expect(ways.getByRole("button", { name: /^Paste a setup token/ })).toHaveAttribute(
     "aria-disabled",
@@ -2594,9 +2653,7 @@ test("F-474 #932: cancelling fixture setup before token entry keeps it cancelled
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
@@ -2613,9 +2670,7 @@ test("F-474 #932: cancelling while the fixture checks a setup token prevents its
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2641,9 +2696,7 @@ test("F-474 #932: a setup token answer that arrives after Cancel is ignored", as
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2674,9 +2727,7 @@ test("F-474 #932: closing Connect while dismissal waits prevents the setup from 
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await page.evaluate(() => {
     const w = window as unknown as {
       clawtrateFixture: ClawtrateBridge;
@@ -2711,9 +2762,7 @@ test("F-474 #932: each setup has its own Put back after another setup in the sam
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
   const openPlan = async () => {
-    await newBot(page)
-      .getByRole("button", { name: /^Claude\b/ })
-      .click();
+    await (await claudeTile(page)).click();
     await newBot(page)
       .getByRole("button", { name: /^Paste a setup token/ })
       .click();

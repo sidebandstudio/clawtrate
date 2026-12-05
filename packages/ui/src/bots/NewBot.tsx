@@ -882,8 +882,14 @@ export function NewBot({
     onCreated(botId);
   };
   /** The plan offered as the account, where none is ready. */
+  // Found, the plan comes first on the page, and Connect an account turns quiet beside it.
+  const [planFound, setPlanFound] = useState(false);
   const planOffer = (
+    placing: Omit<Parameters<typeof ClaudePlanOffer>[0], "target" | "connection" | "announce"> = {},
+  ) => (
     <ClaudePlanOffer
+      {...placing}
+      onFound={setPlanFound}
       target={{
         kind: "choose",
         onChoose: (plan) => {
@@ -1094,7 +1100,7 @@ export function NewBot({
               can be noted on the account.
             </InfoCard>
           </>
-        ) : (
+        ) : planFound && !keptAccount && attempt === null && !signedInAccount ? null : (
           <Note tone="warn">
             <p>
               {keptAccount && !accounts.mainShared
@@ -1115,7 +1121,7 @@ export function NewBot({
           admin &&
           !firstChoice &&
           !nameIt &&
-          planOffer}
+          planOffer()}
         {!madeOnPlan && planFailed}
         {checking && <p role="status">Checking this account…</p>}
         {(problem === "unusable" || problem === "unchecked") && (
@@ -1235,7 +1241,7 @@ export function NewBot({
             <button
               type="button"
               className="button"
-              data-variant={firstChoice || onPlan ? "quiet" : "primary"}
+              data-variant={firstChoice || onPlan || planFound ? "quiet" : "primary"}
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();
@@ -1350,6 +1356,27 @@ export function NewBot({
     const failed = accounts.status === "error";
     const line = gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null);
     const who = provider ? providerName(provider) : null;
+    const noAccounts = (
+      <div className="work-empty">
+        <span className="empty-mark">
+          <LockIcon />
+        </span>
+        <h4>No accounts yet</h4>
+        <p>Sign in with a subscription you already have, and {name} runs on it.</p>
+        {admin && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              onClick={() => setStep("connect")}
+            >
+              Connect an account
+            </button>
+          </div>
+        )}
+      </div>
+    );
     body = (
       <>
         <PicturePreview draft={shown} label={null} previewRef={previewRef} small />
@@ -1400,28 +1427,27 @@ export function NewBot({
             </div>
           </Note>
         )}
-        {!loading && !failed && shared.length === 0 && !onPlan && (
-          <div className="work-empty">
-            <span className="empty-mark">
-              <LockIcon />
-            </span>
-            <h4>No accounts yet</h4>
-            <p>Sign in with a subscription you already have, and {name} runs on it.</p>
-            {admin && (
-              <div style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="primary"
-                  onClick={() => setStep("connect")}
-                >
-                  Connect an account
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        {!loading && !failed && shared.length === 0 && !partial && !onPlan && planOffer}
+        {!loading &&
+          !failed &&
+          shared.length === 0 &&
+          !onPlan &&
+          (partial
+            ? noAccounts
+            : planOffer({
+                instead: noAccounts,
+                whenFound: admin && (
+                  <div className="b-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      data-variant="quiet"
+                      onClick={() => setStep("connect")}
+                    >
+                      Connect an account
+                    </button>
+                  </div>
+                ),
+              }))}
         {onPlan && planChosen}
         {planFailed}
         <AccountChoices
@@ -1668,8 +1694,7 @@ export function NewBot({
                 {close}
               </header>
               <div className="b-body">
-                {view.body}
-                {first && view.top && planOffer}
+                {first && view.top ? planOffer({ before: view.body }) : view.body}
               </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}

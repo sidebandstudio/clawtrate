@@ -103,7 +103,7 @@ const sentOf = (page: Page, type: string) =>
 
 /** Chooses the plan as the account, then presses the sheet's own Create. */
 async function chooseAndCreate(page: Page) {
-  await offer(page).getByRole("button", { name: W.use }).click();
+  await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
   const chosen = sheet(page).getByTestId("claude-plan-chosen");
   await expect(chosen).toContainText(W.planChosen("max"));
   await expect(chosen).toContainText(W.planChosenLine);
@@ -118,7 +118,7 @@ for (const size of [WIDE, PHONE])
     for (const place of PLACES.slice(0, 2)) {
       const where = place.name === "New bot" ? "new-bot" : "first-bot";
       for (const [claude, line] of [
-        ["plan", W.signedIn("max")],
+        ["plan", W.planChosen("max")],
         ["not-found", W.offerNotFound],
         ["signed-out", W.offerSignedOut],
       ] as const)
@@ -126,8 +126,12 @@ for (const size of [WIDE, PHONE])
           page,
         }) => {
           await place.open(page, claude);
-          await expect(offer(page)).toContainText(W.title);
           await expect(offer(page)).toContainText(line);
+          if (claude === "plan") {
+            // Found first: one row, above the providers or in place of "No accounts yet".
+            await expect(offer(page)).toHaveAttribute("data-placed", "first");
+            await expect(offer(page)).toContainText(W.foundLine);
+          } else await expect(offer(page)).toContainText(W.title);
           await wholeSheet(page);
           await expect(page).toHaveScreenshot(
             `plan-offer-${where}-${claude}-dark-${size.name}.png`,
@@ -138,7 +142,7 @@ for (const size of [WIDE, PHONE])
         page,
       }) => {
         await place.open(page, "plan");
-        await offer(page).getByRole("button", { name: W.use }).click();
+        await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
         await expect(sheet(page).getByTestId("claude-plan-chosen")).toBeVisible();
         await wholeSheet(page);
         await expect(page).toHaveScreenshot(`plan-chosen-${where}-dark-${size.name}.png`);
@@ -191,7 +195,9 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
         await expect(link).toHaveAttribute("target", "_blank");
         await expect(offer(page)).toContainText(`(${W.offerWhere})`);
         // Nothing to use, and no field: nothing of a sign-in is ever asked for here.
-        await expect(offer(page).getByRole("button", { name: W.use })).toHaveCount(0);
+        await expect(
+          offer(page).getByRole("button", { name: W.useFound, exact: true }),
+        ).toHaveCount(0);
         await expect(offer(page).getByRole("textbox")).toHaveCount(0);
         const asked = (await sentOf(page, "checkClaudeCode")).length;
         await offer(page).getByRole("button", { name: W.checkAgain }).click();
@@ -206,10 +212,14 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       page,
     }) => {
       await place.open(page, "plan");
+      // What changes for the bot, behind the found row's "i".
+      await offer(page)
+        .getByRole("button", { name: `About ${W.changesTitle}` })
+        .click();
       await expect(offer(page).getByTestId("claude-plan-changes").getByRole("listitem")).toHaveText(
         [...W.changes],
       );
-      await offer(page).getByRole("button", { name: W.use }).click();
+      await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
       await expect(sheet(page).getByTestId("claude-plan-chosen")).toContainText(
         W.planChosen("max"),
       );
@@ -319,7 +329,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     page,
   }) => {
     await PLACES[2]!.open(page, "plan");
-    await offer(page).getByRole("button", { name: W.use }).click();
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
     await expect(done(page)).toContainText(W.tryIt);
     expect(await sentOf(page, "useClaudeCode")).toEqual([
@@ -334,7 +344,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     page,
   }) => {
     await PLACES[2]!.open(page, "plan");
-    await offer(page).getByRole("button", { name: W.use }).click();
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
     const connect = page.getByTestId("bot-settings").locator("[data-bs-connect]");
     await page.getByTestId("bot-settings").getByRole("button", { name: /^Back/ }).first().click();
@@ -350,7 +360,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
 
   test("F-644: a refused Undo says why and keeps its Undo", async ({ page }) => {
     await PLACES[2]!.open(page, "undorefused");
-    await offer(page).getByRole("button", { name: W.use }).click();
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await done(page).getByRole("button", { name: W.undo }).click();
     await expect(done(page).getByRole("alert")).toHaveText("The gateway refused the change.");
     await expect(done(page).getByRole("button", { name: W.undo })).toBeEnabled();
@@ -360,7 +370,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     page,
   }) => {
     await PLACES[2]!.open(page, "unconfirmed");
-    await offer(page).getByRole("button", { name: W.use }).click();
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await done(page).getByRole("button", { name: W.undo }).click();
     await expect(done(page)).toContainText(W.undone("Otto", NOT_RESTORED));
     await expect(done(page).getByRole("button", { name: W.undo })).toBeEnabled();
@@ -436,8 +446,39 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     page,
   }) => {
     await PLACES[2]!.open(page, "plan");
-    await offer(page).getByRole("button", { name: W.use }).click();
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
     await done(page).getByRole("button", { name: W.undo }).click();
     await expect(done(page)).toHaveText(W.undone("Otto", RESTORED));
+  });
+
+  for (const place of [PLACES[0]!, PLACES[2]!])
+    for (const claude of ["plan", "not-found", "signed-out", "unavailable"])
+      test(`F-644: ${place.name}: a key being typed stays, with its focus, when the check answers ${claude} late`, async ({
+        page,
+      }) => {
+        await place.open(page, `${claude}&claudelate=1`);
+        await page.getByText("Use an API key instead").click();
+        const key = page.getByTestId("api-key");
+        await key.click();
+        await key.pressSequentially("made-up-key");
+        await page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { answerClaudeCheck: () => void } }
+          ).clawtrateFixture.answerClaudeCheck(),
+        );
+        await expect
+          .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
+          .toBeGreaterThan(0);
+        if (claude !== "unavailable") await expect(offer(page)).toBeVisible();
+        await expect(key).toHaveValue("made-up-key");
+        await expect(key).toBeFocused();
+      });
+
+  test("F-644: after Use on a bot's Connect page, focus is on the result", async ({ page }) => {
+    await PLACES[2]!.open(page, "plan");
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
+    await expect(offer(page)).toBeFocused();
   });
 });

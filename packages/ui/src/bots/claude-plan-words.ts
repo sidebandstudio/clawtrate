@@ -15,18 +15,11 @@ export const CLAUDE_PLAN_WORDS = {
   checking: "Looking for Claude Code on this Mac…",
   signedIn: (plan: ClaudePlanName | null) =>
     plan
-      ? `Claude Code on this Mac is signed in to your Claude plan (${capitalised(plan)}).`
+      ? `Claude Code on this Mac is signed in to your Claude ${capitalised(plan)} plan.`
       : "Claude Code on this Mac is signed in to your Claude plan.",
-  notFound: "Claude Code wasn't found on the Mac that runs this gateway.",
-  install: "Install it as Anthropic describes, sign in with your Claude account, then check again.",
-  signedOut: "Sign in to Claude Code on the gateway Mac to use your plan.",
   otherSignIn: "Claude Code on this Mac is signed in another way, not with a Claude plan.",
-  signIn:
-    "In Terminal on this Mac, run claude auth login and sign in with your Claude account, then check again.",
   unknown: "Couldn't check sign-in.",
   unavailable: "This works in Clawtrate for Mac, for a gateway on the same Mac.",
-  setupLink: "Anthropic's setup instructions",
-  signInLink: "Signing in to Claude Code",
   checkAgain: "Check again",
   changesTitle: "What changes for the bot",
   changes: [
@@ -90,6 +83,9 @@ export const CLAUDE_PLAN_WORDS = {
   planChosen: (plan: ClaudePlanName | null) =>
     plan ? `Your Claude ${capitalised(plan)} plan` : "Your Claude plan",
   planChosenLine: "Through Claude Code on this Mac.",
+  /** The plan found, first on the page where a bot has no account: its row's grey line and button. */
+  foundLine: "Ready through Claude Code on this Mac.",
+  useFound: "Use",
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
 } as const;
