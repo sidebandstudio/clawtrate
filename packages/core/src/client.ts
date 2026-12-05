@@ -2,7 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
-import { CLAUDE_PROVIDER, type ClaudeCodeChange } from "./claude-code.ts";
+import { CLAUDE_PROVIDER, type ClaudeCodeChange, type ClaudeCodeHooks } from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -9857,19 +9857,30 @@ export class ClawtrateClient {
    * Create a bot. With `stamp` (where the person's screen was read), nothing is sent unless the
    * host still has that target and that gateway connected.
    */
-  async createBot(input: CreateBotInput, stamp?: GatewayStamp): Promise<CreatedBot> {
+  /** `guard`, when given, is asked right before each request goes out: a throw stops it there. */
+  async createBot(
+    input: CreateBotInput,
+    stamp?: GatewayStamp,
+    guard?: () => void,
+  ): Promise<CreatedBot> {
     const bound = stamp === undefined ? undefined : await this.requireSameGateway(stamp);
     // The connection the bot is made on: its guides go there or nowhere.
     const protocol = this.protocol;
     const epoch = this.epoch;
     const target = this.target;
     // Checked there: both known and current. The whole write stays bound to them.
-    const created = await this.accounts.createBot(input, bound);
+    const created = await this.accounts.createBot(input, bound, guard);
     const gatewayId = bound?.gatewayId ?? this.state.connection.gatewayId;
-    const request = (method: string, params: unknown) =>
-      protocol && this.protocol === protocol && this.epoch === epoch && this.target === target
-        ? this.request(method, params)
-        : Promise.reject(new Error(CONNECTION_CHANGED));
+    const request = (method: string, params: unknown) => {
+      if (!protocol || this.protocol !== protocol || this.epoch !== epoch || this.target !== target)
+        return Promise.reject(new Error(CONNECTION_CHANGED));
+      try {
+        guard?.();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      return this.request(method, params);
+    };
     // A bot made in Clawtrate gets the guides right away, as every bot does, on the connection it
     // was made on, once the gateway is known to be the one it was made on. It never fails the
     // creation.
@@ -9997,9 +10008,25 @@ export class ClawtrateClient {
   async useClaudeCode(
     botId: string,
     stamp: GatewayStamp,
+    hooks: ClaudeCodeHooks = {},
   ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
     await this.requireSameGateway(stamp);
-    return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+    return this.accounts.useClaudeCode(
+      botId,
+      this.guarded(this.sameConnection(stamp), hooks.guard),
+      hooks.ready,
+    );
+  }
+
+  /** `same`, then the caller's `guard`, before each request. */
+  private guarded(
+    same: (sent: boolean) => void,
+    guard: (() => void) | undefined,
+  ): (sent: boolean) => void {
+    return (sent) => {
+      same(sent);
+      guard?.();
+    };
   }
 
   /**
@@ -10010,9 +10037,12 @@ export class ClawtrateClient {
   async createClaudeCodeBot(
     input: { name: string; avatar: string | null; job?: string },
     stamp: GatewayStamp,
+    hooks: ClaudeCodeHooks = {},
   ): Promise<CreatedBot> {
     await this.requireSameGateway(stamp);
     const model = await this.accounts.claudeModelForNewBot();
+    // The caller's last word before the first write, after the wait for the catalog.
+    await hooks.ready?.();
     return this.createBot(
       {
         name: input.name,
@@ -10022,8 +10052,10 @@ export class ClawtrateClient {
         model,
         effort: null,
         ...(input.job === undefined ? {} : { job: input.job }),
+        onPlan: true,
       },
       stamp,
+      hooks.guard,
     );
   }
 
@@ -10031,9 +10063,13 @@ export class ClawtrateClient {
   async undoClaudeCode(
     change: ClaudeCodeChange,
     stamp: GatewayStamp,
+    hooks: Pick<ClaudeCodeHooks, "guard"> = {},
   ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
     await this.requireSameGateway(stamp);
-    return this.accounts.undoClaudeCode(change, this.sameConnection(stamp));
+    return this.accounts.undoClaudeCode(
+      change,
+      this.guarded(this.sameConnection(stamp), hooks.guard),
+    );
   }
 
   /** With `stamp`, as for `changeBotAccount`. */

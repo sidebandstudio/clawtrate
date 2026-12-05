@@ -374,5 +374,13 @@ export type ClaudeCodeMade = {
   notMoved: string | null;
 };
 
+/**
+ * What the desktop host hands the client for a write on the plan's route: `guard` is asked right
+ * before each request goes out (the page is the app's, the gateway still proven on this Mac, the
+ * connection the check ran on) and stops it with a throw; `ready` is awaited after the client's
+ * own reads, right before the first write, for the host to find the plan again.
+ */
+export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
+
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */
 export type ClaudeCodeUndo = { restored: boolean; kept: Array<"model" | "runtime"> };

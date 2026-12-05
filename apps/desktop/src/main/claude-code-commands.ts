@@ -17,6 +17,7 @@ import {
   type BridgeCommand,
   type ClaudeCodeChange,
   type ClaudeCodeCheck,
+  type ClaudeCodeHooks,
   type ClaudeCodeMade,
   type ClaudeCodeMove,
   type ClaudeCodeUndo,
@@ -65,14 +66,17 @@ export type ClaudeCodeClient = {
   useClaudeCode(
     botId: string,
     stamp: GatewayStamp,
+    hooks: ClaudeCodeHooks,
   ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }>;
   undoClaudeCode(
     change: ClaudeCodeChange,
     stamp: GatewayStamp,
+    hooks: Pick<ClaudeCodeHooks, "guard">,
   ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }>;
   createClaudeCodeBot(
     input: { name: string; avatar: string | null; job?: string },
     stamp: GatewayStamp,
+    hooks: ClaudeCodeHooks,
   ): Promise<CreatedBot>;
 };
 
@@ -189,16 +193,27 @@ export async function answerClaudeCodeCommand(
     return stillHere() ? host.moves.standing(gatewayId) : [];
   }
   if (gatewayId === null || !stillHere()) throw new Error(ELSEWHERE);
-  /** The plan found by this host's own check now, in this context still; else why not. */
-  const planNow = async (refused: string) => {
-    const found = await host.check!().catch(() => null);
+  // Asked by the client right before each request goes out, after every wait of its own: the
+  // context gone, nothing further is sent.
+  const guard = () => {
     if (!stillHere()) throw new Error(ELSEWHERE);
+  };
+  /** The plan found by this host's own check now, in this context before and after; else why. */
+  const planNow = async (refused: string) => {
+    guard();
+    const found = await host.check!().catch(() => null);
+    guard();
     if (found?.status !== "plan") throw new Error(refused);
     return found.plan;
   };
   const move = async (botId: string): Promise<ClaudeCodeMove> => {
-    const plan = await planNow(NO_PLAN_NOW);
-    const { change, applied } = await host.client.useClaudeCode(botId, command.stamp);
+    let plan: ClaudeCodeMove["plan"] = null;
+    // The plan found after the client's catalog read, right before the write.
+    const ready = async () => void (plan = await planNow(NO_PLAN_NOW));
+    const { change, applied } = await host.client.useClaudeCode(botId, command.stamp, {
+      guard,
+      ready,
+    });
     // Kept from here on, whatever happens next, so Undo stays.
     const kept = host.moves.add({
       change,
@@ -212,9 +227,11 @@ export async function answerClaudeCodeCommand(
   if (command.type === "createClaudeCodeBot") {
     const { name, avatar, job, stamp } = command;
     return host.moves.during(async (): Promise<ClaudeCodeMade> => {
-      await planNow(NO_PLAN_NOW_MADE);
       const input = { name, avatar, ...(job === undefined ? {} : { job }) };
-      const { botId, missing } = await host.client.createClaudeCodeBot(input, stamp);
+      const { botId, missing } = await host.client.createClaudeCodeBot(input, stamp, {
+        guard,
+        ready: async () => void (await planNow(NO_PLAN_NOW_MADE)),
+      });
       // A bot not made whole is left to New bot's own Finish, unmoved.
       if (missing.length > 0) return { botId, missing, move: null, notMoved: null };
       try {
@@ -228,7 +245,7 @@ export async function answerClaudeCodeCommand(
   if (!kept || kept.gatewayId !== gatewayId)
     throw new Error("This change wasn't made here, so there's nothing of it to put back.");
   return host.moves.during(async () => {
-    const undone = await host.client.undoClaudeCode(kept.change, command.stamp);
+    const undone = await host.client.undoClaudeCode(kept.change, command.stamp, { guard });
     if (undone.restored) host.moves.forget(command.id);
     if (!stillHere()) throw new Error(ELSEWHERE);
     return undone;

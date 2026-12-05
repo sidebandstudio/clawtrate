@@ -365,7 +365,26 @@ export type CreateBotInput = {
   verifyAccountModel?: boolean;
   /** What the person said the bot is for (New bot): written into its instructions (`bot-job.ts`). */
   job?: string;
+  /** Made on the person's Claude plan (#1657): a retry adopts only a creation made the same way. */
+  onPlan?: true;
 };
+
+/** What a creation was asked to make, and how: a retry in doubt adopts only the same draft. */
+const draftOf = (input: CreateBotInput, name: string) =>
+  JSON.stringify([
+    name,
+    input.onPlan === true,
+    input.provider,
+    input.model,
+    input.account,
+    input.effort,
+    input.job === undefined ? null : cleanJob(input.job),
+    input.avatar,
+  ]);
+
+/** A creation of that name is in doubt, and this press isn't its very draft: nothing is sent. */
+export const mayExistAlready = (name: string) =>
+  `A bot named ${name} may already have been made. Check your bots, then try again.`;
 
 /** Why a Refresh's answer is not given: it would be another gateway's, or another connection's. */
 const MODELS_GATEWAY_CHANGED = "The gateway changed while its models were looked for.";
@@ -436,6 +455,8 @@ export class AccountsEngine {
     picture: boolean;
     /** The job New bot was given, cleaned: written into the bot's instructions. */
     job?: string;
+    /** The draft and the way it was made (`draftOf`): what a retry in doubt must be. */
+    draft?: string;
   } | null = null;
   private readonly ctx: AccountsContext;
   /**
@@ -3078,6 +3099,7 @@ export class AccountsEngine {
     binding: WriteBinding | undefined,
     run: (ctx: AccountsContext, mark: WriteMark) => Promise<T>,
     dispatching?: () => void,
+    guard?: () => void,
   ): Promise<T> {
     const base = this.ctx;
     // This write's own mark and context: another write, refused or not, never touches them.
@@ -3106,19 +3128,31 @@ export class AccountsEngine {
         throw new WriteRetired(unknown);
       }
     };
+    // The caller's guard, right before each request goes out: its refusal is a request not sent.
+    const guarded = () => {
+      try {
+        guard?.();
+      } catch (error) {
+        if (error instanceof Error) Object.defineProperty(error, NOT_SENT, { value: true });
+        throw error;
+      }
+    };
     const ctx: AccountsContext = {
       ...base,
       request: async (method, params, options) => {
         await check();
+        guarded();
         dispatching?.();
         return base.request(method, params, options);
       },
       refreshBots: async () => {
         await check();
+        guarded();
         return base.refreshBots();
       },
       createMainTask: async (botId) => {
         await check();
+        guarded();
         return base.createMainTask(botId);
       },
       update: (change) => {
@@ -3188,7 +3222,12 @@ export class AccountsEngine {
     }
   }
 
-  async createBot(input: CreateBotInput, binding?: WriteBinding): Promise<CreatedBot> {
+  /** `guard`, when given, is asked right before each request goes out: a throw stops it there. */
+  async createBot(
+    input: CreateBotInput,
+    binding?: WriteBinding,
+    guard?: () => void,
+  ): Promise<CreatedBot> {
     requireModelId(input.model);
     // The picker read already under way is answered before anything is written: a new bot's
     // writes and first task never overlap it (the gateway refuses them alongside each other).
@@ -3196,7 +3235,7 @@ export class AccountsEngine {
     // And a Refresh under way, whole: an account read can take the picker's place in the wait
     // while the refresh it held back is still to ask (#565).
     await this.refreshing?.promise.catch(() => {});
-    return this.boundTo(binding, (ctx, mark) => this.create(ctx, input, mark));
+    return this.boundTo(binding, (ctx, mark) => this.create(ctx, input, mark), undefined, guard);
   }
 
   private async create(
@@ -3220,6 +3259,10 @@ export class AccountsEngine {
       (previous.name !== name || this.planned?.name !== name)
     )
       throw new Error(`Check whether ${previous.name} was created before making another bot.`);
+    const draft = draftOf(input, name);
+    // In doubt, only the very same draft, made the same way, may look for and adopt that bot.
+    if (previous?.status === "failed" && previous.uncertain && this.planned?.draft !== draft)
+      throw new Error(mayExistAlready(name));
     const retryPlan = previous?.status === "failed" && previous.uncertain ? this.planned : null;
     let ref: ModelRef = retryPlan?.ref ?? {
       provider: input.provider,
@@ -3246,6 +3289,7 @@ export class AccountsEngine {
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
       ...(job ? { job } : {}),
+      draft,
     };
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
@@ -3337,6 +3381,8 @@ export class AccountsEngine {
         // Only a refusal that establishes nothing was written ends here. Anything else (no
         // answer, a dropped connection, "saved but not applied") may have made the bot.
         if (isCertainRefusal(error)) return failed(error, false);
+        // Stopped by the caller's guard before it went out: nothing was asked, nothing made.
+        if (error instanceof Error && Object.hasOwn(error, NOT_SENT)) return failed(error, false);
         botId = await this.findMade(ctx, name, mark);
         if (!botId) return failed(error, true);
       }
@@ -4122,6 +4168,7 @@ export class AccountsEngine {
   async useClaudeCode(
     botId: string,
     beforeSend?: (sent: boolean) => void,
+    ready?: () => Promise<void>,
   ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
     this.requireAdmin("Changing a bot's settings");
     const { ctx, check } = this.checked(beforeSend);
@@ -4133,6 +4180,8 @@ export class AccountsEngine {
       current,
     );
     if (!model) throw new Error("The gateway lists no Claude models for this bot.");
+    // The caller's last word before the write, after the wait for the catalog (#1657).
+    await ready?.();
     let refused: "bot" | "name" | "size" | "source" | null = null;
     // Kept from the moment the gateway took the write (or may have), so it outlives a failed read.
     let taken: ClaudeCodeChange | null = null;

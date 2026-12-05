@@ -5,7 +5,7 @@
 // patch held to its base hash, and `models.list`.
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
-import { AccountsEngine } from "../src/accounts-engine.ts";
+import { AccountsEngine, mayExistAlready } from "../src/accounts-engine.ts";
 import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
@@ -23,6 +23,10 @@ import {
   undoClaudeCodeRoute,
   type ClaudeCodeChange,
 } from "../src/claude-code.ts";
+
+import { gatewayStamp } from "../src/types.ts";
+import { accountsClient } from "./accounts-fake.ts";
+import { GatewayError } from "./fake-gateway.ts";
 
 type Raw = Record<string, unknown>;
 
@@ -566,5 +570,129 @@ describe("a bot made on the plan", () => {
       job: "Plans trips",
       stamp,
     });
+  });
+});
+
+describe("the writes of a bot made or moved on the plan", () => {
+  const SONNET = {
+    id: "claude-sonnet-5-5",
+    provider: "anthropic",
+    thinkingLevels: [],
+    available: true,
+  };
+  const ready = async () => {
+    const at = await accountsClient();
+    at.fake.fullCatalog.anthropic = [SONNET];
+    return { ...at, stamp: gatewayStamp(at.client.state.connection) };
+  };
+  const held = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((done) => (release = done));
+    return { promise, release };
+  };
+  const waitFor = async (check: () => boolean) => {
+    for (let tries = 0; !check(); tries++) {
+      if (tries > 200) throw new Error("never came");
+      await new Promise((done) => setTimeout(done, 5));
+    }
+  };
+
+  it("F-644: the host's guard is asked right before each write: gone during the catalog read, nothing goes out", async () => {
+    const { client, fake, stamp } = await ready();
+    let here = true;
+    const guard = () => {
+      if (!here) throw new Error("This works in Clawtrate for Mac, for a gateway on the same Mac.");
+    };
+    // Made on the plan: the catalog's answer held while the page goes.
+    const catalog = held();
+    fake.holdFull = catalog.promise;
+    const made = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { guard });
+    await waitFor(() => fake.gateway.calls("models.list").length > 0);
+    here = false;
+    catalog.release();
+    await expect(made).rejects.toThrow("for a gateway on the same Mac");
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    // Moved: the proof drops during the move's own catalog read; no config.patch goes.
+    here = true;
+    const again = held();
+    fake.holdFull = again.promise;
+    const reads = fake.gateway.calls("models.list").length;
+    const moved = client.useClaudeCode("otto", stamp, { guard });
+    await waitFor(() => fake.gateway.calls("models.list").length > reads);
+    here = false;
+    again.release();
+    await expect(moved).rejects.toThrow("for a gateway on the same Mac");
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: the guard stops the new bot's first task too, once the bot is made", async () => {
+    const { client, fake, stamp } = await ready();
+    let here = true;
+    const create = fake.gateway.handlers["agents.create"]!;
+    fake.gateway.handlers["agents.create"] = async (params) => {
+      const answer = await create(params);
+      here = false;
+      return answer;
+    };
+    const guard = () => {
+      if (!here) throw new Error("gone");
+    };
+    await client
+      .createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { guard })
+      .catch(() => null);
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: a creation in doubt is adopted only by its very draft, made the same way: never by the plan's offer of that name", async () => {
+    const { client, fake, accounts, stamp } = await ready();
+    const create = fake.gateway.handlers["agents.create"]!;
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    const pine = {
+      name: "Pine",
+      avatar: null,
+      account: "acme:work",
+      provider: "acme",
+      model: "dev-1",
+      effort: null,
+      job: "Waters the plants",
+    };
+    await expect(client.createBot(pine, stamp)).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ status: "failed", uncertain: true });
+    fake.gateway.handlers["agents.create"] = create;
+    const sent = fake.gateway.calls("agents.create").length;
+    // Pine through the plan, with another job: refused before anything goes out.
+    await expect(
+      client.createClaudeCodeBot({ name: "Pine", avatar: null, job: "Plans trips" }, stamp),
+    ).rejects.toThrow(mayExistAlready("Pine"));
+    expect(fake.gateway.calls("agents.create")).toHaveLength(sent);
+    // The same Create again, the very same draft, may look for its bot and make it.
+    expect((await client.createBot(pine, stamp)).botId).toBe("pine");
+    client.stop();
+  });
+
+  it("F-644: two presses, or two windows, make one bot", async () => {
+    const { client, fake, stamp } = await ready();
+    const create = fake.gateway.handlers["agents.create"]!;
+    const out = held();
+    fake.gateway.handlers["agents.create"] = async (params) => {
+      await out.promise;
+      return create(params);
+    };
+    const first = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp);
+    await waitFor(() => fake.gateway.calls("agents.create").length > 0);
+    // Each window's host asks the one client: the second press, from either, is refused.
+    await expect(client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp)).rejects.toThrow(
+      "A bot is already being created.",
+    );
+    out.release();
+    expect((await first).botId).toBe("pine");
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
   });
 });

@@ -288,6 +288,8 @@ function host(
     undo?: "refused";
     /** What of a bot made on the plan didn't land. */
     missing?: Array<"task" | "identity">;
+    /** Holds the client's own catalog read, before its write, as the real one waits for it. */
+    catalog?: Promise<void>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -297,16 +299,25 @@ function host(
     state,
     gatewayOnThisMac: () =>
       at.proved && state.connection.status === "connected" && state.connection.gatewayUrl !== null,
-    useClaudeCode: async (botId) => {
+    // As the real client: its catalog read, the host's last word, then the guard right before
+    // the write goes out; a write is recorded only once it went.
+    useClaudeCode: async (botId, _stamp, { guard, ready }) => {
+      await options.catalog;
+      await ready?.();
+      guard?.();
       calls.push(`use ${botId}`);
       return { change: { ...CHANGE, botId }, applied: options.applied ?? "yes" };
     },
-    undoClaudeCode: async (change) => {
+    undoClaudeCode: async (change, _stamp, { guard }) => {
+      guard?.();
       calls.push(`undo ${change.botId}`);
       if (options.undo === "refused") throw new Error("The gateway refused the change.");
       return { kept: [], restored: true };
     },
-    createClaudeCodeBot: async ({ name }) => {
+    createClaudeCodeBot: async ({ name }, _stamp, { guard, ready }) => {
+      await options.catalog;
+      await ready?.();
+      guard?.();
       calls.push(`make ${name}`);
       return { botId: name.toLowerCase(), missing: options.missing ?? [] };
     },
@@ -457,13 +468,53 @@ describe("the commands on the desktop host", () => {
     }
   });
 
+  it("F-644: nothing is written for a page or a proof gone while the client read its catalog, for the move and for a bot made on the plan", async () => {
+    for (const command of [use(), make()])
+      for (const change of ["page", "proof"] as const) {
+        const catalog = deferred<void>();
+        let shown = true;
+        let checks = 0;
+        const at = host({
+          catalog: catalog.promise,
+          check: async () => {
+            checks++;
+            return PLAN_FOUND;
+          },
+        });
+        const asked = answerClaudeCodeCommand(command, at.parts, () => shown);
+        // The catalog answer held while the page goes or the proof drops, then released.
+        if (change === "page") shown = false;
+        else at.at.proved = false;
+        catalog.resolve();
+        await expect(asked).rejects.toThrow(ELSEWHERE);
+        expect(at.calls).toEqual([]);
+        // No probe either: the context is checked before it starts.
+        expect(checks).toBe(0);
+      }
+  });
+
+  it("F-644: the plan is found after the client's own reads, right before its first write", async () => {
+    const catalog = deferred<void>();
+    let signedIn = true;
+    const at = host({
+      catalog: catalog.promise,
+      check: async () =>
+        signedIn ? PLAN_FOUND : { status: "signed-out", version: null, plan: null },
+    });
+    const moved = answerClaudeCodeCommand(use(), at.parts, page);
+    signedIn = false;
+    catalog.resolve();
+    await expect(moved).rejects.toThrow(NO_PLAN_NOW);
+    expect(at.calls).toEqual([]);
+  });
+
   it("F-644: a page left while its move is out finds the move standing when it comes back, with its Undo", async () => {
     const held = deferred<void>();
     const at = host();
     const useClaudeCode = at.parts.client.useClaudeCode;
-    at.parts.client.useClaudeCode = async (botId, stamp) => {
+    at.parts.client.useClaudeCode = async (botId, stamp, hooks) => {
       await held.promise;
-      return useClaudeCode(botId, stamp);
+      return useClaudeCode(botId, stamp, hooks);
     };
     void answerClaudeCodeCommand(use(), at.parts, page);
     // The page that asked is gone; the one opened next asks what stands, which waits for the move.
@@ -481,8 +532,8 @@ describe("the commands on the desktop host", () => {
     let shown = true;
     const at = host();
     const useClaudeCode = at.parts.client.useClaudeCode;
-    at.parts.client.useClaudeCode = async (botId, stamp) => {
-      const done = await useClaudeCode(botId, stamp);
+    at.parts.client.useClaudeCode = async (botId, stamp, hooks) => {
+      const done = await useClaudeCode(botId, stamp, hooks);
       shown = false;
       return done;
     };
@@ -588,8 +639,8 @@ describe("the commands on the desktop host", () => {
     let shown = true;
     const left = host();
     const createClaudeCodeBot = left.parts.client.createClaudeCodeBot;
-    left.parts.client.createClaudeCodeBot = async (input, stamp) => {
-      const made = await createClaudeCodeBot(input, stamp);
+    left.parts.client.createClaudeCodeBot = async (input, stamp, hooks) => {
+      const made = await createClaudeCodeBot(input, stamp, hooks);
       shown = false;
       return made;
     };
