@@ -110,6 +110,7 @@ describe("the iOS job lists", () => {
       const open = [expect.stringMatching(/^F-666:/), expect.stringMatching(/^F-667:/)];
       expect(selected(duoPattern(), titles)).toEqual([
         ...open,
+        expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
         expect.stringMatching(/^F-622 F-665:/),
       ]);
