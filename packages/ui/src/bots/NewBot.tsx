@@ -6,6 +6,7 @@
 import type {
   AccountsState,
   Bot,
+  ClaudePlanName,
   ConnectionState,
   GatewayAccount,
   HostInfo,
@@ -226,14 +227,15 @@ export function NewBot({
     });
   };
   // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
-  const [onPlan, setOnPlan] = useState(false);
+  /** The person's Claude plan chosen as the account (#1657), with its name when recognised. */
+  const [onPlan, setOnPlan] = useState<{ plan: ClaudePlanName | null } | null>(null);
   // The bot Create made on the plan: the host's card for it takes the sheet's place.
   const [madeOnPlan, setMadeOnPlan] = useState<{ botId: string; notMoved: string | null } | null>(
     null,
   );
   const [planError, setPlanError] = useState<string | null>(null);
   const chooseFirstAccount = (account: string) => {
-    setOnPlan(false);
+    setOnPlan(null);
     setSignedIn(account);
     keepFirstDraft(draft.name, account);
   };
@@ -609,7 +611,7 @@ export function NewBot({
     value === GATEWAY_CHOICE && gw ? gw.model : firstModel(accounts, forProvider);
 
   function choose(value: string) {
-    setOnPlan(false);
+    setOnPlan(null);
     const nextProvider = providerOf(value);
     setDraft((was) => {
       const keepModel = nextProvider && providerOf(was.account) === nextProvider ? was.model : null;
@@ -884,8 +886,8 @@ export function NewBot({
     <ClaudePlanOffer
       target={{
         kind: "choose",
-        onChoose: () => {
-          setOnPlan(true);
+        onChoose: (plan) => {
+          setOnPlan({ plan });
           setPlanError(null);
           if (first) setFirstConnect(false);
           focusStep();
@@ -896,10 +898,18 @@ export function NewBot({
     />
   );
   /** The plan as the chosen account, before Create. */
-  const planChosen = (
-    <Note icon={<CheckIcon />} testId="claude-plan-chosen">
-      <p>{CLAUDE_PLAN_WORDS.planChosen}</p>
-    </Note>
+  const planChosen = onPlan && (
+    <ul className="b-choices" data-testid="claude-plan-chosen">
+      <li>
+        <div className="b-choice" role="radio" aria-checked="true">
+          <span className="b-choice-text">
+            <span className="b-choice-title">{CLAUDE_PLAN_WORDS.planChosen(onPlan.plan)}</span>
+            <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.planChosenLine}</span>
+          </span>
+          <CheckIcon className="b-tick" />
+        </div>
+      </li>
+    </ul>
   );
   const planFailed = planError !== null && (
     <Note tone="danger" testId="create-failed">

@@ -9,7 +9,13 @@
 // person does, in Claude Code itself, with a link to Claude Code's own page in their browser.
 // Nothing here signs in, and nothing of a sign-in is ever asked for.
 
-import type { Bot, ClaudeCodeMove, ClaudeCodeUndo, ConnectionState } from "@clawtrate/core";
+import type {
+  Bot,
+  ClaudeCodeMove,
+  ClaudeCodeUndo,
+  ClaudePlanName,
+  ConnectionState,
+} from "@clawtrate/core";
 import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
@@ -28,7 +34,7 @@ import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
   /** The account of a bot being made (first-bot setup, New bot): chosen here, made by Create. */
-  | { kind: "choose"; onChoose: () => void }
+  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null) => void }
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
@@ -70,7 +76,7 @@ function Offer({
 
   const use = async () => {
     if (target.kind === "choose") {
-      target.onChoose();
+      target.onChoose(check.plan);
       return;
     }
     setWorking(true);
@@ -176,18 +182,24 @@ function Offer({
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else
+  } else {
+    // Not found, signed out and another sign-in are states, not warnings: the plain card, no icon.
+    const [line, hint] =
+      check.status === "not-found"
+        ? [W.offerNotFound, W.offerNotFoundHint]
+        : check.status === "signed-out"
+          ? [W.offerSignedOut, W.offerSignedOutHint]
+          : check.status === "other"
+            ? [W.otherSignIn, W.offerOtherHint]
+            : [W.unknown, null];
     body = (
-      <Note tone="warn" testId="claude-plan-status">
-        <p>
-          {check.status === "not-found"
-            ? W.offerNotFound
-            : check.status === "signed-out"
-              ? W.offerSignedOut
-              : check.status === "other"
-                ? W.offerOther
-                : W.unknown}
-        </p>
+      <Note
+        tone={check.status === "unknown" ? "warn" : undefined}
+        icon={check.status === "unknown" ? undefined : false}
+        testId="claude-plan-status"
+      >
+        <p>{line}</p>
+        {hint && <p className="b-hint">{hint}</p>}
         <div className="b-actions">
           {check.status === "not-found"
             ? link(SETUP_PAGE, W.offerSetupLink)
@@ -198,6 +210,7 @@ function Offer({
         </div>
       </Note>
     );
+  }
 
   return (
     <section className="b-plan-offer" data-testid="claude-plan-offer" aria-label={W.title}>
@@ -326,10 +339,11 @@ function MadeCard({
         {!undone.throughProgram && undone.kept.length === 0 && nextSteps}
       </Note>
     );
+  // Made, then never moved onto the plan: it isn't on it, and has no account yet.
   if (notMoved !== null)
     return (
-      <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-done">
-        <p role="alert">{notMoved}</p>
+      <Note testId="claude-plan-done">
+        <p role="status">{W.madeNotMoved(name)}</p>
         {nextSteps}
       </Note>
     );

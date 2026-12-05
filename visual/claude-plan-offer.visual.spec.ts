@@ -104,7 +104,9 @@ const sentOf = (page: Page, type: string) =>
 /** Chooses the plan as the account, then presses the sheet's own Create. */
 async function chooseAndCreate(page: Page) {
   await offer(page).getByRole("button", { name: W.use }).click();
-  await expect(sheet(page).getByTestId("claude-plan-chosen")).toHaveText(W.planChosen);
+  const chosen = sheet(page).getByTestId("claude-plan-chosen");
+  await expect(chosen).toContainText(W.planChosen("max"));
+  await expect(chosen).toContainText(W.planChosenLine);
   await sheet(page).getByTestId("create").click();
   await expect(done(page)).toBeVisible();
 }
@@ -164,16 +166,26 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(offer(page)).toHaveCount(0);
     });
 
-    for (const [claude, line, href] of [
-      ["not-found", W.offerNotFound, "https://code.claude.com/docs/en/setup"],
-      ["signed-out", W.offerSignedOut, "https://code.claude.com/docs/en/authentication"],
-      ["other", W.offerOther, "https://code.claude.com/docs/en/authentication"],
+    for (const [claude, line, hint, href] of [
+      ["not-found", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
+      [
+        "signed-out",
+        W.offerSignedOut,
+        W.offerSignedOutHint,
+        "https://code.claude.com/docs/en/authentication",
+      ],
+      ["other", W.otherSignIn, W.offerOtherHint, "https://code.claude.com/docs/en/authentication"],
     ] as const)
       test(`F-644: ${place.name}, Claude Code ${claude}: one sentence of what to do, Claude Code's own page in the browser, and Check again`, async ({
         page,
       }) => {
         await place.open(page, claude);
-        await expect(offer(page)).toContainText(line);
+        const status = offer(page).getByTestId("claude-plan-status");
+        await expect(status).toContainText(line);
+        await expect(status).toContainText(hint);
+        // A state, not a warning: the plain card, with no icon.
+        await expect(status).not.toHaveAttribute("data-tone");
+        await expect(status.locator("> .icon")).toHaveCount(0);
         const link = offer(page).getByRole("link");
         await expect(link).toHaveAttribute("href", href);
         await expect(link).toHaveAttribute("target", "_blank");
@@ -198,7 +210,9 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
         [...W.changes],
       );
       await offer(page).getByRole("button", { name: W.use }).click();
-      await expect(sheet(page).getByTestId("claude-plan-chosen")).toHaveText(W.planChosen);
+      await expect(sheet(page).getByTestId("claude-plan-chosen")).toContainText(
+        W.planChosen("max"),
+      );
       // Chosen, not made: nothing went to the host but its check.
       expect(await sentOf(page, "createClaudeCodeBot")).toEqual([]);
       expect(await sentOf(page, "useClaudeCode")).toEqual([]);
@@ -239,6 +253,66 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await chooseAndCreate(page).catch(() => {});
     await expect(sheet(page).getByRole("button", { name: /^Finish / })).toBeVisible();
     await expect(done(page)).toHaveCount(0);
+  });
+
+  test("F-644: Finish of a bot made on the plan moves that bot onto it, once, and lands on its card", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      "scene=first-bot&access=admin&accounts=none&gatewayName=New%20gateway&claude=plan&create=partial",
+      "dark",
+    );
+    await chooseAndCreate(page).catch(() => {});
+    await sheet(page)
+      .getByRole("button", { name: /^Finish / })
+      .click();
+    await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Juniper", "max"));
+    await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
+    const made = (await sentOf(page, "createBot"))[0] as { name?: string } | undefined;
+    const moved = await sentOf(page, "useClaudeCode");
+    expect(moved).toHaveLength(1);
+    expect(moved[0]!.botId).toBe((await sentOf(page, "finishBot"))[0]!.botId);
+    expect(made?.name).toBe("Juniper");
+  });
+
+  test("F-644: Finish of a bot made on the plan, the plan gone before the move: it says the bot isn't on the plan, with the app's next steps", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      "scene=first-bot&access=admin&accounts=none&gatewayName=New%20gateway&claude=moverefused&create=partial",
+      "dark",
+    );
+    await chooseAndCreate(page).catch(() => {});
+    await sheet(page)
+      .getByRole("button", { name: /^Finish / })
+      .click();
+    await expect(done(page).getByRole("status")).toHaveText(W.madeNotMoved("Juniper"));
+    await expect(done(page).getByRole("button", { name: W.connectAccount })).toBeVisible();
+    await expect(done(page).getByRole("button", { name: W.deleteBot })).toBeVisible();
+    await expect(done(page).getByRole("button", { name: W.undo })).toHaveCount(0);
+    expect(await sentOf(page, "useClaudeCode")).toHaveLength(1);
+  });
+
+  test("F-644: Finish of an ordinary bot left unfinished moves nothing onto the plan", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&claude=plan&create=partial`,
+      "dark",
+    );
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
+    await page.getByTestId("create").click();
+    await page.getByTestId("create-partial").getByRole("button", { name: "Finish Viral" }).click();
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await sentOf(page, "finishBot")).toHaveLength(1);
+    expect(await sentOf(page, "useClaudeCode")).toEqual([]);
   });
 
   test("F-644: a bot's Connect page moves that bot, with Undo and no Message (its conversation is beside it)", async ({

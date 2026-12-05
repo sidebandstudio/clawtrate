@@ -1391,6 +1391,10 @@ export function createFixtureBridge(
         },
         view,
       )) as Pick<ClaudeCodeMade, "botId" | "missing">;
+      // The engine's record of the creation says it was made on the plan, as the host's does.
+      const creation = state.accounts.creation;
+      if (creation?.botId === made.botId)
+        set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
       if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
       const move = claudeCode(
         { type: "useClaudeCode", botId: made.botId, stamp: gatewayStamp(state.connection) },

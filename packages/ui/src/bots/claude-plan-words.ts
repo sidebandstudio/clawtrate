@@ -61,12 +61,15 @@ export const CLAUDE_PLAN_WORDS = {
   // Where a person with no account that can answer is stuck (first-bot setup, New bot, and the
   // Connect page a message that couldn't run leads to): the same choice, and one plain sentence
   // for what they do when Claude Code isn't there or isn't signed in.
-  offerNotFound:
-    "To use your Claude plan instead, install Claude Code on this Mac and sign in to it there, then come back and press Check again.",
-  offerSignedOut:
-    "To use your Claude plan instead, sign in to Claude Code on this Mac, in Claude Code itself, then come back and press Check again.",
-  offerOther:
-    "Claude Code on this Mac is signed in another way, not with a Claude plan. To use your plan instead, sign in to it with your Claude account, in Claude Code itself, then come back and press Check again.",
+  // The state first, then in grey what to do (the product desk's words, rule 9).
+  offerNotFound: "Claude Code wasn't found on this Mac.",
+  offerNotFoundHint:
+    "To use your Claude plan, install Claude Code and sign in to it, then press Check again.",
+  offerSignedOut: "Claude Code on this Mac isn't signed in.",
+  offerSignedOutHint:
+    "To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  offerOtherHint:
+    "To use your plan, sign in with your Claude account in Claude Code itself, then press Check again.",
   offerSetupLink: "Claude Code's setup page",
   offerSignInLink: "Signing in to Claude Code",
   /** Said beside each link: where it goes, and that it leaves Clawtrate. */
@@ -79,9 +82,14 @@ export const CLAUDE_PLAN_WORDS = {
     `${name} is no longer on your Claude plan, and has no account that can answer yet.`,
   /** Undo of a bot made on the plan, where the gateway's own default still routes its model. */
   undoneMadeDefault: (name: string) =>
-    `${name} no longer has its own setting for your Claude plan. It still runs through Claude Code because this gateway's default does.`,
-  /** The plan chosen as the account of a bot not made yet (first-bot setup, New bot). */
-  planChosen: "Uses your Claude plan, through Claude Code on this Mac.",
+    `${name} no longer has its own setting for your Claude plan. It still runs through Claude Code, because that is this gateway's default.`,
+  /** A bot made on the plan that was never moved onto it (the plan gone before the move). */
+  madeNotMoved: (name: string) =>
+    `${name} isn't on your Claude plan, and has no account that can answer yet.`,
+  /** The plan chosen as the account of a bot not made yet (first-bot setup, New bot): a row. */
+  planChosen: (plan: ClaudePlanName | null) =>
+    plan ? `Your Claude ${capitalised(plan)} plan` : "Your Claude plan",
+  planChosenLine: "Through Claude Code on this Mac.",
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
 } as const;
