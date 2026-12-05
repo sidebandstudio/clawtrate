@@ -59,6 +59,7 @@ import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { T3CodeConnect } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { CreditsPane } from "./CreditsPane.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -221,7 +222,13 @@ function DeviceSwitch({
  * chats from Discord, Telegram and other channels are listed, off by default (F-519), and
  * whether sessions other tools opened are listed, off by default (F-563).
  */
-function AdvancedPane({ announce }: { announce: (text: string) => void }) {
+function AdvancedPane({
+  announce,
+  onOpenCredits,
+}: {
+  announce: (text: string) => void;
+  onOpenCredits: () => void;
+}) {
   const commands = useShowCommands();
   const thinking = useShowThinking();
   const send = useCommand();
@@ -321,6 +328,17 @@ function AdvancedPane({ announce }: { announce: (text: string) => void }) {
         </div>
       )}
       <GatewayBotSwitch announce={announce} />
+      <div className="credits-entry-row">
+        <button
+          type="button"
+          className="credits-open-button"
+          data-testid="credits-open"
+          onClick={onOpenCredits}
+        >
+          <span>Credits and licenses</span>
+          <ChevronIcon />
+        </button>
+      </div>
     </>
   );
 }
@@ -878,6 +896,7 @@ export function Settings({
   );
   // On a phone the list comes first; a section replaces it.
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
+  const [showCredits, setShowCredits] = useState(false);
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
   const [announcer, announce] = useAnnouncer();
@@ -886,9 +905,22 @@ export function Settings({
     // Focus the mounted heading during navigation, before the next key can reach a control.
     flushSync(() => {
       setSectionState(next);
+      setShowCredits(false);
       setPane("section");
     });
     dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  };
+  const openCredits = () => {
+    flushSync(() => {
+      setShowCredits(true);
+    });
+    dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  };
+  const closeCredits = () => {
+    flushSync(() => {
+      setShowCredits(false);
+    });
+    dialogRef.current?.querySelector<HTMLElement>('[data-testid="credits-open"]')?.focus();
   };
   const { forget, failure: forgetProblem } = useForget();
   const stageThisComputer = useContext(ThisComputerStage);
@@ -1278,12 +1310,29 @@ export function Settings({
                       ),
                     }
                   : section === "advanced"
-                    ? {
-                        title: "Advanced",
-                        back: toNav,
-                        foot: null,
-                        body: <AdvancedPane announce={announce} />,
-                      }
+                    ? showCredits
+                      ? {
+                          title: "Credits and licenses",
+                          back: (
+                            <button
+                              type="button"
+                              className="icon-button b-back"
+                              aria-label="Back to Advanced"
+                              data-testid="credits-back"
+                              onClick={closeCredits}
+                            >
+                              <BackIcon />
+                            </button>
+                          ),
+                          foot: null,
+                          body: <CreditsPane />,
+                        }
+                      : {
+                          title: "Advanced",
+                          back: toNav,
+                          foot: null,
+                          body: <AdvancedPane announce={announce} onOpenCredits={openCredits} />,
+                        }
                     : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
     const view = section === "openclaw" ? openClawSection : shown;
     content = (

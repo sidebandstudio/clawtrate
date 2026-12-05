@@ -19,6 +19,7 @@
     - text: Show the gateway's own bot
     - button "About Show the gateway's own bot"
     - switch "Show the gateway's own bot"
+    - button "Credits and licenses"
   - status
 - region "Conversation":
   - button "Back to bots"
