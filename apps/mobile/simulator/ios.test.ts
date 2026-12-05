@@ -9683,7 +9683,9 @@ describe("the iOS app", () => {
         waitFor(lit(SAMPLE_REPLY)),
         see(lit(sent)),
       ]);
-      expect((await layout(SAMPLE_REPLY)).get(SAMPLE_REPLY)).toHaveLength(1);
+      // Maestro can report the same text on both the bubble and its child.
+      // The chat started with one bot bubble and a send should add just one.
+      expect((await layout()).get("turn-bot")).toHaveLength(2);
       await take("chat");
       await steps("sample-settings", [
         tap({ id: "back", text: "Back to bots" }),
