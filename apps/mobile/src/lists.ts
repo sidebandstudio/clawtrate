@@ -4,8 +4,11 @@
 import {
   botMainConversation,
   gatewayBotHidden,
+  gatewayStamp,
   listedBots,
   listedTasks,
+  sameStamp,
+  threadChip,
   tasksUnderBot,
   taskWithoutQuietLines,
   updateNoticeScope,
@@ -13,6 +16,7 @@ import {
   type ClawtrateState,
   type SidebarPrefs,
   type Task,
+  type ThreadLink,
 } from "@clawtrate/core";
 import { gatewayOwnsUnread } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "../../../packages/ui/src/arrangement.ts";
@@ -29,6 +33,7 @@ import {
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -148,6 +153,29 @@ export function homeArrangement(
     ? fromSidebar(arrangement, arrangement.order.length ? "manual" : "recent")
     : DEFAULT_PREFS;
   return arrange(listedBots(state, kept), listedTasks(state, kept), prefs);
+}
+
+/** The same bots as Home, and only conversations confirmed on the current gateway. */
+export function homeThreadList(state: ClawtrateState, kept: string | null) {
+  const stamp = gatewayStamp(state.connection);
+  const bots = listedBots(state, kept);
+  return {
+    gatewayId: stamp.gatewayId,
+    bots,
+    tasks: sameStamp(stamp, state.discovery.tasksRead) ? listedThreads(bots, state.tasksByBot) : [],
+  };
+}
+
+/** Recheck against the list at the time of the press. An old chip cannot widen the list. */
+export function openHomeThread(
+  state: ClawtrateState,
+  kept: string | null,
+  link: ThreadLink,
+  selectTask: (botId: string, key: string) => void,
+): void {
+  const { gatewayId, tasks } = homeThreadList(state, kept);
+  const chip = threadChip(link, "", gatewayId, tasks);
+  if (chip.state === "open") selectTask(chip.botId, chip.key);
 }
 
 /**

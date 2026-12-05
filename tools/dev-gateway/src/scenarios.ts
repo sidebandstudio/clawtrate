@@ -76,18 +76,33 @@ export const SEND_KEYED_KEY =
 export const COMPUTER_TEXT = "typed by the bot";
 /** The `computer` tool's latest screenshot, from its result text: its size and frame id. */
 type Shot = { width: number; height: number; frameId: string };
-const latestShot = (ctx: PlanContext): Shot | undefined =>
-  [...ctx.results]
+const SHOT = /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/;
+/** OpenClaw's answer when the screen is as its previous frame was: no picture, no size. */
+const UNCHANGED = /screen unchanged since previous frame \(frameId ([0-9a-f-]{36})\)/;
+const shotIn = (text: string): Shot | undefined => {
+  const found = SHOT.exec(text);
+  return found
+    ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+    : undefined;
+};
+/**
+ * This turn's latest screenshot. When OpenClaw answered that the screen is unchanged, it is the
+ * frame it names, whose size is that frame's screenshot earlier in the conversation, as a model
+ * would read it there.
+ */
+export const latestShot = (ctx: PlanContext): Shot | undefined => {
+  const latest = [...ctx.results]
     .reverse()
-    .map((r) => {
-      const found =
-        r.name === "computer" &&
-        /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/.exec(r.text);
-      return found
-        ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
-        : undefined;
-    })
-    .find(Boolean);
+    .find(({ name, text }) => name === "computer" && (SHOT.test(text) || UNCHANGED.test(text)));
+  if (!latest) return undefined;
+  const shot = shotIn(latest.text);
+  if (shot) return shot;
+  const frameId = UNCHANGED.exec(latest.text)![1];
+  return [...(ctx.history ?? [])]
+    .reverse()
+    .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
+    .find((earlier) => earlier?.frameId === frameId);
+};
 /** An address outside loopback, in a documentation range nothing answers. */
 export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
 /** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
@@ -410,6 +425,46 @@ function answerOf(ctx: PlanContext, name: string, lines: number): string {
   return found ? found.text.split("\n").slice(0, lines).join("\n") : "";
 }
 
+/**
+ * The session key a thread's link in a message carries, read as Clawtrate's guide tells a bot to:
+ * the last part of `clawtrate://thread/<identity>/<key>`, its `%XX` escapes read as the characters
+ * they stand for. Null when the message holds none, or its escapes aren't UTF-8.
+ */
+export function linkedThread(prompt: string | undefined): string | null {
+  const tail = /clawtrate:\/\/thread\/[0-9a-f]{64}\/([^\s)]+)/.exec(prompt ?? "")?.[1];
+  if (!tail) return null;
+  try {
+    return decodeURIComponent(tail);
+  } catch {
+    return null;
+  }
+}
+
+/** What `#read-thread` says: the read thread's last answer, or the first line of what it got instead. */
+export function threadSaid(ctx: PlanContext): string {
+  const text = [...ctx.results].reverse().find((r) => r.name === "sessions_history")?.text ?? "";
+  let read: { error?: unknown; messages?: unknown } = {};
+  try {
+    read = JSON.parse(text) as typeof read;
+  } catch {
+    // Not JSON: said as it came.
+  }
+  if (!Array.isArray(read.messages))
+    return `I couldn't read that thread: ${String(read.error ?? text).split("\n")[0]}`;
+  const last = (read.messages as Record<string, unknown>[])
+    .filter((message) => message.role === "assistant")
+    .at(-1)?.content;
+  const words = Array.isArray(last)
+    ? last
+        .map((part) => String((part as { text?: unknown }).text ?? ""))
+        .join(" ")
+        .trim()
+    : typeof last === "string"
+      ? last
+      : "";
+  return words ? `That thread's last answer: ${words}` : "That thread has no answer yet.";
+}
+
 /** A scheduler call on the kept routine, by the id its latest list found. */
 function routineCall(action: "update" | "remove" | "run", extra: Record<string, unknown>): Step {
   return {
@@ -590,11 +645,15 @@ const NEW_BOT_JOB = {
   ],
 };
 
-const ask = (questions: unknown[]): Step[] => [
+const ask = (questions: unknown[], timeoutSeconds = 600): Step[] => [
   think("I need a decision from you before I go on."),
-  tool("ask_user", { questions, timeoutSeconds: 600 }),
+  tool("ask_user", { questions, timeoutSeconds }),
   answerText,
 ];
+
+/** `#draft-reply`'s answer: a reply drafted for X, marked as the guide teaches (`drafts.ts`). */
+export const DRAFT_REPLY =
+  "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme.\n\nEnd draft\n\nWant it shorter?";
 
 export const SCENARIOS: Scenario[] = [
   {
@@ -736,6 +795,13 @@ export const SCENARIOS: Scenario[] = [
         return [say(id ? `[[reply_to:${id}]] ${text}` : text)];
       },
     ],
+  },
+  {
+    name: "draft-reply",
+    phrase: "draft a reply for me",
+    summary:
+      "A reply drafted for somewhere else, marked as Clawtrate's guide teaches, between two lines of the bot's own.",
+    steps: () => [say(DRAFT_REPLY)],
   },
   {
     name: "read-six",
@@ -1008,6 +1074,24 @@ export const SCENARIOS: Scenario[] = [
           ),
         ];
       },
+    ],
+  },
+  {
+    name: "read-thread",
+    phrase: "what happened in this thread",
+    summary:
+      "Reads the thread a `clawtrate://thread/…` link in the message names (`sessions_history`, its key the link's last part with its `%XX` escapes read), then says its last answer or what the gateway answered instead.",
+    // The link after this occurrence of the directive, else any in the message.
+    steps: (_arg, rest) => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_history", {
+            sessionKey: linkedThread(rest) ?? linkedThread(ctx.prompt) ?? "",
+            limit: 3,
+          }),
+      },
+      (ctx) => [say(threadSaid(ctx))],
     ],
   },
   {
@@ -1413,6 +1497,33 @@ export const SCENARIOS: Scenario[] = [
     steps: () => ask([QUESTION_ROUTE]),
   },
   {
+    name: "ask-needs",
+    phrase: "ask me what you need to know",
+    summary:
+      "One question that needs an answer (`id` `needs_route`), waiting 30 seconds. With no answer it says it is waiting and stops.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [{ ...QUESTION_ROUTE, id: "needs_route" }],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll wait for your answer before I plan the route.")],
+    ],
+  },
+  {
+    name: "late-answer",
+    phrase: "About your question",
+    summary: "A late answer to a question: says which answer it got.",
+    steps: () => [
+      (ctx) => {
+        const answer = /About your question "[^"\n]*": ([^\n]*)/.exec(ctx.prompt ?? "")?.[1];
+        return [say(answer ? `Got it: ${answer.trim()}. Planning that now.` : "Which answer?")];
+      },
+    ],
+  },
+  {
     name: "ask-many",
     phrase: "ask me several questions",
     summary: "Three questions in one card.",
@@ -1458,15 +1569,20 @@ export const SCENARIOS: Scenario[] = [
     phrase: "ask me to type an answer",
     summary:
       "A question meant to be answered in free text (every question also accepts typed text).",
-    steps: () =>
-      ask([
-        {
-          id: "trip_name",
-          header: "Name",
-          question: "What should I call this trip? Type any name.",
-          options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
-        },
-      ]),
+    defaultArg: 600,
+    maxArg: 3600,
+    steps: (seconds) =>
+      ask(
+        [
+          {
+            id: "trip_name",
+            header: "Name",
+            question: "What should I call this trip? Type any name.",
+            options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
+          },
+        ],
+        seconds,
+      ),
   },
   {
     name: "reply",
@@ -1903,6 +2019,51 @@ export const SCENARIOS: Scenario[] = [
               refused
                 ? `The computer refused: ${refused.text.slice(0, 200)}`
                 : `Used the computer: ${calls.length} calls.`,
+            ),
+          ];
+        },
+      ];
+    },
+  },
+  {
+    name: "computer-hold",
+    phrase: "hold the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, presses the left button at the first point (thousandths of the screenshot), moves to the second with it held, waits 20 seconds, then lets go: a drag held across turns, for a Stop to end.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (_arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer-hold <x> <y> <to x> <to y>, in thousandths.")];
+      const at = (mx: number, my: number, action: string): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot
+            ? tool("computer", {
+                action,
+                coordinate: [
+                  Math.round((shot.width * mx) / 1000),
+                  Math.round((shot.height * my) / 1000),
+                ],
+                frameId: shot.frameId,
+              })
+            : say("The screenshot had no size.");
+        },
+      });
+      return [
+        tool("computer", { action: "screenshot" }),
+        at(x!, y!, "left_mouse_down"),
+        at(toX!, toY!, "mouse_move"),
+        tool("computer", { action: "wait", duration: 20 }),
+        at(toX!, toY!, "left_mouse_up"),
+        (ctx) => {
+          const refused = ctx.results.find(
+            (r) => r.name === "computer" && /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text),
+          );
+          return [
+            say(
+              refused ? `The computer refused: ${refused.text.slice(0, 200)}` : "Held and let go.",
             ),
           ];
         },

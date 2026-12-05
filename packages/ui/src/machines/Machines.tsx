@@ -281,25 +281,48 @@ function Rename({
   );
 }
 
-/** A row that opens a page one level down: its name, at most one short value, and a chevron. */
+/**
+ * A row that opens a page one level down: its name, at most one short value, and a chevron. A
+ * machine's value is its state, a dot and words.
+ */
 function OpenRow({
   name,
   value,
+  connected,
   onOpen,
   testId,
   machine,
+  machineId,
 }: {
   name: string;
   value?: string | undefined;
+  /** Set for a state: whether its dot says connected. */
+  connected?: boolean;
   onOpen: () => void;
   testId?: string;
   machine?: string;
+  machineId?: string;
 }) {
   return (
-    <div data-machine={machine}>
+    <div data-machine={machine} data-machine-id={machineId}>
       <button type="button" className="b-open" data-testid={testId} onClick={onOpen}>
-        <span>{name}</span>
-        {value && (
+        {value && connected !== undefined ? (
+          // The name and its state on one line; where they don't fit, the state goes under it.
+          <span className="m-row-main">
+            <span className="m-row-name">{name}</span>
+            <span className="settings-card-state">
+              <span
+                className="settings-card-dot"
+                data-tone={connected ? "ok" : undefined}
+                aria-hidden="true"
+              />
+              {value}
+            </span>
+          </span>
+        ) : (
+          <span>{name}</span>
+        )}
+        {connected === undefined && value && (
           <span className="b-open-value">
             <span>{value}</span>
           </span>
@@ -359,10 +382,23 @@ export function useMachinesSection({
   // The page one level down; Computer opens at its first level each time it is shown.
   const [open, setOpenState] = useState<Open>(null);
   if (!active && open !== null) setOpenState(null);
+  // Opening a page puts focus on its heading; Back puts it on the row that opened it, as Settings'
+  // other pages do, or on the heading when that row is gone.
   const setOpen = (next: Open) => {
+    const was = open;
     setOpenState(next);
     setRenaming(null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+    requestAnimationFrame(() => {
+      const opener =
+        next === null && was
+          ? document.querySelector<HTMLElement>(
+              was.kind === "devices"
+                ? '[data-testid="paired-devices"]'
+                : `[data-machine-id="${CSS.escape(was.id)}"] button`,
+            )
+          : null;
+      (opener ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
+    });
   };
   /**
    * Each machine's defaults write: pending, then the reload asked once it answered. Its choices
@@ -850,9 +886,10 @@ export function useMachinesSection({
     return { title: "Paired devices", back: pageBack, body, foot };
   }
 
-  // The first level: each machine a row, then the paired devices.
+  // The first level as cards under their labels: each machine a row with its state, then the
+  // paired devices.
   const body = (
-    <div className="m-page" data-testid="machines">
+    <div className="m-page settings-cards m-cards" data-testid="machines">
       <h4 className="b-group">
         Machines
         {view.machines.length === 1 && <InfoTip id="machines-note" about="Machines" />}
@@ -865,13 +902,15 @@ export function useMachinesSection({
           </span>
         </InfoCard>
       )}
-      <div className="facts" data-testid="machine-rows">
+      <div className="facts settings-card" data-testid="machine-rows">
         {view.machines.map((machine) => (
           <OpenRow
             key={machine.id}
             name={machine.name}
             value={rowState(machine, now)}
+            connected={!machine.node || machine.node.connected}
             machine={machine.name}
+            machineId={machine.id}
             onOpen={() => setOpen({ kind: "machine", id: machine.id })}
           />
         ))}
@@ -886,7 +925,7 @@ export function useMachinesSection({
           Seeing a machine&apos;s approvals needs admin access.
         </p>
       )}
-      <div className="facts settings-more-rows">
+      <div className="facts settings-card settings-more-rows">
         <OpenRow
           name="Paired devices"
           value={"status" in devices ? undefined : String(devices.length + view.devicesOmitted)}

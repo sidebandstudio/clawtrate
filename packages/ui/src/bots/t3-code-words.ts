@@ -69,12 +69,13 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "On for every bot until you approve",
+  approving: "Open to every bot only while you sign in",
   on: "On for every bot",
   connected: "Connected",
   expired: "Sign-in expired",
   "not-completed": "Sign-in wasn't completed",
-  unreachable: "Couldn't reach T3 Code at this address",
+  unreachable:
+    "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.",
   "needs-update": "OpenClaw needs an update for this",
   unapplied: "Saved, not applied yet",
   theirs: "Added outside Clawtrate",

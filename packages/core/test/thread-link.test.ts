@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { threadMentionRows } from "../src/composer-menus.ts";
 import {
   MAX_THREAD_LINK_BYTES,
   parseThreadLink,
+  parseThreadLinkMarkdown,
   taskLinkMarkdown,
   threadChip,
   threadLinkHref,
   threadLinkMarkdown,
+  withThreadLinks,
 } from "../src/thread-link.ts";
 
 const GATEWAY = "0123456789abcdef".repeat(4);
@@ -118,12 +121,15 @@ describe("thread links", () => {
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, " [a]\\b\n\r c ")).toBe(
       `[a b c](clawtrate://thread/${GATEWAY}/${KEY})`,
     );
-    // A code span or a table cell can't take the link: backticks and pipes are spaces too.
-    expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, "Fix `npm install` | a*b_c")).toBe(
-      `[Fix npm install a*b_c](clawtrate://thread/${GATEWAY}/${KEY})`,
-    );
+    // Only what is listed stays; the property, through the app's Markdown, is in packages/ui.
+    expect(
+      threadLinkMarkdown(
+        { gateway: GATEWAY, key: KEY },
+        "Fix `npm` | a*b_c ^1 ~x~ <y> Café 日本 #2 (v1.0)?",
+      ),
+    ).toBe(`[Fix npm a b c 1 x y Café 日本 #2 (v1.0)?](clawtrate://thread/${GATEWAY}/${KEY})`);
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: "x)y" }, "")).toBe(
-      `[Thread](clawtrate://thread/${GATEWAY}/x%29y)`,
+      `[Task](clawtrate://thread/${GATEWAY}/x%29y)`,
     );
     expect(taskLinkMarkdown({ key: KEY, title: "Trip" }, GATEWAY)).toBe(
       `[Trip](clawtrate://thread/${GATEWAY}/${KEY})`,
@@ -169,6 +175,64 @@ describe("a thread link's chip", () => {
       threadChip({ gateway: GATEWAY, key: KEY.toUpperCase() }, "x", GATEWAY, tasks).state,
       "only the exact key",
     ).toBe("gone");
-    expect(threadChip(link, "", GATEWAY, []).title).toBe("Thread");
+    expect(threadChip(link, "", GATEWAY, []).title).toBe("Task");
+  });
+});
+
+describe("a thread linked from the composer", () => {
+  const trip = { link: { gateway: GATEWAY, key: "agent:pip:trip notes" }, title: "Trip [draft]" };
+  const written = `[Trip draft](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`;
+
+  it("reads back only a link written as Clawtrate writes it", () => {
+    expect(threadLinkMarkdown(trip.link, trip.title)).toBe(written);
+    expect(parseThreadLinkMarkdown(written)).toEqual({ link: trip.link, title: "Trip draft" });
+    for (const text of [
+      `${written} `,
+      ` ${written}`,
+      `[Trip](clawtrate://thread/${GATEWAY}/agent:pip:trip notes)`,
+      `[Trip  draft](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`,
+      `[ Trip](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`,
+      `[](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`,
+      `[Trip](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes "title")`,
+      `[Trip](https://example.com/agent:pip:trip%20notes)`,
+      `[Trip](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)[x](y)`,
+      `[a](b) [Trip](clawtrate://thread/${GATEWAY}/agent:pip:trip%20notes)`,
+      "",
+    ])
+      expect(parseThreadLinkMarkdown(text), text).toBeNull();
+  });
+
+  it("goes after the words, so a command they start with stays first", () => {
+    expect(withThreadLinks("/think what happened here?  ", [trip])).toBe(
+      `/think what happened here?\n\n${written}`,
+    );
+    expect(withThreadLinks("", [trip, trip])).toBe(`${written} ${written}`);
+    expect(withThreadLinks("  \n", [trip])).toBe(written);
+    expect(withThreadLinks("as typed ", [])).toBe("as typed ");
+    expect(withThreadLinks("x", [{ link: { gateway: "nope", key: "k" }, title: "t" }])).toBe("x");
+  });
+
+  it('"@" lists the threads the list holds on this gateway, as the drag links them', () => {
+    const tasks = [
+      { key: "agent:pip:old", botId: "pip", title: "Old", updatedAt: 1 },
+      { key: "agent:pip:trip notes", botId: "pip", title: "Trip [draft]", updatedAt: 3 },
+      { key: "agent:marlow:main", botId: "marlow", title: "", updatedAt: null },
+      { key: "agent:otto:here", botId: "otto", title: "This one", updatedAt: 9 },
+    ];
+    const names: Record<string, string> = { pip: "Pip", marlow: "Marlow" };
+    const rows = threadMentionRows(tasks, GATEWAY, "agent:otto:here", (id) => names[id] ?? null);
+    expect(rows.map((row) => [row.name, row.description])).toEqual([
+      ["Trip [draft]", "Pip"],
+      ["Old", "Pip"],
+      ["Task", "Marlow"],
+    ]);
+    expect(rows.every((row) => row.kind === "thread")).toBe(true);
+    // The row carries what a drag carries: its Markdown link, read back as the same thread.
+    expect(rows[0]!.insert).toBe(written);
+    expect(parseThreadLinkMarkdown(rows[0]!.insert)).toEqual({
+      link: trip.link,
+      title: "Trip draft",
+    });
+    expect(threadMentionRows(tasks, null, "", () => null)).toEqual([]);
   });
 });

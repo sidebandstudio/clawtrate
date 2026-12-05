@@ -5,9 +5,10 @@ import {
   MAX_MENU_ROWS,
   mentionRows,
   slashRows,
+  threadMentionRows,
 } from "../src/composer-menus.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import { KEY, openTask, URL_B } from "./client-harness.ts";
+import { identifiedGateway, KEY, openTask, URL_B } from "./client-harness.ts";
 import { deferred, until } from "./fake-gateway.ts";
 
 // Shapes as OpenClaw 2026.10.6 answers them (`skills.status`, `chat.metadata`, `cron.list`).
@@ -499,5 +500,53 @@ describe("the @ menu's read", () => {
       session.apply({ type: "readComposerMenu", key: KEY, trigger: "@" }),
     ).rejects.toThrow("This task is not open in this view.");
     client.stop();
+  });
+});
+
+describe("linking tasks", () => {
+  const GW = "a".repeat(64);
+  const sessions = [
+    { key: "agent:main:dashboard:plan", label: "Trip plan", updatedAt: 2 },
+    { key: "agent:main:dashboard:held", label: "Uses device-token here", updatedAt: 1 },
+  ];
+  async function listed() {
+    const gateway = identifiedGateway(GW);
+    gateway.handlers["sessions.list"] = () => ({ sessions, hasMore: false });
+    gateway.handlers["sessions.subscribe"] = () => ({
+      subscribed: true,
+      list: { sessions, hasMore: false },
+    });
+    const opened = await openTask({ gateway });
+    await until(() => (opened.client.state.tasksByBot.main ?? []).length >= 2);
+    return opened;
+  }
+
+  it("builds only the links of listed tasks whose titles carry no credential the client holds", async () => {
+    const { client } = await listed();
+    expect(
+      client.linkTasks([
+        "agent:main:dashboard:held",
+        "agent:main:dashboard:plan",
+        "agent:main:dashboard:not-listed",
+      ]),
+    ).toEqual([{ link: { gateway: GW, key: "agent:main:dashboard:plan" }, title: "Trip plan" }]);
+    // Through the bridge, for tasks other than the one open in this view.
+    const session = createBridgeSession(client);
+    expect(await session.apply({ type: "linkTasks", keys: ["agent:main:dashboard:held"] })).toEqual(
+      [],
+    );
+    expect(() => parseBridgeCommand({ type: "linkTasks", keys: [7] })).toThrow();
+    client.stop();
+  });
+
+  it("leaves a task whose title carries a credential out of the @ menu", () => {
+    const scrub = (text: string) => text.split("held-credential").join("[credential]");
+    const tasks = [
+      { key: "agent:pip:a", botId: "pip", title: "Trip", updatedAt: 2 },
+      { key: "agent:pip:b", botId: "pip", title: "Has held-credential", updatedAt: 1 },
+    ];
+    expect(
+      threadMentionRows(tasks, GW, "agent:pip:main", () => "Pip", scrub).map((row) => row.name),
+    ).toEqual(["Trip"]);
   });
 });

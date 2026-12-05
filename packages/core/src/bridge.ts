@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { LateChoice } from "./late-questions.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -18,6 +19,7 @@ import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
+import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -30,6 +32,12 @@ import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
+import type {
+  ClaudeCodeCheck,
+  ClaudeCodeMade,
+  ClaudeCodeMove,
+  ClaudeCodeUndo,
+} from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -253,6 +261,20 @@ export type BridgeCommand =
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
     }
+  /**
+   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
+   * which core writes from the call's own record. It names the gateway, session, run and call the
+   * card was drawn from; core refuses it anywhere else.
+   */
+  | {
+      type: "answerLateQuestion";
+      key: string;
+      sessionId: string;
+      runId: string;
+      toolCallId: string;
+      choice: LateChoice;
+      stamp: GatewayStamp;
+    }
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
@@ -279,6 +301,11 @@ export type BridgeCommand =
    * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
    */
   | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
+  /**
+   * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
+   * the connected gateway whose titles carry no credential the client holds.
+   */
+  | { type: "linkTasks"; keys: string[] }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -316,7 +343,14 @@ export type BridgeCommand =
       answers: Record<string, QuestionAnswer[]>;
       stamp?: GatewayStamp;
     }
-  | { type: "dismissQuestion"; key: string; questionId: string; stamp?: GatewayStamp }
+  /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
+  | {
+      type: "dismissQuestion";
+      key: string;
+      questionId: string;
+      stamp?: GatewayStamp;
+      skip?: true;
+    }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
    * `allow-always`. An approval whose text was cut is allowed only with the
@@ -475,6 +509,36 @@ export type BridgeCommand =
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
+   * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
+   * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
+   * any other gateway, gets `unavailable`.
+   */
+  | { type: "checkClaudeCode" }
+  /**
+   * Point one bot at Claude Code, on the gateway its Accounts page was read on (`stamp`).
+   * Answered only by the desktop host, for a gateway proven to be on its own Mac, connected now;
+   * every other host refuses it.
+   */
+  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
+  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  /**
+   * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
+   * bot: the page draws Undo from this answer alone. None from every other host.
+   */
+  | { type: "claudeCodeMoves"; stamp: GatewayStamp }
+  /**
+   * First-bot setup's and New bot's bot made on the plan: made with a Claude model the gateway
+   * lists, then moved as `useClaudeCode` is. Answered only by the desktop host, as it is.
+   */
+  | {
+      type: "createClaudeCodeBot";
+      name: string;
+      avatar: string | null;
+      job?: string;
+      stamp: GatewayStamp;
+    }
+  /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
    */
@@ -619,6 +683,8 @@ export type BridgeCommand =
       effort: string;
       stamp: GatewayStamp;
     }
+  /** The bot's fast mode switch: `agents.entries.<bot>.fastModeDefault` alone (`fast-mode.ts`). */
+  | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -983,6 +1049,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   requestFullControl: void;
   dismissFullControl: void;
   sendMessage: { messageId: string };
+  answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
   readBotVoice: BotVoiceAnswer;
@@ -993,6 +1060,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setShowOtherToolSessions: void;
   setShowGatewayBot: void;
   readComposerMenu: MenuRow[];
+  linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
   retryMessage: void;
@@ -1046,6 +1114,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeRoutine: RoutineRemove;
   readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
+  checkClaudeCode: ClaudeCodeCheck;
+  useClaudeCode: ClaudeCodeMove;
+  undoClaudeCode: ClaudeCodeUndo;
+  claudeCodeMoves: ClaudeCodeMove[];
+  createClaudeCodeBot: ClaudeCodeMade;
   findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
@@ -1079,6 +1152,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   settleGatewaySetting: void;
   putBackModel: void;
   setBotEffort: void;
+  setBotFastMode: void;
   allowBotModel: void;
   undoModelAllowed: void;
   clearBotOrder: void;
@@ -1309,6 +1383,8 @@ const BOT_ID_PATTERN = /^[\w.-]{1,128}$/;
 const SKILL_REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
+/** The most tasks one message or copy links. */
+const MAX_LINKED_TASKS = 200;
 /** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
 const MAX_DESKTOP_WRITE_CHARS = 48_000;
 /** Why a held or queued message cannot be taken back to edit: its files would not fit. */
@@ -1860,6 +1936,10 @@ function secretText(value: unknown): string {
   return value;
 }
 
+/** Why a host other than the Mac app refuses to move a bot onto Claude Code, or undo it. */
+export const CLAUDE_CODE_ELSEWHERE =
+  "This works in Clawtrate for Mac, for a gateway on the same Mac.";
+
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
   if (value === null || typeof value !== "object") throw new Error("invalid command");
@@ -2015,6 +2095,35 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
         ...(command.setupToken === true ? { setupToken: true } : {}),
       };
+    case "checkClaudeCode":
+      return { type: "checkClaudeCode" };
+    case "useClaudeCode":
+      return {
+        type: "useClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoClaudeCode":
+      return {
+        type: "undoClaudeCode",
+        id: id(command.id, "move"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "claudeCodeMoves":
+      return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
+    case "createClaudeCodeBot":
+      return {
+        type: "createClaudeCodeBot",
+        name: shortText(command.name, 128, "name"),
+        avatar:
+          command.avatar === null || command.avatar === undefined
+            ? null
+            : shortText(command.avatar, 32_768, "picture"),
+        ...(command.job === undefined
+          ? {}
+          : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "refreshAccounts":
     case "findAccounts":
     case "recheckSignIn":
@@ -2127,6 +2236,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
         model: configuredModel(providerId(command.provider), command.model),
         effort: id(command.effort, "effort"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotFastMode":
+      if (typeof command.on !== "boolean") throw new Error("invalid fast mode");
+      return {
+        type: "setBotFastMode",
+        botId: botId(command.botId),
+        on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":
@@ -2445,6 +2562,40 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
       };
     }
+    case "answerLateQuestion": {
+      const raw = command.choice;
+      let choice: LateChoice;
+      if (raw === "skip") choice = "skip";
+      else {
+        const given = asRecord(raw)?.answers;
+        if (!Array.isArray(given) || given.length < 1 || given.length > 3)
+          throw new Error("invalid answer");
+        choice = {
+          answers: given.map((each) => {
+            const answer = asRecord(each);
+            if (
+              typeof answer?.option === "number" &&
+              Number.isInteger(answer.option) &&
+              answer.option >= 0 &&
+              answer.option < 4
+            )
+              return { option: answer.option };
+            if (typeof answer?.text === "string") return { text: messageText(answer.text) };
+            throw new Error("invalid answer");
+          }),
+        };
+      }
+      if (command.stamp === undefined) throw new Error("invalid gateway");
+      return {
+        type: "answerLateQuestion",
+        key: sessionKey(command.key),
+        sessionId: id(command.sessionId, "session id"),
+        runId: id(command.runId, "run id"),
+        toolCallId: id(command.toolCallId, "tool call id"),
+        choice,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
@@ -2485,6 +2636,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
         trigger: command.trigger,
       };
+    case "linkTasks":
+      if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
+        throw new Error("invalid task list");
+      return { type: "linkTasks", keys: command.keys.map(sessionKey) };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",
@@ -2575,6 +2730,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
+        ...(command.skip === true ? { skip: true as const } : {}),
       };
     case "resolveApproval": {
       const decision = command.decision;
@@ -2778,7 +2934,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const stamp = gatewayStampOf(command.stamp);
       if (command.type === "listTaskModels") return { type: command.type, task, stamp };
       const input = asRecord(command.patch);
-      if (!input || Object.keys(input).some((key) => key !== "model" && key !== "thinkingLevel"))
+      if (
+        !input ||
+        Object.keys(input).some(
+          (key) => key !== "model" && key !== "thinkingLevel" && key !== "fastMode",
+        )
+      )
         throw new Error("invalid model change");
       const patch: TaskModelPatch = {};
       if ("model" in input) {
@@ -2799,6 +2960,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if ("thinkingLevel" in input)
         patch.thinkingLevel =
           input.thinkingLevel === null ? null : id(input.thinkingLevel, "thinking level");
+      if ("fastMode" in input) {
+        if (typeof input.fastMode !== "boolean") throw new Error("invalid fast mode");
+        patch.fastMode = input.fastMode;
+      }
       if (Object.keys(patch).length === 0) throw new Error("empty model change");
       const connectedAt: unknown = command.connectedAt;
       if (connectedAt === undefined) return { type: command.type, task, stamp, patch };
@@ -3488,6 +3653,16 @@ class ViewerSession implements BridgeSession {
         return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
+      // Only a host that can look on its own Mac answers this, before it gets here (#1657).
+      case "checkClaudeCode":
+        return { status: "unavailable", version: null, plan: null } satisfies ClaudeCodeCheck;
+      // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
+      case "useClaudeCode":
+      case "undoClaudeCode":
+      case "createClaudeCodeBot":
+        throw new Error(CLAUDE_CODE_ELSEWHERE);
+      case "claudeCodeMoves":
+        return [];
       case "findAccounts":
         return client.findAccounts();
       case "loadModelCatalog":
@@ -3625,6 +3800,8 @@ class ViewerSession implements BridgeSession {
           command.effort,
           command.stamp,
         );
+      case "setBotFastMode":
+        return client.setBotFastMode(command.botId, command.on, command.stamp);
       case "allowBotModel":
         return client.allowBotModel(
           command.botId,
@@ -3712,6 +3889,15 @@ class ViewerSession implements BridgeSession {
           throw error;
         }
       }
+      case "answerLateQuestion":
+        return {
+          messageId: await client.answerLateQuestion(
+            this.mine(command.key),
+            { sessionId: command.sessionId, runId: command.runId, toolCallId: command.toolCallId },
+            command.choice,
+            command.stamp,
+          ),
+        };
       case "retryMessage":
         return client.retryMessage(this.mine(command.key), command.messageId);
       case "deleteMessage":
@@ -3774,6 +3960,9 @@ class ViewerSession implements BridgeSession {
         return client.setShowOtherToolSessions(command.on);
       case "setShowGatewayBot":
         return client.setShowGatewayBot(command.on);
+      case "linkTasks":
+        // Other tasks than the open one: what the sidebar lists is what this viewer may link.
+        return client.linkTasks(command.keys);
       case "readComposerMenu":
         // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
         return client.readComposerMenu(
@@ -3802,6 +3991,7 @@ class ViewerSession implements BridgeSession {
         return client.dismissQuestion(this.mine(command.key), command.questionId, {
           owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
           ...(command.stamp ? { stamp: command.stamp } : {}),
+          ...(command.skip ? { skip: true } : {}),
         });
       case "resolveApproval":
         return client.resolveApproval(

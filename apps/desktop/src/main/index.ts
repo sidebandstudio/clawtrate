@@ -69,6 +69,12 @@ import {
 import { OpenedPictures } from "./open-picture.ts";
 import { answerPhoneCommand, isPhoneCommand } from "./phone-commands.ts";
 import { answerSetupCodeCommand, isSetupCodeCommand } from "./setup-code-commands.ts";
+import {
+  answerClaudeCodeCommand,
+  ClaudeCodeMoves,
+  isClaudeCodeCommand,
+} from "./claude-code-commands.ts";
+import { checkClaudeCode, claudeCodeQuestions, runnableFile } from "../setup/claude-code.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -384,6 +390,25 @@ const LOCAL_CONNECT =
         },
       )
     : null;
+
+/** The empty folder the app owns that Claude Code's two questions run in (#1657). */
+const CLAUDE_CODE_FOLDER = join(app.getPath("userData"), "claude-code-check");
+/** Claude Code's own runner, which runs its two questions there and nothing else. */
+const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
+/**
+ * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
+ * app, through its own runner; every other launch has no check, and answers `unavailable`.
+ */
+const claudeCode = LOCAL_CONNECT
+  ? () =>
+      checkClaudeCode({
+        home: LOCAL_CONNECT.home,
+        folder: CLAUDE_CODE_FOLDER,
+        run: claudePrograms.run,
+        runnable: runnableFile,
+        lang: process.env.LANG,
+      })
+  : null;
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -810,6 +835,8 @@ async function main(): Promise<void> {
     info,
     state: client.state,
   }));
+  // The moves onto Claude Code this host made, for their Undo (#1657).
+  const claudeCodeMoves = new ClaudeCodeMoves();
   // One bridge session per window, so a closed window releases its transcripts.
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown) => {
@@ -833,6 +860,14 @@ async function main(): Promise<void> {
     // A pasted setup code is a credential too: the same guard, and only kinds come back (F-508).
     if (isSetupCodeCommand(command))
       return answerSetupCodeCommand(command, setup, stillAppPage(event));
+    // Claude Code on this Mac (#1657): asked, and a bot moved onto it or back, only here, only for
+    // the app's own page and a gateway on this Mac; the moves kept here, for Undo.
+    if (isClaudeCodeCommand(command))
+      return answerClaudeCodeCommand(
+        command,
+        { check: claudeCode, client, moves: claudeCodeMoves },
+        stillAppPage(event),
+      );
     // Only the command's plain-data answer crosses back to the renderer.
     return session.apply(command);
   });
@@ -1002,11 +1037,17 @@ let thisMacClosed = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
-  // The programs setup started, and the workers in their groups, end before the app does:
-  // quitting waits for them (killed after their grace), then quits again.
-  if (!programsEnded && programs.running().length + programs.groupsLeft() > 0) {
+  // Quitting goes ahead: no question of Claude Code's starts from here on (#1657).
+  claudePrograms.stop();
+  // The programs setup started, and Claude Code's questions (#1657), and the workers in their
+  // groups, end before the app does: quitting waits for them (killed after their grace), then
+  // quits again.
+  if (
+    !programsEnded &&
+    programs.running().length + programs.groupsLeft() + claudePrograms.left() > 0
+  ) {
     event.preventDefault();
-    void programs.stopAllAndWait().finally(() => {
+    void Promise.all([programs.stopAllAndWait(), claudePrograms.stopAndWait()]).finally(() => {
       programsEnded = true;
       app.quit();
     });
@@ -1023,6 +1064,7 @@ app.on("before-quit", (event) => {
     return;
   }
   void closeSetup();
+  void claudePrograms.stopAndWait();
   runtime?.client.stop();
 });
 

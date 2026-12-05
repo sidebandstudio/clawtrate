@@ -1,16 +1,18 @@
 import { Animated } from "react-native";
-import { createStore, initialState, type Bot, type Task } from "@clawtrate/core";
-import { createElement, useState, type ComponentProps } from "react";
+import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
+import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
+import { ThreadLinksContext } from "../src/thread-links.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
 import type { Home } from "../src/screens/Home.tsx";
 import type { BotProfile } from "../src/screens/BotProfile.tsx";
 import type { BotTasks } from "../src/screens/BotTasks.tsx";
+import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import type { Search } from "../src/screens/Search.tsx";
 import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
@@ -114,6 +116,14 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
       openKey,
     }),
 }));
+vi.mock("../src/screens/ConversationList.tsx", () => ({
+  ConversationList: ({ selectedKey, onOpen }: ComponentProps<typeof ConversationList>) =>
+    createElement("ConversationList", {
+      selectedKey,
+      onPress: () => onOpen({ key: first.key, botId: first.botId }),
+      onOpenMain: () => onOpen({ key: mainKey, botId: first.botId }),
+    }),
+}));
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
     left,
@@ -141,8 +151,10 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onOpenTask,
     setupAsk,
     onTasks,
+    sidebar,
   }: ComponentProps<typeof Chat>) => {
     const [place] = useState(() => ({}));
+    const links = useContext(ThreadLinksContext);
     return createElement(
       SwipeBack,
       { ...backSwipe!, onBack: covered ? undefined : onBack, children: null },
@@ -152,6 +164,9 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         place,
         covered,
         onTasks,
+        sidebarHidden: sidebar?.hidden,
+        onToggleSidebar: sidebar?.toggle,
+        onTaskLink: links?.open,
         onPress: () => onOpenTask?.({ key: second.key, botId: second.botId, runId: null }),
       }),
     );
@@ -578,25 +593,66 @@ describe("F-618: the left-edge back gesture", () => {
     });
     expect(swipeHandlers(root)).toHaveLength(0);
     await press(host(root, "Home")[0]!);
-    expect(swipeHandlers(root)).toHaveLength(2);
+    expect(swipeHandlers(root)).toHaveLength(1);
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(mainKey);
-    await press(host(root, "BotTasks")[0]!);
-    expect(host(root, "BotTasks")[0]!.props.openKey).toBe(first.key);
-    await press(host(root, "BotTasks")[0]!, "onOpenMain");
+    const list = () => host(root, "ConversationList")[0]!;
+    const chat = () => host(root, "Chat")[0]!;
+    expect(list().props.selectedKey).toBe(mainKey);
+    const place = chat().props.place;
+    await press(chat(), "onToggleSidebar");
+    expect(chat().props.sidebarHidden).toBe(true);
+    expect(chat().props.place).toBe(place);
+    await press(chat(), "onToggleSidebar");
+    expect(chat().props.sidebarHidden).toBe(false);
+    await press(list());
+    expect(list().props.selectedKey).toBe(first.key);
+    await press(list(), "onOpenMain");
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    await press(host(root, "BotTasks")[0]!);
-    const [list, chat] = swipeHandlers(root);
-    expect((await startSwipe(chat!, { x: 8 })).captured).toBe(false);
-    expect((await startSwipe(list!, { x: 328 })).captured).toBe(false);
-    await goBack(chat!, 328);
+    await press(list());
+    const [edge] = swipeHandlers(root);
+    expect((await startSwipe(edge!, { x: 8 })).captured).toBe(false);
+    await goBack(edge!, 328);
     expect(host(root, "BotTasks")).toHaveLength(1);
     expect(host(root, "NoChat")).toHaveLength(1);
     await goBack(swipeHandlers(root)[0]!);
     expect(host(root, "Chat")[0]!.props.name).toBe(mainKey);
-    await goBack(swipeHandlers(root)[1]!, 328);
+    await goBack(swipeHandlers(root)[0]!, 328);
     expect(host(root, "Home")).toHaveLength(1);
   });
+});
+
+it("F-671: a task link selects the same conversation as its row on the open Duo", async () => {
+  const { root } = await shell({
+    width: 800,
+    height: 850,
+    sizeClass: "regular",
+    hasHinge: true,
+    verticalBarEdge: "none",
+    safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
+    regions: [],
+  });
+  const gatewayId = "a".repeat(64);
+  await act(async () => {
+    const state = client.store.get();
+    const connection = { ...state.connection, gatewayId };
+    client.store.set({
+      ...state,
+      connection,
+      discovery: {
+        ...state.discovery,
+        tasksRead: { ...gatewayStamp(connection), connectedAt: connection.connectedAt },
+      },
+    });
+  });
+  const chat = () => host(root, "Chat")[0]!;
+  const list = () => host(root, "ConversationList")[0]!;
+  await press(host(root, "Home")[0]!);
+  await press(list());
+  expect(list().props.selectedKey).toBe(first.key);
+  await press(list(), "onOpenMain");
+  await act(async () => chat().props.onTaskLink({ gateway: gatewayId, key: first.key }));
+  expect(list().props.selectedKey).toBe(first.key);
+  expect(chat().props.name).toBe(first.key);
 });
 
 it("F-242: profile swipe returns to the header or the held bot's Home row", async () => {

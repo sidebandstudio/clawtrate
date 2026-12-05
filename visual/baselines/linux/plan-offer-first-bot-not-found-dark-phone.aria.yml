@@ -1,0 +1,36 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Connect an account":
+  - banner:
+    - heading "Connect an account" [level=2]
+    - button "Close"
+  - list "Providers":
+    - listitem:
+      - button "OpenAI"
+    - listitem:
+      - button "GitHub Copilot"
+    - listitem:
+      - button "xAI"
+    - listitem:
+      - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
+  - button "Show more"
+  - group: Use an API key instead
+  - region "Use an existing sign-in":
+    - heading "Use an existing sign-in" [level=4]
+    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - paragraph: Claude Code wasn't found on this Mac.
+    - paragraph: To use your Claude plan, install Claude Code and sign in to it, then press Check again.
+    - link "Claude Code's setup page":
+      - /url: https://code.claude.com/docs/en/setup
+    - text: (code.claude.com, opens in your browser)
+    - button "Check again"
+  - status
+- status

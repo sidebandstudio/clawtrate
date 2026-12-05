@@ -370,18 +370,26 @@ describe("a bot conversation's bounds on iPhone", () => {
     const { client, renderer } = await opened([], { bot: LONG_BOT, onTasks: vi.fn() });
     try {
       const title = one(renderer, "title-pill");
-      const row = title.parent!.parent!;
+      const row = one(renderer, "chat-header");
       const back = one(renderer, "back", row);
       const more = one(renderer, "chat-more", row);
       expect(back.props.onPress).toBeTypeOf("function");
       expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
-      expect(title.props.style({ pressed: false })).toMatchObject({ flexShrink: 1 });
+      expect(title.props.style({ pressed: false })).toMatchObject({ maxWidth: "100%" });
+      const backBox = back.props.style({ pressed: false });
+      const moreBox = more.props.style;
+      expect(row.props.style.paddingHorizontal).toBeGreaterThanOrEqual(
+        backBox.left + backBox.width,
+      );
+      expect(row.props.style.paddingHorizontal).toBeGreaterThanOrEqual(
+        moreBox.right + moreBox.width,
+      );
       expect(title.find((node) => String(node.type) === "Text").props).toMatchObject({
         numberOfLines: 1,
         maxFontSizeMultiplier: 2,
       });
       expect(more.props.accessibilityLabel).toBe("More chat actions");
-      expect(more.props.onPress).toBeTypeOf("function");
+      expect(more.props.onChoose).toBeTypeOf("function");
     } finally {
       await act(async () => renderer.unmount());
       client.stop();

@@ -18,7 +18,19 @@ import {
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
-import { back, connectView, current, HOME, inShell, keptMismatch } from "../src/navigation.ts";
+import { createConversationRows } from "../src/presentation/conversation-list.ts";
+import {
+  back,
+  backFromTaskList,
+  connectView,
+  conversationRoute,
+  current,
+  HOME,
+  inShell,
+  keptMismatch,
+  mainRoute,
+  type Route,
+} from "../src/navigation.ts";
 import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
 import { stripFor, stripText } from "../src/presentation/strip.ts";
 import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
@@ -148,6 +160,56 @@ function state(extra: Partial<ClawtrateState> = {}): ClawtrateState {
     ...extra,
   };
 }
+
+it("F-667: each bot's main row opens it directly and its other tasks keep their own previews", () => {
+  const pipTask = task("agent:pip:trip", NOW - 60_000, { preview: "The train leaves at nine." });
+  const ottoMain = task("agent:otto:main", NOW - 3_600_000, {
+    isMain: true,
+    preview: "Ready in the main chat.",
+  });
+  const ottoTask = task(KEY, NOW, { preview: "Cleared the cache." });
+  const s = state({
+    bots: [bot("otto"), bot("pip")],
+    tasksByBot: { otto: [ottoMain, ottoTask], pip: [pipTask] },
+  });
+  const rowsFor = createConversationRows();
+  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key);
+  expect(rows.map(({ key, nested, selected }) => ({ key, nested, selected }))).toEqual([
+    { key: ottoMain.key, nested: false, selected: false },
+    { key: ottoTask.key, nested: true, selected: false },
+    { key: "agent:pip:main", nested: false, selected: false },
+    { key: pipTask.key, nested: true, selected: true },
+  ]);
+  expect(rows[0]).toMatchObject({ preview: "Ready in the main chat." });
+  expect(rows[0]!.time).not.toBe(rows[1]!.time);
+  expect(rows[2]).toMatchObject({ preview: null, time: "" });
+  expect(rows[3]).toMatchObject({
+    title: "trip",
+    preview: "The train leaves at nine.",
+    time: expect.any(String),
+  });
+  expect(rows[3]!.time).not.toBe("");
+  expect(rowsFor({ ...s }, s.bots, {}, NOW, pipTask.key)).toBe(rows);
+  const next = rowsFor(s, s.bots, {}, NOW, ottoTask.key);
+  expect(next[0]).toBe(rows[0]);
+  expect(next[2]).toBe(rows[2]);
+  expect(next[1]).not.toBe(rows[1]);
+  expect(next[3]).not.toBe(rows[3]);
+});
+
+it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
+  const s = state({ bots: [bot("otto")], tasksByBot: { otto: [task(KEY, NOW)] } });
+  const chat = conversationRoute(s, { botId: "otto", key: KEY });
+  const openedFromChat: Route = { name: "bot", botId: "otto", returnTo: chat };
+
+  const returned = backFromTaskList(s, openedFromChat, "otto", false);
+  expect(returned).toBe(chat);
+  const tasks = back(returned);
+  expect(tasks).toEqual({ name: "bot", botId: "otto" });
+  const main = backFromTaskList(s, tasks, "otto", false);
+  expect(main).toEqual(mainRoute(s, "otto"));
+  expect(back(main)).toBe(HOME);
+});
 
 describe("the iPhone app's screens", () => {
   it("F-003: opens Home as soon as the bots have loaded, before their tasks, and shows the steps until then", () => {

@@ -18,6 +18,9 @@
 //   keyread=fail              a key saved directly whose read afterwards fails
 //   keyfails=1                xAI's key goes through a sign-in that refuses it
 //   plugin=1                  a plugin's provider the app has no name or logo for, with two sign-ins
+//   ultra=1                   the gateway also offers Google's AI Ultra plan sign-in (2026.12.1 on)
+//   passkey=1                 OpenAI also offers a sign-in the app's list doesn't hold
+//   claudelate=1              the check of Claude Code answers when the test calls answerClaudeCheck()
 //   plan=1                    the gateway offers its plan's setup token beside the key (#932);
 //                             otherwise, as the app ships, Claude takes a key alone. A pasted
 //                             token shorter than 20 characters is refused, as a malformed one is
@@ -103,6 +106,7 @@ import {
   type LockEvidence,
   type MissingStep,
   type SignInState,
+  signInBilling,
 } from "@clawtrate/core";
 
 export type AccountParams = {
@@ -124,6 +128,12 @@ export type AccountParams = {
   newbot: string | null;
   /** `refused`: New bot's first message is refused, so the conversation says it wasn't sent. */
   firstmsg: string | null;
+  /** Claude Code on the gateway's Mac and the host's moves onto it (#1657, `claude-code.ts`). */
+  claude: string | null;
+  /** The host's check of Claude Code answers only once `answerClaudeCheck()` is called. */
+  claudelate: boolean;
+  /** OpenAI also offers a sign-in the app's list doesn't hold, `openai/openai-passkey`. */
+  passkey: boolean;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -134,6 +144,8 @@ export type AccountParams = {
   keyfails: boolean;
   /** A plugin adds a provider Clawtrate has no name or logo for. */
   plugin: boolean;
+  /** The gateway also offers Google's AI Ultra plan sign-in, as 2026.12.1 and later do. */
+  ultra: boolean;
   /** The gateway offers its setup sign-in, and with it a Claude plan's setup token (#932). */
   plan: boolean;
   /** A key saved directly whose read afterwards fails; Check again reads it. */
@@ -214,11 +226,15 @@ export function accountParams(params: URLSearchParams): AccountParams {
     nojob: params.get("nojob") === "1",
     newbot: params.get("newbot"),
     firstmsg: params.get("firstmsg"),
+    claude: params.get("claude"),
+    claudelate: params.get("claudelate") === "1",
+    passkey: params.get("passkey") === "1",
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
     keyfails: params.get("keyfails") === "1",
     plugin: params.get("plugin") === "1",
+    ultra: params.get("ultra") === "1",
     plan: params.has("plan") ? params.get("plan") === "1" : SETUP_TOKEN_SIGN_IN_ENABLED,
     keyread: params.get("keyread") === "fail",
     picturesave:
@@ -321,12 +337,16 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   nojob: false,
   newbot: null,
   firstmsg: null,
+  claude: null,
+  claudelate: false,
+  passkey: false,
   admin: null,
   bot: null,
   defacct: false,
   labels: null,
   keyfails: false,
   plugin: false,
+  ultra: false,
   plan: SETUP_TOKEN_SIGN_IN_ENABLED,
   keyread: false,
   picturesave: null,
@@ -568,7 +588,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "SuperGrok or X Premium",
         kind: "device-code",
         flow: "code",
-        group: "subscription",
+        billing: signInBilling("xai", "xai/xai-oauth"),
       },
       {
         id: "openai/openai-device-code",
@@ -578,7 +598,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Plus, Pro or Business",
         kind: "device-code",
         flow: "code",
-        group: "subscription",
+        billing: signInBilling("openai", "openai/openai-device-code"),
       },
       {
         id: "openai/openai",
@@ -588,8 +608,22 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Plus, Pro or Business",
         kind: "oauth",
         flow: "paste",
-        group: "subscription",
+        billing: signInBilling("openai", "openai/openai"),
       },
+      ...(params.passkey
+        ? [
+            {
+              id: "openai/openai-passkey",
+              provider: "openai",
+              providerLabel: "OpenAI",
+              label: "Sign in with a passkey",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              billing: signInBilling("openai", "openai/openai-passkey"),
+            },
+          ]
+        : []),
       {
         id: "openai/openai-token-sharing",
         provider: "openai",
@@ -598,7 +632,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "on the gateway's machine",
         kind: "oauth",
         flow: "host",
-        group: "subscription",
+        billing: signInBilling("openai", "openai/openai-token-sharing"),
       },
       {
         id: "github-copilot/github-copilot",
@@ -608,7 +642,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Copilot subscription",
         kind: "device-code",
         flow: "code",
-        group: "subscription",
+        billing: signInBilling("github-copilot", "github-copilot/github-copilot"),
       },
       {
         id: "github-copilot/github-copilot-enterprise",
@@ -618,8 +652,22 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Your company's GitHub",
         kind: "device-code",
         flow: "domain",
-        group: "subscription",
+        billing: signInBilling("github-copilot", "github-copilot/github-copilot-enterprise"),
       },
+      ...(params.ultra
+        ? [
+            {
+              id: "google/google-ai-ultra",
+              provider: "google",
+              providerLabel: "Google",
+              label: "Sign in with Google (AI Ultra)",
+              hint: "Use your Google AI Ultra plan",
+              kind: "oauth",
+              flow: "paste" as const,
+              billing: signInBilling("google", "google/google-ai-ultra"),
+            },
+          ]
+        : []),
       {
         id: "minimax/minimax-global-oauth",
         provider: "minimax-portal",
@@ -628,7 +676,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Coding plan",
         kind: "device-code",
         flow: "code",
-        group: "subscription",
+        billing: signInBilling("minimax-portal", "minimax/minimax-global-oauth"),
       },
       {
         id: "minimax/minimax-cn-oauth",
@@ -638,7 +686,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Coding plan",
         kind: "device-code",
         flow: "code",
-        group: "subscription",
+        billing: signInBilling("minimax-portal", "minimax/minimax-cn-oauth"),
       },
       {
         id: "opencode-go/opencode-go-console",
@@ -648,7 +696,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Go plan",
         kind: "oauth",
         flow: "paste",
-        group: "subscription",
+        billing: signInBilling("opencode-go", "opencode-go/opencode-go-console"),
       },
       {
         id: "openrouter/openrouter-oauth",
@@ -658,7 +706,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         hint: "Credits",
         kind: "oauth",
         flow: "paste",
-        group: "token",
+        billing: signInBilling("openrouter", "openrouter/openrouter-oauth"),
       },
       // A Claude plan's setup token, through the gateway's setup sign-in.
       ...(params.plan
@@ -671,7 +719,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "secret",
               flow: "token" as const,
-              group: "subscription" as const,
+              billing: null,
             },
           ]
         : []),
@@ -686,7 +734,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "device-code",
               flow: "code" as const,
-              group: "subscription" as const,
+              billing: signInBilling("nimbus", "nimbus/nimbus-device"),
             },
             {
               id: "nimbus/nimbus-browser",
@@ -696,7 +744,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "oauth",
               flow: "paste" as const,
-              group: "subscription" as const,
+              billing: signInBilling("nimbus", "nimbus/nimbus-browser"),
             },
           ]
         : []),
@@ -710,7 +758,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
               hint: null,
               kind: "api-key",
               flow: "key" as const,
-              group: "token" as const,
+              billing: signInBilling("xai", "xai/xai-api-key"),
             },
           ]
         : []),
@@ -2097,6 +2145,16 @@ export function accountCommand(
         ...a,
         bindings: a.bindings.map((b) =>
           b.botId === command.botId ? { ...b, effort: command.effort } : b,
+        ),
+      }));
+      return Promise.resolve();
+    }
+    case "setBotFastMode": {
+      // As the engine does, against a gateway default that is off: on writes it, off clears it.
+      put((a) => ({
+        ...a,
+        bindings: a.bindings.map((b) =>
+          b.botId === command.botId ? { ...b, fast: command.on ? true : null } : b,
         ),
       }));
       return Promise.resolve();

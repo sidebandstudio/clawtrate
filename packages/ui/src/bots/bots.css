@@ -122,6 +122,32 @@
   font-size: 0.92em;
 }
 
+/* What a bot on Claude Code does differently (#1657): a short list, said before it is chosen. */
+.b-changes {
+  margin: 0 0 var(--space-4);
+  padding-left: 1.2em;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* The person's Claude plan offered where they are stuck (#1657): one choice beside the others,
+   set apart by its own heading; its link's address said after it, in the hint's grey. */
+.b-plan-offer {
+  margin-top: var(--space-4);
+}
+/* Found first, above the providers: it opens the page, with room before what follows. */
+.b-plan-offer[data-placed="first"] {
+  margin: 0 0 var(--space-4);
+}
+.b-plan-offer > .b-hint {
+  margin: 0 2px var(--space-3);
+}
+.b-plan-offer .b-actions .b-hint {
+  align-self: center;
+  margin: 0;
+}
+
 /* A small grey word above a group, as in the rail and the Work pane. */
 .b-group {
   margin: 18px 2px 8px;
@@ -995,6 +1021,11 @@ select.input {
 /* The secondary path: a disclosure, closed until it is chosen. */
 .b-disclosure {
   margin: 18px 0 0;
+}
+
+/* The key's field, scrolled into view or focused, keeps its focus ring clear of the sheet's edge. */
+.b-disclosure .input {
+  scroll-margin-block: 12px;
 }
 
 .b-disclosure > summary {
@@ -2080,7 +2111,7 @@ button.b-open > .icon {
   }
 
   .b-found,
-  .b-view {
+  .b-view[data-move] {
     animation: none;
   }
 }
@@ -2581,6 +2612,25 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+/* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
+.b-fast {
+  margin-top: 8px;
+}
+
+.b-fast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.b-fast-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
 /* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
    each with its name before it, under the switch. */
 .quiet-hours-times {
@@ -2647,4 +2697,40 @@ pre.instructions-text {
 .b-note pre.instructions-text {
   margin: 8px 0;
   max-height: 200px;
+}
+
+/* OpenClaw's offer as a card row: what is out on the left, the one filled button on the right. */
+.b-update-place > .b-update {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
+.b-update.b-update-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+}
+
+.b-update-row > .settings-card-text {
+  font-size: var(--text-md);
+}
+
+.b-update-row > .button {
+  flex: none;
+}
+
+.settings-cards > .b-update-section {
+  margin-top: 0;
+}
+
+/* On a card too narrow for the offer beside its button, the button goes under it. */
+@container (max-width: 400px) {
+  .b-update.b-update-row {
+    flex-wrap: wrap;
+  }
+
+  .b-update-row > .settings-card-text {
+    flex-basis: 100%;
+  }
 }

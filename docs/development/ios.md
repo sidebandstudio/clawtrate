@@ -31,4 +31,6 @@ DEVELOPER_DIR=/Applications/Xcode-27.1.0.app/Contents/Developer \
   pnpm mobile:check -t "F-001 F-009|F-002 F-003|on iPhone Duo"
 ```
 
-The iPhone Duo Simulator starts folded, on its outer display. Xcode 27.1 has no command to unfold it: `simctl` has none, `devicectl` can only report which display is active (`devicectl device info displays`), and Device Hub's fold controls work only in its window, by hand. So the checks cover the folded device only. The rules for the unfolded inner display have unit tests (`apps/mobile/test/panes.test.ts`, `reading-place.test.ts`).
+The iPhone Duo Simulator starts folded. The hosted check runs on the outer display. For a local run on the inner display, set `CLAWTRATE_IOS_FOLDCTL` to the absolute path of a locally built foldctl and select the iPhone Duo. The checks wait for the requested display and orientation before driving the app. With foldctl set, `node apps/mobile/simulator/jobs.ts duo` also selects the checks for hiding the list and switching to another bot's task.
+
+Set `CLAWTRATE_IOS_SIM_USE` to the absolute path of [sim-use](https://github.com/lycorp-jp/sim-use) v0.16.1 or later to drive the chat menu on the inner display and scroll to the computer sign-in fields at AX5.

@@ -130,6 +130,8 @@
     - 'button "Model: gpt-5.5"': Model gpt-5.5
     - 'button "Effort: Medium"': Effort Medium
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
     - paragraph:
       - text: "Otto can't start tasks on OpenAI's gpt-5.5: this gateway's model list doesn't include it."
       - button "Allow OpenAI's gpt-5.5 for Otto's tasks": Allow gpt-5.5

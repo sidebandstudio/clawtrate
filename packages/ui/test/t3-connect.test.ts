@@ -59,7 +59,7 @@ describe("T3 Code in Settings", () => {
             );
           }
     expect(T3_STATE_WORDS.on).toBe("On for every bot");
-    expect(T3_STATE_WORDS.approving).toBe("On for every bot until you approve");
+    expect(T3_STATE_WORDS.approving).toBe("Open to every bot only while you sign in");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
@@ -78,12 +78,13 @@ describe("T3 Code in Settings", () => {
     expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
     expect(T3_STATE_WORDS).toEqual({
       "not-connected": "Not connected",
-      approving: "On for every bot until you approve",
+      approving: "Open to every bot only while you sign in",
       on: "On for every bot",
       connected: "Connected",
       expired: "Sign-in expired",
       "not-completed": "Sign-in wasn't completed",
-      unreachable: "Couldn't reach T3 Code at this address",
+      unreachable:
+        "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.",
       "needs-update": "OpenClaw needs an update for this",
       unapplied: "Saved, not applied yet",
       theirs: "Added outside Clawtrate",

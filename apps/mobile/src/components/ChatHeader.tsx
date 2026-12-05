@@ -1,17 +1,71 @@
 import type { Bot } from "@clawtrate/core";
-import { useCallback, useState, type ComponentRef, type Ref } from "react";
-import { Pressable, View } from "react-native";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import type { AvatarState } from "../../../../packages/ui/src/live.ts";
 import { replyMotion } from "../presentation/avatar-motion.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
+import { ChatMenuButton } from "./ChatMenuButton.tsx";
+import { BackIcon, SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
-import { BackButton, HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
-import { RoundButton, Txt } from "./ui.tsx";
+import { HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
+import { Txt } from "./ui.tsx";
 
 const FACE_SIZE = 76;
+const CONTROL_SIZE = 44;
+
+function Control({
+  label,
+  id,
+  onPress,
+  place,
+  buttonRef,
+  expanded,
+  children,
+}: {
+  label: string;
+  id: string;
+  onPress: () => void;
+  place: Pick<ViewStyle, "left" | "right">;
+  buttonRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  expanded?: boolean;
+  children: ReactNode;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      ref={buttonRef}
+      testID={id}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        ...place,
+        position: "absolute",
+        top: S["space-2"],
+        width: CONTROL_SIZE,
+        height: CONTROL_SIZE,
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: CONTROL_SIZE / 2,
+        backgroundColor: pressed ? c["bg-selected"] : "transparent",
+      })}
+    >
+      {children}
+    </Pressable>
+  );
+}
 
 export function ChatHeader({
   bot,
@@ -21,11 +75,13 @@ export function ChatHeader({
   current,
   visible,
   vertical,
+  duo = false,
+  compact = false,
   back,
   onBack,
   onProfile,
-  onMore,
-  moreRef,
+  more,
+  sidebar,
 }: {
   bot: Bot;
   pose: AvatarState;
@@ -34,14 +90,21 @@ export function ChatHeader({
   current: boolean;
   visible: boolean;
   vertical: boolean;
+  duo?: boolean;
+  compact?: boolean;
   back: string;
   onBack: () => void;
   onProfile?: (() => void) | undefined;
-  onMore: () => void;
-  moreRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
+  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
+  const sidebarButton = useRef<ComponentRef<typeof Pressable>>(null);
+  const focusSidebar = () => {
+    if (sidebarButton.current)
+      AccessibilityInfo.sendAccessibilityEvent(sidebarButton.current, "focus");
+  };
   const front = useInFront(visible);
   const reduce = useReduceMotion(front);
   const moving = front && !reduce;
@@ -72,19 +135,47 @@ export function ChatHeader({
   }
   const clearReaction = useCallback(() => setReaction(null), []);
   const reactionPose = pose === "idle" && moving ? reaction?.pose : undefined;
+  const edge = S["space-2"];
+  const controlSpace = vertical
+    ? sidebar
+      ? CONTROL_SIZE
+      : 0
+    : duo || sidebar
+      ? CONTROL_SIZE * 2
+      : CONTROL_SIZE;
   return (
     <View
       testID="chat-header"
+      pointerEvents="box-none"
       style={{
-        flexDirection: "row",
-        alignItems: "flex-start",
-        paddingHorizontal: S["space-3"],
+        alignItems: "center",
+        paddingHorizontal: edge + controlSpace,
         paddingTop: S["space-2"],
         paddingBottom: S["space-2"],
-        gap: S["space-2"],
       }}
     >
-      {!vertical && <BackButton label={back} onPress={onBack} />}
+      {!vertical && (
+        <Control
+          id="back"
+          label={back}
+          onPress={onBack}
+          place={duo ? { right: edge + CONTROL_SIZE } : { left: edge }}
+        >
+          <BackIcon color={c.text} />
+        </Control>
+      )}
+      {sidebar && (
+        <Control
+          id="conversation-list-toggle"
+          buttonRef={sidebarButton}
+          label={sidebar.hidden ? "Show conversations" : "Hide conversations"}
+          expanded={!sidebar.hidden}
+          place={{ left: edge }}
+          onPress={() => sidebar.toggle(focusSidebar)}
+        >
+          <SidebarIcon color={c.text} />
+        </Control>
+      )}
       <Pressable
         testID="title-pill"
         accessibilityRole="button"
@@ -93,33 +184,36 @@ export function ChatHeader({
         disabled={!onProfile}
         onPress={onProfile ? () => onProfile() : undefined}
         style={({ pressed }) => ({
-          flexShrink: 1,
+          maxWidth: "100%",
           alignItems: "center",
-          marginHorizontal: "auto",
           paddingHorizontal: S["space-3"],
-          paddingBottom: S["space-2"],
+          paddingBottom: compact ? 0 : S["space-2"],
+          minHeight: compact ? CONTROL_SIZE : undefined,
+          justifyContent: "center",
           borderRadius: 30,
           backgroundColor: pressed ? c["bg-selected"] : c["bg-raised"],
           borderWidth: 1,
           borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
         })}
       >
-        <AvatarMotion
-          name={moving ? reaction?.motion : undefined}
-          unit={FACE_SIZE / 40}
-          repeat={false}
-          sequence={reaction ?? undefined}
-          onDone={clearReaction}
-        >
-          <View testID="chat-face" collapsable={false}>
-            <Avatar
-              bot={bot}
-              size={FACE_SIZE}
-              state={reactionPose ?? pose}
-              animate={moving && !reactionPose}
-            />
-          </View>
-        </AvatarMotion>
+        {!compact && (
+          <AvatarMotion
+            name={moving ? reaction?.motion : undefined}
+            unit={FACE_SIZE / 40}
+            repeat={false}
+            sequence={reaction ?? undefined}
+            onDone={clearReaction}
+          >
+            <View testID="chat-face" collapsable={false}>
+              <Avatar
+                bot={bot}
+                size={FACE_SIZE}
+                state={reactionPose ?? pose}
+                animate={moving && !reactionPose}
+              />
+            </View>
+          </AvatarMotion>
+        )}
         <Txt
           size={S["text-md"]}
           weight="medium"
@@ -129,12 +223,18 @@ export function ChatHeader({
           {redact(bot.name)}
         </Txt>
       </Pressable>
-      {!vertical && (
-        <RoundButton ref={moreRef} label="More chat actions" testID="chat-more" onPress={onMore}>
-          <Txt weight="strong" size={20} maxFontSizeMultiplier={1} accessibilityElementsHidden>
-            …
-          </Txt>
-        </RoundButton>
+      {!vertical && more && (
+        <ChatMenuButton
+          {...more}
+          tint={c.text}
+          style={{
+            position: "absolute",
+            right: edge,
+            top: edge,
+            width: CONTROL_SIZE,
+            height: CONTROL_SIZE,
+          }}
+        />
       )}
     </View>
   );

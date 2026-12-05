@@ -3,10 +3,13 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Gateway" [level=3]
-    - term: This computer
-    - definition: Connected
-    - definition:
-      - button "Disconnect"
+    - heading "This gateway" [level=4]
+    - text: This computer Connected
+    - button "Details"
+    - text: Use another gateway The gateway keeps this device's pairing while you are away.
+    - button "Switch"
+    - text: Disconnect Stop using this gateway on this device.
+    - button "Disconnect"
     - region "Devices asking":
       - heading "Devices asking" [level=4]
       - list:
@@ -16,8 +19,8 @@
           - button "Work laptop (reported) From 198.51.100.24"
         - listitem:
           - button "Clawtrate Desktop (reported) From 203.0.113.7"
-    - button "T3 Code Not connected"
-    - button "OpenClaw settings"
-    - button "Details"
-    - button "Use another gateway"
+    - heading "Connected services" [level=4]
+    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
+    - heading "Advanced" [level=4]
+    - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
   - status

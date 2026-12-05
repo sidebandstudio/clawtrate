@@ -76,6 +76,7 @@ export const LIVE_SCENES = [
   "offline-send",
   "message-actions",
   "message-actions-read",
+  "drafts",
   "message-thread-question",
   "message-thread-failed",
   "message-long",
@@ -468,6 +469,58 @@ function withMessages(state: ClawtrateState): ClawtrateState {
   });
 }
 
+/** A bot's drafts for somewhere else, one of each kind, the first one discarded (`drafts.ts`). */
+function withDrafts(state: ClawtrateState, now: number): ClawtrateState {
+  const turns: Array<[string, string]> = [
+    [
+      "Draft me a reply to Rin's post. Friendly, no link.",
+      "Here's one that agrees with her and names what you build on.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme. That's the deal with an open licence: build on it, credit it, and don't pretend you made the whole thing yourself.\n\nEnd draft",
+    ],
+    [
+      "Shorter, please.",
+      "Draft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\nFair. Mine sits on two open projects and says so in the readme. Build on it, credit it.\n\nEnd draft\n\nWant it warmer?",
+    ],
+    [
+      "Now an email to Dana moving Thursday's review to 3 PM.",
+      "Draft email\n\nTo: Dana Whitfield\n\nSubject: Moving Thursday's review to 3 PM\n\nHi Dana,\n\nCould we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room.\n\nThanks\n\nEnd draft",
+    ],
+    [
+      "Text Sam that I'm running late.",
+      "Draft message for WhatsApp\n\nTo: Sam Ortiz\n\nRunning about 15 minutes late, sorry! Order for me if you're hungry.\n\nEnd draft",
+    ],
+    [
+      "And a post for Bluesky about the release.",
+      "Draft post for Bluesky\n\nThe media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full.\n\nEnd draft",
+    ],
+  ];
+  const items: TranscriptItem[] = turns.flatMap(([ask, answer], index) => {
+    const at = now - (turns.length - index) * 120 * SECOND;
+    return [
+      {
+        id: `draft-ask-${index}:${index * 2}`,
+        role: "user",
+        timestamp: at,
+        blocks: [{ kind: "text", text: ask }],
+        model: null,
+        messageId: `draft-ask-${index}`,
+      },
+      {
+        id: `draft-${index}:${index * 2 + 1}`,
+        role: "assistant",
+        timestamp: at + 20 * SECOND,
+        blocks: [{ kind: "text", text: answer, messageId: `draft-${index}` }],
+        model: null,
+        messageId: `draft-${index}`,
+      },
+    ];
+  });
+  return withTranscript(state, (transcript) => ({
+    ...transcript,
+    items,
+    reactions: { "draft-0": [{ emoji: "🗑️", count: 1, mine: true }] },
+  }));
+}
+
 export function liveScene(
   name: LiveScene,
   base: ClawtrateState,
@@ -542,6 +595,8 @@ export function liveScene(
       return { initial: interactive(withMessages(base)), steps: [] };
     case "message-actions-read":
       return { initial: withMessages(base), steps: [] };
+    case "drafts":
+      return { initial: withDrafts(interactive(base), now), steps: [] };
     case "message-long":
     case "message-long-failed":
       // A long message of the person's and a longer answer, each kept only to its start (#1257);
@@ -1295,6 +1350,9 @@ export function liveScene(
  * queues; Stop goes through stopping to stopped. Returns undefined for a
  * command it does not handle.
  */
+/** What the fixture stands in for a credential the client holds, in a task's title. */
+export const FIXTURE_HELD = "held-credential";
+
 export function liveCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1599,6 +1657,23 @@ export function liveCommand(
     case "setShowGatewayBot":
       set({ ...get(), showGatewayBot: command.on });
       return Promise.resolve();
+    case "linkTasks": {
+      // As the client builds them: tasks listed on this gateway, never one whose title carries the
+      // credential the fixture stands in for (FIXTURE_HELD).
+      const { connection, tasksByBot } = get();
+      const tasks = Object.values(tasksByBot).flat();
+      const gateway = connection.gatewayId;
+      return Promise.resolve(
+        gateway === null
+          ? []
+          : command.keys.flatMap((key) => {
+              const task = tasks.find((each) => each.key === key);
+              return task && !task.title.includes(FIXTURE_HELD)
+                ? [{ link: { gateway, key }, title: task.title }]
+                : [];
+            }),
+      );
+    }
     case "readComposerMenu":
       // As the gateway lists them for Otto's task: the library skills it has (the person's own and a
       // team skill), its skills and commands; or the bots and a routine.

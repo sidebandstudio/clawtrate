@@ -1,5 +1,5 @@
 // What touching and holding a task offers on iPhone, apart from how it is drawn: the desktop's
-// menu as packages/ui/src/task-menu.ts decides it, less pins and the conversation ID; its words;
+// menu as packages/ui/src/task-menu.ts decides it, less pins; its words;
 // what a row shows while a rename is on its way; whether a sheet still belongs to the gateway it
 // was opened for and to the same session of its task; and what follows a task leaving the list
 // (F-022, F-056, F-277, F-278, F-424).
@@ -18,6 +18,7 @@ import {
   archiveWords,
   ARCHIVED_WORDS,
   isActive,
+  linkOffered,
   markWords,
   TASK_MENU_WORDS,
   taskMenuItems,
@@ -25,18 +26,23 @@ import {
 } from "../../../../packages/ui/src/task-menu.ts";
 
 /** What a listed task's sheet offers here, in the desktop's order. */
-export type HeldTaskAction = "rename" | "regenerate" | "mark" | "archive" | "delete";
+export type HeldTaskAction = "rename" | "regenerate" | "mark" | "copy" | "archive" | "delete";
 
 /**
- * A listed task's choices where the connection writes. For tasks Clawtrate made, Regenerate
- * name follows Rename.
- * A bot's main task has no Archive or Delete.
+ * Copy link is available for a conversation the gateway lists, including on read access.
+ * Regenerate name follows Rename for tasks Clawtrate made. A bot's main row offers only Copy link.
  */
-export function heldTaskActions(task: Task, writes: boolean, liveWrite: boolean): HeldTaskAction[] {
-  return taskMenuItems(task, writes).flatMap<HeldTaskAction>((item) => {
+export function heldTaskActions(
+  task: Task,
+  writes: boolean,
+  liveWrite: boolean,
+  listed: readonly Task[],
+): HeldTaskAction[] {
+  return taskMenuItems(task, writes && !task.isMain).flatMap<HeldTaskAction>((item) => {
     if (item === "rename" && liveWrite && task.sessionId && namedInAutoLabel(task.key))
       return ["rename", "regenerate"];
-    return item === "pin" || item === "copy" ? [] : [item];
+    if (item === "pin" || (item === "copy" && !linkOffered(task, listed))) return [];
+    return [item];
   });
 }
 
@@ -49,6 +55,8 @@ export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolea
       return TASK_MENU_WORDS.regenerate;
     case "mark":
       return markWords(unread);
+    case "copy":
+      return TASK_MENU_WORDS.copyLink;
     case "archive":
       return archiveWords(task);
     case "delete":

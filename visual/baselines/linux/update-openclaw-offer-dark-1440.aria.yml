@@ -14,17 +14,13 @@
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
-    - group "Update status":
-      - term: Updates
-      - definition: "This copy can't check for updates: no update source is set up for it."
+    - group "Update status": "Clawtrate This copy can't check for updates: no update source is set up for it."
+    - button "Credits and licenses"
     - status: "This copy can't check for updates: no update source is set up for it."
     - region "OpenClaw on 127.0.0.1:18789":
       - heading "OpenClaw on 127.0.0.1:18789" [level=4]
-      - paragraph: Applies to the gateway, for every device connected to it.
-      - paragraph: OpenClaw 2026.11.6 is out. The gateway runs 2026.10.6.
+      - text: OpenClaw 2026.10.6 OpenClaw 2026.11.6 is available. Updating changes the gateway for every device connected to it.
       - button "Update OpenClaw to 2026.11.6"
-    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

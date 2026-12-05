@@ -3,7 +3,7 @@
 // packages/core/test/turn-limit.test.ts; the card it leads to is checked in
 // live.behaviour.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -97,8 +97,7 @@ for (const size of SIZES) {
       test.use(contextFor(size, theme));
       test("F-100: the General settings", async ({ page }) => {
         await openPane(page, theme);
-        await settle(page);
-        await expect(page).toHaveScreenshot(`settings-turn-limit-${theme}-${size.name}.png`);
+        await picture(page, `settings-turn-limit-${theme}-${size.name}.png`);
       });
     });
   }

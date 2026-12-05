@@ -57,7 +57,6 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   copied: [] as string[],
   focused: [] as number[],
-  choose: undefined as ((index: number) => void) | undefined,
 }));
 
 vi.mock("react-native", async () => {
@@ -82,12 +81,7 @@ vi.mock("react-native", async () => {
     KeyboardAvoidingView: "KeyboardAvoidingView",
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
-    ActionSheetIOS: {
-      showActionSheetWithOptions: (_: unknown, choose: (index: number) => void) => {
-        native.choose = choose;
-      },
-      dismissActionSheet: () => {},
-    },
+    ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     findNodeHandle: (node: { focusId?: number } | null) => node?.focusId ?? null,
     AccessibilityInfo: {
@@ -1400,8 +1394,10 @@ it("F-045: the task model picker filters, marks availability, holds a choice, sc
       (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
     )[0]!;
   try {
-    await press(one(drawn, "chat-more"));
-    await act(async () => native.choose?.(0));
+    const more = one(drawn, "chat-more");
+    await act(async () =>
+      more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+    );
     expect(one(drawn, "task-model-row").props.accessibilityLabel).toBe(
       "Model, scripted/first · Low",
     );

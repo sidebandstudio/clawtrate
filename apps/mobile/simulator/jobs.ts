@@ -30,6 +30,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
     "F-646:",
+    "F-646 MENU:",
     "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
@@ -45,6 +46,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
+    "F-045:", // pairs with write to change a task's fast mode
     "F-058:", // two tasks running on one bot
     "F-059:", // reads the task back after two turns
   ],
@@ -74,7 +76,8 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-557:", // 12 (8 to 15)
     "F-115: on iPhone, a file a bot attaches", // 13 (8 to 16)
     "F-115: on iPhone, tapping a PDF",
-    "F-043:", // pairs and requests admin for the effort change
+    "F-043: on iPhone, only an admin changes a bot's effort",
+    "F-043: on iPhone, a bot's fast mode",
     "F-655 F-656 F-657 F-659:", // pairs over a non-loopback address and requests admin
     "F-040 F-042 F-242:", // with the job's read pairing
     "F-252: on iPhone, a bot's routines", // with the job's read pairing
@@ -102,11 +105,12 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
+    "F-673:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
 ];
 
-export const DUO_CHECKS = ["F-622:", "F-622 F-665:"] as const;
+export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-622 F-668:", "F-666:", "F-667:"] as const;
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
@@ -125,6 +129,8 @@ export const OWN_START: readonly string[] = [
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
+  "F-668:", // pairs with write to open a pending typed-answer question
+  "F-673:", // pairs with write to discard and restore a draft
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
@@ -144,7 +150,9 @@ export const OWN_START: readonly string[] = [
   "F-417:", // pairs with write to drag a bot by its handle
   "F-266 F-624:", // pairs with write and checks the shared and device-only arrangements
   "F-044 F-045:", // pairs with write at a protected address of its own
-  "F-043:", // pairs and requests admin from the profile
+  "F-045:", // pairs with write to change a task's fast mode
+  "F-043: on iPhone, only an admin changes a bot's effort",
+  "F-043: on iPhone, a bot's fast mode",
   "F-660 F-661:", // pairs, requests admin and changes the scripted computer's sign-in
   "F-655 F-656 F-657 F-659:", // pairs with write at a protected address of its own
   "F-037 F-038:", // pairs and requests admin from the profile
@@ -157,6 +165,7 @@ export const OWN_START: readonly string[] = [
   "F-034 F-035 F-472 F-520 F-627:", // pairs with write and requests admin
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-647:", // pairs with write at a protected address of its own
+  "F-670 F-671:", // pairs with write to paste and send a task's link
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-648:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own

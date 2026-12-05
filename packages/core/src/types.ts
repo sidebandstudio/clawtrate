@@ -17,7 +17,9 @@ import type { SetupState } from "./setup.ts";
 import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
+import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
@@ -289,6 +291,8 @@ export type Task = {
   modelOverride?: string;
   /** The model the gateway lists for a chat that inherits its model. */
   inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with
@@ -735,6 +739,11 @@ export type ClawtrateState = {
    */
   sidebar?: SidebarState;
   /**
+   * Tasks with a `needs_` question still open after the gateway's wait (`open-questions.ts`): a
+   * hint for the list, kept with the gateway (`kept: "gateway"`) or on this device; null until read.
+   */
+  openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
+  /**
    * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
    * computer plugin, the latest control event of each bot's tab, and each
    * viewer's pane. Never a ticket, a frame or a lease's generation of this
@@ -974,6 +983,7 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
+  openQuestions: { kept: null, open: [] },
   computer: {
     plugin: null,
     native: null,

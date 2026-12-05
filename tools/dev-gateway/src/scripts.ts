@@ -436,7 +436,7 @@ export function gatewayTurnPrompt(messages: ChatMessage[]): string | null {
 }
 
 /** The tool results among these messages, each named by the call it answers. */
-function toolResults(messages: ChatMessage[]): { name: string; text: string }[] {
+export function toolResults(messages: ChatMessage[]): { name: string; text: string }[] {
   const names = new Map<string, string>();
   for (const m of messages) {
     for (const call of m.tool_calls ?? []) {

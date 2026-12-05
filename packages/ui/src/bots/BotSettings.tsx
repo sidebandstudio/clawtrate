@@ -35,8 +35,10 @@ import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
+import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
+import { BotFastMode } from "./FastModeSwitch.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { UpdateOpenClawNote } from "./UpdateOpenClaw.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
@@ -735,6 +737,23 @@ export function BotSettings({
             <UpdateOpenClawNote />
           </>
         )}
+        {/* A model the gateway confirms fast mode does nothing for shows no switch. */}
+        {rowFor(accounts, provider, model, mainModels)?.supportsFast !== false && (
+          <BotFastMode
+            binding={binding}
+            gatewayDefault={accounts.defaults?.fast ?? null}
+            admin={admin}
+            save={async (on) => {
+              await bridge.invoke({
+                type: "setBotFastMode",
+                botId: bot.id,
+                on,
+                stamp: await screenStamp(bridge, shownOn),
+              });
+              announce(on ? "Fast mode on" : "Fast mode off");
+            }}
+          />
+        )}
         {/* The model and the list that limits it (#799): what was added, or why tasks can't start. */}
         <ModelAllowedLine botId={bot.id} botName={name} />
         <MemoryRow onOpen={() => go("memory")} />
@@ -788,7 +807,18 @@ export function BotSettings({
                   {page.title}
                 </h3>
               </div>
-              {page.body}
+              {/* The person's Claude plan, for this bot: first when found, else after the providers
+                  (#1657). */}
+              {page.top ? (
+                <ClaudePlanOffer
+                  target={{ kind: "bot", bot }}
+                  connection={connection}
+                  announce={announce}
+                  before={page.body}
+                />
+              ) : (
+                page.body
+              )}
               {page.foot && <div className="b-actions b-connect-foot">{page.foot}</div>}
             </>
           )}

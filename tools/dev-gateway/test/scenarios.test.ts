@@ -64,6 +64,20 @@ describe("scenario selection", () => {
     expect(selectScenarios("#slow 0")[0]!.arg).toBe(1);
   });
 
+  it.each([
+    ["#ask-text", 600],
+    ["#ask-text 2700", 2700],
+  ])("keeps the typed-answer question from %s pending for %d seconds", (directive, seconds) => {
+    const [round] = scenarioRounds(selectScenarios(directive));
+    expect(resolveRound(round!, ctx(), "seed")).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "ask_user",
+        arguments: expect.objectContaining({ timeoutSeconds: seconds }),
+      }),
+    );
+  });
+
   it("selects the seeded examples by their phrases", () => {
     for (const example of SCENARIO_EXAMPLES) {
       expect(selectScenarios(example.prompt)).toHaveLength(1);
@@ -135,6 +149,32 @@ describe("scenario selection", () => {
     expect(send("#t3-send thread-1 marker-2")).toMatchObject({
       arguments: { threadId: "thread-1", message: "marker-2", mode: "queue" },
     });
+  });
+
+  it("#read-thread reads the key in a thread link's last part, its escapes read as the guide says", () => {
+    const read = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    const link = (key: string) => `[Trip](clawtrate://thread/${"0".repeat(64)}/${key})`;
+    expect(read(`#read-thread ${link("agent:pip:trip%20notes")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:trip notes", limit: 3 },
+    });
+    expect(read(`#read-thread ${link("agent:pip:caf%C3%A9")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:café" },
+    });
+    // The link after its own occurrence; by its phrase, the message's.
+    expect(
+      read(`${link("agent:pip:before")} #read-thread ${link("agent:pip:after")}`),
+    ).toMatchObject({
+      arguments: { sessionKey: "agent:pip:after" },
+    });
+    expect(read(`What happened in this thread? ${link("agent:pip:asked")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:asked" },
+    });
+    // No link, or escapes that aren't UTF-8: an empty key, which the gateway refuses.
+    for (const prompt of ["#read-thread", `#read-thread ${link("agent:pip:%FF")}`])
+      expect(read(prompt)).toMatchObject({ arguments: { sessionKey: "" } });
   });
 
   it("reads and edits each path when #edit-path names two", () => {

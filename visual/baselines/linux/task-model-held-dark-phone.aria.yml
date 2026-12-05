@@ -35,6 +35,8 @@
       - button "About this task's model"
     - 'button "Model: dev-1" [disabled]': Model dev-1
     - 'button "Effort: High" [disabled]': Effort High
+    - text: Fast mode
+    - switch "Fast mode" [disabled]
     - paragraph: Held until Otto's turn ends.
     - term: Last activity
     - definition: Today 5:39 PM

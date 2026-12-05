@@ -60,29 +60,29 @@ const PICTURES = [
   {
     name: "approving",
     query: `${ADMIN}&t3=pending`,
-    state: "On for every bot until you approve",
+    state: "Waiting for you",
     press: true,
   },
   { name: "connected", query: `${ADMIN}&t3=saved`, state: "Connected", press: false },
   { name: "expired", query: `${ADMIN}&t3=expired`, state: "Sign-in expired", press: false },
-  { name: "on", query: `${ADMIN}&t3=on`, state: "On for every bot", press: false },
+  { name: "on", query: `${ADMIN}&t3=on`, state: "On", press: false },
   {
     name: "unreachable",
     query: `${ADMIN}&t3=unreachable`,
-    state: "Couldn't reach T3 Code at this address",
+    state: "Didn't start",
     press: true,
   },
   {
     name: "elsewhere",
     query: `${ADMIN}&t3=elsewhere`,
-    state: "Couldn't reach T3 Code at this address",
+    state: "Didn't start",
     title: "on another computer, the field with its line",
     press: true,
   },
   {
     name: "update",
     query: `${ADMIN}&t3=old`,
-    state: "OpenClaw needs an update for this",
+    state: "Needs an update",
     press: false,
   },
 ];
@@ -138,7 +138,7 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code", "checkT3SignIn", "endT3SignIn"])).toEqual([]);
     expect(await opened(page)).toEqual([]);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await expect(part.getByTestId("t3-window")).toHaveText(
       "Choose Full access in T3 Code, then approve.",
     );
@@ -148,8 +148,25 @@ test.describe("behaviour", () => {
     // The engine asks on its own: the screen sends nothing more while it waits.
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
     expect(await sent(page, ["checkT3SignIn"])).toEqual([]);
-    await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
+    await part.getByRole("button", { name: "Disconnect", exact: true }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
+  });
+
+  test("F-482: Cancel held down while the sign-in completes sends nothing when it is let go", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
+    await part.getByRole("button", { name: "Cancel" }).focus();
+    await page.keyboard.down("Space");
+    // The engine proves the sign-in while Cancel is held: Disconnect is another button.
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
+    await page.keyboard.up("Space");
+    await page.waitForTimeout(300);
+    expect(await sent(page, ["endT3SignIn", "disconnectT3Code"])).toEqual([]);
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected");
   });
 
   test("F-482: a press while the page's own read is still out connects once that read lands", async ({
@@ -169,7 +186,7 @@ test.describe("behaviour", () => {
     await expect(part.getByRole("button", { name: "Connecting…" })).toBeVisible();
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
     await release(page);
-    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     // One press, sent once the read is in, with the offered address marked as remembered.
     expect(await sent(page, ["connectT3Code"])).toEqual([
       expect.objectContaining({ address: ADDRESS, remembered: true }),
@@ -181,7 +198,7 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=pending`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await part.getByRole("button", { name: "Cancel" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     expect(await sent(page, ["endT3SignIn"])).toHaveLength(1);
@@ -192,20 +209,25 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=on`, "dark");
     const part = await t3Part(page);
-    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot");
+    await expect(part.getByTestId("t3-state")).toHaveText("On");
     await part.getByRole("button", { name: "Turn off" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
   });
 
-  test("F-482: an address T3 Code can't be reached at shows the field, holding what was tried", async ({
+  test("F-482: a Connect the gateway couldn't start says so, and shows the field holding what was tried", async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't reach T3 Code at this address");
-    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+    await expect(part.locator(".t3-line")).toHaveText(
+      "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.",
+    );
+    const field = part.getByRole("textbox", {
+      name: "Address of T3 Code on the gateway's computer",
+    });
     await expect(field).toHaveValue(ADDRESS);
     await field.fill("https://code.example.net/other/mcp?access_token=MADE-UP");
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
@@ -222,11 +244,16 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't reach T3 Code at this address");
-    await expect(
-      part.getByText("Enter the address of T3 Code on the gateway's computer."),
-    ).toBeVisible();
-    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+    const field = part.getByRole("textbox", {
+      name: "Address of T3 Code on the gateway's computer",
+    });
+    // The next step is the field's label on screen; a screen reader hears it as its description,
+    // and nothing is said under the field until there is a problem.
+    await expect(field).toHaveAccessibleDescription(
+      "Enter the address of T3 Code on the gateway's computer.",
+    );
+    await expect(part.locator(".t3-field-line")).toHaveCount(0);
     await expect(field).toHaveValue("https://gateway.example.net/mcp");
     expect(await opened(page)).toEqual([]);
     await field.fill(ADDRESS);
@@ -239,7 +266,9 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    const field = part.getByRole("textbox", {
+      name: "Address of T3 Code on the gateway's computer",
+    });
     await expect(field).toHaveValue(ADDRESS);
     const typed = "https://code.example.net/other/mcp";
     await field.fill(typed);
@@ -257,7 +286,7 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=notcompleted`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Sign-in wasn't completed", {
+    await expect(part.getByTestId("t3-state")).toHaveText("Not finished", {
       timeout: 15_000,
     });
     await expect(part.getByRole("button", { name: "Connect again" })).toBeVisible();
@@ -268,7 +297,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=old`, "dark");
     const part = await t3Part(page);
-    await expect(part.getByTestId("t3-state")).toHaveText("OpenClaw needs an update for this");
+    await expect(part.getByTestId("t3-state")).toHaveText("Needs an update");
     await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
   });
 
@@ -290,7 +319,7 @@ test.describe("behaviour", () => {
     await openFixture(page, ADMIN, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
     await page.waitForTimeout(7_000);
@@ -321,7 +350,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=theirs`, "dark");
     const part = await t3Part(page);
-    await expect(part.getByTestId("t3-state")).toHaveText("Added outside Clawtrate");
+    await expect(part.getByTestId("t3-state")).toHaveText("Added elsewhere");
     await expect(part.getByTestId("t3-url")).toHaveText("https://t3.example.org/mcp");
     await expect(part.getByRole("button")).toHaveCount(0);
   });
@@ -342,7 +371,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=unapplied`, "dark");
     const part = await t3Part(page);
-    await expect(part.getByTestId("t3-state")).toHaveText("Saved, not applied yet");
+    await expect(part.getByTestId("t3-state")).toHaveText("Not applied yet");
     await expect(part.getByRole("button", { name: "Read again" })).toBeVisible();
   });
 

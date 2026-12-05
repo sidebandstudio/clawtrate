@@ -1,0 +1,265 @@
+// Settings → Accounts → "Use an existing sign-in" (#1657): one bot on the person's Claude plan,
+// through the Claude Code that is already on the Mac that runs their gateway. Clawtrate asks the
+// host whether Claude Code is there and signed in (`checkClaudeCode`), says so in plain words, and
+// on "Use this sign-in" has the host point the chosen bot at it (`useClaudeCode`). The page says
+// what the host did, which it can know; whether the bot then answers is for its own conversation.
+// The host keeps each move: on open and after every answer the page asks it which stand
+// (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
+// nothing. No sign-in happens here: a person signs in through Claude Code itself.
+
+import {
+  gatewayBotHidden,
+  type AccountsState,
+  type Bot,
+  type ClaudeCodeMove,
+  type ClaudeCodeUndo,
+  type ConnectionState,
+} from "@clawtrate/core";
+import { useState, type ReactNode } from "react";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CheckIcon, WarnIcon } from "../icons.tsx";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { Note, Select } from "./parts.tsx";
+import {
+  errorText,
+  MovedNote,
+  PlanLink as Link,
+  SETUP_PAGE,
+  SIGN_IN_PAGE,
+  useClaudeCodeCheck,
+  useStandingMoves,
+} from "./claude-plan-parts.tsx";
+import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
+
+export function ClaudePlan({
+  accounts,
+  bots,
+  connection,
+  announce,
+  onMessage,
+}: {
+  accounts: AccountsState;
+  bots: readonly Bot[];
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  /** Opens a bot's own conversation; null where the conversations aren't shown. */
+  onMessage: ((botId: string) => void) | null;
+}) {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const { check, again: checkAgain } = useClaudeCodeCheck();
+  const [chosen, setChosen] = useState<string | null>(null);
+  /** A move asked and not answered yet. */
+  const [pointing, setPointing] = useState<Bot | null>(null);
+  /** Why the last move wasn't made. */
+  const [failure, setFailure] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState<{ id: string; message: string } | null>(null);
+  const [undone, setUndone] = useState<{ id: string; name: string; undo: ClaudeCodeUndo } | null>(
+    null,
+  );
+  const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
+  /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
+  const { standing, ask, live } = useStandingMoves(openedOn);
+
+  const admin = connection.canAdmin;
+  // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
+  const pickable = bots.filter(
+    (each) => !gatewayBotHidden(each, bots, state.showGatewayBot === true),
+  );
+  const bot = pickable.find((each) => each.id === chosen) ?? pickable[0] ?? null;
+  const nameOf = (botId: string) => bots.find((each) => each.id === botId)?.name ?? botId;
+  // The latest move the host says stands: Undo is drawn from that alone, also after an Undo
+  // that didn't put it back.
+  const shown = standing.at(-1) ?? null;
+
+  const use = async () => {
+    if (!bot) return;
+    setPointing(bot);
+    setFailure(null);
+    setUndone(null);
+    setUndoError(null);
+    try {
+      const stamp = await screenStamp(bridge, openedOn);
+      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
+    } catch (error) {
+      if (live.current) setFailure(errorText(error));
+    }
+    const found = await ask();
+    if (!live.current) return;
+    setPointing(null);
+    const move = found.findLast((each) => each.botId === bot.id);
+    if (move?.applied === "yes") announce(W.setToRun(bot.name, move.plan));
+  };
+
+  const undo = async (move: ClaudeCodeMove) => {
+    setUndoing(true);
+    setUndoError(null);
+    try {
+      const stamp = await screenStamp(bridge, openedOn);
+      const done = await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+      if (!live.current) return;
+      setUndone({ id: move.id, name: nameOf(move.botId), undo: done });
+      announce(W.undone(nameOf(move.botId), done));
+    } catch (error) {
+      // The host keeps the move it couldn't put back, and so Undo stays.
+      if (live.current) setUndoError({ id: move.id, message: errorText(error) });
+    }
+    await ask();
+    if (live.current) setUndoing(false);
+  };
+
+  const again = (
+    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
+      {W.checkAgain}
+    </button>
+  );
+
+  const status = (): ReactNode => {
+    if (!check)
+      return (
+        <p className="b-lead" role="status" aria-busy="true">
+          {W.checking}
+        </p>
+      );
+    switch (check.status) {
+      case "plan":
+        return (
+          <Note icon={<CheckIcon />} testId="claude-plan-status">
+            <p>{W.signedIn(check.plan)}</p>
+          </Note>
+        );
+      // Not found, signed out and another sign-in are states, not warnings: the state first, then
+      // in grey what to do, as where a person is stuck (the product desk's words, rule 9).
+      case "not-found":
+      case "signed-out":
+      case "other":
+        return (
+          <Note icon={false} testId="claude-plan-status">
+            <p>
+              {check.status === "not-found"
+                ? W.offerNotFound
+                : check.status === "signed-out"
+                  ? W.offerSignedOut
+                  : W.otherSignIn}
+            </p>
+            <p className="b-hint">
+              {check.status === "not-found"
+                ? W.offerNotFoundHint
+                : check.status === "signed-out"
+                  ? W.offerSignedOutHint
+                  : W.offerOtherHint}
+            </p>
+            <div className="b-actions">
+              {check.status === "not-found" ? (
+                <Link href={SETUP_PAGE}>{W.offerSetupLink}</Link>
+              ) : (
+                <Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>
+              )}
+              {again}
+            </div>
+          </Note>
+        );
+      case "unknown":
+        return (
+          <Note tone="warn" testId="claude-plan-status">
+            <p>{W.unknown}</p>
+            <div className="b-actions">{again}</div>
+          </Note>
+        );
+      case "unavailable":
+        return (
+          <Note testId="claude-plan-status">
+            <p>{W.unavailable}</p>
+          </Note>
+        );
+    }
+  };
+
+  const moved = (move: ClaudeCodeMove): ReactNode => (
+    <MovedNote
+      name={nameOf(move.botId)}
+      move={move}
+      said={undone?.id === move.id ? W.undone(undone.name, undone.undo) : null}
+      undoError={undoError?.id === move.id ? undoError.message : null}
+      undoing={undoing}
+      onUndo={() => void undo(move)}
+      onMessage={onMessage && (() => onMessage(move.botId))}
+    />
+  );
+
+  const after = (): ReactNode => (
+    <>
+      {pointing && (
+        <p className="b-lead" role="status" aria-busy="true">
+          {W.pointing(pointing.name)}
+        </p>
+      )}
+      {failure !== null && !pointing && (
+        <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-failed">
+          <p role="alert">{failure}</p>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => setFailure(null)}
+            >
+              {W.back}
+            </button>
+          </div>
+        </Note>
+      )}
+      {undone && !pointing && undone.id !== shown?.id && (
+        <Note testId="claude-plan-done">
+          <p role="status">{W.undone(undone.name, undone.undo)}</p>
+        </Note>
+      )}
+      {shown && !pointing && moved(shown)}
+    </>
+  );
+
+  return (
+    <div data-testid="claude-plan">
+      <p className="b-lead">{W.lead}</p>
+      {status()}
+      {check?.status === "plan" && !pointing && failure === null && !shown && (
+        <>
+          <h4 className="b-group">{W.changesTitle}</h4>
+          <ul className="b-changes" data-testid="claude-plan-changes">
+            {W.changes.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          {bot ? (
+            <>
+              <Select
+                label={W.botLabel}
+                value={bot.id}
+                choices={pickable.map((each) => ({ value: each.id, label: each.name }))}
+                onChoose={setChosen}
+                disabled={!admin}
+                testId="claude-plan-bot"
+              />
+              <div className="b-actions" style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  disabled={!admin}
+                  onClick={() => void use()}
+                >
+                  {W.use}
+                </button>
+              </div>
+              {!admin && <p className="b-hint">{W.needsAdmin}</p>}
+            </>
+          ) : (
+            <p className="b-hint">{W.noBots}</p>
+          )}
+        </>
+      )}
+      {after()}
+    </div>
+  );
+}

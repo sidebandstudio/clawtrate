@@ -17,6 +17,8 @@ import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, CheckIcon, ChevronIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
+import { ClaudePlan } from "./ClaudePlan.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
@@ -35,9 +37,10 @@ import {
 
 export type SectionView = { title: string; back: ReactNode; body: ReactNode; foot: ReactNode };
 
-/** The section's page: the list, an account, or the connect component. */
+/** The section's page: the list, an account, the connect component, or an existing sign-in. */
 type Page =
   | { page: "list" }
+  | { page: "existing" }
   | { page: "account"; id: string }
   | { page: "connect"; startWith: string | null; found?: FoundPath };
 
@@ -50,6 +53,7 @@ export function useAccountsSection({
   info,
   announce,
   toNav,
+  openBot = null,
 }: {
   accounts: AccountsState;
   refreshOnOpen: boolean;
@@ -60,6 +64,8 @@ export function useAccountsSection({
   info: HostInfo;
   announce: (text: string) => void;
   toNav: ReactNode;
+  /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
+  openBot?: ((botId: string) => void) | null;
 }): { view: SectionView | null; connect: ReactNode | null } {
   const bridge = useBridge();
   // A label step left open comes back where it was left (section 6).
@@ -86,13 +92,28 @@ export function useAccountsSection({
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, refreshOnOpen]);
 
-  const focusTitle = () =>
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  // Opening a page puts focus on its heading; back to the list puts it on the row that opened the
+  // page (the account's, Connect an account, or Use an existing sign-in), as Settings' other pages do, else the heading.
   const go = (next: Page) => {
+    const opener =
+      next.page === "list"
+        ? page.page === "account"
+          ? `[data-account="${CSS.escape(page.id)}"]`
+          : page.page === "connect"
+            ? '[data-open="connect"]'
+            : page.page === "existing"
+              ? '[data-open="existing"]'
+              : null
+        : null;
     setPage(next);
     setEditing(false);
     setLabelError(null);
-    focusTitle();
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
   };
   const back = (label: string, to: () => void) => (
     <button
@@ -147,6 +168,29 @@ export function useAccountsSection({
           )}
         </Connect>
       ),
+    };
+  }
+
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657).
+  if (page.page === "existing") {
+    return {
+      view: {
+        title: CLAUDE_PLAN_WORDS.title,
+        back: back("Back to accounts", () => go({ page: "list" })),
+        body: (
+          <ClaudePlan
+            // One gateway's page: another, or the same pointed at anew, starts it again.
+            key={`${connection.gatewayId}\n${connection.target}`}
+            accounts={accounts}
+            bots={bots}
+            connection={connection}
+            announce={announce}
+            onMessage={openBot}
+          />
+        ),
+        foot: adminFoot,
+      },
+      connect: null,
     };
   }
 
@@ -409,14 +453,36 @@ export function useAccountsSection({
   // The saved accounts couldn't be read: one line with Try again, and what still works below it.
   const failed = accounts.status === "error" && accounts.accounts.length === 0;
   const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0 || failed) && (
+    <div>
+      <button
+        type="button"
+        className="b-open"
+        data-open="connect"
+        onClick={() => go({ page: "connect", startWith: null })}
+      >
+        <span>Connect an account</span>
+        <ChevronIcon />
+      </button>
+    </div>
+  );
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
+  // page one level down, shown also when there are no accounts.
+  const moreRows = (
     <dl className="facts settings-more-rows">
+      {connectRow}
       <div>
         <button
           type="button"
           className="b-open"
-          onClick={() => go({ page: "connect", startWith: null })}
+          data-testid="existing-sign-in"
+          data-open="existing"
+          aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
+          onClick={() => go({ page: "existing" })}
         >
-          <span>Connect an account</span>
+          <span className="settings-card-text">
+            <span>{CLAUDE_PLAN_WORDS.title}</span>
+            <small>{CLAUDE_PLAN_WORDS.entryLine}</small>
+          </span>
           <ChevronIcon />
         </button>
       </div>
@@ -517,7 +583,7 @@ export function useAccountsSection({
             connection={connection}
             onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
           />
-          {connectRow}
+          {moreRows}
         </>
       )}
     </>

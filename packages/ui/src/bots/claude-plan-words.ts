@@ -1,0 +1,91 @@
+// The words of "Use an existing sign-in" (#1657), in one place so a test reads each exactly. They
+// say plainly what it is: the person's own Claude plan, used through Claude Code on the Mac that
+// runs their gateway. Neither name is the name of a Clawtrate feature, and nothing here suggests
+// that either company stands behind Clawtrate.
+
+import type { ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
+
+const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
+export const CLAUDE_PLAN_WORDS = {
+  title: "Use an existing sign-in",
+  entryLine:
+    "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
+  lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
+  checking: "Looking for Claude Code on this Mac…",
+  signedIn: (plan: ClaudePlanName | null) =>
+    plan
+      ? `Claude Code on this Mac is signed in to your Claude ${capitalised(plan)} plan.`
+      : "Claude Code on this Mac is signed in to your Claude plan.",
+  otherSignIn: "Claude Code on this Mac is signed in another way, not with a Claude plan.",
+  unknown: "Couldn't check sign-in.",
+  unavailable: "This works in Clawtrate for Mac, for a gateway on the same Mac.",
+  checkAgain: "Check again",
+  changesTitle: "What changes for the bot",
+  changes: [
+    "It answers through Claude Code on this Mac, using your plan and its limits.",
+    "Tools that need their own API key, such as making pictures, won't work for it.",
+    "It answers only while this Mac is on and Claude Code stays signed in.",
+    "Its routines run on your plan too.",
+  ],
+  botLabel: "Bot",
+  use: "Use this sign-in",
+  needsAdmin: "Changing a bot's account needs admin access.",
+  noBots: "There is no bot to use it for yet.",
+  pointing: (name: string) => `Pointing ${name} at Claude Code…`,
+  /** The move confirmed by reading the config back: the setting, and nothing about a reply. */
+  setToRun: (name: string, plan: ClaudePlanName | null) =>
+    plan
+      ? `${name} is set to run on your Claude ${capitalised(plan)} plan, through Claude Code on this Mac.`
+      : `${name} is set to run on your Claude plan, through Claude Code on this Mac.`,
+  tryIt: "Send a message to try it.",
+  message: (name: string) => `Message ${name}`,
+  notApplied: (name: string) => `The gateway took the change to ${name} but hasn't applied it yet.`,
+  unknownApplied: (name: string) =>
+    `The gateway took the change to ${name}, but Clawtrate couldn't read whether it applied.`,
+  undo: "Undo",
+  undone: (name: string, undo: ClaudeCodeUndo) =>
+    undo.kept.length > 0
+      ? `Put back what was still as it was left. ${name}'s ${undo.kept.includes("model") ? "model" : "way of running its model"} was changed since, so it stays as it is.`
+      : undo.restored
+        ? `Put back. ${name} runs as it did before.`
+        : `Sent back, but Clawtrate couldn't read ${name}'s settings to confirm they are as before.`,
+  back: "Back",
+  // Where a person with no account that can answer is stuck (first-bot setup, New bot, and the
+  // Connect page a message that couldn't run leads to): the same choice, and one plain sentence
+  // for what they do when Claude Code isn't there or isn't signed in.
+  // The state first, then in grey what to do (the product desk's words, rule 9).
+  offerNotFound: "Claude Code wasn't found on this Mac.",
+  offerNotFoundHint:
+    "To use your Claude plan, install Claude Code and sign in to it, then press Check again.",
+  offerSignedOut: "Claude Code on this Mac isn't signed in.",
+  offerSignedOutHint:
+    "To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  offerOtherHint:
+    "To use your plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  offerSetupLink: "Claude Code's setup page",
+  offerSignInLink: "Signing in to Claude Code",
+  /** Said beside each link: where it goes, and that it leaves Clawtrate. */
+  offerWhere: "code.claude.com, opens in your browser",
+  /**
+   * Undo of a bot made on the plan: it never ran any other way, so it isn't "as before". It is
+   * off Claude Code, with no account that can answer yet; nothing of it is removed.
+   */
+  undoneMade: (name: string) =>
+    `${name} is no longer on your Claude plan, and has no account that can answer yet.`,
+  /** Undo of a bot made on the plan, where the gateway's own default still routes its model. */
+  undoneMadeDefault: (name: string) =>
+    `${name} no longer has its own setting for your Claude plan. It still runs through Claude Code, because that is this gateway's default.`,
+  /** A bot made on the plan that was never moved onto it (the plan gone before the move). */
+  madeNotMoved: (name: string) =>
+    `${name} isn't on your Claude plan, and has no account that can answer yet.`,
+  /** The plan chosen as the account of a bot not made yet (first-bot setup, New bot): a row. */
+  planChosen: (plan: ClaudePlanName | null) =>
+    plan ? `Your Claude ${capitalised(plan)} plan` : "Your Claude plan",
+  planChosenLine: "Through Claude Code on this Mac.",
+  /** The plan found, first on the page where a bot has no account: its row's grey line and button. */
+  foundLine: "Ready through Claude Code on this Mac.",
+  useFound: "Use",
+  connectAccount: "Connect an account",
+  deleteBot: "Delete bot…",
+} as const;

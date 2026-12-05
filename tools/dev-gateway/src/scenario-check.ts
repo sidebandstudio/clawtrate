@@ -43,6 +43,7 @@ import {
   type PlanContext,
 } from "./scenarios.ts";
 import { MESSAGING_PAIR, SHELL_BOT } from "./seed-data.ts";
+import { threadLinkHref } from "../../../packages/core/src/thread-link.ts";
 import {
   IMAGE_PROMPT,
   SAME_CALL_REPLY_SECONDS,
@@ -61,6 +62,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
+import { DRAFT_REPLY } from "./scenarios.ts";
 import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
@@ -1663,6 +1665,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "a draft for somewhere else, kept whole",
+    covers: ["#draft-reply"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "draft-reply"), "#draft-reply");
+      view.expectCalls([]);
+      view.expectEnd("final", DRAFT_REPLY);
+    },
+  },
+  {
     name: "the silent token alone",
     covers: ["#say-nothing"],
     run: async (h) => {
@@ -2394,6 +2405,38 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       ),
   },
   {
+    name: "a question that needs an answer: unanswered it waits, then a late answer goes through",
+    covers: ["#ask-needs", "#late-answer"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-needs");
+      const view = await h.start("questions", key, "#ask-needs");
+      const asked = await question(h, key);
+      same((asked.questions as JsonRecord[])[0]!.questionId, "needs_route", "questionId");
+      // Nobody answers: the gateway ends it after its 30 seconds and tells the bot to go on.
+      await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-needs", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User Which route should I plan for Saturday?",
+        },
+      ]);
+      view.expectEnd("final", "I'll wait for your answer before I plan the route.");
+      // The person answers later, in the words Clawtrate writes.
+      const late = await h.run(
+        "plain",
+        key,
+        'About your question "Which route should I plan for Saturday?": Lake loop',
+      );
+      late.expectCalls([]);
+      late.expectEnd("final", "Got it: Lake loop. Planning that now.");
+    },
+  },
+  {
     name: "several questions in one card",
     covers: ["#ask-many"],
     run: (h) =>
@@ -2706,6 +2749,43 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       recipient.expectEnd("final", scriptedFinalText("#slow 15"));
       lateRun.expectCalls([]);
       lateRun.expectEnd("final", "Marlow's reply arrived. It is shown above.");
+    },
+  },
+  {
+    name: "a thread's link: the bot reads the thread its last part names, a space in the key",
+    covers: ["#read-thread"],
+    run: async (h) => {
+      const [reader, owner] = MESSAGING_PAIR;
+      // The other bot's thread, its key holding a space, with an answer in it.
+      const thread = await h.session(owner, "linked thread");
+      const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+      const first = await h.run("plain", thread, "#text");
+      first.expectCalls([]);
+      first.expectEnd("final", answer);
+      const link = threadLinkHref({ gateway: "0".repeat(64), key: thread });
+      expect(link?.includes("linked%20thread"), `the link: ${link}`);
+      const view = await h.run(
+        "plain",
+        await h.session(reader, "read-thread"),
+        `#read-thread [The linked one](${link})`,
+      );
+      const args = { sessionKey: thread, limit: 3 };
+      view.expectCalls([
+        {
+          name: "sessions_history",
+          args,
+          isError: false,
+          content: (texts, where) => {
+            const read = rec(JSON.parse(texts[0] ?? "null"));
+            same(read.sessionKey, thread, `${where} session`);
+            expect(Array.isArray(read.messages), `${where} holds no messages: ${texts[0]}`);
+          },
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(rec(details).sessionKey, thread, `${where} details' session`),
+          title: `Session History session ${thread}, limit 3`,
+        },
+      ]);
+      view.expectEnd("final", `That thread's last answer: ${answer}`);
     },
   },
   {
@@ -5134,14 +5214,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
   // The browser directives are sent by the computer checks, #message-read
-  // by the rules checks, the bots plugin's by the bots checks, and #computer by
-  // the computer node's check (e2e-packaged/computer/check.ts), each on an
-  // instance of their own.
+  // by the rules checks, the bots plugin's by the bots checks, and #computer and
+  // #computer-hold by the computer node's check (e2e-packaged/computer/check.ts),
+  // each on an instance of their own.
   const covered = new Set([
     ...[...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
       (check) => check.covers,
     ),
     "#computer",
+    "#computer-hold",
   ]);
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }
