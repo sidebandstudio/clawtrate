@@ -17,6 +17,19 @@ import type { FixtureNote } from "./public-result.ts";
 
 export const SCRIPTED_REPLY = "This is the scripted development model.";
 
+/**
+ * The this-Mac job's model also takes pictures, which OpenClaw needs before it offers the
+ * `computer` tool (`FIRST_RUN_THIS_MAC=1`); the walk's own job keeps it as it was.
+ */
+function withPictures<T>(provider: T): T {
+  if (process.env.FIRST_RUN_THIS_MAC !== "1") return provider;
+  const shaped = provider as { models?: { input?: string[] }[] };
+  return {
+    ...shaped,
+    models: shaped.models?.map((model) => ({ ...model, input: ["text", "image"] })),
+  } as T;
+}
+
 export async function successfulScriptedRequests(server: Server): Promise<number> {
   const { port } = server.address() as AddressInfo;
   const reply = await fetch(`http://127.0.0.1:${port}/scripted/requests`, {
@@ -69,7 +82,7 @@ export async function scriptedProvider(
           mode: "merge",
           providers: {
             ...current.models?.providers,
-            [account.provider]: accountProviders(port)[account.provider],
+            [account.provider]: withPictures(accountProviders(port)[account.provider]),
           },
         },
       };

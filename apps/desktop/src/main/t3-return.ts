@@ -2,14 +2,12 @@
 // (`T3CatchReturn` in core's t3-sign-in.ts). That gateway's callback is its own loopback address,
 // which the person's browser here can't reach; so for the minutes of the window this computer
 // listens on that same loopback port, takes the one request that is this attempt's return (a GET
-// on that path with exactly its `state`), answers it with one line, and hands the whole address to
-// the engine, which gives it to the gateway. The address carries a code: it is never logged or kept.
+// on that path with exactly its `state`), answers it with one page (t3-return-page.ts), and hands
+// the whole address to the engine, which gives it to the gateway. The address carries a code: it is
+// never logged or kept.
 
 import { createServer } from "node:http";
-
-const PAGE =
-  '<!doctype html><meta charset="utf-8"><title>Clawtrate</title>' +
-  "<p>You can close this tab and go back to Clawtrate.</p>";
+import { T3_RETURN_PAGE } from "./t3-return-page.ts";
 
 /**
  * The whole address when a request is this attempt's return: a GET on the callback's own path
@@ -65,7 +63,7 @@ export function catchT3Return(
       "cache-control": "no-store",
       connection: "close",
     });
-    response.end(PAGE, stop);
+    response.end(T3_RETURN_PAGE, stop);
   });
   // Every connection ends with the attempt, one begun before it ended included.
   function stop() {

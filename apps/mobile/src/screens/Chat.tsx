@@ -677,24 +677,7 @@ function RowView({
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
 export function NoChat() {
   const { c } = useTheme();
-  return (
-    <SafeAreaView
-      edges={["top", "bottom", "left", "right"]}
-      style={{ flex: 1, backgroundColor: c.bg, justifyContent: "center" }}
-    >
-      <View
-        testID="no-chat"
-        style={{ alignItems: "center", gap: S["space-2"], paddingHorizontal: S["space-6"] }}
-      >
-        <Txt weight="medium" accessibilityRole="header">
-          {W.noChatTitle}
-        </Txt>
-        <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
-          {W.noChatBody}
-        </Txt>
-      </View>
-    </SafeAreaView>
-  );
+  return <View testID="no-chat" style={{ flex: 1, backgroundColor: c.bg }} />;
 }
 
 /** The transcript starts with its task's name. */
@@ -811,6 +794,7 @@ export function Chat({
   syncPhase: phase = "none",
   setupAsk = null,
   backSwipe,
+  sidebar,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -829,6 +813,7 @@ export function Chat({
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
   onProfile?: (() => void) | undefined;
+  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
@@ -1711,6 +1696,7 @@ export function Chat({
         onProfile={canShowInfo ? onProfile : undefined}
         onMore={openMore}
         moreRef={moreButton}
+        sidebar={sidebar}
       />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {!obscured && statusStrip}

@@ -76,18 +76,33 @@ export const SEND_KEYED_KEY =
 export const COMPUTER_TEXT = "typed by the bot";
 /** The `computer` tool's latest screenshot, from its result text: its size and frame id. */
 type Shot = { width: number; height: number; frameId: string };
-const latestShot = (ctx: PlanContext): Shot | undefined =>
-  [...ctx.results]
+const SHOT = /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/;
+/** OpenClaw's answer when the screen is as its previous frame was: no picture, no size. */
+const UNCHANGED = /screen unchanged since previous frame \(frameId ([0-9a-f-]{36})\)/;
+const shotIn = (text: string): Shot | undefined => {
+  const found = SHOT.exec(text);
+  return found
+    ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+    : undefined;
+};
+/**
+ * This turn's latest screenshot. When OpenClaw answered that the screen is unchanged, it is the
+ * frame it names, whose size is that frame's screenshot earlier in the conversation, as a model
+ * would read it there.
+ */
+export const latestShot = (ctx: PlanContext): Shot | undefined => {
+  const latest = [...ctx.results]
     .reverse()
-    .map((r) => {
-      const found =
-        r.name === "computer" &&
-        /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/.exec(r.text);
-      return found
-        ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
-        : undefined;
-    })
-    .find(Boolean);
+    .find(({ name, text }) => name === "computer" && (SHOT.test(text) || UNCHANGED.test(text)));
+  if (!latest) return undefined;
+  const shot = shotIn(latest.text);
+  if (shot) return shot;
+  const frameId = UNCHANGED.exec(latest.text)![1];
+  return [...(ctx.history ?? [])]
+    .reverse()
+    .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
+    .find((earlier) => earlier?.frameId === frameId);
+};
 /** An address outside loopback, in a documentation range nothing answers. */
 export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
 /** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
@@ -1903,6 +1918,51 @@ export const SCENARIOS: Scenario[] = [
               refused
                 ? `The computer refused: ${refused.text.slice(0, 200)}`
                 : `Used the computer: ${calls.length} calls.`,
+            ),
+          ];
+        },
+      ];
+    },
+  },
+  {
+    name: "computer-hold",
+    phrase: "hold the computer at the test points",
+    summary:
+      "Takes a screenshot with the `computer` tool, presses the left button at the first point (thousandths of the screenshot), moves to the second with it held, waits 20 seconds, then lets go: a drag held across turns, for a Stop to end.",
+    bots: "a bot on an instance started with --with-computer, with a computer node paired",
+    steps: (_arg, rest) => {
+      const [x, y, toX, toY] = (rest ?? "").match(/\d+/g)?.map(Number) ?? [];
+      if ([x, y, toX, toY].some((n) => n === undefined || n > 1000))
+        return [say("Name the points: #computer-hold <x> <y> <to x> <to y>, in thousandths.")];
+      const at = (mx: number, my: number, action: string): Step => ({
+        kind: "tool-from",
+        build: (ctx) => {
+          const shot = latestShot(ctx);
+          return shot
+            ? tool("computer", {
+                action,
+                coordinate: [
+                  Math.round((shot.width * mx) / 1000),
+                  Math.round((shot.height * my) / 1000),
+                ],
+                frameId: shot.frameId,
+              })
+            : say("The screenshot had no size.");
+        },
+      });
+      return [
+        tool("computer", { action: "screenshot" }),
+        at(x!, y!, "left_mouse_down"),
+        at(toX!, toY!, "mouse_move"),
+        tool("computer", { action: "wait", duration: 20 }),
+        at(toX!, toY!, "left_mouse_up"),
+        (ctx) => {
+          const refused = ctx.results.find(
+            (r) => r.name === "computer" && /COMPUTER_[A-Z_]+:|_REQUIRED:/.test(r.text),
+          );
+          return [
+            say(
+              refused ? `The computer refused: ${refused.text.slice(0, 200)}` : "Held and let go.",
             ),
           ];
         },

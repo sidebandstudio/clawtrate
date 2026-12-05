@@ -74,6 +74,47 @@
       ]
     },
     {
+      "id": "t3code-mobile-layout",
+      "name": "T3 Code mobile layout",
+      "sourceUrl": "https://github.com/pingdotgg/t3code",
+      "version": "commit 8ce78ccf427aa58ae0462bad9a3350eb79083af6",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 T3 Tools Inc.",
+      "shipsIn": ["mobile"],
+      "files": [
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx (retained split panes and sidebar visibility)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/workspace-pane-animation.ts (split pane motion timing)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/App.tsx",
+          "upstream": "apps/mobile/src/features/layout/useSidebarToggle.ts (sidebar toggle availability and state)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatHeader.tsx",
+          "upstream": "apps/mobile/src/features/layout/useWorkspaceSidebarHeaderItem.ts (sidebar header action)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/ConversationList.tsx",
+          "upstream": "apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx (selected conversation and in-pane navigation)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/ConversationList.tsx",
+          "upstream": "apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)",
+          "shipsIn": ["mobile"]
+        }
+      ]
+    },
+    {
       "id": "cacophony",
       "name": "Cacophony test vectors",
       "sourceUrl": "https://github.com/haskell-cryptography/cacophony",
