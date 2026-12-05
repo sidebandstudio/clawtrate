@@ -279,13 +279,12 @@ function graphemes(text: string): number | null {
   return each ? [...each.segment(text)].length : null;
 }
 
-/** Code points X counts as one; every other counts as two. */
-const LIGHT: [number, number][] = [
-  [0, 4351],
-  [8192, 8205],
-  [8208, 8223],
-  [8242, 8247],
-];
+/** A code point X counts as one; every other counts as two. */
+const light = (code: number) =>
+  code <= 4351 ||
+  (code >= 8192 && code <= 8205) ||
+  (code >= 8208 && code <= 8223) ||
+  (code >= 8242 && code <= 8247);
 const URL = /https?:\/\/\S+/g;
 
 /**
@@ -307,7 +306,7 @@ function xLength(text: string): number | null {
     }
     for (const char of segment) {
       const code = char.codePointAt(0)!;
-      length += LIGHT.some(([low, high]) => code >= low && code <= high) ? 1 : 2;
+      length += light(code) ? 1 : 2;
     }
   }
   return length;
