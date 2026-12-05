@@ -4029,6 +4029,7 @@ export type Display = {
   on: boolean;
   width: number;
   height: number;
+  rotation: string;
 };
 
 /**
@@ -4065,6 +4066,7 @@ export function displays(limitMs?: number): Display[] {
         backlightState: string;
         nativeSize: [number, number];
         pointScale: number;
+        currentOrientation: string;
         type: Record<string, unknown>;
       }>;
     };
@@ -4078,6 +4080,7 @@ export function displays(limitMs?: number): Display[] {
       on: d.backlightState !== "off",
       width: d.nativeSize[0] / d.pointScale,
       height: d.nativeSize[1] / d.pointScale,
+      rotation: d.currentOrientation,
     }));
 }
 

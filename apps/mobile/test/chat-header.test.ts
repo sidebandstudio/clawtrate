@@ -15,6 +15,7 @@ import { chatFaceEnding, chatFaceState, chatReplyIdentity } from "../src/transcr
 const native = vi.hoisted(() => ({
   listeners: new Set<(reduce: boolean) => void>(),
   timing: vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })),
+  accessibility: vi.fn(),
 }));
 
 vi.mock("react-native", async () => {
@@ -26,6 +27,7 @@ vi.mock("react-native", async () => {
     Pressable: "Pressable",
     Animated: { ...motion.Animated, timing: native.timing },
     AccessibilityInfo: {
+      sendAccessibilityEvent: native.accessibility,
       isReduceMotionEnabled: async () => false,
       addEventListener: (_event: string, listener: (reduce: boolean) => void) => {
         native.listeners.add(listener);
@@ -35,6 +37,7 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ redact: (text: string) => text }) }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "CreatureAvatar" }));
 vi.mock("../src/components/Top.tsx", () => ({
   BackButton: "BackButton",
@@ -153,4 +156,25 @@ it("F-646: a vanished run with an unknown outcome does not play a completion rea
     id: run.id,
     state: "completed",
   });
+});
+
+it("F-666: the conversation toggle reports its state and restores focus after moving", async () => {
+  const toggle = vi.fn<(after: () => void) => void>();
+  const button = {};
+  const render = (hidden: boolean) =>
+    createElement(ChatHeader, { ...props, sidebar: { hidden, toggle } });
+  await act(async () => {
+    renderer = create(render(false), { createNodeMock: () => button });
+  });
+  const control = () =>
+    renderer!.root
+      .findAllByType("Pressable" as never)
+      .find((node) => node.props.testID === "conversation-list-toggle")!;
+  expect(control().props.accessibilityState).toEqual({ expanded: true });
+  control().props.onPress({ nativeEvent: {} });
+  expect(native.accessibility).not.toHaveBeenCalled();
+  await act(async () => renderer!.update(render(true)));
+  toggle.mock.calls[0]![0]();
+  expect(control().props.accessibilityState).toEqual({ expanded: false });
+  expect(native.accessibility).toHaveBeenCalledWith(button, "focus");
 });
