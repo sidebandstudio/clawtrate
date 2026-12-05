@@ -64,6 +64,7 @@ import {
   expect,
   it,
   onTestFinished,
+  type TestContext,
 } from "vitest";
 import {
   CLEARTEXT_WORDS,
@@ -82,6 +83,11 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import {
+  DESKTOP_WORDS,
+  desktopAccountLabel,
+  desktopSignInBody,
+} from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -94,7 +100,13 @@ import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
-import { duoPosture, foldTool } from "./duo-posture.ts";
+import {
+  duoPosture,
+  duoTouchTool,
+  foldTool,
+  scrollDuoUntilVisible,
+  stopDuoTouch,
+} from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import {
@@ -220,6 +232,7 @@ import {
   type FrontRequest,
   type RelayFrame,
   type ReportLine,
+  type Selector,
   type Step,
 } from "./harness.ts";
 import {
@@ -578,6 +591,13 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * once its target is in view, so a passing check takes no longer.
  */
 const TRANSCRIPT_SCROLL_MS = 180_000;
+
+/** Maestro can see an element behind the floating header. Bring it down before pressing it. */
+const scrollToChat = (selector: Selector, direction: "UP" | "DOWN", ms = 30_000): Step[] => [
+  ...(direction === "DOWN" ? [scrollTo(selector, direction, ms)] : []),
+  { scrollUntilVisible: { element: selector, direction: "UP", timeout: ms, centerElement: true } },
+  still,
+];
 /**
  * How long a scroll may take while the text is at its largest size. Each row is then several
  * times taller, so reaching a row takes several times as many swipes, and on a hosted runner
@@ -1737,7 +1757,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  const chatStatus = async () => {
+  const chatStatus = async (duo: boolean) => {
     const { key } = await gatewayTask("otto", "Workspace check");
     onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
     await gatewayCall("chat.send", {
@@ -1761,10 +1781,27 @@ describe("the iOS app", () => {
     await proxy.cut();
     try {
       await steps("chat-status-dropped", [waitFor({ id: "status-strip" })]);
-      const at = await layout();
-      const strips = at.get("status-strip") ?? [];
-      expect(strips).toHaveLength(1);
-      expect(strips[0]!.y2).toBeLessThanOrEqual(at.get("transcript")![0]!.y1);
+      const checkStrip = async () => {
+        const at = await layout();
+        const strips = at.get("status-strip") ?? [];
+        expect(strips).toHaveLength(1);
+        expect(strips[0]!.y2).toBeLessThanOrEqual(at.get("transcript")![0]!.y1);
+      };
+      await checkStrip();
+      if (duo) await shoot("duo-chat-strip-folded");
+      if (duo && canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            // Maestro can clip the inner display's hierarchy to the outer display's bounds.
+            // The screenshots here come from the active display.
+            await steps(`chat-status-${posture}`, [waitFor({ id: "conversation-list" })]);
+            await shoot(`duo-chat-strip-${posture}`);
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
     } finally {
       await proxy.restore();
     }
@@ -1803,9 +1840,10 @@ describe("the iOS app", () => {
     ]);
   };
 
-  it("F-665: iPhone chat and Task info keep connection notices in view", chatStatus);
+  it("F-665: iPhone chat and Task info keep connection notices in view", () => chatStatus(false));
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
-    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", chatStatus);
+    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", () =>
+      chatStatus(true));
   }
 
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
@@ -1976,7 +2014,7 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       tap({ id: "jump-to-latest" }),
       waitGone({ id: "jump-to-latest" }, 20_000),
-      scrollTo(activity, "UP", TRANSCRIPT_SCROLL_MS),
+      ...scrollToChat(activity, "UP", TRANSCRIPT_SCROLL_MS),
       tap(activity),
       scrollTo({ id: "action-line", text: "Read AGENTS\\.md.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ id: "back" }),
@@ -2085,7 +2123,7 @@ describe("the iOS app", () => {
     await steps("not-links", [
       // A mailto address is its text: a tap does nothing, and touch and hold shows no address,
       // only the message's own actions, which Cancel puts away.
-      scrollTo({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      ...scrollToChat({ text: lit("Write to the team for a copy.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ text: lit("Write to the team for a copy.") }),
       { longPressOn: { text: lit("Write to the team for a copy.") } },
       waitFor("Select Text", 10_000),
@@ -3090,19 +3128,31 @@ describe("the iOS app", () => {
     const front = await protectedFront(Number(new URL(env.gateway).port));
     onTestFinished(() => front.close());
     const positions = async (stage: string, prefix: string, first: string, second: string) => {
-      const at = await layout();
-      const center = (id: string) => {
-        const box = at.get(`${prefix}-${id}`)?.[0];
-        expect(box, `${stage}: ${id}`).toBeDefined();
-        return { x: Math.round((box!.x1 + box!.x2) / 2), y: Math.round((box!.y1 + box!.y2) / 2) };
-      };
-      const a = center(first),
-        b = center(second);
-      expect(a.y, stage).toBeLessThan(b.y);
-      const line = `${stage}: ${first} (${a.x}, ${a.y}), ${second} (${b.x}, ${b.y}) pt`;
+      const firstId = `${prefix}-${first}`;
+      const secondId = `${prefix}-${second}`;
+      const signal = AbortSignal.timeout(60_000);
+      let seen = "";
+      const [firstBox, secondBox] = await until(
+        () => `${stage}: ${seen}`,
+        async () => {
+          const at = await layout(undefined, signal);
+          seen = whereAre(at, firstId, secondId);
+          const a = at.get(firstId)?.[0];
+          const b = at.get(secondId)?.[0];
+          return a && b ? ([a, b] as const) : undefined;
+        },
+      );
+      const center = ({ x1, x2, y1, y2 }: typeof firstBox) => ({
+        x: Math.round((x1 + x2) / 2),
+        y: Math.round((y1 + y2) / 2),
+      });
+      const top = center(firstBox);
+      const bottom = center(secondBox);
+      expect(top.y, stage).toBeLessThan(bottom.y);
+      const line = `${stage}: ${first} (${top.x}, ${top.y}), ${second} (${bottom.x}, ${bottom.y}) pt`;
       console.log(line);
       await annotate(line, "notice");
-      return { first: `${a.x},${a.y}`, second: `${b.x},${b.y}` };
+      return { first: `${top.x},${top.y}`, second: `${bottom.x},${bottom.y}` };
     };
     const editorShot = async (name: string) => {
       const box = (await layout()).get("order-editor")?.[0];
@@ -6768,9 +6818,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed", async ({
-    annotate,
-  }) => {
+  const questionAnswers = async ({ annotate }: TestContext) => {
     await firstRun("pip", annotate);
     const { key } = await gatewayTask("pip", "Question check");
     const route = "Which route should I plan for Saturday?";
@@ -6779,7 +6827,8 @@ describe("the iOS app", () => {
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
-      waitFor({ id: "question-card" }, 180_000),
+      // A loaded hosted runner can take more than three minutes to deliver the question.
+      waitFor({ id: "question-card" }, 300_000),
       scrollTo({ id: "question-title" }, "UP"),
       still,
     ];
@@ -6832,8 +6881,7 @@ describe("the iOS app", () => {
 
       // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
       await steps("questions-answer", [
-        scrollTo({ id: "question-option-A" }, "UP"),
-        still,
+        ...scrollToChat({ id: "question-option-A" }, "UP"),
         tap({ id: "question-option-A" }),
         waitFor({ id: "question-folded", text: lit(`${route} Answered A, Lake loop.`) }, 60_000),
         notSee({ id: "question-card" }),
@@ -6846,16 +6894,13 @@ describe("the iOS app", () => {
       await answered("questions-multi", key, [
         ...ask("#ask-multi"),
         scrollTo({ id: "question-hint", text: lit("Choose all that apply.") }, "DOWN"),
-        scrollTo({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
-        still,
+        ...scrollToChat({ id: "question-option-A", text: "A, Rain shell" }, "DOWN"),
         tap({ id: "question-option-A" }),
         scrollTo({ id: "question-progress", text: "1 chosen" }, "DOWN"),
-        scrollTo({ id: "question-option-D", text: "D, Map" }, "UP"),
-        still,
+        ...scrollToChat({ id: "question-option-D", text: "D, Map" }, "UP"),
         tap({ id: "question-option-D" }),
         scrollTo({ id: "question-progress", text: "2 chosen" }, "DOWN"),
-        scrollTo({ id: "question-send", text: "Send answer" }, "DOWN"),
-        still,
+        ...scrollToChat({ id: "question-send", text: "Send answer" }, "DOWN"),
       ]);
       await shoot("question-multi");
       await steps("questions-multi-send", [
@@ -6874,7 +6919,7 @@ describe("the iOS app", () => {
       // field and its round Send are above it, over the composer, which sits on the keyboard.
       await answered("questions-typed-ask", key, [
         ...ask("#ask-text"),
-        scrollTo({ id: "question-own" }, "DOWN"),
+        ...scrollToChat({ id: "question-own" }, "DOWN"),
       ]);
       await steps("questions-typed", [typeInto("question-own", "Coast weekend")]);
       let seen = "";
@@ -6908,9 +6953,7 @@ describe("the iOS app", () => {
       // Dismissed: no answer is sent, the card folds to Dismissed, and the run goes on.
       await answered("questions-dismiss", key, [
         ...ask("#ask"),
-        // With the keyboard up the card fills the view, its top under the header band, where
-        // Maestro still counts it visible: a drag down brings it out and puts the keyboard away.
-        { swipe: { start: "50%, 25%", end: "50%, 45%", duration: 600 } },
+        ...scrollToChat({ id: "question-dismiss" }, "UP"),
         tap({ id: "question-dismiss" }),
         waitFor({ id: "question-folded", text: lit(`${route} Dismissed.`) }, 60_000),
         waitGone({ id: "running" }, 180_000),
@@ -6933,7 +6976,14 @@ describe("the iOS app", () => {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
     }
-  });
+  };
+
+  // The four gateway turns and their Maestro steps can take most of an hour on a hosted runner.
+  it(
+    "F-112 F-113 F-114 F-292 F-302 F-303: on iPhone, paired with write, a bot's question is a card with its lettered options, their grey second lines, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, several answers go together, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed",
+    questionAnswers,
+    60 * 60_000,
+  );
 
   it("F-067 F-243 F-260 F-283: on iPhone, a reply opens its thread from the quote and the parent's reply count, and holding a message can reply, react, copy or add selected text to the composer", async ({
     annotate,
@@ -7011,7 +7061,7 @@ describe("the iOS app", () => {
       // Copy that did nothing fail the check.
       await steps("held-menu-close", [tap("Cancel"), waitGone("Select Text", 10_000)]);
       await steps("held-code", [
-        scrollTo({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ text: lit(code) }, "DOWN", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { text: lit(code) } },
         waitFor("Select Text", 10_000),
         tap("Cancel"),
@@ -7841,7 +7891,7 @@ describe("the iOS app", () => {
         typeInto("composer-field", ask),
         waitFor({ id: "send" }),
         tap({ id: "send" }),
-        scrollTo({ id: "run-line" }, "DOWN", 180_000),
+        ...scrollToChat({ id: "run-line" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line" }),
         scrollTo({ id: "run-record" }, "DOWN"),
         see(".*dev-2.*(?:requested effort|effort not reported).*"),
@@ -8099,10 +8149,12 @@ describe("the iOS app", () => {
       onTestFinished(() => admin.close());
       let upgradeId: string | undefined;
       const writes: unknown[] = [];
+      let observes = 0;
       const front = await protectedFront(gatewayPort, undefined, undefined, {
         fromPhone(frame) {
           if (frame.method === "config.patch")
             writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "desktop.observe") observes++;
           if (frame.method === "device.scopes.waitUpgrade")
             upgradeId = (frame.params as { requestId: string }).requestId;
           return null;
@@ -8112,6 +8164,7 @@ describe("the iOS app", () => {
       // The password server takes the instance's reserved port. The account server gets its own.
       let closeDesktop: (() => Promise<void>) | undefined;
       onTestFinished(() => closeDesktop?.());
+      if (canUnfold && duoTouchTool) onTestFinished(stopDuoTouch);
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
       // The row reads the name this check gives the gateway, then its state.
@@ -8126,7 +8179,68 @@ describe("the iOS app", () => {
       const back = { id: "phone-computer-back" };
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
+      const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
+      const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
+      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
+      const why = (passwordOnly: boolean) => ({
+        id: "phone-computer-sign-in-why",
+        text: lit(desktopSignInBody(gatewayName, passwordOnly)),
+      });
+      const card = (passwordOnly: boolean) => [
+        waitFor(state(DESKTOP_WORDS.needsLogin)),
+        see({ id: "phone-computer-line", text: lit(DESKTOP_WORDS.signInLine) }),
+        see(why(passwordOnly)),
+        see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
+        see(notNow),
+        see(signInButton),
+      ];
       const signIn = { pressKey: "Enter" };
+      const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
+        const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
+        if (!(await shoot(`computer-${screen}${first}-default`))) return;
+        const captureAx5 = async (suffix: string, inner = false) => {
+          textSize("accessibility-extra-extra-extra-large");
+          await shoot(`computer-${screen}${suffix}-ax5`);
+          if (lower && (!inner || duoTouchTool)) {
+            if (inner) {
+              scrollDuoUntilVisible(
+                lower.id === refusal.id ? DESKTOP_WORDS.accountRefused : DESKTOP_WORDS.signIn,
+                "DOWN",
+              );
+            } else {
+              await steps(`computer-${screen}${suffix}-ax5-scroll`, [
+                still,
+                scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
+              ]);
+            }
+            await shoot(`computer-${screen}${suffix}-ax5-fields`);
+          }
+          textSize("large");
+          if (!lower) return;
+          if (inner) {
+            if (duoTouchTool) scrollDuoUntilVisible(gatewayName, "UP");
+          } else {
+            await steps(`computer-${screen}${suffix}-default-top`, [
+              still,
+              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+              waitFor(password),
+            ]);
+          }
+        };
+        try {
+          await captureAx5(first);
+          if (canUnfold) {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await shoot(`computer-${screen}-${posture}-default`);
+              await captureAx5(`-${posture}`, true);
+            }
+          }
+        } finally {
+          textSize("large");
+          if (canUnfold) await duoPosture("folded");
+        }
+      };
       const privateSteps = { discardArtifacts: true };
       const info = [...chatAction("Task details"), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
@@ -8190,6 +8304,17 @@ describe("the iOS app", () => {
         tapUntilShown(retryButton, shown, "Retry gateway computer", {
           ms: 25_000,
         });
+      // A loaded runner can miss the gateway's short probe or the first picture's deadline.
+      const waitOrRetry = (shown: { id: string; text?: string }, word?: string) => [
+        waitFor(
+          word
+            ? { ...state(word), text: `${lit(word)}|${lit("Can't reach it")}` }
+            : { id: `${lit(shown.id)}|${lit(retryButton.id)}` },
+          120_000,
+        ),
+        { runFlow: { when: { visible: retryButton }, commands: retry(shown) } },
+        waitFor(shown, 120_000),
+      ];
       // Put fixture credentials into the fields through the system pasteboard. The flow files,
       // logs and screenshots carry none of the typed values.
       const fill = async (
@@ -8207,7 +8332,7 @@ describe("the iOS app", () => {
               tap(field),
               still,
               { longPressOn: field },
-              waitFor("Paste", 15_000),
+              waitFor("Paste", 45_000),
               tap("Paste"),
               ...after,
             ],
@@ -8255,30 +8380,37 @@ describe("the iOS app", () => {
         },
       );
       await admin.request("device.pair.approve", { requestId });
-      await steps("computer-first-press", [
-        waitFor(row("Not set up"), 120_000),
-        tap(row("Not set up")),
-        waitFor(state("Can't reach it"), 120_000),
-      ]);
+      const setup = row(`${DESKTOP_WORDS.off}, ${DESKTOP_WORDS.setupLine}`);
+      await steps("computer-before-setup", [waitFor(setup, 120_000)]);
+      await shootSignIn("before-setup");
+      await steps("computer-first-press", [tap(setup), waitFor(state("Can't reach it"), 120_000)]);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       const { config } = await admin.request<{
         config: { desktop: { host: { enabled: boolean; port: number } } };
       }>("config.get", {});
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
       const stopPassword = await startDesktop("password");
-      await steps("computer-retry", [...retry(password), notSee(name)]);
+      await steps("computer-retry", [...retry(password), ...card(true), notSee(name)]);
+      await shootSignIn("password", signInButton);
+      const beforeDeferring = observes;
+      await steps("computer-not-now", [
+        tap(notNow),
+        waitFor(row(DESKTOP_WORDS.notSignedIn)),
+        notSee(password),
+        notSee(why(true)),
+        tap(row(DESKTOP_WORDS.notSignedIn)),
+        ...card(true),
+      ]);
+      expect(observes).toBe(beforeDeferring);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       await fill("computer-refuses-password", password, "refused", {
-        after: [
-          signIn,
-          waitFor({ id: "phone-computer-refused" }),
-          see(password),
-          notSee(retryButton),
-        ],
+        after: [signIn, ...waitOrRetry(refusal), see(password), notSee(retryButton)],
       });
+      await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
-        after: [signIn, waitFor(row("Awake"), 120_000)],
+        after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
       });
-      expect(front.dropDesktopObservers()).toBe(1);
+      expect(front.closeDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
         waitFor(state("Can't reach it")),
         ...retry(row("Awake")),
@@ -8338,13 +8470,18 @@ describe("the iOS app", () => {
       await stopPassword();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
       await startDesktop("account", account);
-      await fill("computer-account-name", name, account.username, {
-        before: [...info, waitFor(name)],
-      });
+      await steps("computer-account-card", [
+        ...info,
+        ...waitOrRetry(name),
+        ...card(false),
+        see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
+      ]);
+      await shootSignIn("account", signInButton);
+      await fill("computer-account-name", name, account.username);
       await fill("computer-account-live", password, account.password, {
         after: [
           signIn,
-          waitFor(row("Awake"), 120_000),
+          ...waitOrRetry(row("Awake"), "Awake"),
           tap(row("Awake")),
           waitFor(watching),
           tap(back),
@@ -8469,7 +8606,7 @@ describe("the iOS app", () => {
     await steps("thought-raw", [
       tap({ id: "thought-raw-toggle" }),
       scrollTo({ text: "Reasoning event as received" }, "DOWN"),
-      scrollTo({ id: "action-more" }, "DOWN"),
+      ...scrollToChat({ id: "action-more" }, "DOWN"),
       tap({ id: "action-more" }),
       waitFor({ id: "action-raw-block-text" }),
     ]);
@@ -8508,7 +8645,7 @@ describe("the iOS app", () => {
     expect(front.dropPhones()).toBeGreaterThan(0);
     await until("the revised reasoning reached this phone", async () => revised, 90_000);
     await steps("thought-revised", [
-      scrollTo({ id: "thought-line" }, "UP", TRANSCRIPT_SCROLL_MS),
+      ...scrollToChat({ id: "thought-line" }, "UP", TRANSCRIPT_SCROLL_MS),
       waitGone({ id: "thought-text" }),
       tap({ id: "thought-line" }),
       waitFor({ id: "thought-text", text: lit("Check the forecast date.") }),
@@ -8665,7 +8802,7 @@ describe("the iOS app", () => {
       // From the title at the top, so that the line comes up from below: a line under the header's
       // band counts as in view.
       scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
-      scrollTo({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
       tap({ id: "run-line", text: ".*actions?.*" }),
       scrollTo({ text: read }, "DOWN", TRANSCRIPT_SCROLL_MS),
       still,
@@ -9071,7 +9208,7 @@ describe("the iOS app", () => {
         waitFor({ id: "turn-bot" }, 60_000),
         scrollTo({ id: "task-line" }, "UP", TRANSCRIPT_SCROLL_MS),
         still,
-        scrollTo({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         tap({ id: "run-line", text: ".*actions?.*" }),
         scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
         still,
@@ -9125,7 +9262,7 @@ describe("the iOS app", () => {
         tap(card),
         waitFor(replyText, 10_000),
         see(sentText),
-        scrollTo({ id: "messaged-open" }, "DOWN"),
+        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
         tap({ id: "messaged-open" }),
         // Marlow's task, at the Message from Pip card of the run this message started, open.
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
@@ -9137,7 +9274,7 @@ describe("the iOS app", () => {
         tap({ id: "back" }),
         waitFor(card, 20_000),
         see({ id: "messaged-reply" }),
-        scrollTo({ id: "messaged-open" }, "DOWN"),
+        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
         tap({ id: "messaged-open" }),
         waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
         still,

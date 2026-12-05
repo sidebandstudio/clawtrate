@@ -11,21 +11,16 @@
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - heading "Clawtrate on this device" [level=4]
+    - group "Update status":
+      - text: Clawtrate 0.1.0 Couldn't hand the update to the installer.
+      - button "Check for Updates"
+    - text: Update track
     - radiogroup "Update track":
-      - text: Update track
       - radio "Stable" [checked]
       - text: Stable
       - radio "Beta"
       - text: Beta
-    - group "Update status":
-      - term: Updates
-      - definition: Couldn't hand the update to the installer.
-      - button "Check for Updates"
-      - paragraph: Checks stable.updates.example for a newer build.
-    - status: Couldn't hand the update to the installer.
+    - group: Build details
     - button "Credits and licenses"
+    - status: Couldn't hand the update to the installer.

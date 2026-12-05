@@ -1,0 +1,51 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Connect an account":
+  - banner:
+    - heading "Connect an account" [level=2]
+    - button "Close"
+  - list "Providers":
+    - listitem:
+      - button "OpenAI"
+    - listitem:
+      - button "Claude API key · Billed per token"
+    - listitem:
+      - button "GitHub Copilot"
+    - listitem:
+      - button "xAI"
+    - listitem:
+      - button "OpenRouter Billed per token"
+    - listitem:
+      - button "MiniMax"
+  - button "Show more"
+  - group: Use an API key instead
+  - region "Use an existing sign-in":
+    - heading "Use an existing sign-in" [level=4]
+    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - paragraph: Claude Code on this Mac is signed in to your Claude plan (Max).
+    - list:
+      - listitem: It answers through Claude Code on this Mac, using your plan and its limits.
+      - listitem: Tools that need their own API key, such as making pictures, won't work for it.
+      - listitem: It answers only while this Mac is on and Claude Code stays signed in.
+      - listitem: Its routines run on your plan too.
+    - button "Use this sign-in"
+  - status
+- status

@@ -3284,6 +3284,31 @@ button.thread-link:hover {
   }
 }
 
+/* General's cards: a row's name is its title, with its grey line under it; a field's error and the
+   quiet hours' times sit inside the card under their row. */
+.settings-general .settings-card > .b-row > span:first-child,
+.settings-general .settings-card button.b-open > span:first-child {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+}
+
+.settings-general .settings-card small {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.settings-general .settings-card > .form-error {
+  display: block;
+  padding: 0;
+}
+
+.settings-general .settings-card > .quiet-hours-times {
+  gap: 8px 20px;
+}
+
 /* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
 .settings-card-open {
   display: inline-flex;

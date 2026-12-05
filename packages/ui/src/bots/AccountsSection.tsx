@@ -179,6 +179,8 @@ export function useAccountsSection({
         back: back("Back to accounts", () => go({ page: "list" })),
         body: (
           <ClaudePlan
+            // One gateway's page: another, or the same pointed at anew, starts it again.
+            key={`${connection.gatewayId}\n${connection.target}`}
             accounts={accounts}
             bots={bots}
             connection={connection}

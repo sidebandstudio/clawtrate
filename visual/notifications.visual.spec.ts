@@ -4,7 +4,7 @@
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -772,8 +772,7 @@ for (const size of [WIDE, PHONE]) {
           name === "on" ? "true" : "false",
         );
         await row.scrollIntoViewIfNeeded();
-        await settle(page);
-        await expect(page).toHaveScreenshot(`quiet-hours-${name}-dark-${size.name}.png`);
+        await picture(page, `quiet-hours-${name}-dark-${size.name}.png`);
       });
 
     for (const [name, notify, shown] of [

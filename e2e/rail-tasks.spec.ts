@@ -908,6 +908,88 @@ test("F-021: a question from a run puts its bot in waiting for you until it is a
   await expect(pip).not.toHaveAccessibleName(/waiting for you/, { timeout: 30_000 });
 });
 
+test("F-672: a question that needs an answer stays open past its wait, keeps its task waiting, takes one late answer from two windows, and a reset task no longer waits", async () => {
+  test.setTimeout(420_000);
+  const task = await ownTask("pip", "Pip", "Needs me");
+  await sendInTask(page, task.title, "#ask-needs");
+  // Nobody answers in the gateway's 30 seconds: the bot says it is waiting, the card stays open.
+  await expect(page.getByText("I'll wait for your answer before I plan the route.")).toBeVisible({
+    timeout: 90_000,
+  });
+  const card = page.getByTestId("late-question-card");
+  await expect(card).toHaveAttribute("data-late", "open");
+  await expect(page.getByTestId("transcript")).not.toContainText("Expired");
+  // Once its run has ended, which can take a while after its reply on a busy machine.
+  await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/, {
+    timeout: 90_000,
+  });
+  // The app starts again: the card is drawn from the conversation's own record.
+  await reload(page);
+  await unfold(page, "Pip");
+  await taskRow(page, task.title).click();
+  await expect(card).toHaveAttribute("data-late", "open", { timeout: 30_000 });
+  await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/);
+  // A second window of the same app shows the same open card.
+  const window2 = await page.context().newPage();
+  await window2.goto(page.url());
+  await expect(window2.getByTestId("bot")).toHaveCount(4, { timeout: 30_000 });
+  await unfold(window2, "Pip");
+  await taskRow(window2, task.title).click();
+  const other = window2.getByTestId("late-question-card");
+  await expect(other).toHaveAttribute("data-late", "open", { timeout: 30_000 });
+  // Both press, one after the other before either has seen the other's message: one message.
+  // Whichever lands first closes the card in both windows, so the other press may find no option.
+  await Promise.all([
+    card
+      .getByRole("radio", { name: /Lake loop/ })
+      .click({ timeout: 10_000 })
+      .catch(() => {}),
+    other
+      .getByRole("radio", { name: /Ridge trail/ })
+      .click({ timeout: 10_000 })
+      .catch(() => {}),
+  ]);
+  await expect(page.locator('.msg[data-role="user"]').last()).toContainText(
+    'About your question "Which route should I plan for Saturday?":',
+    { timeout: 30_000 },
+  );
+  await expect(
+    page.getByText(/^Got it: (Lake loop|Ridge trail)\. Planning that now\.$/),
+  ).toBeVisible({
+    timeout: 60_000,
+  });
+  const history = await gatewayCall<{ messages: Array<{ role: string; content: unknown }> }>(
+    "chat.history",
+    { sessionKey: task.key, limit: 40 },
+  );
+  const late = history.messages.filter(
+    (each) => each.role === "user" && JSON.stringify(each.content).includes("About your question"),
+  );
+  expect(late).toHaveLength(1);
+  // Closed for good: one line, nothing offered.
+  await expect(card).toHaveAttribute("data-late", "closed");
+  await expect(card).toHaveText(/^Pip asked·Which route should I plan for Saturday\?$/);
+  await expect(taskRow(page, task.title)).not.toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+  await window2.close();
+
+  // Another task waits the same way, and is reset on the gateway: its new session isn't waiting.
+  const again = await ownTask("pip", "Pip", "Needs me again");
+  await sendInTask(page, again.title, "#ask-needs");
+  // Past its wait, so only the hint keeps it waiting.
+  await expect(page.getByText("I'll wait for your answer before I plan the route.")).toBeVisible({
+    timeout: 90_000,
+  });
+  await expect(taskRow(page, again.title)).toHaveAccessibleName(/, needs you$/, {
+    timeout: 90_000,
+  });
+  await gatewayCall("sessions.reset", { key: again.key });
+  await expect(taskRow(page, again.title)).not.toHaveAccessibleName(/, needs you$/, {
+    timeout: 30_000,
+  });
+});
+
 test("F-014 F-016: a bot's pin and its section are kept on the gateway for the user: they survive a reload and the second device shows them", async () => {
   await botRow(page, "Pip").first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click();

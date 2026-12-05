@@ -20,6 +20,7 @@ import {
 import {
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -27,7 +28,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Updates } from "./Updates.tsx";
+import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -202,20 +203,26 @@ export function viewMove(
   return to.depth > from.depth ? "in" : to.depth < from.depth ? "back" : "cross";
 }
 
-/** A row that opens a page or a sheet: its name, at most one short value, and a chevron. */
+/**
+ * A row that opens a page or a sheet: its name, at most one grey line under it and one short value,
+ * and a chevron. The button is named by its name and value; the line describes it.
+ */
 function OpenRow({
   name,
   value,
+  line,
   page,
   onOpen,
   testId,
 }: {
   name: string;
   value?: ReactNode;
+  line?: string;
   page?: SettingsPage;
   onOpen: () => void;
   testId?: string;
 }) {
+  const id = useId();
   return (
     <div>
       <button
@@ -223,12 +230,21 @@ function OpenRow({
         className="b-open"
         data-page={page}
         data-testid={testId}
+        aria-labelledby={line ? (value ? `${id}-name ${id}-value` : `${id}-name`) : undefined}
+        aria-describedby={line ? `${id}-line` : undefined}
         onClick={onOpen}
       >
-        <span>{name}</span>
+        {line ? (
+          <span className="b-row-main">
+            <span id={`${id}-name`}>{name}</span>
+            <small id={`${id}-line`}>{line}</small>
+          </span>
+        ) : (
+          <span>{name}</span>
+        )}
         {value && (
           <span className="b-open-value">
-            <span>{value}</span>
+            <span id={`${id}-value`}>{value}</span>
           </span>
         )}
         <ChevronIcon />
@@ -244,6 +260,7 @@ function OpenRow({
 function SwitchRow({
   id,
   label,
+  line,
   note,
   on,
   onToggle,
@@ -252,19 +269,31 @@ function SwitchRow({
 }: {
   id: string;
   label: string;
+  /** One grey line under the name, on a card. */
+  line?: string;
   note: string;
   on: boolean;
   onToggle: () => void;
   error?: string | null;
   testId?: string | undefined;
 }) {
+  const name = (
+    <span>
+      <span id={`${id}-label`}>{label}</span>
+      <InfoTip id={`${id}-note`} about={label} />
+    </span>
+  );
   return (
     <>
       <div className="b-row">
-        <span>
-          <span id={`${id}-label`}>{label}</span>
-          <InfoTip id={`${id}-note`} about={label} />
-        </span>
+        {line ? (
+          <span className="b-row-main">
+            {name}
+            <small>{line}</small>
+          </span>
+        ) : (
+          name
+        )}
         <button
           type="button"
           className="b-switch"
@@ -295,6 +324,7 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
       <SwitchRow
         id="show-thinking"
         label="Show thinking"
+        line="A bot's reasoning, when its model shares it."
         note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
         on={thinking}
         onToggle={() => {
@@ -305,6 +335,7 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
       <SwitchRow
         id="show-commands"
         label="Show commands"
+        line="Each action a bot takes, as its own card."
         note="Shows each action as its own card with its command or call, in the conversation and the Computer tab."
         on={commands}
         onToggle={() => {
@@ -429,11 +460,14 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   return (
     <>
       <div className="b-row">
-        <span>
-          <label htmlFor="turn-limit-input" id="turn-limit-label">
-            Turn time limit
-          </label>
-          <InfoTip id="turn-limit-note" about="Turn time limit" />
+        <span className="b-row-main">
+          <span>
+            <label htmlFor="turn-limit-input" id="turn-limit-label">
+              Turn time limit
+            </label>
+            <InfoTip id="turn-limit-note" about="Turn time limit" />
+          </span>
+          <small>Stops a turn started on this device when it runs this long.</small>
         </span>
         <span className="turn-limit-field">
           <input
@@ -474,6 +508,9 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
     </>
   );
 }
+
+/** Bot voice's grey line on General, when there is no state to say instead. */
+const VOICE_LINE = "Asks your bots to talk plainly and kindly.";
 
 /** Where the voice plugin's guide doesn't reach, in its page in Clawtrate's own repository. */
 const VOICE_LIMITS =
@@ -689,7 +726,14 @@ function useBotVoice({
 
     // General's row when there is no switch to offer: the state in a word, opening the page.
     const openRow = (value: string) => (
-      <OpenRow name="Bot voice" value={value} page="voice" onOpen={onOpen} testId="bot-voice-row" />
+      <OpenRow
+        name="Bot voice"
+        value={value}
+        line={VOICE_LINE}
+        page="voice"
+        onOpen={onOpen}
+        testId="bot-voice-row"
+      />
     );
     // A read that failed: its line on the row, with Try again, as on the page.
     const readFailedRow = (words: string) => (
@@ -815,7 +859,7 @@ function useBotVoice({
               ? "The gateway's config blocks it"
               : !canWrite
                 ? "Changing it needs write access"
-                : null;
+                : VOICE_LINE;
       return (
         <div className="b-row" data-testid="bot-voice-row">
           <span className="b-row-main">
@@ -1592,22 +1636,35 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
+          // General's first level as cards under their labels: what the conversation shows, then
+          // what the bots do, then this device's quiet hours.
           body: (
-            <>
+            <div className="settings-cards settings-general">
               <h4 className="b-group">Conversation</h4>
-              <div className="facts">
+              <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
-                {pageRow("otherchats")}
               </div>
               <h4 className="b-group">Bots</h4>
-              <div className="facts">
+              <div className="facts settings-card">
+                <OpenRow
+                  name={SETTINGS_PAGES.otherchats[1]}
+                  line="Chats from channels and from other tools."
+                  page="otherchats"
+                  onOpen={() => openPage("otherchats")}
+                />
                 {botVoice.row}
-                {pageRow("checkins", checkInsValue(checkIns, bots))}
+                <OpenRow
+                  name={SETTINGS_PAGES.checkins[1]}
+                  value={checkInsValue(checkIns, bots)}
+                  line="Bots check in on a schedule."
+                  page="checkins"
+                  onOpen={() => openPage("checkins")}
+                />
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
               <QuietHoursRow announce={announce} />
-            </>
+            </div>
           ),
           foot: null,
         };
@@ -1621,19 +1678,26 @@ export function Settings({
           back: toNav,
           foot: null,
           body: (
-            <>
-              <UpdatesWithOpenClaw
-                app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-              />
-              <div className="facts">
-                <OpenRow
-                  name={SETTINGS_PAGES.credits[1]}
-                  page="credits"
-                  onOpen={() => openPage("credits")}
-                  testId="credits-open"
+            <UpdatesWithOpenClaw
+              filled={
+                filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
+                "openclaw"
+              }
+              app={
+                <Updates
+                  waitingMessages={waitingMessages}
+                  {...updateReading}
+                  last={
+                    <OpenRow
+                      name={SETTINGS_PAGES.credits[1]}
+                      page="credits"
+                      onOpen={() => openPage("credits")}
+                      testId="credits-open"
+                    />
+                  }
                 />
-              </div>
-            </>
+              }
+            />
           ),
         };
       case "gateway":

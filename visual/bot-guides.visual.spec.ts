@@ -3,7 +3,16 @@
 // Clawtrate keeps every bot's section, and one quiet line for the bots whose file it can't keep;
 // the sidebar has nothing to press. The gateway's half is the guide checks of `pnpm scenarios`.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -107,8 +116,7 @@ for (const size of [WIDE, PHONE]) {
         test(`F-566: the guides, ${name}`, async ({ page }) => {
           const settings = await openPane(page, query, theme);
           await settings.getByTestId("bot-guides").scrollIntoViewIfNeeded();
-          await settle(page);
-          await expect(page).toHaveScreenshot(`bot-guides-${name}-${theme}-${size.name}.png`);
+          await picture(page, `bot-guides-${name}-${theme}-${size.name}.png`);
         });
       }
       test("F-566: the sidebar, with nothing to press", async ({ page }) => {

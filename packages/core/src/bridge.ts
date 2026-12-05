@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { LateChoice } from "./late-questions.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -31,7 +32,12 @@ import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
-import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeUndo } from "./claude-code.ts";
+import type {
+  ClaudeCodeCheck,
+  ClaudeCodeMade,
+  ClaudeCodeMove,
+  ClaudeCodeUndo,
+} from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -255,6 +261,20 @@ export type BridgeCommand =
       /** The gateway's id of the message this one replies to (F-067). */
       replyToId?: string;
     }
+  /**
+   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
+   * which core writes from the call's own record. It names the gateway, session, run and call the
+   * card was drawn from; core refuses it anywhere else.
+   */
+  | {
+      type: "answerLateQuestion";
+      key: string;
+      sessionId: string;
+      runId: string;
+      toolCallId: string;
+      choice: LateChoice;
+      stamp: GatewayStamp;
+    }
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
@@ -323,7 +343,14 @@ export type BridgeCommand =
       answers: Record<string, QuestionAnswer[]>;
       stamp?: GatewayStamp;
     }
-  | { type: "dismissQuestion"; key: string; questionId: string; stamp?: GatewayStamp }
+  /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
+  | {
+      type: "dismissQuestion";
+      key: string;
+      questionId: string;
+      stamp?: GatewayStamp;
+      skip?: true;
+    }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
    * `allow-always`. An approval whose text was cut is allowed only with the
@@ -500,6 +527,17 @@ export type BridgeCommand =
    * bot: the page draws Undo from this answer alone. None from every other host.
    */
   | { type: "claudeCodeMoves"; stamp: GatewayStamp }
+  /**
+   * First-bot setup's and New bot's bot made on the plan: made with a Claude model the gateway
+   * lists, then moved as `useClaudeCode` is. Answered only by the desktop host, as it is.
+   */
+  | {
+      type: "createClaudeCodeBot";
+      name: string;
+      avatar: string | null;
+      job?: string;
+      stamp: GatewayStamp;
+    }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1011,6 +1049,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   requestFullControl: void;
   dismissFullControl: void;
   sendMessage: { messageId: string };
+  answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
   readBotVoice: BotVoiceAnswer;
@@ -1079,6 +1118,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
   claudeCodeMoves: ClaudeCodeMove[];
+  createClaudeCodeBot: ClaudeCodeMade;
   findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
@@ -2071,6 +2111,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
+    case "createClaudeCodeBot":
+      return {
+        type: "createClaudeCodeBot",
+        name: shortText(command.name, 128, "name"),
+        avatar:
+          command.avatar === null || command.avatar === undefined
+            ? null
+            : shortText(command.avatar, 32_768, "picture"),
+        ...(command.job === undefined
+          ? {}
+          : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "refreshAccounts":
     case "findAccounts":
     case "recheckSignIn":
@@ -2509,6 +2562,40 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
       };
     }
+    case "answerLateQuestion": {
+      const raw = command.choice;
+      let choice: LateChoice;
+      if (raw === "skip") choice = "skip";
+      else {
+        const given = asRecord(raw)?.answers;
+        if (!Array.isArray(given) || given.length < 1 || given.length > 3)
+          throw new Error("invalid answer");
+        choice = {
+          answers: given.map((each) => {
+            const answer = asRecord(each);
+            if (
+              typeof answer?.option === "number" &&
+              Number.isInteger(answer.option) &&
+              answer.option >= 0 &&
+              answer.option < 4
+            )
+              return { option: answer.option };
+            if (typeof answer?.text === "string") return { text: messageText(answer.text) };
+            throw new Error("invalid answer");
+          }),
+        };
+      }
+      if (command.stamp === undefined) throw new Error("invalid gateway");
+      return {
+        type: "answerLateQuestion",
+        key: sessionKey(command.key),
+        sessionId: id(command.sessionId, "session id"),
+        runId: id(command.runId, "run id"),
+        toolCallId: id(command.toolCallId, "tool call id"),
+        choice,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    }
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
@@ -2643,6 +2730,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
+        ...(command.skip === true ? { skip: true as const } : {}),
       };
     case "resolveApproval": {
       const decision = command.decision;
@@ -3571,6 +3659,7 @@ class ViewerSession implements BridgeSession {
       // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
       case "useClaudeCode":
       case "undoClaudeCode":
+      case "createClaudeCodeBot":
         throw new Error(CLAUDE_CODE_ELSEWHERE);
       case "claudeCodeMoves":
         return [];
@@ -3800,6 +3889,15 @@ class ViewerSession implements BridgeSession {
           throw error;
         }
       }
+      case "answerLateQuestion":
+        return {
+          messageId: await client.answerLateQuestion(
+            this.mine(command.key),
+            { sessionId: command.sessionId, runId: command.runId, toolCallId: command.toolCallId },
+            command.choice,
+            command.stamp,
+          ),
+        };
       case "retryMessage":
         return client.retryMessage(this.mine(command.key), command.messageId);
       case "deleteMessage":
@@ -3893,6 +3991,7 @@ class ViewerSession implements BridgeSession {
         return client.dismissQuestion(this.mine(command.key), command.questionId, {
           owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
           ...(command.stamp ? { stamp: command.stamp } : {}),
+          ...(command.skip ? { skip: true } : {}),
         });
       case "resolveApproval":
         return client.resolveApproval(
