@@ -13,7 +13,6 @@ import {
   type Bot,
   type CatalogModel,
   type ConnectionState,
-  type GatewayStamp,
   type ReadStamp,
   type Task,
   type TaskModelPatch,
