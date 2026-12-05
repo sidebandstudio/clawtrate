@@ -205,8 +205,6 @@ export type CatalogModel = {
   defaultLevel: string | null;
   /** `supportsFastMode`: false where fast mode is confirmed to do nothing; absent for unknown. */
   supportsFast?: boolean;
-  /** What the bot listed for resolves fast mode to on this model (`effectiveFastMode`), when set. */
-  fast?: FastMode;
 };
 
 /**

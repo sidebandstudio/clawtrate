@@ -5,8 +5,6 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
-  fastSwitchWrite,
-  inheritedTaskFast,
   isFast,
   parseModelRef,
   taskFastWords,
@@ -260,7 +258,8 @@ export function TaskModel({
         connectedAt: read.connectedAt,
       });
       // The row as core read it back after the change, on the same connection, task and session.
-      const now = await rowAfter(bridge, target, patch, read);
+      // What core wrote: a fast mode press may have cleared the task's own instead.
+      const now = await rowAfter(bridge, target, receipt.patch, read);
       if (scopeNow.current !== mine) return;
       if (!now) {
         setStatus({ kind: "failed", text: UNCONFIRMED });
@@ -326,12 +325,8 @@ export function TaskModel({
     if (!task.fast || modelRow?.supportsFast === false) return null;
     const fast = task.fast;
     const going = status.kind === "saving" ? status.patch.fastMode : undefined;
-    const on =
-      going === undefined
-        ? isFast(fast.mode)
-        : going === null
-          ? isFast(inheritedTaskFast(fast, modelRow))
-          : going;
+    // While a press goes, what was chosen; core keeps the task's own only if it differs.
+    const on = typeof going === "boolean" ? going : isFast(fast.mode);
     return (
       <FastSwitch
         id="task-fast"
@@ -339,11 +334,7 @@ export function TaskModel({
         on={on}
         line={fastLine}
         disabled={!offered || busy || read === null}
-        onSwitch={(next) => {
-          const value = fastSwitchWrite(inheritedTaskFast(fast, modelRow), next);
-          if (value === null && fast.own === undefined) return;
-          void save({ fastMode: value });
-        }}
+        onSwitch={(next) => void save({ fastMode: next })}
       />
     );
   };

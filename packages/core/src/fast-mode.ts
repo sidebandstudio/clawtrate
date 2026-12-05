@@ -6,9 +6,11 @@
 //
 // What is in effect is read from the gateway, never worked out here: each session row carries the
 // task's own override (`fastMode`), what it resolves to (`effectiveFastMode`) and where that came
-// from (`effectiveFastModeSource`), on OpenClaw 2026.10.6, 2026.11.13 and 2026.12.1 alike; what a
-// task would inherit is `models.list {agentId}`'s `effectiveFastMode` for its model. The gateway
-// reports its policy, not the tier a provider gave: the words name the setting, never a speed.
+// from (`effectiveFastModeSource`), on OpenClaw 2026.10.6, 2026.11.13 and 2026.12.1 alike. What a
+// task would inherit is on no read the app makes (`models.list` doesn't carry it), so the task's
+// switch clears the task's own first and writes a value only when the row read back doesn't already
+// run as asked (`setTaskModel`). The gateway reports its policy, not the tier a provider gave: the
+// words name the setting, never a speed.
 
 /** A speed as the gateway holds it. The switches write only `true` and `false`. */
 export type FastMode = boolean | "auto" | "ultrafast";
@@ -76,19 +78,6 @@ export function fastSwitchWrite(inherited: FastMode | null, on: boolean): boolea
   return inherited !== null && isFast(inherited) === on ? null : on;
 }
 
-/**
- * What a task would run at without its own override: when the gateway's source is not the task,
- * the speed in effect; otherwise the bot's model row from `models.list {agentId}` (`fast`, absent
- * for nothing set: off). Null when that row is not read.
- */
-export function inheritedTaskFast(
-  fast: TaskFast,
-  modelRow: { fast?: FastMode } | null | undefined,
-): FastMode | null {
-  if (fast.from !== "task") return fast.mode;
-  return modelRow ? (modelRow.fast ?? false) : null;
-}
-
 /** The name of a speed the switches don't write, shown as the gateway holds it. */
 export function fastModeName(mode: FastMode | null | undefined): string | null {
   return mode === "auto" ? "Auto" : mode === "ultrafast" ? "Ultrafast" : null;
@@ -131,15 +120,9 @@ export function botFastWords(own: FastMode | null, gatewayDefault: FastMode | nu
   return first ? `${first} ${FAST_MODE_COST}` : FAST_MODE_COST;
 }
 
-/** A `models.list` row's speed facts: whether it applies, and what the bot resolves it to. */
-export function modelFastOf(
-  raw: unknown,
-): { supportsFast?: boolean; fast?: FastMode } | Record<never, never> {
+/** A `models.list` row's `supportsFastMode`: false where fast mode is confirmed to do nothing. */
+export function modelFastOf(raw: unknown): { supportsFast?: boolean } {
   const row =
     typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined;
-  const fast = readFastMode(row?.effectiveFastMode);
-  return {
-    ...(typeof row?.supportsFastMode === "boolean" ? { supportsFast: row.supportsFastMode } : {}),
-    ...(fast === null ? {} : { fast }),
-  };
+  return typeof row?.supportsFastMode === "boolean" ? { supportsFast: row.supportsFastMode } : {};
 }

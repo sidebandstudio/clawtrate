@@ -5,11 +5,9 @@ import {
   botFastWords,
   FAST_MODE_COST,
   fastSwitchWrite,
-  inheritedTaskFast,
   readCatalog,
   taskFastOf,
   taskFastWords,
-  type TaskFast,
 } from "../src/index.ts";
 import { mapSessionRow } from "../src/mapping.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
@@ -92,15 +90,6 @@ describe("what a switch writes: an override is kept only while it differs from w
     expect(fastSwitchWrite(null, false)).toBe(false);
   });
 
-  it("a task inherits what its row says unless the speed is its own; then its bot's model row", () => {
-    const fromBot: TaskFast = { mode: true, from: "defaults" };
-    expect(inheritedTaskFast(fromBot, undefined)).toBe(true);
-    const own: TaskFast = { mode: true, from: "task", own: true };
-    expect(inheritedTaskFast(own, { fast: "auto" })).toBe("auto");
-    expect(inheritedTaskFast(own, {})).toBe(false);
-    expect(inheritedTaskFast(own, undefined)).toBeNull();
-  });
-
   it("the task's switch goes to `sessions.patch` as `fastMode`, null to inherit again", async () => {
     const sent: unknown[] = [];
     const request = async (method: string, params: unknown) => {
@@ -135,14 +124,14 @@ describe("what a switch writes: an override is kept only while it differs from w
       readCatalog({
         models: [
           { id: "a", provider: "p", supportsFastMode: false },
-          { id: "b", provider: "p", supportsFastMode: true, effectiveFastMode: "auto" },
+          { id: "b", provider: "p", supportsFastMode: true },
           { id: "c", provider: "p" },
         ],
-      }).map(({ id, supportsFast, fast }) => ({ id, supportsFast, fast })),
+      }).map(({ id, supportsFast }) => ({ id, supportsFast })),
     ).toEqual([
-      { id: "a", supportsFast: false, fast: undefined },
-      { id: "b", supportsFast: true, fast: "auto" },
-      { id: "c", supportsFast: undefined, fast: undefined },
+      { id: "a", supportsFast: false },
+      { id: "b", supportsFast: true },
+      { id: "c", supportsFast: undefined },
     ]);
   });
 });
