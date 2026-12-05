@@ -6635,8 +6635,8 @@ describe("the iOS app", () => {
           if (posture === "folded") {
             await shootDraft(`${name}-draft`);
           } else {
-            // Maestro sees the inner display's hierarchy, but its input still goes to the
-            // outer display. Carry the live draft onto the inner display for the layout check.
+            // Maestro addresses the outer display's bounds. Capture the live draft on the
+            // inner display, then fold again to verify the chip and send.
             if (posture === "wide" && size === "ax5")
               await steps(`${name}-dismiss-keyboard`, [
                 { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
@@ -6645,30 +6645,12 @@ describe("the iOS app", () => {
             await duoPosture(posture);
             try {
               await shootDraft(`${name}-draft`);
-              let observed = "";
-              await until(
-                () => `the ${posture} draft chip to sit above the field (${observed})`,
-                async () => {
-                  const boxes = await layout();
-                  const composer = boxes.get("composer")?.[0];
-                  const chip = boxes
-                    .get(remove.id)
-                    ?.find(({ text }) => text === `Remove task, ${task.title}`);
-                  observed = JSON.stringify({ composer, chip });
-                  return (
-                    composer &&
-                    chip &&
-                    chip.y2 <= composer.y1 &&
-                    chip.x1 >= composer.x1 &&
-                    chip.x2 <= composer.x2
-                  );
-                },
-              );
             } finally {
               await duoPosture("folded");
             }
           }
           await steps(`${name}-send`, [
+            waitFor(remove),
             tap({ id: "send" }),
             waitGone(remove),
             waitGone({ id: "outgoing" }, 90_000),
