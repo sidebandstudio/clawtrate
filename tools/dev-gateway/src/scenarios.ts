@@ -1070,11 +1070,15 @@ export const SCENARIOS: Scenario[] = [
     phrase: "what happened in this thread",
     summary:
       "Reads the thread a `clawtrate://thread/…` link in the message names (`sessions_history`, its key the link's last part with its `%XX` escapes read), then says its last answer or what the gateway answered instead.",
-    steps: () => [
+    // The link after this occurrence of the directive, else any in the message.
+    steps: (_arg, rest) => [
       {
         kind: "tool-from",
         build: (ctx) =>
-          tool("sessions_history", { sessionKey: linkedThread(ctx.prompt) ?? "", limit: 3 }),
+          tool("sessions_history", {
+            sessionKey: linkedThread(rest) ?? linkedThread(ctx.prompt) ?? "",
+            limit: 3,
+          }),
       },
       (ctx) => [say(threadSaid(ctx))],
     ],

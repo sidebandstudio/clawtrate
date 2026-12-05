@@ -521,7 +521,12 @@ export async function keepGuidesCurrent(
         },
         // The limit in force when the file is written, read again just before it: a config
         // change that lowered it while this pass read the files is seen, and the file is left.
-        async (wanted) => fits((await readGuidesLimits(request, visible()))(limitBots), wanted),
+        // A refusal found then is said as the first is; a limit not known stays unsaid.
+        async (wanted) => {
+          const limit = (await readGuidesLimits(request, visible()))(limitBots);
+          if (limit !== null && !fits(limit, wanted)) tooLong = true;
+          return fits(limit, wanted);
+        },
       );
       if (result.missing) missing.push(...bots);
       if (result.written) wrote = true;

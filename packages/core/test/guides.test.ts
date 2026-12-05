@@ -641,9 +641,13 @@ describe("the gateway's length limit", () => {
   it("reads the limit again just before writing, and leaves the file when it no longer fits", async () => {
     // 9,500 characters fit a limit of 10,000 whole; with the section they wouldn't.
     const long = `# Pip\n${"x".repeat(9_500)}\n`;
-    for (const [name, second, written] of [
-      ["lowered while the pass read the files", 10_000, 0],
-      ["unchanged", null, 1],
+    const said = "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.";
+    for (const [name, second, written, errors] of [
+      // Found by the second read, it is said as the first is.
+      ["lowered while the pass read the files", 10_000, 0, [said]],
+      ["unchanged", null, 1, []],
+      // A limit the second read can't establish leaves the file, and isn't said as a refusal.
+      ["not known at the second read", "unknown", 0, []],
     ] as const) {
       const files = fakeFiles({ pip: long });
       let reads = 0;
@@ -652,14 +656,17 @@ describe("the gateway's length limit", () => {
         reads += 1;
         const limit = reads === 1 ? null : second;
         return Promise.resolve({
-          config: limit === null ? {} : { agents: { defaults: { bootstrapMaxChars: limit } } },
+          config:
+            limit === null || limit === "unknown"
+              ? {}
+              : { agents: { defaults: { bootstrapMaxChars: limit } } },
           hash: "h",
-          valid: true,
-          configRevisionHash: "r1",
+          valid: limit !== "unknown",
+          configRevisionHash: limit === "unknown" ? null : "r1",
           appliedConfigHash: "r1",
         });
       };
-      await keepGuidesCurrent(request);
+      expect((await keepGuidesCurrent(request)).errors, name).toEqual(errors);
       expect(reads, name).toBe(2);
       expect(files.sets, name).toHaveLength(written);
     }

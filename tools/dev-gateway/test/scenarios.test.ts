@@ -149,6 +149,15 @@ describe("scenario selection", () => {
     expect(read(`#read-thread ${link("agent:pip:caf%C3%A9")}`)).toMatchObject({
       arguments: { sessionKey: "agent:pip:café" },
     });
+    // The link after its own occurrence; by its phrase, the message's.
+    expect(
+      read(`${link("agent:pip:before")} #read-thread ${link("agent:pip:after")}`),
+    ).toMatchObject({
+      arguments: { sessionKey: "agent:pip:after" },
+    });
+    expect(read(`What happened in this thread? ${link("agent:pip:asked")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:asked" },
+    });
     // No link, or escapes that aren't UTF-8: an empty key, which the gateway refuses.
     for (const prompt of ["#read-thread", `#read-thread ${link("agent:pip:%FF")}`])
       expect(read(prompt)).toMatchObject({ arguments: { sessionKey: "" } });

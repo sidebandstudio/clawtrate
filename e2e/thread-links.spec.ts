@@ -84,6 +84,16 @@ test("F-649: a task dragged into another bot's chat is read by that bot through 
     message: "#text",
     idempotencyKey: `e2e-linked-${RUN}`,
   });
+  // Its answer stored before the reader is asked about it.
+  await expect
+    .poll(
+      async () =>
+        JSON.stringify(
+          await gatewayCall<unknown>("chat.history", { sessionKey: LINKED_KEY, limit: 5 }),
+        ).includes(ANSWER),
+      { timeout: 60_000, intervals: [500] },
+    )
+    .toBe(true);
   await gatewayCall("sessions.create", { key: READER_KEY, agentId: "marlow", label: READER });
   await openShell(page);
   await (await taskRow(page, "Marlow", READER)).click();
