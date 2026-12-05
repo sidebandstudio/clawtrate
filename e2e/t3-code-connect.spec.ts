@@ -338,8 +338,14 @@ test("F-482: Disconnect takes out exactly the entry Clawtrate wrote, and says so
 });
 
 test("F-482: a Connect the gateway couldn't start says so in one line, the same for each failure, with one start a press and the server switched off again", async () => {
-  test.skip(!linkSignIn, "a gateway before OpenClaw 2026.12.1 offers no Connect");
   test.setTimeout(180_000);
+  if (!linkSignIn) {
+    // A gateway before OpenClaw 2026.12.1 offers no Connect: nothing to press, so nothing to fail.
+    const part = await t3Part();
+    await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    return;
+  }
   const LINE =
     "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.";
   const nobody = `http://127.0.0.1:${gatewayPort + 6}/mcp`;
