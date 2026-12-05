@@ -1082,14 +1082,21 @@ describe("the iOS app", () => {
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     if (foldTool) {
+      const openChat = async () => {
+        quit();
+        launch({ devGateway: gateway });
+        await steps("open-a-chat-from-folded-home", [
+          waitFor({ id: "home" }),
+          tap({ id: "bot-otto" }),
+          waitFor({ id: "title-pill", text: "Otto" }),
+          notSee({ id: "conversation-list-toggle" }),
+        ]);
+      };
+
       it("F-666: the conversation list hides and returns in both open postures", async () => {
         const toggle = { id: "conversation-list-toggle" };
         const list = { id: "conversation-list" };
-        await steps("open-a-chat-to-resize", [
-          tap({ id: "bot-otto" }),
-          waitFor({ id: "title-pill", text: "Otto" }),
-          notSee(toggle),
-        ]);
+        await openChat();
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
@@ -1114,16 +1121,19 @@ describe("the iOS app", () => {
       });
 
       it("F-667: a task under another bot opens directly from the conversation list", async () => {
-        await steps("open-a-chat-before-switching", [
-          tap({ id: "bot-otto" }),
-          waitFor({ id: "title-pill", text: "Otto" }),
-        ]);
+        await openChat();
         try {
           await duoPosture("upright");
           const otherTask = { id: `pane-task-${lit("agent:pip:weekend-trip")}` };
           await steps("switch-to-another-bots-task", [
             waitFor({ id: "conversation-list" }),
-            scrollTo(otherTask, "DOWN"),
+            {
+              repeat: {
+                times: 5,
+                while: { notVisible: otherTask },
+                commands: [{ swipe: { start: "20%,80%", end: "20%,38%", duration: 450 } }, still],
+              },
+            },
             tap(otherTask),
             waitFor({ id: "title-pill", text: "Pip" }),
             see("Two days in the mountains"),
