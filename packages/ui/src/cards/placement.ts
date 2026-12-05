@@ -11,7 +11,6 @@
 // drawn as a "Message from <bot>" card in its own place.
 
 import {
-  askUserQuestionId,
   type BotMessageCard,
   type InterSessionMessage,
   type LateQuestion,
@@ -103,10 +102,9 @@ export function placeCards(
       ref: { kind: "late-question", id: card.id },
     });
   // The gateway's card of a question whose wait is over gives way to the late card of its call.
+  // Known by its run and its questions' ids: the gateway's question names no tool call.
   const late = new Set(
-    lateQuestions.flatMap((card) =>
-      card.toolCallId ? [askUserQuestionId(card.runId, card.toolCallId)] : [],
-    ),
+    lateQuestions.map((card) => `${card.runId}/${card.questions.map((q) => q.id).join("/")}`),
   );
   input.approvals.forEach((card, order) =>
     arrivals.push({
@@ -118,7 +116,11 @@ export function placeCards(
     }),
   );
   input.questions.forEach((card, order) => {
-    if (card.status !== "pending" && late.has(card.id)) return;
+    if (
+      card.status !== "pending" &&
+      late.has(`${card.runId}/${card.questions.map((q) => q.id).join("/")}`)
+    )
+      return;
     arrivals.push({
       at: timeOf(card.createdAt),
       kind: 1,

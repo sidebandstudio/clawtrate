@@ -14,11 +14,18 @@ export const OPEN_QUESTIONS_PREF_KEY = "clawtrate.openQuestions";
 /** Entries kept, the oldest dropped first: about 4 KiB, the gateway's bound for one preference. */
 export const MAX_OPEN_QUESTIONS = 30;
 
-/** One open question: its task's key, the gateway's id for it, and when it was seen open. */
+/**
+ * One open question: its task's key, its id (`openQuestionId`), and when it was seen open. The
+ * gateway's question record names its run and its questions but not the tool call, so a question
+ * is known by its run and its first question's id, which both the record and the call carry.
+ */
 export type OpenQuestion = { key: string; id: string; since: number };
 
 const KEY = /^agent:[^\s]{1,400}$/;
-const ID = /^ask_[0-9a-f]{32}$/;
+const ID = /^[^\s]{1,400}$/;
+
+/** A question's id in the hint: its run and its first question's `id`. */
+export const openQuestionId = (runId: string, questionId: string) => `${runId}/${questionId}`;
 
 /** The hint as the gateway keeps it; anything else in it is dropped. */
 export function parseOpenQuestions(raw: unknown): OpenQuestion[] {

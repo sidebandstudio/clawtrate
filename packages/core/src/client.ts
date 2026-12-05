@@ -503,11 +503,11 @@ import {
   type SidebarPrefs,
   type SidebarState,
 } from "./sidebar.ts";
-import { askUserQuestionId } from "./action-feed.ts";
 import { lateQuestionMessage, questionKind, selectLateQuestions } from "./late-questions.ts";
 import {
   addOpenQuestion,
   OPEN_QUESTIONS_PREF_KEY,
+  openQuestionId,
   openQuestionOf,
   parseOpenQuestions,
   reconcileOpenQuestions,
@@ -2146,8 +2146,8 @@ export class ClawtrateClient {
   >();
   /** Bumped each time a task is opened afresh, so a read from an earlier opening is dropped. */
   private readonly incarnations = new Map<string, number>();
-  /** `needs_` questions seen asked, by the gateway's id, with their task's key (bounded). */
-  private readonly needsQuestions = new Map<string, string>();
+  /** `needs_` questions seen asked, by the gateway's id: their task's key and hint id (bounded). */
+  private readonly needsQuestions = new Map<string, { key: string; id: string }>();
   private openQuestionsWatched = false;
   private nextIncarnation = 0;
   private readonly afterRunning = new Set<string>();
@@ -9199,10 +9199,11 @@ export class ClawtrateClient {
     const id = record.id;
     const key = record.sessionKey;
     const first = asRecord((Array.isArray(record.questions) ? record.questions : [])[0]);
-    if (typeof id !== "string" || typeof key !== "string") return;
-    if (questionKind(typeof first?.questionId === "string" ? first.questionId : null) !== "needs")
-      return;
-    this.needsQuestions.set(id, key);
+    const runId = record.runId;
+    const questionId = typeof first?.questionId === "string" ? first.questionId : null;
+    if (typeof id !== "string" || typeof key !== "string" || typeof runId !== "string") return;
+    if (questionKind(questionId) !== "needs") return;
+    this.needsQuestions.set(id, { key, id: openQuestionId(runId, questionId!) });
     while (this.needsQuestions.size > 64)
       this.needsQuestions.delete(this.needsQuestions.keys().next().value as string);
   }
@@ -9287,12 +9288,15 @@ export class ClawtrateClient {
         const all: string[] = [];
         const open: string[] = [];
         for (const run of transcript.runs)
-          for (const step of run.steps)
-            if (step.toolName === "ask_user" && step.toolCallId)
-              all.push(askUserQuestionId(run.id, step.toolCallId));
+          for (const step of run.steps) {
+            const first = asRecord(
+              (Array.isArray(step.args?.questions) ? step.args.questions : [])[0],
+            );
+            if (step.toolName === "ask_user" && typeof first?.id === "string")
+              all.push(openQuestionId(run.id, first.id.trim()));
+          }
         for (const card of selectLateQuestions(transcript))
-          if (card.state === "open" && card.toolCallId)
-            open.push(askUserQuestionId(card.runId, card.toolCallId));
+          if (card.state === "open") open.push(openQuestionId(card.runId, card.questions[0]!.id));
         const now = this.now();
         if (reconcileOpenQuestions(state.openQuestions.open, key, open, all, now) !== null)
           void this.changeOpenQuestions((hint) =>
@@ -16340,7 +16344,7 @@ export class ClawtrateClient {
         const needs = this.needsQuestions.get(id);
         if (needs !== undefined && payload.status === "expired")
           void this.changeOpenQuestions((open) =>
-            addOpenQuestion(open, { key: needs, id, since: this.now() }),
+            addOpenQuestion(open, { ...needs, since: this.now() }),
           );
         const before = this.keptKeys();
         if (this.waiting.onQuestionResolved(id)) this.publishTasks(before);
