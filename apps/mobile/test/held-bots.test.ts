@@ -8,6 +8,7 @@
 import {
   createBridgeSession,
   SIDEBAR_PREF_KEY,
+  taskLinkMarkdown,
   type BridgeCommand,
   type ClawtrateClient,
 } from "@clawtrate/core";
@@ -46,6 +47,7 @@ const touch = (pageX: number, pageY: number, timestamp: number): Touch => ({
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  copied: [] as string[],
   sheets: [] as Sheet[],
   /** Times the app put an open sheet away. */
   dismissed: 0,
@@ -104,6 +106,9 @@ vi.mock("react-native", async () => {
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => !!native.copied.push(text),
+}));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
@@ -119,9 +124,17 @@ vi.mock("../src/host/index.ts", () => ({
 
 const SECRET = "device-token-7f3a9c2e";
 const OTTO_TASK = "agent:otto:disk";
+const OTTO_MAIN = {
+  key: "agent:otto:main",
+  agentId: "otto",
+  sessionId: "s-main",
+  label: "Main",
+  updatedAt: 30,
+};
 
 beforeEach(() => {
   native.announced = [];
+  native.copied = [];
   native.sheets = [];
   native.dismissed = 0;
   native.reduceMotion = false;
@@ -139,14 +152,16 @@ afterEach(async () => {
   }
 });
 
+type GatewayOptions = { prefs?: unknown; identity?: boolean; extras?: string[]; main?: boolean };
+
 /**
  * A gateway with Otto and Pip, and the gateway's own bot, that keeps the person's preferences as
  * `users.prefs` does, or none for this connection (`identity: false`, a shared token). `id` is the
  * identity it names, which a test changes to stand in for another gateway at the same address.
  */
-function prefsGateway(options: { prefs?: unknown; identity?: boolean; extras?: string[] } = {}) {
+function prefsGateway(options: GatewayOptions = {}) {
   const gateway = grantingGateway();
-  const id = { value: "gateway-a" };
+  const id = { value: options.main ? "a".repeat(64) : "gateway-a" };
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId: id.value });
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
@@ -162,6 +177,7 @@ function prefsGateway(options: { prefs?: unknown; identity?: boolean; extras?: s
   const sessions = [
     { key: OTTO_TASK, agentId: "otto", sessionId: "s-disk", label: "Disk space", updatedAt: 20 },
     { key: "agent:pip:plan", agentId: "pip", sessionId: "s-plan", label: "Plan", updatedAt: 10 },
+    ...(options.main ? [OTTO_MAIN] : []),
   ];
   gateway.handlers["sessions.subscribe"] = () => ({
     subscribed: true,
@@ -223,7 +239,7 @@ function changedElsewhere(made: ReturnType<typeof prefsGateway>, prefs: unknown)
 
 /** A phone paired with write (or only read), its bots listed and the gateway named. */
 async function phone(
-  options: { prefs?: unknown; identity?: boolean; read?: boolean; extras?: string[] } = {},
+  options: GatewayOptions & { read?: boolean } = {},
 ): Promise<ReturnType<typeof prefsGateway> & { client: ClawtrateClient }> {
   const made = prefsGateway(options);
   const { client } = await openTask({
@@ -401,6 +417,26 @@ async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<b
 }
 const prefsSet = (drawn: { gateway: ReturnType<typeof grantingGateway> }) =>
   drawn.gateway.calls("users.prefs.set") as Array<{ entries: Record<string, unknown> }>;
+
+describe("copying a main task from Home", () => {
+  it("F-670: Home copies the bot's listed main task on read access and leaves out unused conversations", async () => {
+    const made = await phone({ main: true, read: true, prefs: { pins: [] } });
+    const drawn = await draw(made.client);
+    const listed = made.client.state.tasksByBot.otto!.find((task) => task.key === OTTO_MAIN.key)!;
+    const sheet = (await hold(drawn, "bot-otto"))!;
+    expect(sheet.options.options).toEqual(["Profile", "Copy link", "Cancel"]);
+    expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({
+      name: "copy",
+      label: "Copy link",
+    });
+    expect((await hold(drawn, "bot-pip"))!.options.options).toEqual(["Profile", "Cancel"]);
+    await choose((await hold(drawn, "bot-otto"))!, "Copy link");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([taskLinkMarkdown(listed, made.id.value)]);
+    expect(native.announced).toContain("Copied link");
+    expect(drawn.commands).toEqual([]);
+  });
+});
 
 describe("pinning and hiding a bot on Home, on a connection that writes", () => {
   it("F-034: Home shows New bot only on a connection that writes", async () => {
