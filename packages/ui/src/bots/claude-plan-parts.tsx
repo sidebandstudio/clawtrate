@@ -283,7 +283,6 @@ export function NotFoundNote({
     return (
       <Note icon={false} testId="claude-plan-status">
         <div role="status">
-          <p>{W.offerNotFound}</p>
           <p className="b-plan-wait" data-waiting="">
             {W.installing}
           </p>
@@ -319,7 +318,7 @@ export function NotFoundNote({
         ) : (
           <>
             {link}
-            {pill(W.checkAgain, checkAgain)}
+            {pill(W.checkAgain, checkAgain, true)}
           </>
         )}
       </div>
