@@ -10,6 +10,7 @@
     "test/access.test.ts",
     "test/gateway-event.test.ts",
     "test/settings.test.ts",
+    "test/t3-code-connect.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
     "test/held-tasks.test.ts",

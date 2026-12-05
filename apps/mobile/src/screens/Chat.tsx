@@ -119,10 +119,10 @@ import {
   type Column,
 } from "../components/ActionCard.tsx";
 import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
-import { StatusStrip, useSyncPhase, useTaskRetry } from "../components/Strip.tsx";
+import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { HEADER_FONT_SCALE_LIMIT, STRIP_BAND } from "../components/Top.tsx";
+import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -155,7 +155,12 @@ import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
-import { failureInChat, refreshNoteShown, refreshNoteWords } from "../presentation/strip.ts";
+import {
+  failureInChat,
+  refreshNoteShown,
+  refreshNoteWords,
+  type SyncPhase,
+} from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
@@ -803,6 +808,7 @@ export function Chat({
   onProfile,
   arrive = null,
   covered = false,
+  syncPhase: phase = "none",
   setupAsk = null,
   backSwipe,
 }: {
@@ -827,6 +833,7 @@ export function Chat({
   arrive?: { runId: string } | null;
   /** Under the chat it opened, unseen: nothing is marked read. */
   covered?: boolean;
+  syncPhase?: SyncPhase;
   setupAsk?: { state: SetupAsk["state"]; ask: () => void } | null;
   backSwipe?: SwipeBackProps;
 }) {
@@ -872,7 +879,7 @@ export function Chat({
   // (`nextReturning` says when the return starts and ends).
   const boxes = useRef(new Map<string, { y: number; height: number }>());
   const bodyTop = useRef(0);
-  const extent = useRef({ width: 0, view: 0, content: 0, contentWidth: 0 });
+  const extent = useRef({ top: 0, width: 0, view: 0, content: 0, contentWidth: 0 });
   const place = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
   const returning = useRef<Returning>(null);
@@ -979,7 +986,8 @@ export function Chat({
     if (row.kind === "received") {
       const message = transcript.interSession.find((each) => each.itemId === row.itemId);
       const run = transcript.runs.find((each) => each.id === row.runId);
-      return message ? receivedView(message, run, messagedEnv) : null;
+      const item = transcript.items.find((each) => each.id === row.itemId);
+      return message ? receivedView(message, run, messagedEnv, item) : null;
     }
     return null;
   };
@@ -1004,8 +1012,6 @@ export function Chat({
     },
   });
 
-  // The strip's phase: after a drop it says what failed, and the chat doesn't repeat it.
-  const phase = useSyncPhase(state, task.key);
   // The one Try again, shared with the strip; `failed` is the task as its failure is said.
   const retry = useTaskRetry(task.key, transcript, online);
   const failed = retry.shown;
@@ -1206,7 +1212,7 @@ export function Chat({
       const { view, content } = extent.current;
       const y = revealOffset(
         { y: bodyTop.current + box.y, height: box.height },
-        { scrollY: scrollY.current, view, content, band: STRIP_BAND, gap: S["space-2"] },
+        { scrollY: scrollY.current, view, content, band: 0, gap: S["space-2"] },
       );
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
@@ -1238,7 +1244,7 @@ export function Chat({
       if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
       const top = bodyTop.current + box.y;
-      const y = Math.max(0, Math.min(content - view, top - STRIP_BAND - S["space-2"]));
+      const y = Math.max(0, Math.min(content - view, top - S["space-2"]));
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
@@ -1273,8 +1279,8 @@ export function Chat({
       line !== undefined &&
         rowsOnScreen(
           [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
-          scrollY.current + STRIP_BAND,
-          view - STRIP_BAND,
+          scrollY.current,
+          view,
         ).length > 0,
     );
     const withFiles = new Set(
@@ -1316,13 +1322,13 @@ export function Chat({
     opened.positioned = true;
     const box = boxes.current.get(opened.key);
     const { view, content } = extent.current;
-    if (!box || opened.toggleY === null || view <= STRIP_BAND) return;
+    if (!box || opened.toggleY === null || view <= 0) return;
     const top = bodyTop.current + box.y + opened.toggleY;
     const bottom = bodyTop.current + box.y + box.height;
-    // At the end, the button and attribution stay below the floating header.
-    const fits = content - view <= top - STRIP_BAND;
-    // Otherwise show as much as fits without moving the button behind the header.
-    const maxY = Math.min(content - view, top - STRIP_BAND);
+    // At the end, the button and attribution stay in the viewport.
+    const fits = content - view <= top;
+    // Otherwise show as much as fits while keeping the button in the viewport.
+    const maxY = Math.min(content - view, top);
     const y =
       opened.following && fits
         ? Math.max(0, content - view)
@@ -1679,6 +1685,11 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
+  const statusStrip = (
+    <View style={{ paddingHorizontal: S["space-3"] }}>
+      <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} />
+    </View>
+  );
   const conversation = (
     <SafeAreaView
       pointerEvents={showingInfo ? "none" : "auto"}
@@ -1702,6 +1713,7 @@ export function Chat({
         moreRef={moreButton}
       />
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
+        {!obscured && statusStrip}
         <ScrollView
           ref={scroller}
           testID="transcript"
@@ -1710,7 +1722,7 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: STRIP_BAND,
+            paddingTop: S["space-2"],
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
@@ -1758,13 +1770,24 @@ export function Chat({
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
-            const { width, height } = nativeEvent.layout;
+            const { y: top, width, height } = nativeEvent.layout;
             setViewHeight(height);
-            const was = extent.current.width;
-            // The keyboard or a taller composer took room: a reader at the end stays there.
-            if (!showingInfo && height !== extent.current.view && following.current)
+            const { top: previousTop, width: was, view, content } = extent.current;
+            // The strip changes where the viewport starts. Keep the same words at the same
+            // screen position, as far as the transcript can scroll.
+            if (!showingInfo && height !== view && following.current) {
               scroller.current?.scrollToEnd({ animated: false });
-            extent.current = { ...extent.current, width, view: height };
+            } else if (!showingInfo && view > 0 && was === width && top !== previousTop) {
+              const y = Math.max(
+                0,
+                Math.min(content - height, scrollY.current + top - previousTop),
+              );
+              if (y !== scrollY.current) {
+                scroller.current?.scrollTo({ y, animated: false });
+                scrollY.current = y;
+              }
+            }
+            extent.current = { ...extent.current, top, width, view: height };
             // A new width rewraps every message: go back to the reader's place.
             returning.current = nextReturning(returning.current, {
               kind: "resized",
@@ -1857,12 +1880,6 @@ export function Chat({
             onPress={toEnd}
           />
         )}
-        <View
-          pointerEvents="box-none"
-          style={{ position: "absolute", top: 2, left: S["space-3"], right: S["space-3"] }}
-        >
-          <StatusStrip state={state} taskKey={task.key} retry={retry} />
-        </View>
       </View>
       <KeyboardAvoidingView behavior="padding">
         {actions.copying && (
@@ -1952,6 +1969,7 @@ export function Chat({
           task={task.isMain ? { ...task, title: bot.name } : task}
           bot={bot}
           transcript={transcript}
+          status={statusStrip}
           onClose={closeInfo}
           left={backSwipe?.left ?? 0}
           onPreviewChat={backSwipe ? setInfoReveal : undefined}

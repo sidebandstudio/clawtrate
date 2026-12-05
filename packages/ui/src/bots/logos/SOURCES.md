@@ -14,6 +14,6 @@ The marks in `ProviderLogo.tsx`, one path each on a 24 × 24 grid, copied unchan
 | Ollama         | Simple Icons 16.38.1, `icons/ollama.svg`            | Ollama's own repository, `ollama/ollama` issue 2152                             | CC0 1.0                                                                             |
 | LM Studio      | Simple Icons 16.38.1, `icons/lmstudio.svg`          | lmstudio.ai, `lmstudio_icon2.svg`                                               | CC0 1.0                                                                             |
 
-Lobe Icons: the npm package `@lobehub/icons-static-svg` (github.com/lobehub/lobe-icons). Simple Icons: the npm package `simple-icons` (simpleicons.org), whose data file records each icon's source.
+Lobe Icons: the npm package `@lobehub/icons-static-svg` (github.com/lobehub/lobe-icons). Simple Icons: the npm package `simple-icons` (simpleicons.org), whose data file records each icon's source. Their license notices are tracked in [`tools/credits/manual.json`](../../../../tools/credits/manual.json) and generated into [`THIRD_PARTY_NOTICES.md`](../../../../THIRD_PARTY_NOTICES.md) and the shipped app notices by `pnpm credits:build`.
 
 A provider without a logo here is still offered, under the gateway's own name, with the first letter of that name in place of a logo.

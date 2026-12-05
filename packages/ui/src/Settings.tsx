@@ -61,6 +61,7 @@ import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { T3CodeConnect, T3CodeRow, useT3CodeWord } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
+import { CreditsPane } from "./CreditsPane.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
@@ -180,7 +181,7 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
 
 /** A page one level down: the section whose row opens it, and its heading. */
 export type SettingsPage =
-  "models" | "otherchats" | "voice" | "checkins" | "details" | "t3" | "openclaw";
+  "models" | "otherchats" | "voice" | "checkins" | "details" | "t3" | "openclaw" | "credits";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
   otherchats: ["general", "Other chats"],
@@ -189,6 +190,7 @@ export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   details: ["gateway", "Details"],
   t3: ["gateway", "T3 Code"],
   openclaw: ["gateway", OPENCLAW_SETTINGS_NAME],
+  credits: ["updates", "Credits and licenses"],
 };
 
 /** How the pane moves to what it shows next: a page slides in or back, a section cross-fades. */
@@ -1537,7 +1539,9 @@ export function Settings({
                         ),
                         foot: null,
                       }
-                    : { body: detailsPane, foot: null };
+                    : page === "credits"
+                      ? { body: <CreditsPane />, foot: null }
+                      : { body: detailsPane, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1590,9 +1594,19 @@ export function Settings({
           back: toNav,
           foot: null,
           body: (
-            <UpdatesWithOpenClaw
-              app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
-            />
+            <>
+              <UpdatesWithOpenClaw
+                app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
+              />
+              <div className="facts">
+                <OpenRow
+                  name={SETTINGS_PAGES.credits[1]}
+                  page="credits"
+                  onOpen={() => openPage("credits")}
+                  testId="credits-open"
+                />
+              </div>
+            </>
           ),
         };
       case "gateway":
