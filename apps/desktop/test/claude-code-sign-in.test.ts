@@ -13,6 +13,7 @@ import {
   answerClaudeCodeSignIn,
   ClaudeCodeLooks,
   ClaudeCodeSignIns,
+  SIGN_IN_DEADLINE_MS,
   SIGN_IN_LIMIT_MS,
   SIGN_IN_LOOK_MS,
   type ClaudeCodeSignInHost,
@@ -72,12 +73,16 @@ function fakeChild(): FakeChild {
       running = false;
       exited.resolve();
     },
-    end: async () => {
-      child.ends++;
-      child.exit();
-      await exited.promise;
-    },
+    // As the real one: the same answer for every call, and it ends the program once.
+    end: () =>
+      (ending ??= (async () => {
+        child.ends++;
+        child.exit();
+        await exited.promise;
+        return true;
+      })()),
   };
+  let ending: Promise<boolean> | null = null;
   return child;
 }
 
@@ -91,6 +96,8 @@ function signInHost(
     look?: () => Promise<ClaudeCodeFound>;
     /** Between looks: at once, the clock moving on, unless the test holds it. */
     sleep?: (ms: number) => Promise<void>;
+    /** The ten minutes: on the test's clock, which the sleep moves, unless the test holds it. */
+    deadline?: ClaudeCodeSignInHost["deadline"];
   } = {},
 ) {
   const state = {
@@ -101,7 +108,7 @@ function signInHost(
       target: 1,
     } as ConnectionState,
   };
-  const at = { proved: true, time: 0, looks: 0, looking: 0, most: 0 };
+  const at = { proved: true, time: 0, looks: 0, looking: 0, most: 0, deadline: 0 };
   const started: ClaudeCodeSignInRequest[] = [];
   const children: FakeChild[] = [];
   const events: string[] = [];
@@ -138,10 +145,18 @@ function signInHost(
       options.sleep ??
       (async (ms) => {
         at.time += ms;
+        if (due && at.time >= due.at) due.done();
         await Promise.resolve();
       }),
-    now: () => at.time,
+    deadline:
+      options.deadline ??
+      ((ms, done) => {
+        at.deadline = ms;
+        due = { at: at.time + ms, done };
+        return () => (due = null);
+      }),
   };
+  let due: { at: number; done: () => void } | null = null;
   return { host, state, at, started, children, events };
 }
 
@@ -264,6 +279,42 @@ describe("the start of Claude Code's sign-in", () => {
       expect(kill).not.toHaveBeenCalled();
     } finally {
       kill.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("F-644: a signal that couldn't be sent to a running program is not its end: it is still the host's, and its end says so", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fake, signals, children } = spy();
+      const child = claudeCodeSignInStarter(FOLDER, HOME, fake)(REQUEST);
+      const running = children[0]! as EventEmitter & { pid?: number; kill: (s: string) => boolean };
+      // Started: it has its pid (the test's own number; nothing is ever signalled).
+      running.pid = 4_000_000;
+      running.kill = (signal: string) => {
+        signals.push(signal);
+        running.emit("error", new Error("kill EPERM"));
+        return false;
+      };
+      let settled: boolean | null = null;
+      const ending = child.end().then((seen) => (settled = seen));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(child.running()).toBe(true);
+      await vi.advanceTimersByTimeAsync(STOP_GRACE_MS);
+      expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+      expect(child.running()).toBe(true);
+      await vi.advanceTimersByTimeAsync(STOP_GRACE_MS);
+      await ending;
+      // Answered, without its exit: not ended.
+      expect(settled).toBe(false);
+      expect(child.running()).toBe(true);
+      // The same answer for a second ask, and no further signal.
+      expect(await child.end()).toBe(false);
+      expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+      running.emit("exit", 0, null);
+      await child.exited;
+      expect(child.running()).toBe(false);
+    } finally {
       vi.useRealTimers();
     }
   });
@@ -408,6 +459,7 @@ describe("Sign in on the desktop host", () => {
       const signIns = new ClaudeCodeSignIns();
       const end = signIns.signIn(STAMP, made.host, () => !gone.page);
       // What changes while the look runs, right before the start.
+      await vi.waitFor(() => expect(made.at.looks).toBe(1));
       each.during?.(made, gone);
       answer.resolve(each.answer);
       expect({ case: each.name, end: await end }).toEqual({
@@ -515,9 +567,11 @@ describe("Sign in on the desktop host", () => {
     const made = signInHost();
     const signIns = new ClaudeCodeSignIns();
     expect(await signIns.signIn(STAMP, made.host, page)).toEqual({ ended: "unfinished" });
-    expect(made.at.time).toBe(SIGN_IN_LIMIT_MS);
-    // One look before the start, then one every five seconds.
-    expect(made.at.looks).toBe(1 + SIGN_IN_LIMIT_MS / SIGN_IN_LOOK_MS);
+    // Ended early enough that its stop, a grace and a kill with a grace, are within the ten minutes.
+    expect(SIGN_IN_DEADLINE_MS + 2 * STOP_GRACE_MS).toBe(SIGN_IN_LIMIT_MS);
+    expect(made.at.deadline).toBe(SIGN_IN_DEADLINE_MS);
+    // One look before the start, then one every five seconds until then.
+    expect(made.at.looks).toBe(Math.ceil(SIGN_IN_DEADLINE_MS / SIGN_IN_LOOK_MS));
     expect(made.children[0]!.ends).toBe(1);
     nothingRunning(made.children, signIns);
   });
@@ -557,8 +611,8 @@ describe("Sign in on the desktop host", () => {
     expect(await end).toEqual({ ended: "found" });
   });
 
-  it("F-644: the page gone, or another gateway named, ends the wait and the program; a reconnect of the same gateway doesn't", async () => {
-    for (const change of ["page", "gateway", "target"] as const) {
+  it("F-644: the page, the proof or the gateway gone ends the wait and the program; a lost connection too, the same gateway's included", async () => {
+    for (const change of ["page", "proof", "unnamed", "gateway", "target"] as const) {
       const gone = { page: false };
       const step = deferred();
       const made = signInHost({ sleep: () => step.promise });
@@ -566,6 +620,10 @@ describe("Sign in on the desktop host", () => {
       const end = signIns.signIn(STAMP, made.host, () => !gone.page);
       await vi.waitFor(() => expect(made.children).toHaveLength(1));
       if (change === "page") gone.page = true;
+      if (change === "proof") made.at.proved = false;
+      // A connection lost: the gateway's name not read again yet, the same gateway's or not.
+      if (change === "unnamed")
+        made.state.connection = { ...made.state.connection, gatewayId: null };
       if (change === "gateway")
         made.state.connection = { ...made.state.connection, gatewayId: "gateway-b" };
       if (change === "target") made.state.connection = { ...made.state.connection, target: 2 };
@@ -573,21 +631,217 @@ describe("Sign in on the desktop host", () => {
       expect({ change, end: await end }).toEqual({ change, end: { ended: "stopped" } });
       nothingRunning(made.children, signIns);
     }
-    // The same gateway reconnecting: its name not read yet, and its proof not given yet.
-    const steps: Array<() => void> = [];
-    const made = signInHost({
-      answers: [found("signed-out"), found("signed-out"), found("plan")],
-      sleep: () => new Promise<void>((done) => steps.push(done)),
-    });
-    const end = new ClaudeCodeSignIns().signIn(STAMP, made.host, page);
-    await vi.waitFor(() => expect(steps).toHaveLength(1));
-    made.state.connection = { ...made.state.connection, gatewayId: null };
+  });
+
+  it("F-644: the proof gone while a look is out: its answer is not taken, and the sign-in ends then", async () => {
+    for (const [change, answer] of [
+      ["proof", "plan"],
+      ["unnamed", "plan"],
+      ["proof", "signed-out"],
+    ] as const) {
+      const held = deferred<ClaudeCodeFound>();
+      let looks = 0;
+      const made = signInHost({
+        look: () => (++looks === 1 ? Promise.resolve(found("signed-out")) : held.promise),
+        // Only the first wait between looks passes: the end must come from the answer itself.
+        sleep: () => (looks < 2 ? Promise.resolve() : new Promise(() => {})),
+      });
+      const signIns = new ClaudeCodeSignIns();
+      const end = signIns.signIn(STAMP, made.host, page);
+      await vi.waitFor(() => expect(looks).toBe(2));
+      made.at.proved = false;
+      if (change === "unnamed")
+        made.state.connection = { ...made.state.connection, gatewayId: null };
+      held.resolve(found(answer));
+      expect({ change, answer, end: await end }).toEqual({
+        change,
+        answer,
+        end: { ended: "stopped" },
+      });
+      nothingRunning(made.children, signIns);
+    }
+  });
+
+  it("F-644: a look of the wait still in the queue when the proof goes, or the sign-in ends, is never made", async () => {
+    for (const change of ["proof", "cancel"] as const) {
+      const blocking = deferred();
+      const made = signInHost({ answers: [found("signed-out"), found("plan")] });
+      const signIns = new ClaudeCodeSignIns();
+      const step = deferred();
+      made.host.sleep = () => step.promise;
+      const end = signIns.signIn(STAMP, made.host, page);
+      await vi.waitFor(() => expect(made.children).toHaveLength(1));
+      // The page's own check holds the queue; the wait's next look waits behind it.
+      const pageCheck = made.host.looks.run(async () => blocking.promise);
+      step.resolve();
+      await new Promise((done) => setTimeout(done, 10));
+      const before = made.at.looks;
+      if (change === "proof") made.at.proved = false;
+      else signIns.cancel(STAMP, page);
+      blocking.resolve();
+      await pageCheck;
+      expect({ change, end: await end }).toEqual({
+        change,
+        end: { ended: change === "proof" ? "stopped" : "cancelled" },
+      });
+      await new Promise((done) => setTimeout(done, 10));
+      expect(made.at.looks).toBe(before);
+      nothingRunning(made.children, signIns);
+    }
+  });
+
+  it("F-644: a Cancel that comes while the program is ending after a found plan wins: no caller is told found", async () => {
+    const made = signInHost({ answers: [found("signed-out"), found("plan")] });
+    const ending = deferred();
+    const start = made.host.start;
+    made.host.start = (request) => {
+      const child = start(request) as FakeChild;
+      const end = child.end;
+      // Its end held, as a program that takes its grace to stop.
+      child.end = async () => {
+        await ending.promise;
+        return end();
+      };
+      return child;
+    };
+    const signIns = new ClaudeCodeSignIns();
+    const first = signIns.signIn(STAMP, made.host, page);
+    const joined = signIns.signIn(STAMP, made.host, page);
+    await vi.waitFor(() => expect(made.at.looks).toBe(2));
+    await new Promise((done) => setTimeout(done, 10));
+    signIns.cancel(STAMP, page);
+    ending.resolve();
+    expect(await Promise.all([first, joined])).toEqual([
+      { ended: "cancelled" },
+      { ended: "cancelled" },
+    ]);
+    nothingRunning(made.children, signIns);
+  });
+
+  it("F-644: a plan found as the proof goes, while the program is ending, is not said", async () => {
+    const made = signInHost({ answers: [found("signed-out"), found("plan")] });
+    const ending = deferred();
+    const start = made.host.start;
+    made.host.start = (request) => {
+      const child = start(request) as FakeChild;
+      const end = child.end;
+      child.end = async () => {
+        await ending.promise;
+        return end();
+      };
+      return child;
+    };
+    const signIns = new ClaudeCodeSignIns();
+    const end = signIns.signIn(STAMP, made.host, page);
+    await vi.waitFor(() => expect(made.at.looks).toBe(2));
+    await new Promise((done) => setTimeout(done, 10));
     made.at.proved = false;
-    steps[0]!();
-    await vi.waitFor(() => expect(steps).toHaveLength(2));
-    made.state.connection = { ...made.state.connection, gatewayId: "gateway-a" };
-    steps[1]!();
-    expect(await end).toEqual({ ended: "found" });
+    ending.resolve();
+    expect(await end).toEqual({ ended: "stopped" });
+  });
+
+  it("F-644: a press cancelled while its first look waits in the queue never makes that look, and starts nothing", async () => {
+    const blocking = deferred();
+    const made = signInHost();
+    const pageCheck = made.host.looks.run(async () => blocking.promise);
+    const signIns = new ClaudeCodeSignIns();
+    const end = signIns.signIn(STAMP, made.host, page);
+    signIns.cancel(STAMP, page);
+    expect(await end).toEqual({ ended: "cancelled" });
+    blocking.resolve();
+    await pageCheck;
+    await new Promise((done) => setTimeout(done, 10));
+    expect(made.at.looks).toBe(0);
+    expect(made.started).toEqual([]);
+  });
+
+  it("F-644: Cancel, quit and the ten minutes end the program at once, while a look is still out; its late plan answer changes nothing", async () => {
+    for (const how of ["cancel", "quit", "ten minutes"] as const) {
+      const held = deferred<ClaudeCodeFound>();
+      let looks = 0;
+      let timeUp = () => {};
+      const made = signInHost({
+        look: () => (++looks === 1 ? Promise.resolve(found("signed-out")) : held.promise),
+        deadline: (_ms, done) => {
+          timeUp = done;
+          return () => {};
+        },
+      });
+      const signIns = new ClaudeCodeSignIns();
+      const end = signIns.signIn(STAMP, made.host, page);
+      await vi.waitFor(() => expect(looks).toBe(2));
+      const stopping =
+        how === "cancel"
+          ? signIns.cancel(STAMP, page)
+          : how === "quit"
+            ? signIns.stopAndWait()
+            : timeUp();
+      // Ended while the look is still held open.
+      await vi.waitFor(() => expect(made.children[0]!.ends).toBe(1));
+      expect(made.at.looking).toBe(1);
+      const ended = { cancel: "cancelled", quit: "stopped", "ten minutes": "unfinished" }[how];
+      expect({ how, end: await end }).toEqual({ how, end: { ended } });
+      await stopping;
+      held.resolve(found("plan"));
+      expect({ how, end: await end }).toEqual({ how, end: { ended } });
+      nothingRunning(made.children, signIns);
+    }
+  });
+
+  it("F-644: a press on another gateway never joins the sign-in going on the first: that one ends, then the press starts its own", async () => {
+    const step = deferred();
+    const made = signInHost({ sleep: () => step.promise });
+    const signIns = new ClaudeCodeSignIns();
+    const first = signIns.signIn(STAMP, made.host, page);
+    await vi.waitFor(() => expect(made.children).toHaveLength(1));
+    made.state.connection = { ...made.state.connection, gatewayId: "gateway-b" };
+    const other = { ...STAMP, gatewayId: "gateway-b" };
+    made.host.sleep = () => new Promise(() => {});
+    const second = signIns.signIn(other, made.host, page);
+    expect(await first).toEqual({ ended: "stopped" });
+    await vi.waitFor(() => expect(made.children).toHaveLength(2));
+    // The first program had ended before the second started.
+    expect(made.children[0]!.running()).toBe(false);
+    expect(made.children[1]!.running()).toBe(true);
+    signIns.cancel(other, page);
+    expect(await second).toEqual({ ended: "cancelled" });
+    nothingRunning(made.children, signIns);
+  });
+
+  it("F-644: a program whose end failed stays this host's: its caller is answered, and nothing else starts until its exit is seen", async () => {
+    const step = deferred();
+    const made = signInHost({ sleep: () => step.promise });
+    const stubborn: FakeChild[] = [];
+    const start = made.host.start;
+    made.host.start = (request) => {
+      const child = start(request) as FakeChild;
+      // Its end is asked for and fails: no exit is seen.
+      child.end = async () => {
+        child.ends++;
+        return false;
+      };
+      stubborn.push(child);
+      return child;
+    };
+    const signIns = new ClaudeCodeSignIns();
+    const end = signIns.signIn(STAMP, made.host, page);
+    await vi.waitFor(() => expect(made.children).toHaveLength(1));
+    signIns.cancel(STAMP, page);
+    expect(await end).toEqual({ ended: "cancelled" });
+    expect(signIns.left()).toBe(1);
+    // A press now starts nothing beside it.
+    expect(await signIns.signIn(STAMP, made.host, page)).toEqual({ ended: "not-started" });
+    expect(made.started).toHaveLength(1);
+    // Its exit seen at last: the next press may start.
+    stubborn[0]!.exit();
+    await Promise.resolve();
+    expect(signIns.left()).toBe(0);
+    made.host.start = start;
+    made.host.sleep = () => new Promise(() => {});
+    const again = signIns.signIn(STAMP, made.host, page);
+    await vi.waitFor(() => expect(made.started).toHaveLength(2));
+    signIns.cancel(STAMP, page);
+    expect(await again).toEqual({ ended: "cancelled" });
   });
 
   it("F-644: a look that finds Claude Code signed in another way, or gone, ends the wait", async () => {

@@ -16,7 +16,7 @@ import {
   type ClaudeCodeUndo,
   type ConnectionState,
 } from "@clawtrate/core";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
@@ -30,6 +30,7 @@ import {
   SignedOutNote,
   useClaudeCodeCheck,
   useClaudeCodeSignIn,
+  useFocusStays,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
@@ -50,7 +51,8 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const { check, again: checkAgain, refresh } = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck();
+  const { check, again: checkAgain } = checked;
   const [chosen, setChosen] = useState<string | null>(null);
   /** A move asked and not answered yet. */
   const [pointing, setPointing] = useState<Bot | null>(null);
@@ -64,7 +66,11 @@ export function ClaudePlan({
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
   /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
   const { standing, ask, live } = useStandingMoves(openedOn);
-  const signIn = useClaudeCodeSignIn(openedOn, check, refresh);
+  const signIn = useClaudeCodeSignIn(openedOn, checked);
+  // Focus on a control of the page that goes (Sign in pressed, the plan found, Check again) comes
+  // back to the page's own status or its action.
+  const box = useRef<HTMLDivElement>(null);
+  useFocusStays(box);
 
   const admin = connection.canAdmin;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
@@ -114,7 +120,14 @@ export function ClaudePlan({
   };
 
   const again = (
-    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
+    <button
+      type="button"
+      className="button"
+      data-variant="pill"
+      data-size="sm"
+      data-plan-focus=""
+      onClick={checkAgain}
+    >
       {W.checkAgain}
     </button>
   );
@@ -122,7 +135,7 @@ export function ClaudePlan({
   const status = (): ReactNode => {
     if (!check)
       return (
-        <p className="b-lead" role="status" aria-busy="true">
+        <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} data-plan-focus="">
           {W.checking}
         </p>
       );
@@ -222,7 +235,7 @@ export function ClaudePlan({
   );
 
   return (
-    <div data-testid="claude-plan">
+    <div data-testid="claude-plan" data-plan-box="" ref={box}>
       <p className="b-lead">{W.lead}</p>
       {status()}
       {check?.status === "plan" && !pointing && failure === null && !shown && (
@@ -248,6 +261,7 @@ export function ClaudePlan({
                   type="button"
                   className="button"
                   data-variant="primary"
+                  data-plan-focus=""
                   disabled={!admin}
                   onClick={() => void use()}
                 >

@@ -25,8 +25,9 @@
     - button "Close"
   - region "Use an existing sign-in":
     - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
-    - paragraph: Claude Code on this Mac isn't signed in.
-    - status: Finish the sign-in in your browser. If no page opened, press Cancel.
+    - status:
+      - paragraph: Claude Code on this Mac isn't signed in.
+      - paragraph: Finish the sign-in in your browser. If no page opened, press Cancel.
     - button "Cancel"
   - status
 - status

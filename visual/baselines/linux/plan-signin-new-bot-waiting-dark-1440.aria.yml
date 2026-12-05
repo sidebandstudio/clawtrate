@@ -107,27 +107,16 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Account":
+- dialog "Your Claude plan":
   - banner:
-    - button "Back to the picture"
-    - heading "Account" [level=2]
+    - button "Back to providers"
+    - heading "Your Claude plan" [level=2]
     - button "Close"
-  - paragraph: Choose the account Viral runs on. The sign-in stays on your gateway.
-  - heading "No accounts yet" [level=4]
-  - paragraph: Sign in with a subscription you already have, and Viral runs on it.
-  - button "Connect an account"
   - region "Use an existing sign-in":
-    - heading "Use an existing sign-in" [level=4]
     - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
-    - paragraph: Claude Code on this Mac isn't signed in.
-    - status: Finish the sign-in in your browser. If no page opened, press Cancel.
+    - status:
+      - paragraph: Claude Code on this Mac isn't signed in.
+      - paragraph: Finish the sign-in in your browser. If no page opened, press Cancel.
     - button "Cancel"
-  - radiogroup "Accounts":
-    - list:
-      - listitem:
-        - radio "Let the gateway choose. No fixed account. The gateway uses what it has for OpenAI, with its default model, gpt-5.5.": Let the gateway choose No fixed account. The gateway uses what it has for OpenAI, with its default model, gpt-5.5.
-  - contentinfo:
-    - button "Create and set up" [disabled]
-    - paragraph: Choose an account, or let the gateway choose.
   - status
 - status

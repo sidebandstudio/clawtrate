@@ -2734,3 +2734,12 @@ pre.instructions-text {
     flex-basis: 100%;
   }
 }
+
+/* A button on a plan card (#1657) that shows against the card's own fill: Check again, Cancel. */
+.button[data-variant="pill"] {
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+}
+
+.button[data-variant="pill"]:hover {
+  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+}

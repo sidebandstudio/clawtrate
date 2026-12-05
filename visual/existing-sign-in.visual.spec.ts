@@ -7,7 +7,7 @@
 // says stands. The words are read exactly from `claude-plan-words.ts`.
 import { test, type Page } from "@playwright/test";
 import { CLAUDE_PLAN_WORDS as W } from "../packages/ui/src/bots/claude-plan-words.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -51,8 +51,7 @@ for (const size of [WIDE, PHONE])
         ...W.changes,
       ]);
       await expect(plan(page).getByRole("button", { name: W.use })).toBeEnabled();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-choice-dark-${size.name}.png`);
+      await picture(page, `existing-sign-in-choice-dark-${size.name}.png`);
       // The gateway's own bot is left out of the choice, as from every list a person picks from.
       await plan(page).getByTestId("claude-plan-bot").click();
       await expect(page.getByRole("menuitemradio", { name: "main", exact: true })).toHaveCount(0);
@@ -75,8 +74,7 @@ for (const size of [WIDE, PHONE])
       await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
       // Nothing to use: no bot choice and no Use this sign-in.
       await expect(plan(page).getByRole("button", { name: W.use })).toHaveCount(0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-not-found-dark-${size.name}.png`);
+      await picture(page, `existing-sign-in-not-found-dark-${size.name}.png`);
     });
 
     test("F-644: Claude Code signed out: Sign in, waiting with a quiet Cancel, and not finished", async ({
@@ -86,16 +84,13 @@ for (const size of [WIDE, PHONE])
       const status = plan(page).getByTestId("claude-plan-status");
       await expect(status).toContainText(W.offerSignedOut);
       await expect(status).toContainText(W.signInHint);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-signed-out-dark-${size.name}.png`);
+      await picture(page, `existing-sign-in-signed-out-dark-${size.name}.png`);
       await status.getByRole("button", { name: W.signIn, exact: true }).click();
-      await expect(status.getByRole("status")).toHaveText(W.signInWaiting);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-waiting-dark-${size.name}.png`);
+      await expect(status.getByRole("status")).toContainText(W.signInWaiting);
+      await picture(page, `existing-sign-in-waiting-dark-${size.name}.png`);
       await status.getByRole("button", { name: W.cancel }).click();
-      await expect(status.getByRole("status")).toHaveText(W.signInUnfinished);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-unfinished-dark-${size.name}.png`);
+      await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+      await picture(page, `existing-sign-in-unfinished-dark-${size.name}.png`);
     });
 
     test("F-644: Use this sign-in says the bot is set to run on the plan, with Message and Undo", async ({
@@ -108,8 +103,7 @@ for (const size of [WIDE, PHONE])
       await expect(done).toContainText(W.tryIt);
       await expect(done.getByRole("button", { name: W.message("Otto") })).toBeVisible();
       await expect(done.getByRole("button", { name: W.undo })).toBeVisible();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`existing-sign-in-done-dark-${size.name}.png`);
+      await picture(page, `existing-sign-in-done-dark-${size.name}.png`);
     });
   });
 
@@ -141,7 +135,7 @@ test.describe("use an existing sign-in, each answer", () => {
     const status = plan(page).getByTestId("claude-plan-status");
     await expect(plan(page).getByRole("textbox")).toHaveCount(0);
     await status.getByRole("button", { name: W.signIn, exact: true }).click();
-    await expect(status.getByRole("status")).toHaveText(W.signInWaiting);
+    await expect(status.getByRole("status")).toContainText(W.signInWaiting);
     const sent = await page.evaluate(() =>
       (
         window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
@@ -155,6 +149,42 @@ test.describe("use an existing sign-in, each answer", () => {
     );
     await expect(status).toHaveText(W.signedIn("max"));
     await expect(plan(page).getByRole("button", { name: W.use })).toBeVisible();
+  });
+
+  test("F-644: by keyboard, Sign in gives focus to Cancel, and the plan found gives it to Use this sign-in", async ({
+    page,
+  }) => {
+    await existing(page, "signed-out");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.signIn, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status.getByRole("button", { name: W.cancel })).toBeFocused();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { endClaudeSignIn(ended: string): void } }
+      ).clawtrateFixture.endClaudeSignIn("found"),
+    );
+    await expect(plan(page).getByRole("button", { name: W.use })).toBeFocused();
+  });
+
+  test("F-644: Check again keeps focus on the page: on the look while it is out, then on Check again", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { holdClaudeChecks(): void } }
+      ).clawtrateFixture.holdClaudeChecks(),
+    );
+    await plan(page).getByRole("button", { name: W.checkAgain }).focus();
+    await page.keyboard.press("Enter");
+    await expect(plan(page).getByText(W.checking)).toBeFocused();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { answerClaudeCheck(): void } }
+      ).clawtrateFixture.answerClaudeCheck(),
+    );
+    await expect(plan(page).getByRole("button", { name: W.checkAgain })).toBeFocused();
   });
 
   test("F-644: away from a gateway on this Mac it says where it works, and offers nothing", async ({

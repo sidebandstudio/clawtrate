@@ -5,8 +5,9 @@
     - button "Back to accounts"
     - heading "Use an existing sign-in" [level=3]
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
-    - status: Sign-in didn't finish.
-    - paragraph: Try again, or sign in with your Claude account in Claude Code itself, then press Check again.
+    - status:
+      - paragraph: Sign-in didn't finish.
+      - paragraph: Try again, or sign in with your Claude account in Claude Code itself, then press Check again.
     - button "Sign in"
     - button "Check again"
     - link "Signing in to Claude Code":

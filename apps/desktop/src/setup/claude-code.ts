@@ -346,18 +346,33 @@ export const claudeCodeSignInCheck =
 
 /** Claude Code's sign-in, started: its end, and how to end it. Nothing of its output is here. */
 export type ClaudeCodeSignInChild = {
-  /** Settles once the program has exited, or couldn't start. */
+  /** Settles once the program's own exit is seen, or it never started. */
   readonly exited: Promise<void>;
   running(): boolean;
-  /** Ends it by its own handle: asked to stop, then killed after a grace; settles once it exited. */
-  end(): Promise<void>;
+  /**
+   * Ends it by its own handle: asked to stop, then killed after a grace. Settles, the same for every
+   * call, once its exit is seen (true) or a grace after the kill passed without it (false): the
+   * child is then still the host's, and nothing else starts beside it.
+   */
+  end(): Promise<boolean>;
 };
+
+/** Whether `promise` settles within `ms`. */
+const within = (promise: Promise<void>, ms: number) =>
+  new Promise<boolean>((done) => {
+    const timer = setTimeout(() => done(false), ms);
+    void promise.then(() => {
+      clearTimeout(timer);
+      done(true);
+    });
+  });
 
 /**
  * Starts Claude Code's sign-in, as `claudeCodeSignInCheck` allows it, as a plain child of the app:
  * no shell, in the app's own process group (never one of its own), and all three streams ignored,
  * so the app holds no pipe or terminal to it and reads nothing of what it says. It is ended only
- * through its own handle.
+ * through its own handle. Only its `exit` ends it, or an `error` when it never started (no pid):
+ * an `error` once it runs (a signal that couldn't be sent) is not its end.
  */
 export const claudeCodeSignInStarter = (
   folder: string,
@@ -381,21 +396,22 @@ export const claudeCodeSignInStarter = (
         resolve();
       };
       child.once("exit", finish);
-      // It couldn't start: there is nothing to end.
-      child.once("error", finish);
+      child.on("error", () => {
+        if (child.pid === undefined) finish();
+      });
     });
+    let ending: Promise<boolean> | null = null;
     return {
       exited,
       running: () => !done,
-      end: async () => {
-        if (done) return;
-        child.kill("SIGTERM");
-        const timer = setTimeout(() => {
-          if (!done) child.kill("SIGKILL");
-        }, STOP_GRACE_MS);
-        await exited;
-        clearTimeout(timer);
-      },
+      end: () =>
+        (ending ??= (async () => {
+          if (done) return true;
+          child.kill("SIGTERM");
+          if (await within(exited, STOP_GRACE_MS)) return true;
+          child.kill("SIGKILL");
+          return within(exited, STOP_GRACE_MS);
+        })()),
     };
   };
 };

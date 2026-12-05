@@ -39,6 +39,11 @@ export function ClaudePlanTile({ focus, onOpen }: { focus: boolean; onOpen: () =
   );
 }
 
+/** What the picker draws, told whether the offer around it has Claude's tile. */
+export function WithPlanTile({ children }: { children: (tile: boolean) => ReactNode }) {
+  return <>{children(useContext(ClaudePlanInPicker) !== null)}</>;
+}
+
 /** The card the tile opens, as the offer has it now. */
 export function ClaudePlanCard() {
   return <>{useContext(ClaudePlanInPicker)?.card ?? null}</>;

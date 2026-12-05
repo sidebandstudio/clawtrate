@@ -895,7 +895,9 @@ export function NewBot({
         onChoose: (plan) => {
           setOnPlan({ plan });
           setPlanError(null);
+          // Chosen from New bot's own Connect an account: back to the Account step, with it.
           if (first) setFirstConnect(false);
+          else setStep("account");
           focusStep();
         },
       }}
@@ -1688,7 +1690,9 @@ export function NewBot({
                 {close}
               </header>
               <div className="b-body">
-                {first && view.top ? planOffer({ before: view.body }) : view.body}
+                {/* The person's Claude plan: first when found, else Claude's tile among the plans
+                    (#1657); in New bot, not for a bot already half made. */}
+                {view.top && (first || !partial) ? planOffer({ before: view.body }) : view.body}
               </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}

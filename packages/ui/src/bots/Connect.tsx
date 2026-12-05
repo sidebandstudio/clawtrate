@@ -35,7 +35,12 @@ import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import { CLAUDE_PLAN_TILE, ClaudePlanCard, ClaudePlanTile } from "./claude-plan-tile.tsx";
+import {
+  CLAUDE_PLAN_TILE,
+  ClaudePlanCard,
+  ClaudePlanTile,
+  WithPlanTile,
+} from "./claude-plan-tile.tsx";
 import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { planFirst, providerTiles, tileLine, type ProviderTile } from "./provider-tiles.ts";
 import {
@@ -618,42 +623,53 @@ export function useConnect({
           connection={connection}
           onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
         />
-        {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
-        {tiles.length > 0 && (
-          <ul className="b-tiles" aria-label="Providers">
-            {/* The person's Claude plan, where the offer around the picker has a tile for it:
-                second after OpenAI, else first (#1657). */}
-            {shown.slice(0, claudeAt).map(tileButton)}
-            <ClaudePlanTile
-              key={CLAUDE_PLAN_TILE}
-              focus={leftTile === CLAUDE_PLAN_TILE}
-              onOpen={() => {
-                setLeftTile(CLAUDE_PLAN_TILE);
-                setWhere({ view: "claude-plan" });
-              }}
-            />
-            {shown.slice(claudeAt).map((tile, index) => tileButton(tile, index + claudeAt))}
-          </ul>
-        )}
-        {!showAll && hidden.length > 0 && (
-          <button
-            type="button"
-            className="b-more"
-            onClick={() => {
-              setMoreTiles(true);
-              // The button goes once pressed: focus moves to the first tile it showed.
-              requestAnimationFrame(() => firstMoreRef.current?.focus());
-            }}
-          >
-            Show more
-            <ChevronIcon />
-          </button>
-        )}
-        {tiles.length === 0 && found.length === 0 && (
-          <p className="b-hint">
-            This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's machine.
-          </p>
-        )}
+        {/* The grid, with Claude's tile where the offer around the picker has one: drawn when
+            either is there (#1657). */}
+        <WithPlanTile>
+          {(planTile) => (
+            <>
+              {found.length > 0 && (tiles.length > 0 || planTile) && (
+                <h4 className="b-group">Choose a provider</h4>
+              )}
+              {(tiles.length > 0 || planTile) && (
+                <ul className="b-tiles" aria-label="Providers">
+                  {/* The person's Claude plan, where the offer around the picker has a tile
+                      for it: second after OpenAI, else first (#1657). */}
+                  {shown.slice(0, claudeAt).map(tileButton)}
+                  <ClaudePlanTile
+                    key={CLAUDE_PLAN_TILE}
+                    focus={leftTile === CLAUDE_PLAN_TILE}
+                    onOpen={() => {
+                      setLeftTile(CLAUDE_PLAN_TILE);
+                      setWhere({ view: "claude-plan" });
+                    }}
+                  />
+                  {shown.slice(claudeAt).map((tile, index) => tileButton(tile, index + claudeAt))}
+                </ul>
+              )}
+              {!showAll && hidden.length > 0 && (
+                <button
+                  type="button"
+                  className="b-more"
+                  onClick={() => {
+                    setMoreTiles(true);
+                    // The button goes once pressed: focus moves to the first tile it showed.
+                    requestAnimationFrame(() => firstMoreRef.current?.focus());
+                  }}
+                >
+                  Show more
+                  <ChevronIcon />
+                </button>
+              )}
+              {tiles.length === 0 && found.length === 0 && !planTile && (
+                <p className="b-hint">
+                  This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's
+                  machine.
+                </p>
+              )}
+            </>
+          )}
+        </WithPlanTile>
         {accounts.keyProviders.length > 0 && (
           <details
             className="b-disclosure"
