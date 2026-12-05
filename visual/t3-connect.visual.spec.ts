@@ -69,13 +69,13 @@ const PICTURES = [
   {
     name: "unreachable",
     query: `${ADMIN}&t3=unreachable`,
-    state: "Can't reach it",
+    state: "Didn't start",
     press: true,
   },
   {
     name: "elsewhere",
     query: `${ADMIN}&t3=elsewhere`,
-    state: "Can't reach it",
+    state: "Didn't start",
     title: "on another computer, the field with its line",
     press: true,
   },
@@ -215,13 +215,16 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
   });
 
-  test("F-482: an address T3 Code can't be reached at shows the field, holding what was tried", async ({
+  test("F-482: a Connect the gateway couldn't start says so, and shows the field holding what was tried", async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Can't reach it");
+    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+    await expect(part.locator(".t3-line")).toHaveText(
+      "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.",
+    );
     const field = part.getByRole("textbox", {
       name: "Address of T3 Code on the gateway's computer",
     });
@@ -241,7 +244,7 @@ test.describe("behaviour", () => {
     await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
     const part = await t3Part(page);
     await part.getByRole("button", { name: "Connect T3 Code" }).click();
-    await expect(part.getByTestId("t3-state")).toHaveText("Can't reach it");
+    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
     const field = part.getByRole("textbox", {
       name: "Address of T3 Code on the gateway's computer",
     });
