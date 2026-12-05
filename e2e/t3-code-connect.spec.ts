@@ -18,6 +18,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openClawAtLeast } from "../packages/core/src/gateway-version.ts";
@@ -63,6 +64,8 @@ let host: { child: ChildProcess; url: string } | null = null;
 let page: Page;
 let standIn = "";
 let linkSignIn = false;
+/** This instance's gateway port: its block holds the addresses that don't sign in. */
+let gatewayPort = 0;
 /** The gateway's settings before anything here, and every request the page made beyond the host. */
 let before: Config;
 const outbound: string[] = [];
@@ -98,24 +101,33 @@ async function approve(): Promise<void> {
     .toMatch(/^Approved /m);
 }
 
-/** One bridge command, over the host's own bridge socket, as another viewer of the page sends it. */
-async function hostCommand(command: Json): Promise<void> {
+/**
+ * One bridge command, over the host's own bridge socket, as another viewer of the page sends it;
+ * `stamped`: with the stamp of the connection the host has now, as a press carries.
+ */
+async function hostCommand(command: Json, stamped = false): Promise<void> {
   await page.evaluate(
-    (command) =>
+    ([command, stamped]) =>
       new Promise<void>((resolve, reject) => {
         const socket = new WebSocket(`ws://${location.host}/bridge`);
         socket.onmessage = (event) => {
-          const message = JSON.parse(String(event.data)) as { type: string; id?: string };
-          if (message.type === "hello")
-            socket.send(JSON.stringify({ type: "command", id: "do", command }));
-          else if (message.id === "do") {
+          const message = JSON.parse(String(event.data)) as {
+            type: string;
+            id?: string;
+            state?: { connection: { gatewayId: string | null; target: number } };
+          };
+          if (message.type === "hello") {
+            const { gatewayId, target } = message.state!.connection;
+            const sent = stamped ? { ...command, stamp: { gatewayId, target } } : command;
+            socket.send(JSON.stringify({ type: "command", id: "do", command: sent }));
+          } else if (message.id === "do") {
             socket.close();
             resolve();
           }
         };
         socket.onerror = () => reject(new Error("bridge socket error"));
       }),
-    command,
+    [command, stamped] as const,
   );
 }
 
@@ -167,6 +179,7 @@ test.beforeAll(async ({ browser }) => {
       true,
     );
   ownBlock(standIn);
+  gatewayPort = mine!.gatewayPort!;
   linkSignIn = openClawAtLeast(
     recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION,
     2026,
@@ -321,6 +334,65 @@ test("F-482: Disconnect takes out exactly the entry Clawtrate wrote, and says so
   const after = (await read()).config;
   expect(after.mcp?.servers ?? {}).toEqual(before.mcp?.servers ?? {});
   expect(after.agents?.entries).toEqual(before.agents?.entries);
+  await page.keyboard.press("Escape");
+});
+
+test("F-482: a Connect the gateway couldn't start says so in one line, the same for each failure, with one start a press and the server switched off again", async () => {
+  test.setTimeout(180_000);
+  if (!linkSignIn) {
+    // A gateway before OpenClaw 2026.12.1 offers no Connect: nothing to press, so nothing to fail.
+    const part = await t3Part();
+    await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    return;
+  }
+  const LINE =
+    "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.";
+  const nobody = `http://127.0.0.1:${gatewayPort + 6}/mcp`;
+  await expect(fetchOwn(nobody)).rejects.toThrow();
+  // An address that answers, but not as an MCP sign-in server: every request seen, each a 404.
+  const seen: string[] = [];
+  const notMcp = createServer((request, response) => {
+    seen.push(`${request.method} ${request.url}`);
+    response.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => notMcp.listen(gatewayPort + 7, "127.0.0.1", resolve));
+  // A name that doesn't resolve, a port nothing listens on, and that address: the gateway says the
+  // same of each.
+  const addresses = [
+    "https://t3-nowhere.invalid/mcp",
+    nobody,
+    ownBlock(`http://127.0.0.1:${gatewayPort + 7}/mcp`),
+  ];
+  const part = await t3Part();
+  await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
+  const field = part.getByRole("textbox", {
+    name: "Address of T3 Code on the gateway's computer",
+  });
+  try {
+    for (const [index, address] of addresses.entries()) {
+      // The first press carries its address as the card's own would; after it the field is there.
+      if (index === 0) await hostCommand({ type: "connectT3Code", address }, true);
+      else {
+        await field.fill(address);
+        await part.getByRole("button", { name: "Connect T3 Code" }).click();
+      }
+      // This press's entry, switched off again, before anything shown is read as its answer.
+      await expect
+        .poll(t3Entry, { timeout: 30_000 })
+        .toMatchObject({ enabled: false, url: address });
+      await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeEnabled();
+      await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+      await expect(part.locator(".t3-line")).toHaveText(LINE);
+      await expect(field).toHaveValue(address);
+      await expect(part).not.toContainText("MCP sign-in");
+    }
+  } finally {
+    notMcp.closeAllConnections();
+    await new Promise((resolve) => notMcp.close(resolve));
+  }
+  // One press is one start: the address that answers was asked to register this gateway once.
+  expect(seen.filter((each) => each.startsWith("POST ")).length).toBe(1);
   await page.keyboard.press("Escape");
 });
 
