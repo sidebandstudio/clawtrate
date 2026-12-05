@@ -211,6 +211,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",
+  "packages/core/src/late-questions.ts:ON_ITS_WAY":
+    "static, the outbox statuses still on their way",
   "packages/core/src/types.ts:initialState.openQuestions.open":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.computer.control":
