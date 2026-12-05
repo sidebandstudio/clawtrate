@@ -388,7 +388,7 @@ test("F-033: Enter opens a bot, a task, a routine and a setting where it lives, 
   await page.keyboard.type("machines");
   await page.keyboard.press("Enter");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect(settings.locator("#b-section-title")).toHaveText("Machines");
+  await expect(settings.locator("#b-section-title")).toHaveText("Computer");
 });
 
 test("F-033: a message opens in its conversation, scrolled into view and ringed, and the announcer says where", async ({

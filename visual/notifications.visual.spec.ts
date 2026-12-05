@@ -169,7 +169,7 @@ async function conversationSettings(page: Page, notify: string | null) {
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Conversation", exact: true }).click();
+  await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByTestId("turn-limit")).toBeVisible();
   return settings;
 }

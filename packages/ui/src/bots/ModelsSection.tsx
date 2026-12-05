@@ -25,7 +25,7 @@ import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { AdminBar, GrantedBar, useGranted } from "./parts.tsx";
-import { accountName, providerName } from "./words.ts";
+import { accountName, accountParts, providerName } from "./words.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 
 /** A model reference as a person reads it: the model's name, and the account it runs on. */
@@ -40,6 +40,24 @@ export function modelWords(ref: string | null, accounts: AccountsState, backup =
     !backup && parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
   if (account) return `${name}, on ${accountName(account, accounts)}`;
   return `${name}, ${providerName(parsed.provider)}`;
+}
+
+/**
+ * Accounts' "Default model" row, once the defaults are read: the model's name, with its account's
+ * label when that has one, else its provider. Never an account's id: an unlabeled account's id
+ * stays on the Default model page.
+ */
+export function defaultModelName(accounts: AccountsState): string | null {
+  if (!accounts.defaults) return null;
+  const ref = accounts.defaults.primary;
+  const parsed = resolveDefaultsModel(ref, accounts.models);
+  if (!parsed) return ref === null ? "None" : null;
+  const model = accounts.models.find(
+    (m) => m.provider === parsed.provider && m.id === parsed.model,
+  );
+  const account = parsed.account ? accounts.accounts.find((a) => a.id === parsed.account) : null;
+  const label = account ? accountParts(account, accounts).label : null;
+  return `${model?.name ?? parsed.model}, ${label ? `on ${label}` : providerName(parsed.provider)}`;
 }
 
 /** Why an indirect backup list can't be changed here, by where OpenClaw takes it from. */
@@ -453,7 +471,7 @@ export function useModelsSection({
           )}
           {line}
           <h4 className="b-group">Each bot</h4>
-          <ul className="b-models-bots">
+          <ul className="facts b-models-bots">
             {bots
               .filter((bot) => !gatewayBotHidden(bot, bots, showGatewayBot))
               .map((bot) => {
@@ -462,12 +480,14 @@ export function useModelsSection({
                 return (
                   <li key={bot.id}>
                     <span className="b-models-bot">{bot.name}</span>
-                    <span className="b-hint">
-                      {binding?.mode === "default-model" && !own
-                        ? `The default: ${modelWords(defaults.primary, accounts)}`
-                        : own
-                          ? modelWords(own, accounts)
-                          : "Model unavailable"}
+                    <span className="b-open-value">
+                      <span>
+                        {binding?.mode === "default-model" && !own
+                          ? `The default: ${modelWords(defaults.primary, accounts)}`
+                          : own
+                            ? modelWords(own, accounts)
+                            : "Model unavailable"}
+                      </span>
                     </span>
                   </li>
                 );

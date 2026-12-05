@@ -7408,7 +7408,12 @@ describe("the iOS app", () => {
       onTestFinished(() => closeDesktop?.());
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
-      const row = (text: string) => ({ id: "phone-computer-open", text: `.*, ${lit(text)}` });
+      // The row reads the name this check gives the gateway, then its state.
+      const gatewayName = "Studio gateway";
+      const row = (text: string) => ({
+        id: "phone-computer-open",
+        text: lit(`${gatewayName}, ${text}`),
+      });
       const watching = { id: "phone-computer-watching", selected: true };
       const control = { id: "phone-computer-control" };
       const controlling = { ...control, selected: true, enabled: true };
@@ -7417,7 +7422,7 @@ describe("the iOS app", () => {
       const name = { id: "phone-computer-name" };
       const signIn = { pressKey: "Enter" };
       const privateSteps = { discardArtifacts: true };
-      const info = [tap({ id: "title-pill" }), waitFor({ id: "task-info-details" })];
+      const info = [...chatAction("Task details"), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
       const observerClosed = () =>
         until("the phone's desktop observer to close", async () => front.desktopObservers() === 0);
@@ -7510,16 +7515,14 @@ describe("the iOS app", () => {
       const phone = await pairWritingPhone(front.url);
       await steps("computer-access", [
         waitFor({ id: "home" }, 120_000),
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }),
-        scrollTo({ id: "gateways-open" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "gateways-open" }),
+        ...openSavedGateways,
         waitFor({ id: "saved-gateway-0" }),
         tap({ id: "saved-gateway-0" }),
         tap(lit("Rename gateway…")),
-        typeInto("gateway-name-field", "Studio gateway"),
+        typeInto("gateway-name-field", gatewayName),
         tap({ id: "gateway-name-save" }),
         tap({ id: "gateways-back" }),
+        tap({ id: "gateway-details-back" }),
         tap({ id: "settings-close" }),
         waitFor({ id: "bot-otto" }, 120_000),
         ...openBotTasks("otto"),

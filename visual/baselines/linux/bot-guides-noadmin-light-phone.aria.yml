@@ -1,21 +1,24 @@
 - status
 - dialog "Settings":
-  - region "Conversation":
+  - region "General":
     - button "Close settings"
     - button "Back to settings"
-    - heading "Conversation" [level=3]
+    - heading "General" [level=3]
+    - heading "Conversation" [level=4]
+    - text: Show thinking
+    - button "About Show thinking"
+    - switch "Show thinking"
+    - text: Show commands
+    - button "About Show commands"
+    - switch "Show commands"
     - text: Turn time limit
     - button "About Turn time limit"
     - spinbutton "Turn time limit minutes": "50"
-    - text: Bot voice
-    - button "About Bot voice"
-    - text: On, as the gateway reads it, by default.
+    - button "Other chats"
+    - heading "Bots" [level=4]
+    - button "Bot voice details": Bot voice
     - switch "Bot voice" [checked]
-    - term: Prompt hook permitted
-    - definition: "Yes"
-    - link "Where the guide doesn't reach":
-      - /url: https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach
-    - group: What the guide asks the bots to do
+    - button "Check-ins 1 bot"
     - paragraph: "Clawtrate can't keep its section in Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands's instructions current: this device doesn't have admin access to the gateway."
   - status
 - region "Conversation":

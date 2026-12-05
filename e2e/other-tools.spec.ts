@@ -165,8 +165,9 @@ async function unfold(bot: string): Promise<void> {
 async function setOthersShown(on: boolean): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "Show sessions from other tools" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const toggle = settings.getByRole("switch", { name: "Sessions other tools started" });
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
   await page.keyboard.press("Escape");

@@ -15,7 +15,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { useOpenClawSection } from "../src/bots/OpenClawSection.tsx";
+import { useOpenClawPages } from "../src/bots/OpenClawSection.tsx";
 import { saveLine, settingValueWords } from "../src/bots/SettingsFoot.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
@@ -61,17 +61,18 @@ const save = (over: Partial<SettingsSave>): SettingsSave => ({
 function render(
   gatewaySettings: GatewaySettingsState | undefined,
   connection: ConnectionState = admin,
+  page: "models" | "all" = "models",
 ): string {
   function Section(): ReactNode {
-    const view = useOpenClawSection({
+    const pages = useOpenClawPages({
       accounts: { ...initialAccountsState, status: "ready" },
       bots: [],
       connection,
       info,
       announce: () => {},
-      toNav: null,
+      allShown: false,
     });
-    return createElement("footer", null, view.foot);
+    return createElement("footer", null, pages[page].foot);
   }
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -92,6 +93,12 @@ describe("F-620: Settings › OpenClaw's foot", () => {
   it("shows nothing while nothing waits and nothing was written", () => {
     expect(render(undefined)).toBe("<footer></footer>");
     expect(render({ gatewayId: null, staged: [], save: null })).toBe("<footer></footer>");
+  });
+
+  it("waits under both pages, Default model and OpenClaw settings, whichever one a change was made on", () => {
+    const waiting = { gatewayId: "gateway-a", staged: [BIND, PORT], save: null };
+    expect(render(waiting, admin, "all")).toBe(render(waiting));
+    expect(render(waiting)).toContain("Save and restart");
   });
 
   it("counts the waiting changes with the version's words, Discard and Save and restart", () => {
