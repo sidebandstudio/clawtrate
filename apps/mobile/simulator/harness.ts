@@ -4124,12 +4124,13 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode. Returns true when it takes
- * a screenshot.
+ * when the caller already checked the rendered pixels in that mode. Without a name, only report
+ * whether screenshots were requested.
  */
-export async function shoot(name: string, drawn?: "light" | "dark") {
+export async function shoot(name?: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
+  if (name === undefined) return true;
   mkdirSync(dir, { recursive: true });
   for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
     if (!drawn) {

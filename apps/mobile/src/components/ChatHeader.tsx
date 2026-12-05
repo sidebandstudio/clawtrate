@@ -1,5 +1,13 @@
 import type { Bot } from "@clawtrate/core";
-import { useCallback, useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import type { AvatarState } from "../../../../packages/ui/src/live.ts";
 import { replyMotion } from "../presentation/avatar-motion.ts";
@@ -7,7 +15,8 @@ import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
-import { BackIcon, MoreIcon, SidebarIcon } from "./icons.tsx";
+import { ChatMenuButton } from "./ChatMenuButton.tsx";
+import { BackIcon, SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
 import { Txt } from "./ui.tsx";
@@ -71,8 +80,7 @@ export function ChatHeader({
   back,
   onBack,
   onProfile,
-  onMore,
-  moreRef,
+  more,
   sidebar,
 }: {
   bot: Bot;
@@ -87,8 +95,7 @@ export function ChatHeader({
   back: string;
   onBack: () => void;
   onProfile?: (() => void) | undefined;
-  onMore: () => void;
-  moreRef?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
   sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
 }) {
   const { c, scheme } = useTheme();
@@ -216,16 +223,18 @@ export function ChatHeader({
           {redact(bot.name)}
         </Txt>
       </Pressable>
-      {!vertical && (
-        <Control
-          buttonRef={moreRef}
-          id="chat-more"
-          label="More chat actions"
-          onPress={onMore}
-          place={{ right: edge }}
-        >
-          <MoreIcon color={c.text} />
-        </Control>
+      {!vertical && more && (
+        <ChatMenuButton
+          {...more}
+          tint={c.text}
+          style={{
+            position: "absolute",
+            right: edge,
+            top: edge,
+            width: CONTROL_SIZE,
+            height: CONTROL_SIZE,
+          }}
+        />
       )}
     </View>
   );

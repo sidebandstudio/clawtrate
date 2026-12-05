@@ -3,6 +3,8 @@
 // is unchanged: these are the platform's part, set before anything else loads.
 
 import { getRandomValues, randomUUID } from "expo-crypto";
+// The shared draft counter needs grapheme boundaries on Hermes.
+import "unicode-segmenter/intl-polyfill";
 
 type CryptoLike = { getRandomValues?: unknown; randomUUID?: unknown };
 const scope = globalThis as unknown as { crypto?: CryptoLike };

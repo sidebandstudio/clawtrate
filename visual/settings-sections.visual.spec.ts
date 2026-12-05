@@ -60,7 +60,6 @@ for (const size of [WIDE, PHONE]) {
       });
 
       for (const [name, open_] of [
-        ["computer", ["Computer"]],
         ["usage", ["Usage"]],
         ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
@@ -85,6 +84,16 @@ for (const size of [WIDE, PHONE]) {
           );
         });
       }
+      // Computer. It fits a phone's height, so its one picture there is the whole section; one
+      // that grows past it needs a picture of the whole scrolled section too.
+      test("Computer", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        await settings.getByRole("button", { name: "Computer", exact: true }).click();
+        await expect(heading(page)).toHaveText("Computer");
+        await picture(page, `settings-sections-computer-${theme}-${size.name}.png`);
+        if (size.phone) expect(await scrolledPast(page)).toBe(0);
+      });
     });
   }
 }

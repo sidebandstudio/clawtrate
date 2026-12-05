@@ -64,7 +64,6 @@ const props: ComponentProps<typeof ChatHeader> = {
   vertical: false,
   back: "Back to bots",
   onBack: () => {},
-  onMore: () => {},
 };
 let renderer: ReactTestRenderer | undefined;
 
