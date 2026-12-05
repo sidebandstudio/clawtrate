@@ -1,0 +1,32 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Your Claude plan":
+  - banner:
+    - button "Back to providers"
+    - heading "Your Claude plan" [level=2]
+    - button "Close"
+  - region "Use an existing sign-in":
+    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - paragraph: Claude Code on this Mac isn't signed in.
+    - paragraph: Sign in opens its sign-in page in your browser. Clawtrate never sees your sign-in.
+    - button "Sign in"
+  - status
+- status

@@ -464,6 +464,30 @@ describe("Sign in on the desktop host", () => {
     expect(made.events.slice(0, 3)).toEqual(["look", "start with 0 looking", "look"]);
   });
 
+  it("F-644: the wait's own looks take their turn too: a page's check never runs beside one", async () => {
+    const poll = deferred();
+    let looks = 0;
+    const made = signInHost({
+      look: async () => {
+        looks++;
+        if (looks === 2) await poll.promise;
+        return looks >= 3 ? found("plan") : found("signed-out");
+      },
+    });
+    const signIns = new ClaudeCodeSignIns();
+    const end = signIns.signIn(STAMP, made.host, page);
+    // The wait's first look is out; the page asks meanwhile.
+    await vi.waitFor(() => expect(looks).toBe(2));
+    const pageCheck = made.host.looks.run(made.host.find!);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(made.at.most).toBe(1);
+    expect(looks).toBe(2);
+    poll.resolve();
+    await pageCheck;
+    await end;
+    expect(made.at.most).toBe(1);
+  });
+
   it("F-644: the program's end with no plan is not finished, after one more look; its end never says found by itself", async () => {
     const step = deferred();
     const made = signInHost({ sleep: () => step.promise });

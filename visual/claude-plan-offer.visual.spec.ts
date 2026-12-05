@@ -628,11 +628,11 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     page,
   }) => {
     await PLACES[2]!.open(page, "signed-out");
-    await expect(offer(page)).toBeVisible();
+    await expect(tile(page)).toBeVisible();
     const connect = page.getByTestId("bot-settings");
     await connect.getByRole("button", { name: "Show more" }).click();
-    const tile = connect.locator(".b-tiles .b-tile").last();
-    await tile.focus();
+    const last = connect.locator(".b-tiles .b-tile").last();
+    await last.focus();
     type Connection = { gatewayId: string | null; connectedAt: number | null };
     type Handle = {
       clawtrateFixture: {
@@ -651,13 +651,13 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       () => (window as unknown as Handle).clawtrateFixture.getState().connection.gatewayId,
     );
     // The tile drawn before, marked: the same element after, not one drawn anew.
-    await tile.evaluate((element) => void ((element as { drawnBefore?: true }).drawnBefore = true));
+    await last.evaluate((element) => void ((element as { drawnBefore?: true }).drawnBefore = true));
     const asked = (await sentOf(page, "checkClaudeCode")).length;
     // A connect clears the gateway's id until its identity read answers, then the same one.
     await reconnect({ gatewayId: null, connectedAt: 2_000_000_000_000 });
     await reconnect({ gatewayId, connectedAt: 2_000_000_000_000 });
-    await expect(tile).toBeFocused();
-    expect(await tile.evaluate((element) => (element as { drawnBefore?: true }).drawnBefore)).toBe(
+    await expect(last).toBeFocused();
+    expect(await last.evaluate((element) => (element as { drawnBefore?: true }).drawnBefore)).toBe(
       true,
     );
     await expect(connect.getByRole("button", { name: "Show more" })).toHaveCount(0);

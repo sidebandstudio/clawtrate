@@ -166,7 +166,7 @@ test.describe("use an existing sign-in, each answer", () => {
   });
 
   test("F-644: Check again asks Claude Code again", async ({ page }) => {
-    await existing(page, "signed-out");
+    await existing(page, "not-found");
     const asks = () =>
       page.evaluate(
         () =>
