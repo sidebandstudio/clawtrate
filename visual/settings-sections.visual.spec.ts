@@ -304,9 +304,11 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
-    await expect(conversation.locator(".b-row", { has: thinking }).locator("small")).toHaveText(
-      "A bot's reasoning, when its model shares it.",
-    );
+    await expect(
+      conversation
+        .locator(".b-row", { has: page.getByRole("switch", { name: "Show thinking" }) })
+        .locator("small"),
+    ).toHaveText("A bot's reasoning, when its model shares it.");
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
     await otherChats.click();
