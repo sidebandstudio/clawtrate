@@ -1960,7 +1960,9 @@ test("F-669: a bot's draft for somewhere else is a card; discarded, it stays fol
   // The bot's own words are bubbles of their own, outside the card.
   await expect(card).not.toContainText("Want it shorter?");
   await expect(page.locator(".bubble").filter({ hasText: "Want it shorter?" })).toHaveCount(1);
-  // Discard is on the saved row: one reaction, kept on the gateway with the conversation.
+  // Discard is on the saved row: one reaction, kept on the gateway with the conversation. Its
+  // control shows once the reply is saved, so history holds the row by then.
+  await expect(card.getByTestId("draft-discard")).toBeVisible({ timeout: 30_000 });
   const [row] = (
     await gatewayCall<{ messages: Array<{ role: string; __openclaw?: { id?: string } }> }>(
       "chat.history",
@@ -1968,7 +1970,7 @@ test("F-669: a bot's draft for somewhere else is a card; discarded, it stays fol
     )
   ).messages.filter((each) => each.role === "assistant");
   const id = row!.__openclaw!.id!;
-  await card.getByTestId("draft-discard").click({ timeout: 30_000 });
+  await card.getByTestId("draft-discard").click();
   await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
     timeout: 30_000,
   });
@@ -1988,6 +1990,22 @@ test("F-669: a bot's draft for somewhere else is a card; discarded, it stays fol
     timeout: 30_000,
   });
   await expect(page.getByTestId("draft-card")).toHaveCount(0);
+  // Opened to read here, then brought back and discarded again in another window: it follows,
+  // and folds again.
+  await page.getByTestId("draft-folded").click();
+  await expect(card.getByTestId("draft-state")).toHaveText("Discarded");
+  const other = await page.context().newPage();
+  await openShell(other);
+  await openTask(other, "Otto", title);
+  await other.getByTestId("draft-folded").click({ timeout: 30_000 });
+  await other.getByTestId("draft-bring-back").click();
+  await expect(card.getByTestId("draft-state")).toHaveText("Not sent", { timeout: 30_000 });
+  await other.getByTestId("draft-discard").click();
+  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("draft-card")).toHaveCount(0);
+  await other.close();
   await removeGatewayTask(key);
 });
 
