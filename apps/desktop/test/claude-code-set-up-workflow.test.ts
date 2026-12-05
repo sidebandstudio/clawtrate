@@ -109,12 +109,15 @@ describe("Set up's hosted job", () => {
     expect(TEXT).not.toMatch(/secrets\./);
   });
 
-  it("F-644: it runs on changes to the host's Claude Code code, its wiring and its own tests", () => {
+  it("F-644: it runs on changes to the host's Claude Code code, its wiring, the core switch and commands it carries, the lockfile and its own tests", () => {
     const paths = flow.on.pull_request!.paths!;
     for (const path of [
       "apps/desktop/src/setup/claude-code*.ts",
       "apps/desktop/src/main/claude-code*.ts",
       "apps/desktop/src/main/index.ts",
+      "packages/core/src/claude-code.ts",
+      "packages/core/src/bridge.ts",
+      "pnpm-lock.yaml",
       "apps/desktop/test/claude-code-set-up*.test.ts",
       "apps/desktop/test/hosted/claude-code-set-up*.ts",
       "apps/desktop/test/hosted/vitest.config.ts",
