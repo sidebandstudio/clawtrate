@@ -26,7 +26,7 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
-import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
@@ -417,6 +417,23 @@ async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<b
 }
 const prefsSet = (drawn: { gateway: ReturnType<typeof grantingGateway> }) =>
   drawn.gateway.calls("users.prefs.set") as Array<{ entries: Record<string, unknown> }>;
+
+it("F-017: the bot name leads its preview and time on Home", async () => {
+  const { client } = await phone();
+  const drawn = await draw(client);
+  const { c } = themeFor("light");
+  expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
+    fontFamily: FONTS.strong,
+  });
+  expect(one(drawn, "bot-preview-otto").props.style[0]).toMatchObject({
+    fontFamily: FONTS.regular,
+    color: c["text-muted"],
+  });
+  expect(one(drawn, "bot-time-otto").props.style[0]).toMatchObject({
+    fontSize: S["text-xs"],
+    color: c["text-faint"],
+  });
+});
 
 describe("copying a main task from Home", () => {
   it("F-670: Home copies the bot's listed main task on read access and leaves out unused conversations", async () => {
