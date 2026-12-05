@@ -5,7 +5,15 @@
 // bot's thinking.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, paintedFinal, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  paintedFinal,
+  picture,
+  SIZES,
+} from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`);
@@ -400,7 +408,7 @@ for (const size of SIZES) {
         settings.getByRole("button", { name: "Other chats", exact: true }),
       ).toBeVisible();
       await paintedFinal(page);
-      await expect(page).toHaveScreenshot(`quiet-advanced-${size.name}.png`);
+      await picture(page, `quiet-advanced-${size.name}.png`);
     });
   });
 }

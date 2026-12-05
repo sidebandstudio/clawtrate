@@ -49,8 +49,18 @@ for (const size of [WIDE, PHONE]) {
 
       if (theme === "light") return;
 
+      // General. It fits a phone's height, so its one picture there is the whole section; one
+      // that grows past it needs a picture of the whole scrolled section too.
+      test("General", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        await settings.getByRole("button", { name: "General", exact: true }).click();
+        await expect(heading(page)).toHaveText("General");
+        await picture(page, `settings-sections-general-${theme}-${size.name}.png`);
+        if (size.phone) expect(await scrolledPast(page)).toBe(0);
+      });
+
       for (const [name, open_] of [
-        ["general", ["General"]],
         ["usage", ["Usage"]],
         ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
@@ -105,7 +115,7 @@ const MACHINE_WORDS = [
 
 /**
  * A section's first level against the row rule, in the page: each row holding more than one grey
- * line or value, the sentences outside an "i" other than what failed or is asking, the
+ * line or more than one value, the sentences outside an "i" other than what failed or is asking, the
  * monospaced ids, and what it shows and says (accessible names and titles included).
  */
 function rowRule(view: Element) {
@@ -114,11 +124,13 @@ function rowRule(view: Element) {
   const rows = [
     ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
   ].filter((row) => shown(row) && outsideI(row));
-  // Every grey line and every value a row holds: a row's action is not one of them.
-  const SECOND =
-    "small, .b-choice-sub, .b-hint, .b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  // A row's grey lines, and its values: a row's action is neither.
+  const LINES = "small, .b-choice-sub, .b-hint";
+  const VALUES = ".b-open-value, .b-choice-id, dd:not(.settings-actions)";
+  const count = (row: Element, which: string) =>
+    [...row.querySelectorAll(which)].filter(shown).length;
   const crowded = rows
-    .filter((row) => [...row.querySelectorAll(SECOND)].filter(shown).length > 1)
+    .filter((row) => count(row, LINES) > 1 || count(row, VALUES) > 1)
     .map((row) => (row as HTMLElement).innerText);
   const prose = [...view.querySelectorAll("p")]
     .filter(
@@ -217,7 +229,7 @@ test.describe("settings sections, how they move and where they open", () => {
     }
   });
 
-  // The row rule: a row is a name and at most one short grey line or value; an explanation is
+  // The row rule: a row is a name, at most one short grey line and one value; an explanation is
   // behind its "i"; no address, id, scope, protocol or hook on the first level, seen or spoken.
   // It is walked in the states that test it most: offline and trying again, the accounts' read
   // failed, and the default model on an account with no label.
@@ -272,6 +284,59 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
     await settings.getByRole("button", { name: "Back to Gateway" }).click();
     await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
+  });
+
+  // General as cards: three labels in order, no filled button, every control inside a card, and
+  // each row where it belongs; a press still turns a switch, and Other chats still opens its page.
+  test("General is cards under their labels, with no filled button, and Other chats under Bots", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    const body = settings.locator(".b-section-body");
+    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Bots", "Notifications"]);
+    await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+    const cards = body.locator(".settings-card");
+    await expect(cards).toHaveCount(3);
+    const controls = body.locator("button, input");
+    const inCards = cards.locator("button, input");
+    await expect(controls).toHaveCount(await inCards.count());
+    const [conversation, bots, notifications] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    await expect(conversation.getByRole("switch")).toHaveCount(2);
+    await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
+    const otherChats = bots.getByRole("button", { name: "Other chats", exact: true });
+    await expect(otherChats).toHaveAccessibleDescription(
+      "Chats from channels and from other tools.",
+    );
+    await expect(bots.getByRole("switch", { name: "Bot voice" })).toBeVisible();
+    await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
+    await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
+    const thinking = conversation.getByRole("switch", { name: "Show thinking" });
+    // Every row has exactly its one grey line, said once: no "i" note shows the same words.
+    const lines: Array<[string, string]> = [
+      ["Show thinking", "A bot's reasoning, when its model shares it."],
+      ["Show commands", "Each action a bot takes, as its own card."],
+      ["Turn time limit", "Stops a turn started on this device when it runs this long."],
+      ["Other chats", "Chats from channels and from other tools."],
+      ["Bot voice", "Asks your bots to talk plainly and kindly."],
+      ["Check-ins", "Bots check in on a schedule."],
+      ["Quiet hours", "No notifications on this device between two times."],
+    ];
+    const rows = body.locator(".settings-card > div:not(.info-tip-card, .form-error)");
+    await expect(rows).toHaveCount(lines.length);
+    for (const [i, [name, line]] of lines.entries()) {
+      await expect(rows.nth(i)).toContainText(name);
+      await expect(rows.nth(i).locator("small")).toHaveText(line);
+      await expect(body.getByText(line, { exact: true })).toHaveCount(1);
+    }
+    await expect(bots.getByRole("button", { name: "Check-ins 1 bot" })).toBeVisible();
+    await thinking.click();
+    await expect(thinking).toHaveAttribute("aria-checked", "true");
+    await otherChats.click();
+    await expect(heading(page)).toHaveText("Other chats");
+    await settings.getByRole("button", { name: "Back to General" }).click();
+    await expect(otherChats).toBeFocused();
   });
 
   // One rule for every page one level down: Back returns focus to the row that opened it.
