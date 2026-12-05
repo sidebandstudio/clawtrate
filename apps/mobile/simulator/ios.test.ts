@@ -7836,41 +7836,63 @@ describe("the iOS app", () => {
         const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
         if (!(await shoot(`computer-${screen}${first}-default`))) return;
         const captureAx5 = async (suffix: string, inner = false) => {
-          const scrollCard = (target: { id: string; text?: string }, direction: "UP" | "DOWN") =>
-            inner
-              ? [
-                  // On the inner screen, swipe inside Task Details beside the conversation list.
-                  {
-                    repeat: {
-                      times: 8,
-                      while: { notVisible: target },
-                      commands: [
-                        {
-                          swipe: {
-                            from: { id: "task-info-details" },
-                            direction: direction === "DOWN" ? "UP" : "DOWN",
-                          },
-                        },
-                        still,
-                      ],
-                    },
+          const scrollCard = async (
+            label: string,
+            target: { id: string; text?: string },
+            direction: "UP" | "DOWN",
+            after: Step[] = [],
+          ) => {
+            if (!inner) {
+              await steps(label, [
+                still,
+                scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS),
+                ...after,
+              ]);
+              return;
+            }
+            // Maestro's default swipe can land over the conversation list on the inner screen.
+            // Use the Task Details bounds and check the target's bounds after each swipe.
+            for (let swipe = 0; swipe <= 8; swipe++) {
+              const at = await layout();
+              const pane = at.get("task-info-details")?.[0];
+              if (!pane) break;
+              const top = Math.max(0, pane.y1);
+              const item = at.get(target.id)?.[0];
+              if (item && item.y1 >= top && item.y2 <= pane.y2) {
+                if (after.length > 0) await steps(label, after);
+                return;
+              }
+              if (swipe === 8) break;
+              const x = Math.round((pane.x1 + pane.x2) / 2);
+              const near = `${x},${Math.round(top + (pane.y2 - top) * 0.25)}`;
+              const far = `${x},${Math.round(top + (pane.y2 - top) * 0.75)}`;
+              await steps(`${label}-${swipe + 1}`, [
+                {
+                  swipe: {
+                    start: direction === "DOWN" ? far : near,
+                    end: direction === "DOWN" ? near : far,
+                    duration: 500,
                   },
-                  see(target),
-                ]
-              : [scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS)];
+                },
+                still,
+              ]);
+            }
+            throw new Error(`${label}: ${target.id} did not come into view in Task Details`);
+          };
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
           if (lower) {
-            await steps(`computer-${screen}${suffix}-ax5-scroll`, scrollCard(lower, "DOWN"));
+            await scrollCard(`computer-${screen}${suffix}-ax5-scroll`, lower, "DOWN");
             await shoot(`computer-${screen}${suffix}-ax5-fields`);
           }
           textSize("large");
           if (lower) {
-            await steps(`computer-${screen}${suffix}-default-top`, [
-              still,
-              ...scrollCard({ id: "phone-computer-card-name" }, "UP"),
-              waitFor(password),
-            ]);
+            await scrollCard(
+              `computer-${screen}${suffix}-default-top`,
+              { id: "phone-computer-card-name" },
+              "UP",
+              [waitFor(password)],
+            );
           }
         };
         try {
@@ -7950,6 +7972,12 @@ describe("the iOS app", () => {
         tapUntilShown(retryButton, shown, "Retry gateway computer", {
           ms: 25_000,
         });
+      // A loaded runner can miss the gateway's short probe or the first picture's deadline.
+      const waitOrRetry = (word: string, shown: { id: string; text?: string }) => [
+        waitFor({ ...state(word), text: `${lit(word)}|${lit("Can't reach it")}` }, 120_000),
+        { runFlow: { when: { visible: retryButton }, commands: retry(shown) } },
+        waitFor(shown, 120_000),
+      ];
       // Put fixture credentials into the fields through the system pasteboard. The flow files,
       // logs and screenshots carry none of the typed values.
       const fill = async (
@@ -8043,7 +8071,7 @@ describe("the iOS app", () => {
       });
       await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
-        after: [signIn, waitFor(row("Awake"), 120_000)],
+        after: [signIn, ...waitOrRetry("Awake", row("Awake"))],
       });
       expect(front.dropDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
@@ -8107,16 +8135,7 @@ describe("the iOS app", () => {
       await startDesktop("account", account);
       await steps("computer-account-card", [
         ...info,
-        // The phone's own probe can time out even after the admin's probe found the fixture.
-        waitFor(
-          {
-            id: "phone-computer-state",
-            text: `${lit(DESKTOP_WORDS.needsLogin)}|${lit("Can't reach it")}`,
-          },
-          120_000,
-        ),
-        { runFlow: { when: { visible: retryButton }, commands: retry(name) } },
-        waitFor(name),
+        ...waitOrRetry(DESKTOP_WORDS.needsLogin, name),
         ...card(false),
         see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
       ]);
@@ -8125,7 +8144,7 @@ describe("the iOS app", () => {
       await fill("computer-account-live", password, account.password, {
         after: [
           signIn,
-          waitFor(row("Awake"), 120_000),
+          ...waitOrRetry("Awake", row("Awake")),
           tap(row("Awake")),
           waitFor(watching),
           tap(back),
