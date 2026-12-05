@@ -14,6 +14,8 @@ import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } fr
 import {
   ActivityIndicator,
   AppState,
+  Keyboard,
+  LayoutAnimation,
   StatusBar,
   StyleSheet,
   useColorScheme,
@@ -25,6 +27,7 @@ import { BotProfile, ProfileUsage } from "./screens/BotProfile.tsx";
 import { TaskInfo } from "./screens/TaskInfo.tsx";
 import { createProfileReader } from "./profile-read.ts";
 import { BotTasks } from "./screens/BotTasks.tsx";
+import { ConversationList } from "./screens/ConversationList.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
@@ -38,6 +41,7 @@ import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gatew
 import { createStatusAnnouncement, StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
+import { useReduceMotion } from "./components/motion.ts";
 import { Settings } from "./screens/Settings.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "./components/SwipeBack.tsx";
 import type { OpenTarget } from "./components/MessagedCard.tsx";
@@ -46,6 +50,7 @@ import {
   back,
   backFrom,
   backFromTaskList,
+  chatUnderTaskList,
   connectView,
   conversationRoute,
   created,
@@ -63,10 +68,11 @@ import {
   settled,
   settledUnder,
   sameRoutineGateway,
+  taskFromList,
   type ProfileRoute,
   type Route,
 } from "./navigation.ts";
-import { panes } from "./presentation/panes.ts";
+import { chatPane, panes } from "./presentation/panes.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import { keptAfterOpening } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
@@ -106,6 +112,8 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const now = useMinuteClock();
   const theme = useTheme();
   const shape = useWindowShape();
+  const layout = panes(shape);
+  const split = layout.kind === "split";
   const [route, setRoute] = useState<Route>(HOME);
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
@@ -131,14 +139,24 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const [keptBot, setKeptBot] = useState<string | null>(null);
   // Search in the stack over Home, and the message it last opened, for that task's chat.
   const [searching, setSearching] = useState(false);
+  const [paneSearching, setPaneSearching] = useState(false);
+  const [listHidden, setListHidden] = useState(false);
+  const paneGateway = JSON.stringify([state.connection.target, state.connection.gatewayId]);
+  const [listGateway, setListGateway] = useState(paneGateway);
+  if (listGateway !== paneGateway) {
+    setListGateway(paneGateway);
+    setListHidden(false);
+    setPaneSearching(false);
+  } else if (!split && paneSearching) {
+    setPaneSearching(false);
+  }
+  const reduceMotion = useReduceMotion(shape?.hasHinge === true);
   const [searchAt, setSearchAt] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
   // The chat a Messaged card's "Open in <bot>" opened another over, and the run of the card the
   // one on top opens at.
   const [under, setUnder] = useState<Route | null>(null);
-  // A main chat stays mounted under the task list it opened, ready for Back or an edge swipe.
-  const [listMain, setListMain] = useState<Route | null>(null);
   const [preview, setPreview] = useState<{ layer: string; reveal: BackReveal } | null>(null);
   const showPreview = (layer: string) => (reveal: BackReveal | null) =>
     setPreview((before) => (reveal ? { layer, reveal } : before?.layer === layer ? null : before));
@@ -154,6 +172,21 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setCodeTarget(null);
     setCodeProblem(null);
   }, []);
+  const openFromPane = useCallback(
+    (target: SearchTarget | { botId: string; key: string }) => {
+      const latest = client.store.get();
+      setPaneSearching(false);
+      setSearching(false);
+      setSearchAt("kind" in target && target.kind === "message" ? target : null);
+      setArrive(null);
+      setUnder(null);
+      setKeptBot((before) => keptAfterOpening(latest, before, target.botId));
+      setRoute(
+        "key" in target ? conversationRoute(latest, target) : mainRoute(latest, target.botId),
+      );
+    },
+    [client, setRoute],
+  );
   const endCode = useCallback(() => {
     void setupCodes?.cancel().then(leaveCode, () => {});
   }, [setupCodes, leaveCode]);
@@ -173,8 +206,9 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setRoute(HOME);
     setKeptBot(null);
     setSearching(false);
+    setPaneSearching(false);
+    setListHidden(false);
     setUnder(null);
-    setListMain(null);
   };
 
   const addGateway = () => {
@@ -385,29 +419,43 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
-  const mainUnder =
-    listMain && listMain.name === "task" && bot?.id === listMain.botId
-      ? routeTask(state, listMain)
-      : undefined;
-  const mainUnderKey = mainUnder ? `chat:${mainUnder.key}` : null;
-  if (listMain && (shown.name === "home" || !mainUnder)) setListMain(null);
-  const layout = panes(shape);
-  const show = panesFor(shown, layout.kind === "split", searching);
+  const tasksReturn = chatUnderTaskList(shown);
+  const chatUnderTasks = tasksReturn ? routeTask(state, tasksReturn) : undefined;
+  const chatUnderTasksKey = chatUnderTasks ? `chat:${chatUnderTasks.key}` : null;
+  const show = panesFor(shown, split, searching);
   const statusInList = statusPane(show) === "list";
+  const conversations = split && show.chat === "task" && bot !== undefined;
+  const hidden = conversations && !!task && listHidden;
+  const toggleList = (after?: () => void) => {
+    if (paneSearching) {
+      Keyboard.dismiss();
+      setPaneSearching(false);
+    }
+    if (!reduceMotion) {
+      LayoutAnimation.configureNext(
+        { duration: 260, update: { type: LayoutAnimation.Types.easeInEaseOut } },
+        after,
+        after,
+      );
+    } else if (after) requestAnimationFrame(after);
+    setListHidden(!listHidden);
+  };
   // Each pane keeps its key whichever way the window is split, so folding or
   // unfolding keeps the chat that is open, scrolled where it was.
-  const place = (pane: "list" | "chat"): ViewStyle =>
-    layout.kind === "split"
-      ? { position: "absolute", top: 0, bottom: 0, left: layout[pane].x, width: layout[pane].width }
-      : StyleSheet.absoluteFill;
-  const split = layout.kind === "split";
+  const place = (pane: "list" | "chat"): ViewStyle => {
+    if (layout.kind === "stack") return StyleSheet.absoluteFill;
+    const { x, width } = pane === "chat" ? chatPane(layout, hidden) : layout.list;
+    return {
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      left: pane === "list" && hidden ? -width : x,
+      width,
+    };
+  };
   const listLeft = split ? layout.list.x : 0;
-  const chatLeft = split ? layout.chat.x : 0;
-  const listBack = bot
-    ? shown.name === "bot" && mainUnder
-      ? listMain!
-      : backFromTaskList(state, shown, bot.id, searching)
-    : HOME;
+  const chatLeft = split ? chatPane(layout, hidden).x : 0;
+  const listBack = bot ? backFromTaskList(state, shown, bot.id, searching) : HOME;
   const backFromList = () => {
     setSearchAt(null);
     setArrive(null);
@@ -459,7 +507,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       onOpenTask={(key) => {
         setSearchAt(null);
         setArrive(null);
-        setRoute(conversationRoute(state, { botId: listedBot.id, key }));
+        setRoute(taskFromList(state, shown, { botId: listedBot.id, key }));
       }}
       onProfile={() => openProfile(listedBot.id)}
       onRoutines={() =>
@@ -485,6 +533,12 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setKeptBot(keptAfterOpening(state, keptBot, botId));
     setRoute(mainRoute(state, botId));
   };
+  const newForBot = (botId: string) => {
+    setKeptBot(keptAfterOpening(state, keptBot, botId));
+    setUnder(null);
+    setSearchAt(null);
+    setRoute((now) => newTask(now, botId));
+  };
   const home = (
     <Home
       state={state}
@@ -496,36 +550,64 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
-      onNewTask={(botId) => {
-        setKeptBot(keptAfterOpening(state, keptBot, botId));
-        setRoute((now) => newTask(now, botId));
-      }}
+      onNewTask={newForBot}
       onSettings={() => setSettingsOpen(true)}
       onSearch={() => setSearching(true)}
     />
   );
-  const list =
-    show.list === "bot" && bot ? (
-      <SwipeBack
-        page={JSON.stringify(listBack)}
-        left={listLeft}
-        onBack={backFromList}
-        onPreview={
-          listBack.name === "task"
-            ? mainUnderKey && !split
-              ? showPreview(mainUnderKey)
-              : undefined
-            : searching
-              ? showPreview("search")
-              : undefined
-        }
-        preview={listBack.name === "home" && !searching ? home : undefined}
+  const list = conversations ? (
+    <>
+      <View
+        style={StyleSheet.absoluteFill}
+        pointerEvents={paneSearching ? "none" : "auto"}
+        accessibilityElementsHidden={paneSearching}
       >
-        {botTasks(bot, task?.key ?? null, split)}
-      </SwipeBack>
-    ) : show.list === "home" ? (
-      home
-    ) : null;
+        <ConversationList
+          key={paneGateway}
+          state={state}
+          seen={seen}
+          now={now}
+          kept={keptBot}
+          selectedKey={task?.key ?? null}
+          onOpen={openFromPane}
+          onSearch={() => setPaneSearching(true)}
+          onNew={bot && canWrite(state.connection) ? () => newForBot(bot.id) : undefined}
+          onNewTask={newForBot}
+          onProfile={(botId) => openProfile(botId)}
+        />
+      </View>
+      {paneSearching && (
+        <Search
+          state={state}
+          kept={keptBot}
+          now={now}
+          covered={false}
+          onCancel={() => setPaneSearching(false)}
+          onOpen={openFromPane}
+        />
+      )}
+    </>
+  ) : show.list === "bot" && bot ? (
+    <SwipeBack
+      page={JSON.stringify(listBack)}
+      left={listLeft}
+      onBack={backFromList}
+      onPreview={
+        listBack.name === "task"
+          ? chatUnderTasksKey && !split
+            ? showPreview(chatUnderTasksKey)
+            : undefined
+          : searching
+            ? showPreview("search")
+            : undefined
+      }
+      preview={listBack.name === "home" && !searching ? home : undefined}
+    >
+      {botTasks(bot, task?.key ?? null, split)}
+    </SwipeBack>
+  ) : show.list === "home" ? (
+    home
+  ) : null;
   // A result pushes its conversation over Search, which stays mounted for Back.
   const openFromSearch = (target: SearchTarget) => {
     if (target.kind === "bot") {
@@ -547,7 +629,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       state={state}
       kept={keptBot}
       now={now}
-      covered={show.list !== "search"}
+      covered={show.list !== "search" || conversations}
       onCancel={closeSearch}
       onOpen={openFromSearch}
     />
@@ -588,7 +670,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const beneathBot = beneath && state.bots.find((each) => each.id === beneath.botId);
   const beneathTask = beneath ? routeTask(state, beneath) : undefined;
   const profileChat = profile?.fromChat ? routeTask(state, profile.fromChat) : undefined;
-  const keptChat = profileChat ?? beneathTask ?? mainUnder;
+  const keptChat = profileChat ?? beneathTask ?? chatUnderTasks;
   const keptChatBot = profileChat ? profileBot : beneathTask ? beneathBot : bot;
   const coveredKey = keptChat && keptChat.key !== task?.key ? `chat:${keptChat.key}` : null;
   const routineKey =
@@ -614,6 +696,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     home
   );
   const onChatBack = () => {
+    setPaneSearching(false);
     setSearchAt(null);
     setArrive(null);
     setRoute(backPage);
@@ -678,11 +761,15 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         onOpenTask={openFromMessage}
         onProfile={() => openProfile(bot.id, undefined, shown)}
         setupAsk={setupAsks.forTask(task, state)}
+        sidebar={conversations ? { hidden, toggle: toggleList } : undefined}
         onTasks={
-          task.isMain && !split
+          task.isMain || split
             ? () => {
-                setListMain(shown);
-                setRoute({ name: "bot", botId: bot.id });
+                setRoute({
+                  name: "bot",
+                  botId: bot.id,
+                  ...(shown.name === "task" ? { returnTo: shown } : {}),
+                });
               }
             : undefined
         }
@@ -702,7 +789,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const chatStyle: ViewStyle = {
     ...place("chat"),
     overflow: "hidden",
-    ...(split && !layout.atFold
+    ...(split && !layout.atFold && !hidden
       ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.c.border }
       : {}),
   };
@@ -714,7 +801,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           <BackLayer
             key="search"
             style={place("list")}
-            shown={show.list === "search"}
+            shown={show.list === "search" && !conversations}
             reveal={revealOf("search")}
           >
             <SwipeBack
@@ -736,8 +823,8 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           <View
             key="list"
             style={place("list")}
-            pointerEvents={settingsInBar ? "none" : "auto"}
-            accessibilityElementsHidden={settingsInBar}
+            pointerEvents={settingsInBar || hidden ? "none" : "auto"}
+            accessibilityElementsHidden={settingsInBar || hidden}
           >
             <VerticalBarScope
               active={

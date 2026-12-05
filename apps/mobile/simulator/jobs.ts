@@ -106,7 +106,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
 ];
 
-export const DUO_CHECKS = ["F-622:", "F-622 F-665:"] as const;
+export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-666:", "F-667:"] as const;
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
