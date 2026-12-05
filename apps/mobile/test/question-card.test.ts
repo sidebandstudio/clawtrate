@@ -32,7 +32,6 @@ import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { STRIP_BAND } from "../src/components/Top.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
@@ -1199,7 +1198,7 @@ describe("opening a task that waits for an answer", () => {
     const { client } = await asked([ROUTE]);
     const drawn = await draw(client, { task: WAITING });
     const { scroller, row } = await laidOut(drawn);
-    expect(moves()).toEqual([{ y: 60 + 1_500 - STRIP_BAND - S["space-2"], animated: false }]);
+    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
       row.props.onLayout(layout(1_520, 340));

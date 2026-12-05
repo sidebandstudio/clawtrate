@@ -1,0 +1,266 @@
+- banner: Clawtrate
+- status
+- dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "General"
+    - button "Computer"
+    - button "Usage"
+    - button "Gateway"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - region "Credits and licenses":
+    - button "Close settings"
+    - button "Back to Updates"
+    - heading "Credits and licenses" [level=3]
+    - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
+    - region "Core upstream projects":
+      - heading "Core upstream projects" [level=4]
+      - list:
+        - listitem:
+          - link "OpenClaw":
+            - /url: https://github.com/openclaw/openclaw
+          - text: MIT
+          - paragraph: The OpenClaw Foundation builds the agent gateway Clawtrate connects to, the official gateway client and protocol packages, and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw.
+        - listitem:
+          - link "T3 Code":
+            - /url: https://github.com/pingdotgg/t3code
+          - text: MIT
+          - paragraph: T3 Tools Inc. builds T3 Code, which Clawtrate integrates with optionally through the gateway, and authored the DPoP register-proof code, thread title regeneration rules, and T3 Code card mark ported into Clawtrate.
+    - region "Viewers, parsers, and cryptography":
+      - heading "Viewers, parsers, and cryptography" [level=4]
+      - list:
+        - listitem:
+          - link "noVNC":
+            - /url: https://github.com/novnc/noVNC
+          - text: MPL-2.0
+          - paragraph: The noVNC authors build the VNC viewer used to watch and control a gateway's computer on desktop and iPhone, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT).
+        - listitem:
+          - link "pdf.js":
+            - /url: https://github.com/mozilla/pdf.js
+          - text: Apache-2.0
+          - paragraph: Mozilla Foundation builds the PDF renderer used in the desktop and web Work pane.
+        - listitem:
+          - link "highlight.js and lowlight":
+            - /url: https://github.com/highlightjs/highlight.js
+          - text: BSD-3-Clause / MIT
+          - paragraph: Ivan Sagalaev and highlight.js contributors, together with Titus Wormer's lowlight, provide syntax highlighting for code blocks and source files.
+        - listitem:
+          - link "unified, remark, mdast, micromark, and react-markdown":
+            - /url: https://github.com/remarkjs/react-markdown
+          - text: MIT
+          - paragraph: Titus Wormer, Espen Hovlandsdal, and the unified collective build the Markdown and GitHub Flavored Markdown parsers used for transcripts, file previews, and formatted copy.
+        - listitem:
+          - link "Noble cryptography":
+            - /url: https://github.com/paulmillr/noble-curves
+          - text: MIT
+          - paragraph: Paul Miller builds @noble/ciphers, @noble/curves, and @noble/hashes used for end-to-end relay encryption and device signing.
+        - listitem:
+          - link "Noise Protocol Framework and Cacophony":
+            - /url: https://noiseprotocol.org/
+          - text: Public domain / Unlicense
+          - paragraph: Trevor Perrin authored the Noise Protocol Framework specification (revision 34) implemented by the relay channel, and the Cacophony project provides the test vectors that verify it.
+    - region "Fonts and third-party logos":
+      - heading "Fonts and third-party logos" [level=4]
+      - list:
+        - listitem:
+          - link "Figtree":
+            - /url: https://github.com/erikdkennedy/figtree
+          - text: SIL OFL 1.1
+          - paragraph: Erik Kennedy and The Figtree Project Authors created Figtree, the primary UI typeface across the desktop app, iPhone app, and clawtrate.dev, packaged via Fontsource and Expo Google Fonts.
+        - listitem:
+          - link "JetBrains Mono":
+            - /url: https://github.com/JetBrains/JetBrainsMono
+          - text: SIL OFL 1.1
+          - paragraph: JetBrains s.r.o. and The JetBrains Mono Project Authors created the monospace font used for code, commands, and notices.
+        - listitem:
+          - link "Lobe Icons, Simple Icons, and GitHub Primer":
+            - /url: https://github.com/lobehub/lobe-icons
+          - text: MIT / CC0 1.0
+          - paragraph: LobeHub (Lobe Icons), Simple Icons contributors, and GitHub Primer supply the provider logo paths shown on Connect an account tiles, with provenance recorded in THIRD_PARTY_NOTICES.md and packages/ui/src/bots/logos/SOURCES.md.
+    - region "Runtimes and direct libraries":
+      - heading "Runtimes and direct libraries" [level=4]
+      - list:
+        - listitem:
+          - link "Electron, Chromium, and Squirrel.Mac":
+            - /url: https://github.com/electron/electron
+          - text: MIT / BSD
+          - paragraph: Electron contributors, the Chromium project, and Squirrel.Mac power the desktop application shell, browser engine, and macOS updates.
+        - listitem:
+          - link "React and React Native":
+            - /url: https://github.com/facebook/react
+          - text: MIT
+          - paragraph: Meta Platforms, Inc. and contributors build the UI frameworks for desktop, web, and iPhone.
+        - listitem:
+          - link "Expo and React Native community packages":
+            - /url: https://github.com/expo/expo
+          - text: MIT
+          - paragraph: Expo (650 Industries, Inc.) provides the iOS app runtime and native modules, alongside React Native WebView, react-native-svg (Software Mansion / Horcrux), and react-native-safe-area-context (Th3rd Wave / Janic Duplessis).
+        - listitem:
+          - link "Core JavaScript utilities":
+            - /url: https://github.com/websockets/ws
+          - text: MIT / ISC
+          - paragraph: ws (Einar Otto Stangvik), Undici (Matteo Collina and Node.js Undici contributors), JSON5 (Aseem Kishore and contributors), Croner (Hexagon), toqr (Phil Pluckthun), and @ungap/structured-clone (Andrea Giammarchi).
+    - region "Contributors":
+      - heading "Contributors" [level=4]
+      - list:
+        - listitem:
+          - link "Clawtrate contributors":
+            - /url: https://github.com/sidebandstudio/clawtrate/graphs/contributors
+          - text: MIT
+          - paragraph: Built by Ali Younes, Naman Rusia, Ali Tleis, and everyone who reports issues, reviews changes, or contributes code. Per-PR AI model and harness disclosures live in each pull request on GitHub.
+    - region "Third-party notices and licenses":
+      - heading "Third-party notices and licenses" [level=4]
+      - searchbox "Filter notices and packages"
+      - group: OpenClaw (ported code) MIT
+      - group: T3 Code (ported code) MIT
+      - group: T3 Code logo (T3 Code) MIT
+      - group: Lobe Icons (OpenAI, xAI) MIT
+      - group: GitHub Primer Octicons (GitHub Copilot) MIT
+      - group: Simple Icons (Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio) CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982)
+      - group: Figtree (@fontsource-variable/figtree 5.3.0) OFL-1.1
+      - group: JetBrains Mono (@fontsource-variable/jetbrains-mono 5.3.0) OFL-1.1
+      - group: Electron and Chromium MIT and Chromium open-source licenses
+      - group: pdf.js (pdfjs-dist 6.5.438) Apache-2.0
+      - group: lowlight 3.3.0 MIT
+      - group: highlight.js 11.11.2 BSD-3-Clause
+      - group: noVNC 1.7.0 MPL-2.0
+      - group: "@ungap/structured-clone 1.4.0 ISC"
+      - group: "@noble/ciphers 2.4.0 MIT"
+      - group: "@noble/curves and 1 other MIT package MIT"
+      - group: "@openclaw/gateway-client and 1 other MIT package MIT"
+      - group: "@types/debug and 8 other MIT packages MIT"
+      - group: bail and 7 other MIT packages MIT
+      - group: comma-separated-tokens and 8 other MIT packages MIT
+      - group: croner 10.0.1 MIT
+      - group: debug 4.4.3 MIT
+      - group: decode-named-character-reference and 41 other MIT packages MIT
+      - group: dequal 2.0.3 MIT
+      - group: devlop 1.1.0 MIT
+      - group: escape-string-regexp and 1 other MIT package MIT
+      - group: estree-util-is-identifier-name and 7 other MIT packages MIT
+      - group: extend 3.0.2 MIT
+      - group: html-url-attributes 3.0.1 MIT
+      - group: inline-style-parser 0.2.9 MIT
+      - group: ipaddr.js 2.5.0 MIT
+      - group: json5 2.2.3 MIT
+      - group: longest-streak and 2 other MIT packages MIT
+      - group: mdast-util-phrasing 4.1.0 MIT
+      - group: micromark-extension-gfm-footnote 2.1.0 MIT
+      - group: ms 2.1.3 MIT
+      - group: parse-entities and 1 other MIT package MIT
+      - group: react and 2 other MIT packages MIT
+      - group: react-markdown 10.1.0 MIT
+      - group: remark-parse and 1 other MIT package MIT
+      - group: style-to-object 2.0.2 MIT
+      - group: toqr 0.1.1 MIT
+      - group: trough 2.2.0 MIT
+      - group: typebox 1.3.34 MIT
+      - group: undici 8.13.1 MIT
+      - group: unified and 1 other MIT package MIT
+      - group: unist-util-is 6.0.1 MIT
+      - group: ws 8.23.0 MIT
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Yesterday 2:40 PM
+    - paragraph: The media box has been slow all evening. Can you check whether something is wrong?
+    - paragraph: Nothing alarming that I can see from here. The system log is outside my workspace, so I could not read it. The inventory says the media box has a 500 GB disk, and the last note about it is from March.
+    - group: 2 actions · 1 failed
+    - paragraph: Keep an eye on it and tell me if the disk fills up.
+    - paragraph: Will do. I added a note so I check the disk each morning and tell you above 90%.
+    - group: 1 action
+    - paragraph: Session resumed after a gateway restart.
+    - text: Today 5:31 PM
+    - paragraph: The media box says the disk is 94% full. What is eating the space?
+    - heading "Found" [level=3]
+    - paragraph: "The usual suspects on a media box, largest first:"
+    - list:
+      - listitem:
+        - code: /var/lib/transcode-cache
+        - text: ", about 180 GB of temporary transcodes that were never cleaned up."
+      - listitem: Old container images, about 40 GB across 12 unused tags.
+      - listitem: Rotated logs, about 6 GB, mostly from one noisy service.
+    - heading "Changed" [level=3]
+    - paragraph: Nothing yet.
+    - heading "Left" [level=3]
+    - list:
+      - listitem: Clearing the transcode cache is safe and frees the most. Its files are regenerated on demand.
+      - listitem: Pruning unused images is also safe, but the next update will download them again.
+    - paragraph: Should I clear the transcode cache? I will move it aside first so it can be restored.
+    - group: 2 actions
+    - paragraph: Yes, clear the transcode cache.
+    - paragraph: Done. The disk is now at 61%.
+    - table:
+      - rowgroup:
+        - row "What Before After":
+          - columnheader "What"
+          - columnheader "Before"
+          - columnheader "After"
+      - rowgroup:
+        - row "Disk used 94% 61%":
+          - cell "Disk used"
+          - cell "94%"
+          - cell "61%"
+        - row "Transcode cache 180 GB 0 GB":
+          - cell "Transcode cache"
+          - cell "180 GB"
+          - cell "0 GB"
+        - row "Free space 33 GB 213 GB":
+          - cell "Free space"
+          - cell "33 GB"
+          - cell "213 GB"
+    - paragraph:
+      - text: I moved the cache to
+      - code: transcode-cache.old
+      - text: "instead of deleting it. To undo:"
+    - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - paragraph:
+      - text: I will remove it in a week unless you say otherwise. The size check (
+      - code: du
+      - text: ) did not report back, so the figures above come from the disk's own counters.
+    - group: 2 actions · 1 unknown
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status

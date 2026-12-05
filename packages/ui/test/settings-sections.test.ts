@@ -19,7 +19,7 @@ describe("Settings' sections", () => {
     ]);
   });
 
-  it("open their pages from a row of their own: the default model, other chats, bot voice, check-ins, the gateway's", () => {
+  it("open their pages from a row of their own: the default model, other chats, bot voice, check-ins, the gateway's, credits and licenses", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
       otherchats: ["general", "Other chats"],
@@ -28,6 +28,7 @@ describe("Settings' sections", () => {
       details: ["gateway", "Details"],
       t3: ["gateway", "T3 Code"],
       openclaw: ["gateway", "OpenClaw settings"],
+      credits: ["updates", "Credits and licenses"],
     });
   });
 

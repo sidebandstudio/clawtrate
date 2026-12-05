@@ -8,7 +8,7 @@ Your OpenClaw agents, orchestrated.
 
 Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up a local OpenClaw gateway on your Mac or connects to a gateway you already run. Your bots live in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line at the end of the run and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
 
-Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use and troubleshooting. Clawtrate is an independent project and is not affiliated with OpenClaw.
+Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use and troubleshooting. Clawtrate is an independent project and is not affiliated with OpenClaw. It is built on [OpenClaw](https://github.com/openclaw/openclaw) and [T3 Code](https://github.com/pingdotgg/t3code), both MIT licensed: see [Credits](#credits).
 
 ## Install the Mac beta
 
@@ -103,6 +103,17 @@ For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For c
 ## Contributing
 
 Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. When filing a bug report, include the commit from **Settings** → **Updates** → **Build details** and your OpenClaw version. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## Credits
+
+Clawtrate takes advantage of some code from two major open-source projects (not a fork), and is heavily inspired by them! :)
+
+- [OpenClaw](https://github.com/openclaw/openclaw) (MIT, OpenClaw Foundation) runs the bots. Clawtrate is a client for its gateway, uses its client and protocol packages, and carries code ported from it.
+- [T3 Code](https://github.com/pingdotgg/t3code) (MIT, T3 Tools Inc.) is where a lot of Clawtrate's approach comes from. Clawtrate carries code ported from it, follows its lead on how threads work, and can hand work to it.
+
+Clawtrate also builds on noVNC, pdf.js, highlight.js, unified, Noble cryptography, Figtree, JetBrains Mono, Electron, React, Expo, and other open-source work. See [CREDITS.md](CREDITS.md) for project credits and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported-code, asset, and library license notices. Clawtrate is an independent project and is not affiliated with OpenClaw or T3 Code.
+
+### thank you to the great maintainers of all of these OSS projects!
 
 ## License
 

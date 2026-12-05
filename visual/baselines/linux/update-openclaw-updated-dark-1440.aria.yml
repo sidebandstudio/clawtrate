@@ -25,6 +25,7 @@
       - paragraph: Updated to OpenClaw 2026.11.6.
       - button "Dismiss"
       - status: Updated to OpenClaw 2026.11.6.
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

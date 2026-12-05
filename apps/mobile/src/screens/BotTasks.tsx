@@ -25,6 +25,7 @@ import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 export function BotTasks({
   state,
+  showStatus = true,
   bot,
   seen,
   now,
@@ -39,6 +40,7 @@ export function BotTasks({
   backLabel = TASK_WORDS.back,
 }: {
   state: ClawtrateState;
+  showStatus?: boolean;
   bot: Bot;
   seen: SeenMap;
   now: number;
@@ -103,7 +105,7 @@ export function BotTasks({
       <Top
         vertical={vertical}
         state={state}
-        taskKey={null}
+        showStatus={showStatus}
         left={!vertical && <BackButton label={back} onPress={onBack} />}
       />
       <ScrollView
