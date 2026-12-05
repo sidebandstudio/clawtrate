@@ -560,6 +560,20 @@ describe("the commands on the desktop host", () => {
     expect(at.moves.get("move-1")?.change.botId).toBe("otto");
   });
 
+  it("F-644: Undo after a sign-out still puts the bot back: it never asks for the plan", async () => {
+    let signedIn = true;
+    const at = host({
+      check: async () =>
+        signedIn ? PLAN_FOUND : { status: "signed-out", version: null, plan: null },
+    });
+    await answerClaudeCodeCommand(use(), at.parts, page);
+    signedIn = false;
+    expect(await answerClaudeCodeCommand(undo("move-1"), at.parts, page)).toMatchObject({
+      restored: true,
+    });
+    expect(at.calls).toEqual(["use otto", "undo otto"]);
+  });
+
   it("F-644: a refused Undo keeps the move, and its Undo", async () => {
     const at = host({ undo: "refused" });
     await answerClaudeCodeCommand(use(), at.parts, page);
