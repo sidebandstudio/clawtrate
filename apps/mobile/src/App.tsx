@@ -8,7 +8,6 @@
 // Messaged card opened, so Back finds it where it was, the card still open.
 
 import type { ConnectionError } from "@clawtrate/core";
-import { DetailContext, useConversationDetails } from "./conversation-details.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from "react";
@@ -94,13 +93,7 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({
-  appearance,
-  showThinking,
-}: {
-  appearance: BubblePreference;
-  showThinking: boolean;
-}) {
+function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
@@ -633,7 +626,6 @@ function Screens({
         state={state}
         bot={keptChatBot}
         task={keptChat}
-        showThinking={showThinking}
         now={now}
         onBack={() => {}}
         onRead={onRead}
@@ -668,7 +660,6 @@ function Screens({
         bot={bot}
         task={task}
         now={now}
-        showThinking={showThinking}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
         backSwipe={backSwipe}
@@ -898,7 +889,6 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   const [runtime] = useState(startRuntime);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
-  const details = useConversationDetails(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
     <RuntimeContext.Provider value={runtime}>
@@ -906,9 +896,7 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <DetailContext.Provider value={details}>
-              <Screens appearance={appearance} showThinking={details.thinking} />
-            </DetailContext.Provider>
+            <Screens appearance={appearance} />
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

@@ -28,6 +28,7 @@ export function Txt({
   style,
   ...props
 }: TextProps & {
+  ref?: Ref<ComponentRef<typeof Text>>;
   size?: number;
   weight?: Weight;
   color?: ColorToken;

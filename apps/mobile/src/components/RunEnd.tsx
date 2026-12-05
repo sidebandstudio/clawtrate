@@ -20,7 +20,6 @@ import {
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { AccessibilityInfo, AppState, findNodeHandle, Pressable, View } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { formatJson } from "../../../../packages/ui/src/cards/raw-format.ts";
 import { endingOf, turnErrorOf, type TurnErrorEnding } from "../../../../packages/ui/src/live.ts";
 import { scrubValue } from "../presentation/action-details.ts";
@@ -35,7 +34,7 @@ import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CodeBlock, copy } from "./ActionCard.tsx";
-import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
+import { CloseIcon, WarnIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** What an ending acts in: the task, its bot's name, and the gateway the chat was opened on. */
@@ -372,82 +371,27 @@ export function TurnError({
   );
 }
 
-/**
- * The run line (7.7): one quiet line after everything the run put in the transcript, with its
- * chevron; opened, the run's record. Open stays open, as the desktop keeps it (`viewKeys.run`).
- */
-export function RunLine({
-  row,
-  taskKey,
-  effort,
-  onToggle,
-}: {
-  row: RunLineRow;
-  taskKey: string;
-  /** The reasoning effort the task asks for. */
-  effort: string | null;
-  onToggle: (open: boolean) => void;
-}) {
-  const { c } = useTheme();
-  const [open, setOpen] = useView<boolean>(taskKey, viewKeys.run(row.runId), false);
+/** The gateway's run record, inside the activity disclosure. */
+export function RunRecord({ row, effort }: { row: RunLineRow; effort: string | null }) {
   const R = actionWords.RUN_LINE;
   const record = `${row.model ?? R.modelNotReported} · ${R.effort(effort)}`;
   return (
-    <View>
-      <Pressable
-        testID="run-line"
-        accessibilityRole="button"
-        accessibilityLabel={row.text}
-        accessibilityState={{ expanded: open }}
-        onPress={() => {
-          setOpen(!open);
-          onToggle(!open);
-        }}
-        style={{
-          minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-2"],
-          paddingHorizontal: 14,
-        }}
-      >
-        <Txt
-          testID="run-line-text"
-          size={S["text-sm"]}
-          color="text-faint"
-          style={{ flexShrink: 1 }}
-        >
-          {row.head}
-          {row.failed && (
-            <Txt size={S["text-sm"]} color="danger">
-              {` · ${row.failed}`}
-            </Txt>
-          )}
-          {row.problems !== "" && ` · ${row.problems}`}
-        </Txt>
-        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronIcon color={c["text-faint"]} size={12} />
-        </View>
-      </Pressable>
-      {open && (
-        <View
-          testID="run-record"
-          style={{ paddingHorizontal: 14, gap: S["space-1"], paddingBottom: S["space-2"] }}
-        >
-          <Txt size={S["text-sm"]} color="text-muted">
-            {record}
-          </Txt>
-          <Txt testID="run-id" size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
-            {row.runId}
-          </Txt>
-          <Button
-            testID="copy-run-id"
-            label={W.copyRunId}
-            variant="quiet"
-            onPress={() => void copy(row.runId, W.copiedRunId)}
-          />
-        </View>
-      )}
+    <View
+      testID="run-record"
+      style={{ paddingHorizontal: 14, gap: S["space-1"], paddingBottom: S["space-2"] }}
+    >
+      <Txt size={S["text-sm"]} color="text-muted">
+        {record}
+      </Txt>
+      <Txt testID="run-id" size={S["text-sm"]} selectable style={{ fontFamily: FONTS.mono }}>
+        {row.runId}
+      </Txt>
+      <Button
+        testID="copy-run-id"
+        label={W.copyRunId}
+        variant="quiet"
+        onPress={() => void copy(row.runId, W.copiedRunId)}
+      />
     </View>
   );
 }

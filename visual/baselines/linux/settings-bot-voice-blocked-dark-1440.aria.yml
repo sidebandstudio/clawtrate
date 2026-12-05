@@ -3,21 +3,17 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Conversation":
+    - paragraph: Clawtrate 0.1.0
+  - region "Bot voice":
     - button "Close settings"
-    - heading "Conversation" [level=3]
-    - text: Turn time limit
-    - button "About Turn time limit"
-    - spinbutton "Turn time limit minutes": "50"
+    - button "Back to General"
+    - heading "Bot voice" [level=3]
     - text: Bot voice
     - button "About Bot voice"
     - text: On, as the gateway reads it, by default.

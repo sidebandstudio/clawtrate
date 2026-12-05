@@ -13,6 +13,7 @@ import {
   type ConnectionError,
   type ConnectionState,
   type DiscoveryState,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
@@ -48,6 +49,7 @@ import {
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import MARK from "../../assets/logo-mark.png";
+import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { EyeIcon } from "../components/icons.tsx";
@@ -64,6 +66,7 @@ import {
   type SetupCodeProblem,
   type SetupCodeSource,
 } from "../setup-code.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -258,17 +261,37 @@ export function UseAnotherGateway({
   onForgotten,
   label = W.useAnother,
   testID = "use-another",
+  rowTone,
+  confirm,
+  disabled = false,
 }: {
   gatewayUrl: string | null;
   onForgotten: () => void;
   label?: string;
   testID?: string;
+  rowTone?: "text" | "danger";
+  confirm?: GatewayStamp;
+  disabled?: boolean;
 }) {
-  const { gateways } = useRuntime();
+  const { gateways, client } = useRuntime();
+  const { scheme } = useTheme();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed" | "waiting">("idle");
   const pending = useRef(false);
+  const sheet = useRef({});
+  const target = confirm?.target;
+  useEffect(() => {
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+  }, [gatewayUrl, target, disabled]);
+
+  const stillSelected = () =>
+    !confirm ||
+    (!gateways.status().busy &&
+      client.state.connection.target === confirm.target &&
+      client.state.connection.gatewayUrl === gatewayUrl);
+
   const forget = async () => {
-    if (pending.current) return;
+    if (disabled || pending.current || !stillSelected()) return;
     pending.current = true;
     setStatus("forgetting");
     const forgotten = gatewayUrl === null || (await gateways.remove(gatewayUrl, false));
@@ -277,6 +300,32 @@ export function UseAnotherGateway({
     setStatus(forgotten ? "idle" : gateways.status().problem === "waiting" ? "waiting" : "failed");
   };
   const forgetting = status === "forgetting";
+  const action = {
+    label: forgetting ? W.forgetting : label,
+    disabled: disabled || forgetting,
+    busy: forgetting,
+    testID,
+    onPress: () => {
+      if (disabled || !stillSelected()) return;
+      if (!confirm) {
+        void forget();
+        return;
+      }
+      showSheet(
+        sheet.current,
+        {
+          title: `${label}?`,
+          options: [label, "Cancel"],
+          destructiveButtonIndex: 0,
+          cancelButtonIndex: 1,
+          userInterfaceStyle: scheme,
+        },
+        (choice) => {
+          if (choice === 0) void forget();
+        },
+      );
+    },
+  };
   return (
     <View style={{ gap: S["space-2"] }}>
       {status === "waiting" && (
@@ -289,15 +338,11 @@ export function UseAnotherGateway({
       {status === "failed" && (
         <Failure testID="forget-error" title={W.forgetFailed} message={W.forgetAgain(label)} />
       )}
-      <Button
-        label={forgetting ? W.forgetting : label}
-        variant="quiet"
-        large
-        disabled={forgetting}
-        busy={forgetting}
-        testID={testID}
-        onPress={() => void forget()}
-      />
+      {rowTone ? (
+        <SettingsRow {...action} tone={rowTone} />
+      ) : (
+        <Button {...action} variant="quiet" large />
+      )}
     </View>
   );
 }

@@ -120,7 +120,7 @@ On every card that pairs (this Mac, SSH, the address form, a setup code), direct
 A "What this means" link opens a short page with these points:
 
 - The terminal runs as the gateway's user and inherits that process's environment. It is on by default, within the gateway's and the sandbox's limits (`config-gateway.md` line 201).
-- Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Gateway, Devices, from another admin device) ends that pairing.
+- Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Computer, Paired devices, from another admin device) ends that pairing.
 - If this device is lost, remove it from another admin connection.
 - If the shared token leaked, rotate it on the gateway and review the other paired devices.
 - Protecting this app's data limits copies made from backups and app files. It doesn't protect a computer that is already compromised.
@@ -466,7 +466,7 @@ The same sheet, on a connection with full control, for a request the gateway lis
   - asking for nothing it doesn't hold: "It asks for nothing it doesn't already have, so there is nothing to approve."
   - a key that doesn't match: the first pairing's sentence.
 - **Approve.** The sheet sends what it showed, both lists. The app reads `device.pair.list` again on the same connection, as for a pick: gone is "no longer pending"; a request whose key, roles, scopes or origin changed, or a device that now holds other than "Has now" or is no longer listed, approves nothing, and the sheet says what changed ("its access", "its current access", "its key"). Otherwise `device.pair.approve {requestId}`, once; the app never sends it again by itself.
-- **Afterwards.** The app reads the paired device: its key, its roles, its scopes and its one live operator token's scopes must be exactly "Has now" and "Asks to add" together. Then: "Approved. The device can now:" and what it holds. If any differs: "The gateway gave the device another access than shown. It stays paired until you remove it. It can now:", what it holds as read, and "Remove this device". Nothing is removed without that press: the device is the person's own, unlike a first pairing, which is removed at once. "Remove this device" removes it the way Settings, Machines does (`device.pair.remove`, then a read that no longer lists it): "Removed. The device is no longer paired.", or "Clawtrate couldn't remove it: … Look in Settings, Machines."
+- **Afterwards.** The app reads the paired device: its key, its roles, its scopes and its one live operator token's scopes must be exactly "Has now" and "Asks to add" together. Then: "Approved. The device can now:" and what it holds. If any differs: "The gateway gave the device another access than shown. It stays paired until you remove it. It can now:", what it holds as read, and "Remove this device". Nothing is removed without that press: the device is the person's own, unlike a first pairing, which is removed at once. "Remove this device" removes it the way Settings, Machines does (`device.pair.remove`, then a read that no longer lists it): "Removed. The device is no longer paired.", or "Clawtrate couldn't remove it: … Look in Settings, Computer."
 - **A lost answer** is read back once: holding both lists is "Approved"; holding exactly "Has now" still, or not listed or not readable, is "not known"; anything else is what differs, as above. The request stays taken until it leaves the list.
 - **Everything else is the first pairing's:** one connection, ordered reads, one decision at a time per request with its token, a sheet tied to its connection's list, the quiet minutes after "I didn't start this", "no longer pending" for another window's or host's decision, the gateway's words only where a first pairing says them, and the reported fields cleaned and bounded the same way. "None of these match" isn't offered.
 
@@ -476,7 +476,7 @@ Its pairing screen shows its code, large, in mono, and one sentence: "Or approve
 
 ### Not here yet
 
-- Removing or renaming paired devices: Settings, Machines.
+- Removing or renaming paired devices: Settings, Computer.
 - The iPhone app's own code while it waits (§9).
 
 ## 6. Existing pairings: a one-time upgrade (F-500)

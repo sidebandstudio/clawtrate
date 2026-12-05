@@ -73,6 +73,7 @@ export const WAITS = [
   "the-offer-closes",
   "scripted-reply",
   "gateway-settings",
+  "gateway-details",
   "granted-scopes",
   "conversation-after-inspection",
 ] as const;
@@ -123,6 +124,7 @@ const PRESSES: readonly [string, RegExp][] = [
   ["return", /^Return$/],
   ["settings", /^Settings$/],
   ["gateway", /^Gateway$/],
+  ["details", /^Details$/],
   ["close-settings", /^Close settings$/],
 ];
 export const FIXTURE_NOTES = [

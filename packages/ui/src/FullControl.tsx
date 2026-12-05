@@ -22,7 +22,7 @@ export const CONSENT_LINE =
 /** What "What this means" opens: the five points of §2. */
 export const WHAT_IT_MEANS = [
   "The terminal runs as the gateway's user and inherits that process's environment. It is on by default, within the gateway's and the sandbox's limits.",
-  "Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Gateway, Devices, from another admin device) ends that pairing.",
+  "Disconnecting this device leaves its pairing on the gateway. Removing it (Settings, Computer, Paired devices, from another admin device) ends that pairing.",
   "If this device is lost, remove it from another admin connection.",
   "If the shared token leaked, rotate it on the gateway and review the other paired devices.",
   "Protecting this app's data limits copies made from backups and app files. It doesn't protect a computer that is already compromised.",
@@ -130,7 +130,7 @@ function fullRequestNote(connection: ConnectionState): string | null {
     case "rejected":
       return "The gateway's owner refused. This device keeps its current access.";
     case "expired":
-      return "The request expired before it was decided. This device keeps its current access. You can ask again from Settings, Gateway.";
+      return "The request expired before it was decided. This device keeps its current access. You can ask again from Settings, Gateway, Details.";
     case "error":
       return `Couldn't ask for full control. ${upgrade.error ?? ""}`.trim();
     default:

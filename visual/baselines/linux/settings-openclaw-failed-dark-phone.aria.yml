@@ -1,15 +1,11 @@
 - status
 - dialog "Settings":
-  - region "OpenClaw":
+  - region "Default model":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "OpenClaw" [level=3]
-    - tablist "OpenClaw settings":
-      - tab "Models" [selected]
-      - tab "All OpenClaw settings"
-    - tabpanel "Models":
-      - paragraph: Couldn't load the gateway's accounts
-      - button "Try again"
+    - button "Back to Accounts"
+    - heading "Default model" [level=3]
+    - paragraph: Couldn't load the gateway's accounts
+    - button "Try again"
   - status
 - region "Conversation":
   - button "Back to bots"

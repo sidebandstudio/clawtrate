@@ -59,7 +59,8 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
     ? `resets ${new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
     : null;
   return {
-    heading: `${provider} · ${window.label}${when ? ` · ${when}` : ""}`,
+    // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
+    heading: `${provider} · ${window.label}`,
     share,
     reset,
     width: Math.min(100, window.usedPercent),
@@ -195,6 +196,8 @@ export type BarRow = {
   name: string;
   tokens: number | null;
   note?: string;
+  /** When its figure is from: shown on its row only when it isn't the group's. */
+  age?: string;
 };
 
 /** A bar's width, relative to the largest figure shown in the same group. */
@@ -208,7 +211,9 @@ export function barRows(rows: readonly BarRow[]) {
 
 /** A bar's figure in words: "1,800 tokens", "1,800 tokens so far", or "Unavailable". */
 export function barText(row: BarRow): string {
-  return row.tokens === null ? "Unavailable" : `${full(row.tokens)} tokens${row.note ?? ""}`;
+  return row.tokens === null
+    ? "Unavailable"
+    : `${full(row.tokens)} tokens${row.note ?? ""}${row.age ? `, ${row.age}` : ""}`;
 }
 
 /** Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. */
@@ -217,7 +222,8 @@ export function botBars(report: UsageReport, nameOf: (botId: string) => string):
     id: each.botId,
     name: nameOf(each.botId),
     tokens: each.figure ? each.figure.tokens.total : null,
-    note: each.figure ? `${soFar(each.figure.counting)}, ${figureAge(each.figure)}` : "",
+    note: each.figure ? soFar(each.figure.counting) : "",
+    ...(each.figure ? { age: figureAge(each.figure) } : {}),
   }));
 }
 

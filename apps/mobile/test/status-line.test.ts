@@ -34,14 +34,12 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
-import { STRIP_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { scrollToShow } from "../src/presentation/status-line.ts";
 import { summarize } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
-import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { runningWords, type Link, type RunningLine } from "../src/transcript.ts";
 
@@ -323,17 +321,6 @@ async function lay(
   await act(() => sleep(5));
 }
 
-/** The chat reports a scroll to `y`, 600 points tall over `content`. */
-const scrollEvent = (renderer: ReactTestRenderer, y: number, content = 3_000) =>
-  act(async () =>
-    one(renderer, "transcript").props.onScroll({
-      nativeEvent: {
-        contentOffset: { x: 0, y },
-        contentSize: { width: 390, height: content },
-        layoutMeasurement: { width: 390, height: 600 },
-      },
-    }),
-  );
 /** A credential this device holds, long enough that a phrase shortens it. */
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
@@ -389,125 +376,25 @@ describe("#55: the status line while a bot works", () => {
     client.stop();
   });
 
-  it("F-087: a tap brings the running action's card into view by the smallest scroll without opening it; with no card to bring, the line is not a button", async () => {
+  it("F-087 F-662: the status button opens the actions in place and keeps VoiceOver focus", async () => {
     const { client, renderer, emit } = await opened();
-    // Thinking: nothing to bring into view.
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
-    expect(one(renderer, "running").props.onPress).toBeUndefined();
     await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    const line = one(renderer, "running");
-    expect(line.props.accessibilityRole).toBe("button");
-    expect(line.props.accessibilityLabel).toMatch(/^Otto, working: .+\. Show the action\.$/);
-    // The card 500 points down the rows, above the view at the end.
-    await lay(renderer, 2_400, { "action-card": 500 });
+    const line = () => one(renderer, "running");
+    expect(line().props.accessibilityRole).toBe("button");
+    expect(line().props.accessibilityLabel).toMatch(/^Otto, working: .+\.$/);
+    expect(line().props.accessibilityState).toEqual({ expanded: false });
+    expect(all(renderer, "action-line")).toHaveLength(0);
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    expect(native.scrolledTo).toEqual([
-      { y: 60 + 500 - STRIP_BAND - S["space-2"], animated: true },
-    ]);
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
+    expect(line().props.accessibilityState).toEqual({ expanded: true });
+    expect(all(renderer, "action-line")).toHaveLength(1);
     expect(all(renderer, "action-body")).toHaveLength(0);
-    // VoiceOver goes to the card's line, the element it stands on, once the reveal brings it in.
-    const focusedOn = () => native.views.get(native.focused.at(-1)!)?.props;
-    expect(native.focused).toEqual([]);
-    await scrollEvent(renderer, native.scrolledTo[0]!.y);
-    expect(native.focused).toHaveLength(1);
-    expect(focusedOn()).toMatchObject({
-      testID: "action-line",
-      accessibilityLabel: one(renderer, "action-line").props.accessibilityLabel,
-    });
-    // In view already: nothing moves, and VoiceOver goes there at once.
-    await lay(renderer, 400, { "action-card": 500 });
-    native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([]);
-    expect(native.focused).toHaveLength(2);
-    expect(focusedOn()?.testID).toBe("action-line");
-    client.stop();
-  });
-
-  it("F-087: a status line tap reveals and focuses the running Messaged card", async () => {
-    const args = { agentId: "marlow", message: "Check the schedule." };
-    const { client, renderer, emit } = await opened([
-      user("u1", 1, "Check with Marlow"),
-      assistant("a1", 2, [
-        { type: "toolCall", id: "c-message", name: "sessions_send", arguments: args },
-      ]),
-    ]);
-    try {
-      await emit("tool", {
-        phase: "start",
-        name: "sessions_send",
-        toolCallId: "c-message",
-        args,
-      });
-      expect(one(renderer, "running").props.accessibilityRole).toBe("button");
-      await lay(renderer, 2_400, { "messaged-card": 500 });
-      native.scrolledTo = [];
-      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-      expect(native.scrolledTo).toHaveLength(1);
-      await scrollEvent(renderer, native.scrolledTo[0]!.y);
-      expect(native.views.get(native.focused.at(-1)!)?.props.testID).toBe("messaged-toggle");
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-087: focus stays with the action chosen before another action starts during the reveal", async () => {
-    const { client, renderer, emit } = await opened([
-      ...HISTORY,
-      assistant("a2", 3, [
-        { type: "toolCall", id: "c2", name: "read", arguments: { path: "notes.txt" } },
-      ]),
-    ]);
-    try {
-      await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-      await lay(renderer, 2_400);
-      await act(async () =>
-        laidOutAbove(all(renderer, "action-card")[0]!).props.onLayout(layout(500, 60)),
-      );
-      native.scrolledTo = [];
-      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-      const to = native.scrolledTo[0]!.y;
-      await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: {} });
-      await emit("tool", {
-        phase: "start",
-        name: "read",
-        toolCallId: "c2",
-        args: { path: "notes.txt" },
-      });
-      expect(all(renderer, "action-line")).toHaveLength(2);
-      const original = all(renderer, "action-line")[0]!.props.accessibilityLabel;
-      expect(original).not.toBe(all(renderer, "action-line")[1]!.props.accessibilityLabel);
-      await scrollEvent(renderer, to);
-      expect(native.views.get(native.focused.at(-1)!)?.props.accessibilityLabel).toBe(original);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-087: what the reveal passes near the end, and what comes in meanwhile, doesn't pull the chat back to the end; once it settles, or the reader drags, the end is followed again", async () => {
-    const { client, renderer, emit } = await opened();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    native.toEnd = 0;
-    // On its way up, the scroll still reports a place near the end, and the content grows.
-    await scrollEvent(renderer, 2_380);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
-    expect(native.toEnd).toBe(0);
-    // It settles: back at the end, what comes in is followed again.
-    await act(async () => one(renderer, "transcript").props.onMomentumScrollEnd());
-    await scrollEvent(renderer, 2_500, 3_100);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_200));
-    expect(native.toEnd).toBe(1);
-    // A second reveal, which the reader takes over by dragging.
-    await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
-    native.toEnd = 0;
-    await scrollEvent(renderer, 2_400);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
-    expect(native.toEnd).toBe(1);
+    expect(native.focused).toEqual([]);
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
+    expect(line().props.accessibilityState).toEqual({ expanded: false });
+    expect(all(renderer, "action-line")).toHaveLength(0);
     client.stop();
   });
 
@@ -644,12 +531,12 @@ describe("the status line, alone", () => {
     shimmer: true,
     callId: null,
   };
-  async function drawLine(line: RunningLine, onScreen = true, onShow: (() => void) | null = null) {
+  async function drawLine(line: RunningLine, onScreen = true) {
     const tree = (shown: RunningLine, seen: boolean) =>
       createElement(
         ThemeContext.Provider,
         { value: themeFor("light") },
-        createElement(StatusLine, { line: shown, bot: BOT, onScreen: seen, onShow }),
+        createElement(StatusLine, { line: shown, bot: BOT, onScreen: seen }),
       );
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -748,26 +635,13 @@ describe("the status line, alone", () => {
     expect(all(lost.renderer, "running-avatar-lost")).toHaveLength(1);
   });
 
-  it("is one element for VoiceOver by the desktop's name, a button only with a card to bring, and wraps at the largest text sizes", async () => {
+  it("is one element for VoiceOver by the desktop's name and wraps at the largest text sizes", async () => {
     const plain = await drawLine(LINE, false);
     const line = one(plain.renderer, "running");
     expect(line.props).toMatchObject({ accessible: true, accessibilityLabel: "Otto, thinking." });
     expect(line.props.accessibilityRole).toBeUndefined();
     // No line count: the phrase wraps rather than being cut.
     expect(one(plain.renderer, "running-text").props.numberOfLines).toBeUndefined();
-    const onShow = vi.fn();
-    const button = await drawLine(
-      { ...LINE, text: "Running du -sh /srv", state: "working", callId: "c1" },
-      false,
-      onShow,
-    );
-    const pressable = one(button.renderer, "running");
-    expect(pressable.props).toMatchObject({
-      accessibilityRole: "button",
-      accessibilityLabel: "Otto, working: Running du -sh /srv. Show the action.",
-    });
-    await act(async () => pressable.props.onPress({ nativeEvent: {} }));
-    expect(onShow).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -930,6 +804,15 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     );
   });
 
+  it("F-662: a task update after the run ended does not restore the working line", () => {
+    const row = { ...TASK, status: "running" as const, updatedAt: 300, runStartedAt: 100 };
+    const ended = transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200 })]);
+    expect(runningWords(row, ended, "Otto", LINK)).toBeNull();
+    expect(runningWords({ ...row, runStartedAt: 250 }, ended, "Otto", LINK)?.text).toBe(
+      "The gateway reports a run for Otto.",
+    );
+  });
+
   it("a task not caught up with this connection says what was last seen, blocked and still", () => {
     expect(line(run(), { connected: true, closed: false, current: false })).toMatchObject({
       text: "Catching up. Last seen thinking",
@@ -941,18 +824,6 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       text: "Thinking",
       tone: "live",
     });
-  });
-
-  it("F-087: the smallest scroll that shows a card: under the header band from above, its foot at the view's foot from below, none when it shows", () => {
-    // A 600-point view at 1,000, a 100-point band.
-    expect(scrollToShow({ y: 400, height: 60 }, 1_000, 600, 3_000, 100)).toBe(300);
-    expect(scrollToShow({ y: 1_800, height: 60 }, 1_000, 600, 3_000, 100)).toBe(1_260);
-    expect(scrollToShow({ y: 1_200, height: 60 }, 1_000, 600, 3_000, 100)).toBeNull();
-    // Taller than what the band leaves: its top under the band.
-    expect(scrollToShow({ y: 1_800, height: 700 }, 1_000, 600, 3_000, 100)).toBe(1_700);
-    // Never past the ends.
-    expect(scrollToShow({ y: 50, height: 60 }, 1_000, 600, 3_000, 100)).toBe(0);
-    expect(scrollToShow({ y: 2_980, height: 60 }, 1_000, 600, 3_000, 100)).toBe(2_400);
   });
 
   /** A chat's announcements over these transcripts, one after another. */

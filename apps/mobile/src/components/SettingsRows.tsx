@@ -1,0 +1,116 @@
+import type { ComponentRef, ReactNode, Ref } from "react";
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import type { ColorToken } from "../theme/tokens.ts";
+import { ChevronIcon } from "./icons.tsx";
+import { Txt } from "./ui.tsx";
+
+export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
+  const { c } = useTheme();
+  return (
+    <View style={{ gap: 6 }}>
+      {title && (
+        <Txt
+          accessibilityRole="header"
+          size={S["text-sm"]}
+          color="text-muted"
+          weight="medium"
+          style={{ marginHorizontal: S["space-4"] }}
+        >
+          {title}
+        </Txt>
+      )}
+      <View style={{ backgroundColor: c["bg-bubble"], borderRadius: 16, overflow: "hidden" }}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+export function SettingsDivider() {
+  const { c } = useTheme();
+  return (
+    <View
+      style={{
+        marginHorizontal: S["space-4"],
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: c.border,
+      }}
+    />
+  );
+}
+
+export const settingsRowStyle = {
+  minHeight: TOUCH.taskRow,
+  flexDirection: "row",
+  alignItems: "center",
+  gap: S["space-3"],
+  paddingHorizontal: S["space-4"],
+  paddingVertical: 10,
+} as const;
+
+export function SettingsRow({
+  label,
+  value,
+  valueID,
+  onPress,
+  testID,
+  disabled = false,
+  busy = false,
+  tone = "text",
+  valueTone = "text-muted",
+  strong = false,
+  navigates = true,
+  rowRef,
+}: {
+  label: string;
+  value?: string;
+  valueID?: string;
+  onPress: () => void;
+  testID: string;
+  disabled?: boolean;
+  busy?: boolean;
+  tone?: ColorToken;
+  valueTone?: ColorToken;
+  strong?: boolean;
+  navigates?: boolean;
+  rowRef?: Ref<ComponentRef<typeof Pressable>>;
+}) {
+  const { c } = useTheme();
+  const { fontScale, width } = useWindowDimensions();
+  const below = stacked(fontScale) || width < 350;
+  const valueText = value && (
+    <Txt
+      testID={valueID}
+      size={S["text-sm"]}
+      color={valueTone}
+      style={below ? undefined : { flexShrink: 0 }}
+    >
+      {value}
+    </Txt>
+  );
+  return (
+    <Pressable
+      ref={rowRef}
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${label}, ${value}` : label}
+      accessibilityState={{ disabled, busy }}
+      disabled={disabled}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        ...settingsRowStyle,
+        ...(pressed && { backgroundColor: c["bg-selected"] }),
+      })}
+    >
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt color={tone} weight={strong ? "strong" : "regular"}>
+          {label}
+        </Txt>
+        {below && valueText}
+      </View>
+      {!below && valueText}
+      {navigates && <ChevronIcon color={c["text-faint"]} size={14} />}
+    </Pressable>
+  );
+}

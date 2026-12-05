@@ -246,7 +246,7 @@ describe("#952: the reply history already holds is drawn once while its run goes
 });
 
 describe("#952: a reply cut by this app's bounds", () => {
-  it("cut live: the live reply and its note, once each, and history's cut copy says nothing more", () => {
+  it("cut live: the live reply keeps its cut mark when the history arrives", () => {
     // Past the live text's bound and the history block's.
     const long = `${"Line by line, every log. ".repeat(800)}The end.`;
     const frames = [...start, ...text("s:0", long)];
@@ -255,9 +255,9 @@ describe("#952: a reply cut by this app's bounds", () => {
     expect(after.map((each) => [each.kind, each.id])).toEqual([
       ["user", "u-1:0"],
       ["bot", `live:${RUN}`],
-      ["note", `shortened:live:${RUN}`],
       ["running", "running"],
     ]);
+    expect(after.find((each) => each.kind === "bot")).toMatchObject({ cut: "local" });
     expect(after).toEqual(before);
   });
 
@@ -285,7 +285,7 @@ describe("#952: a reply cut by this app's bounds", () => {
     expect(after).toEqual(before);
   });
 
-  it("another block of the row cut: its note stays, once, where it was", () => {
+  it("another block of the row cut: only that bubble keeps its cut mark", () => {
     const long = `${"Line by line, every log. ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 25) + 1)}The end.`;
     const frames = [...start, ...text("s:1", long), ...failedRead("c1"), ...text("s:2", ANSWER)];
     const first = row("a-2", 2, [words(long), call("c1")]);
@@ -293,8 +293,8 @@ describe("#952: a reply cut by this app's bounds", () => {
     const after = rowsOf(
       transcriptOf(frames, [user, first, failed("c1", 3), row("a-4", 4, [words(ANSWER)])]),
     );
-    expect(after.filter((each) => each.kind === "note").map((each) => each.id)).toEqual([
-      "shortened:a-2:1",
+    expect(after.filter((each) => each.kind === "bot" && each.cut)).toMatchObject([
+      { id: "a-2:1:t0", cut: "local" },
     ]);
     expect(said(after, ANSWER)).toBe(1);
     expect(after).toEqual(before);

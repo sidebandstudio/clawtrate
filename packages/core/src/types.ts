@@ -256,6 +256,8 @@ export type Task = {
   updatedAt: number | null;
   /** When the person last interacted with this session, if the gateway reported it. */
   lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
