@@ -24,6 +24,7 @@ export const SUITE = "the iOS app";
  */
 export const JOBS: readonly (readonly string[])[] = [
   [
+    "F-675:",
     "F-001 F-009 F-263:", // 18 (10 to 23)
     "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
     "on iPhone, the app switcher shows the privacy cover", // 2 (1 to 4)
@@ -111,7 +112,14 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
 ];
 
-export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-622 F-668:", "F-666:", "F-667:"] as const;
+export const DUO_CHECKS = [
+  "F-675:",
+  "F-622:",
+  "F-622 F-665:",
+  "F-622 F-668:",
+  "F-666:",
+  "F-667:",
+] as const;
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
@@ -126,6 +134,7 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval

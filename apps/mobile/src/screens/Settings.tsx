@@ -341,7 +341,7 @@ export function Settings({
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact } = useRuntime();
+  const { send, redact, sample } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -457,13 +457,13 @@ export function Settings({
           <SettingsRow
             label={redact(settingsGatewayName(connection))}
             rowRef={gatewayRow}
-            value={status}
+            {...(!sample && { value: status })}
             testID="gateway-details-open"
             valueTone={dot === "connected" ? "accent" : "text-muted"}
-            onPress={() => openPage("gateway")}
+            onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
-          {actions.disconnect && (
+          {!sample && actions.disconnect && (
             <>
               <SettingsDivider />
               <SettingsRow
@@ -477,7 +477,7 @@ export function Settings({
               />
             </>
           )}
-          {actions.forget && (
+          {!sample && actions.forget && (
             <>
               <SettingsDivider />
               <UseAnotherGateway
@@ -493,7 +493,7 @@ export function Settings({
           )}
         </SettingsGroup>
         <SettingsGroup title="Tools">
-          {visible && connection.status === "connected" && (
+          {!sample && visible && connection.status === "connected" && (
             <>
               <T3CodeConnect
                 key={connection.target}
@@ -516,16 +516,18 @@ export function Settings({
             label={MESSAGES}
             value={appearance.bubbles === "accent" ? "Accent" : "Neutral"}
             testID="bubbles-open"
-            onPress={() => openPage("messages")}
+            onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
-        <SettingsGroup title="Chats">
-          <SettingsRow
-            label={W.conversation}
-            testID="conversation-open"
-            onPress={() => openPage("conversation")}
-          />
-        </SettingsGroup>
+        {!sample && (
+          <SettingsGroup title="Chats">
+            <SettingsRow
+              label={W.conversation}
+              testID="conversation-open"
+              onPress={() => openPage("conversation")}
+            />
+          </SettingsGroup>
+        )}
         <SettingsGroup>
           <SettingsRow
             label={LICENSES_TITLE}

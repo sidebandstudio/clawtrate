@@ -365,12 +365,14 @@ export function Welcome({
   onConnect,
   onCode,
   onBack,
+  onSample,
   connection,
   gatewayLink,
 }: {
   onConnect: () => void;
   onCode: (source: SetupCodeSource) => void;
   onBack?: (() => void) | undefined;
+  onSample?: (() => void) | undefined;
   gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
@@ -413,6 +415,20 @@ export function Welcome({
         <Button label="Back" variant="quiet" large onPress={onBack} testID="add-gateway-back" />
       )}
       {gatewayLink}
+      {onSample && (
+        <View style={{ gap: S["space-1"] }}>
+          <Button
+            label="Try sample bots"
+            variant="quiet"
+            large
+            onPress={onSample}
+            testID="try-sample-bots"
+          />
+          <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+            Made-up bots to look around with. No gateway needed.
+          </Txt>
+        </View>
+      )}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
