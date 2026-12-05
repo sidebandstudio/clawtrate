@@ -3046,10 +3046,6 @@ button.thread-link:hover {
   margin-top: var(--space-4);
 }
 
-.settings-lead-rows {
-  margin-bottom: var(--space-4);
-}
-
 .settings-more-rows {
   margin-top: var(--space-6);
 }
@@ -3082,17 +3078,34 @@ button.thread-link:hover {
   font-size: var(--text-md);
 }
 
-.b-settings .settings-account-rows .b-choice {
+/* Accounts' first level as cards: an account is its provider's mark, its provider as the title,
+   its label and who uses it as the grey line, and its state, a dot and words, at the right. The
+   accounts found, Connect an account, an existing sign-in and the default model share the sizes. */
+.b-settings .settings-accounts .b-choice {
+  gap: 14px;
   min-height: 48px;
-  padding-block: 6px;
+  padding: 14px 18px;
 }
 
-.b-settings .settings-account-rows .b-choice-title {
-  font-size: var(--text-md);
+.b-settings .settings-accounts .b-choice-title,
+.b-settings .settings-accounts .b-choice-title > .b-choice-name,
+.b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span,
+.b-settings .settings-new-bots button.b-open .b-row-main > span {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  color: var(--text);
 }
 
-.b-settings .settings-account-rows .b-choice-name {
-  font-weight: var(--weight-regular);
+.b-settings .settings-accounts .b-choice-sub,
+.b-settings .settings-new-bots small {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.b-settings .settings-accounts .b-choice > .settings-card-state {
+  margin-left: auto;
 }
 
 /* A row's name that opens its page, beside the switch at the row's right. */
@@ -3202,6 +3215,10 @@ button.thread-link:hover {
 
 .settings-card-dot[data-tone="warn"] {
   background: var(--warn);
+}
+
+.settings-card-dot[data-tone="danger"] {
+  background: var(--danger);
 }
 
 .settings-card-row > .settings-actions {
