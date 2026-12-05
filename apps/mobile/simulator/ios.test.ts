@@ -39,8 +39,12 @@ import {
   DISCOVERY_NOT_READY,
   LIVE_UPDATES_NOT_STARTED,
   NEEDS_A_JOB,
+  DRAFT_DISCARD_EMOJI,
+  draftLength,
+  draftLengthWords,
   jobOf,
   MAX_TEXT_BLOCK_CHARS,
+  splitDrafts,
   parseSidebar,
   SIDEBAR_PREF_KEY,
   setupMessage,
@@ -123,6 +127,7 @@ import {
   type DesktopInput,
 } from "../../../tools/dev-gateway/src/scripted-desktop.ts";
 import {
+  DRAFT_REPLY,
   IMAGE_PROMPT,
   SEND_PICTURE_TEXT,
   SEND_PICTURE_AFTER,
@@ -1910,6 +1915,98 @@ describe("the iOS app", () => {
     it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", () =>
       chatStatus(true));
   }
+
+  it("F-673: a bot's whole draft can be copied, discarded and brought back on iPhone", async () => {
+    const { key } = await gatewayTask("otto", "Draft card");
+    const cut = await gatewayTask("otto", "Cut draft");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const draft = splitDrafts(DRAFT_REPLY).find((part) => part.type === "draft")!.draft;
+    const body = draft.body;
+    const count = draftLengthWords(draftLength(draft)!);
+    const own = "Draft post for Bluesky\n\nA draft I typed.\n\nEnd draft";
+    const copy = { id: "draft-copy" };
+    const discard = { id: "draft-discard" };
+    const folded = { id: "draft-folded" };
+    const card = { id: "draft-content", text: `.*${lit(body)}, ${lit(count)}` };
+    const open = (taskKey: string) => [
+      waitFor({ id: "bot-otto" }),
+      ...openBotTasks("otto"),
+      waitFor({ id: `task-${lit(taskKey)}` }),
+      tap({ id: `task-${lit(taskKey)}` }),
+    ];
+    const sendTo = (taskKey: string, message: string) =>
+      gatewayCall("chat.send", { sessionKey: taskKey, message, idempotencyKey: taskKey });
+    onTestFinished(async () => {
+      await front.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+      await gatewayCall("sessions.delete", { key: cut.key, deleteTranscript: true });
+    });
+
+    if (canUnfold) await duoPosture("folded");
+    await sendTo(key, "#draft-reply");
+    await pairWritingPhone(front.url);
+    await answered("draft-open", key, [
+      ...open(key),
+      waitFor(card, 120_000),
+      waitFor(discard, 120_000),
+      see(copy),
+    ]);
+
+    await shoot("draft-card");
+
+    setPasteboard("draft-copy", "Before copying the draft");
+    await steps("draft-copy", [scrollTo(copy, "DOWN", TRANSCRIPT_SCROLL_MS), tap(copy)]);
+    expect(pasteboard()).toBe(body);
+    await steps("draft-discard", [
+      tap(discard),
+      waitFor(folded),
+      notSee({ id: "draft-card" }),
+      notSee({ id: "reaction" }),
+    ]);
+    await shoot("draft-discarded");
+    const reactions = async () =>
+      (
+        await gatewayCall<{ reactions: Record<string, Array<{ emoji: string; count: number }>> }>(
+          "session.reactions.list",
+          { sessionKey: key },
+        )
+      ).reactions;
+    expect(Object.values(await reactions()).flat()).toMatchObject([
+      { emoji: DRAFT_DISCARD_EMOJI, count: 1 },
+    ]);
+    await steps("draft-restore", [
+      tap(folded),
+      waitFor({ id: "draft-card" }),
+      see({ text: "Draft, Reply on X, Discarded" }),
+      scrollTo({ id: "draft-bring-back" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      tap({ id: "draft-bring-back" }),
+      waitFor(discard),
+      notSee(folded),
+    ]);
+    expect(Object.values(await reactions()).flat()).toEqual([]);
+
+    await sendTo(cut.key, own);
+    await steps("draft-user-stays-text", [
+      tap({ id: "back" }),
+      waitFor({ id: `task-${lit(cut.key)}` }),
+      tap({ id: `task-${lit(cut.key)}` }),
+      waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
+      notSee({ id: "draft-card" }),
+    ]);
+    // Keep the complete draft at the start, inside the portion the gateway keeps.
+    await inject(
+      cut.key,
+      `Draft post for X\n\nThis draft starts a cut reply.\n\nEnd draft\n\n${LONG_MESSAGE}`,
+    );
+    await steps("draft-cut-stays-text", [
+      waitFor({ id: "jump-to-latest" }, 120_000),
+      tap({ id: "jump-to-latest" }),
+      waitFor({ id: "reply-ellipsis" }),
+      notSee({ id: "draft-card" }),
+      scrollTo({ text: "This draft starts a cut reply\\." }, "UP", TRANSCRIPT_SCROLL_MS),
+      notSee({ id: "draft-card" }),
+    ]);
+  });
 
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";

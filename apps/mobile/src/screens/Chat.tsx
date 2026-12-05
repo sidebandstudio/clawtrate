@@ -101,6 +101,7 @@ import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-l
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
+import { DraftCard } from "../components/DraftCard.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
@@ -147,6 +148,7 @@ import {
   type MessagedView,
 } from "../presentation/messaged.ts";
 import { elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
+import { draftParts } from "../presentation/draft-card.ts";
 import { createDrawn, createKept, createLast } from "../presentation/kept.ts";
 import {
   BackLayer,
@@ -445,6 +447,7 @@ function RowView({
   messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
 }) {
   const { c } = useTheme();
+  const { redact } = useRuntime();
   // Opened or closed in place, it holds the reader's place, as a card does.
   const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
@@ -558,6 +561,43 @@ function RowView({
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
     case "bot": {
       const { messageId, text } = row;
+      const bubble = {
+        alignSelf: "flex-start",
+        maxWidth: "86%",
+        backgroundColor: c["bg-bubble"],
+        borderRadius: S["radius-lg"],
+        paddingVertical: 9,
+        paddingHorizontal: 14,
+      } as const;
+      const parts = draftParts({ role: "assistant", text, cut: row.cut }, redact);
+      if (parts)
+        return (
+          <HeldMessage
+            env={actions}
+            messageId={messageId}
+            text={text}
+            side="bot"
+            bubbleKey={row.id}
+            testID="turn-bot"
+            style={{ gap: S["space-2"] }}
+            hasDraft
+          >
+            {parts.map((part, index) =>
+              part.type === "draft" ? (
+                <DraftCard key={index} draft={part.draft} />
+              ) : part.text.trim() ? (
+                <View key={index} style={bubble}>
+                  <Markdown
+                    text={part.text}
+                    streaming={row.streaming === true}
+                    onScreen={onScreen}
+                  />
+                </View>
+              ) : null,
+            )}
+            {ringed}
+          </HeldMessage>
+        );
       const shown =
         row.cut === "gateway" && text.endsWith(GATEWAY_CUT_NOTE)
           ? text.slice(0, -GATEWAY_CUT_NOTE.length)
@@ -570,14 +610,7 @@ function RowView({
           side="bot"
           bubbleKey={row.id}
           testID="turn-bot"
-          style={{
-            alignSelf: "flex-start",
-            maxWidth: "86%",
-            backgroundColor: c["bg-bubble"],
-            borderRadius: S["radius-lg"],
-            paddingVertical: 9,
-            paddingHorizontal: 14,
-          }}
+          style={bubble}
         >
           <Markdown text={shown} streaming={row.streaming === true} onScreen={onScreen} />
           {row.cut && <Txt testID="reply-ellipsis">…</Txt>}
