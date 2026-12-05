@@ -44,7 +44,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { shownSource } from "../markdown.ts";
+import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
 import { draftKey } from "../drafts.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import {
@@ -61,6 +61,8 @@ import { elsewhere, refusalWords } from "../presentation/composer.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
 import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
+import { ThreadLine } from "./ThreadLink.tsx";
+import { ThreadLinksContext } from "../thread-links.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -968,11 +970,7 @@ export function SentText({
 }) {
   const parts = quoteParts(text);
   if (parts.length === 1 && !parts[0]!.quote)
-    return (
-      <Txt size={TOUCH.bodyText} color={color} selectable={selectable}>
-        {text}
-      </Txt>
-    );
+    return <SentTextBody text={text} color={color} selectable={selectable} />;
   return (
     <View style={{ gap: S["space-2"] }}>
       {parts.map((part, index) =>
@@ -981,9 +979,7 @@ export function SentText({
             <QuotedBody text={part.text} color={color} selectable={selectable} />
           </View>
         ) : (
-          <Txt key={index} size={TOUCH.bodyText} color={color} selectable={selectable}>
-            {part.text}
-          </Txt>
+          <SentTextBody key={index} text={part.text} color={color} selectable={selectable} />
         ),
       )}
     </View>
@@ -1010,9 +1006,37 @@ function QuotedBody({
         opacity: 0.85,
       }}
     >
-      <Txt size={TOUCH.bodyText} color={color} selectable={selectable}>
-        {text}
-      </Txt>
+      <SentTextBody text={text} color={color} selectable={selectable} />
     </View>
+  );
+}
+
+function SentTextBody({
+  text,
+  color,
+  selectable,
+}: {
+  text: string;
+  color: ColorToken;
+  selectable: boolean;
+}) {
+  const links = useContext(ThreadLinksContext);
+  const held = useHeldText();
+  const nodes = links && color === "bubble-user-text" ? sentThreadLinks(text) : null;
+  return nodes ? (
+    <ThreadLine
+      nodes={nodes}
+      mine
+      spoken={held}
+      renderText={(nodes) => (
+        <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+          {inlineText(nodes)}
+        </Txt>
+      )}
+    />
+  ) : (
+    <Txt size={TOUCH.bodyText} color={color} selectable={selectable} {...held}>
+      {text}
+    </Txt>
   );
 }
