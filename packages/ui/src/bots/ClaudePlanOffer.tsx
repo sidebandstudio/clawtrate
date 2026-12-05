@@ -1,5 +1,5 @@
 // The person's Claude plan, offered where someone with no account that can answer is stuck
-// (#1657), as the same choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx),
+// (#1657), as the same choice as Settings → Accounts → "Your Claude plan" (ClaudePlan.tsx),
 // in its words. In first-bot setup and New bot it is the bot's account: "Use this sign-in" chooses
 // it and makes nothing, and the bot is made by the sheet's own Create, on the plan
 // (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run

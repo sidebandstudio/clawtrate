@@ -182,7 +182,7 @@ for (const size of [WIDE, PHONE])
           }
           // Not found: nothing of it on the page but Claude's tile among the plans of its picker.
           await expect(offer(page)).toHaveCount(0);
-          await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+          await expect(page.getByText(W.entryLine, { exact: true })).toHaveCount(0);
           if (where === "new-bot") {
             await shot(page, `plan-offer-${where}-${claude}-dark-${size.name}.png`);
             await toPicker(page, place);
@@ -343,7 +343,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       const grid = page.getByRole("list", { name: "Providers" });
       await expect(grid.getByRole("button").nth(0)).toHaveText(/^OpenAI/);
       await expect(grid.getByRole("button").nth(1)).toHaveText(W.tileName);
-      await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+      await expect(page.getByText(W.entryLine, { exact: true })).toHaveCount(0);
       await expect(offer(page)).toHaveCount(0);
       await tile(page).click();
       await expect(page.getByRole("heading", { name: W.tileName })).toBeVisible();

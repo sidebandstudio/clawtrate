@@ -1,4 +1,4 @@
-// The words of "Use an existing sign-in" (#1657), in one place so a test reads each exactly. They
+// The words of "Your Claude plan" (#1657), in one place so a test reads each exactly. They
 // say plainly what it is: the person's own Claude plan, used through Claude Code on the Mac that
 // runs their gateway. Neither name is the name of a Clawtrate feature, and nothing here suggests
 // that either company stands behind Clawtrate.
@@ -8,7 +8,8 @@ import type { ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export const CLAUDE_PLAN_WORDS = {
-  title: "Use an existing sign-in",
+  /** Settings' row and its page, and the offer's card: one name, the tile's. */
+  title: "Your Claude plan",
   entryLine:
     "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",

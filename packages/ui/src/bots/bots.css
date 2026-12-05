@@ -2750,3 +2750,9 @@ pre.instructions-text {
   text-align: center;
   text-wrap: balance;
 }
+
+/* Settings → Accounts → Your Claude plan (#1657): its intro reads as every other grey line,
+   from the left. */
+.b-plan-page > .b-lead {
+  text-align: left;
+}

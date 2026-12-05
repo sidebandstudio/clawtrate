@@ -1,4 +1,4 @@
-// Settings → Accounts → "Use an existing sign-in" (#1657): one bot on the person's Claude plan,
+// Settings → Accounts → "Your Claude plan" (#1657): one bot on the person's Claude plan,
 // through the Claude Code that is already on the Mac that runs their gateway. Clawtrate asks the
 // host whether Claude Code is there and signed in (`checkClaudeCode`), says so in plain words, and
 // on "Use this sign-in" has the host point the chosen bot at it (`useClaudeCode`). The page says
@@ -235,7 +235,7 @@ export function ClaudePlan({
   );
 
   return (
-    <div data-testid="claude-plan" data-plan-box="" ref={box}>
+    <div className="b-plan-page" data-testid="claude-plan" data-plan-box="" ref={box}>
       <p className="b-lead">{W.lead}</p>
       {status()}
       {check?.status === "plan" && !pointing && failure === null && !shown && (

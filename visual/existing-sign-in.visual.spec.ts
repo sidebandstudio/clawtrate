@@ -1,4 +1,4 @@
-// "Use an existing sign-in" in Settings → Accounts (#1657): a bot on the person's Claude plan,
+// "Your Claude plan" in Settings → Accounts (#1657): a bot on the person's Claude plan,
 // through the Claude Code already on the Mac that runs their gateway. In the fixture mode `claude=`
 // gives what the host's check finds and how the move and its Undo go
 // (apps/desktop/src/fixture/claude-code.ts); every name is made up. Each status is said in its own
