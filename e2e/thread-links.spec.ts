@@ -73,7 +73,7 @@ async function taskRow(page: Page, bot: string, title: string) {
   return list.getByTestId("task").filter({ hasText: title });
 }
 
-test("a thread dragged into another bot's chat is read by that bot through the gateway's own tool", async ({
+test("F-649: a task dragged into another bot's chat is read by that bot through the gateway's own tool, and a drop for a task the list doesn't hold adds nothing", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
