@@ -126,7 +126,9 @@ describe("the packaged app's launches", () => {
       lines.forEach((line, index) => {
         if (!/spawn\(|gatedSpawn\(/.test(line)) return;
         const call = lines.slice(index, index + 8).join("\n");
-        if (!/packagedExecutable\(|\bexe\b/.test(call)) return;
+        // `exe` the packaged executable's variable, not a file name's extension: the taskbar
+        // reader's spawn of powershell.exe is no launch of the app.
+        if (!/packagedExecutable\(|(?<!\.)\bexe\b/.test(call)) return;
         launches.push(`${file}:${index + 1}`);
         expect(call, `${file}:${index + 1}`).toMatch(/launchArgs\(|--clawtrate-setup-sandbox=/);
       });
@@ -153,7 +155,7 @@ describe("the packaged app's launches", () => {
       lines.forEach((line, index) => {
         if (!/spawn\(|gatedSpawn\(/.test(line)) return;
         const call = lines.slice(index, index + 12).join("\n");
-        if (!/packagedExecutable\(|\bexe\b/.test(call)) return;
+        if (!/packagedExecutable\(|(?<!\.)\bexe\b/.test(call)) return;
         launches += 1;
         expect(call, `${file}:${index + 1}`).toMatch(/cwd: place\.cwd/);
         expect(call, `${file}:${index + 1}`).toMatch(/env: place\.env/);
