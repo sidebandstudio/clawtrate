@@ -15,6 +15,7 @@ import {
   type InterSessionMessage,
   type LateQuestion,
   type McpCallCard,
+  type QuestionCard,
   type SelectedCards,
   type StartedTaskCard,
   type TaskActivity,
@@ -44,6 +45,21 @@ export type PlacementInput = Pick<TaskActivity, "runs" | "approvals" | "question
   items: TranscriptItem[];
   interSession: InterSessionMessage[];
 };
+
+/**
+ * Whether a late card is the gateway's question card of the same call: the same run and the same
+ * questions' ids (the gateway's question names no tool call).
+ */
+export function coversQuestion(
+  late: Pick<LateQuestion, "runId" | "questions">,
+  card: Pick<QuestionCard, "runId" | "questions">,
+): boolean {
+  return (
+    late.runId === card.runId &&
+    late.questions.length === card.questions.length &&
+    late.questions.every((each, index) => each.id === card.questions[index]?.id)
+  );
+}
 
 /** Only T3 Code calls get a card of their own; other tool servers' calls stay steps. */
 export function codingCalls(selected: SelectedCards): McpCallCard[] {
@@ -102,10 +118,7 @@ export function placeCards(
       ref: { kind: "late-question", id: card.id },
     });
   // The gateway's card of a question whose wait is over gives way to the late card of its call.
-  // Known by its run and its questions' ids: the gateway's question names no tool call.
-  const late = new Set(
-    lateQuestions.map((card) => `${card.runId}/${card.questions.map((q) => q.id).join("/")}`),
-  );
+
   input.approvals.forEach((card, order) =>
     arrivals.push({
       at: timeOf(card.createdAt),
@@ -116,10 +129,7 @@ export function placeCards(
     }),
   );
   input.questions.forEach((card, order) => {
-    if (
-      card.status !== "pending" &&
-      late.has(`${card.runId}/${card.questions.map((q) => q.id).join("/")}`)
-    )
+    if (card.status !== "pending" && lateQuestions.some((late) => coversQuestion(late, card)))
       return;
     arrivals.push({
       at: timeOf(card.createdAt),

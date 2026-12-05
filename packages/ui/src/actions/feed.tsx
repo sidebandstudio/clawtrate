@@ -54,6 +54,7 @@ import {
   CardThoughtContext,
   PlacedCardsContext,
   codingCalls,
+  coversQuestion,
   refKey,
   useScopeCards,
   useStepHandover,
@@ -669,7 +670,7 @@ export function ActionScope({
   const scope = useScopeCards();
   const handover = useStepHandover();
   const { selected, rawState } = scope.cards;
-  const { placement, startedTasks } = scope;
+  const { placement, startedTasks, lateQuestions } = scope;
 
   const feeds = useMemo(() => {
     const index = stepIndex(transcript.runs);
@@ -688,6 +689,9 @@ export function ActionScope({
         if (message) return { kind: "bot-message", id: message.id };
         const started = startedTasks.find((card) => card.toolCallId === callId);
         if (started) return { kind: "started-task", id: started.id };
+        // A question past the gateway's wait is its late card, drawn from the call itself.
+        const late = lateQuestions.find((card) => card.toolCallId === callId);
+        if (late) return { kind: "late-question", id: late.id };
         // A T3 Code call is its card once the card is drawn, and nothing else.
         const coding = t3.find((card) => card.toolCallId === callId);
         if (coding && handover?.isCard(callId)) return { kind: "t3-code", id: coding.id };
@@ -698,6 +702,7 @@ export function ActionScope({
           .filter((card) => card.toolCallId === callId)
           .map((card) => ({ kind: "approval" as const, id: card.id })),
       question: (callId, runId) => {
+        if (lateQuestions.some((late) => late.toolCallId === callId)) return null;
         const card = transcript.questions.find((q) =>
           [q.runId, runId, transcript.sessionKey].some(
             (identity) => identity && q.id === askUserQuestionId(identity, callId),
@@ -707,7 +712,15 @@ export function ActionScope({
       },
       questions: (runId) =>
         transcript.questions
-          .filter((card) => card.runId === runId && !taken.has(`question:${card.id}`))
+          .filter(
+            (card) =>
+              card.runId === runId &&
+              !taken.has(`question:${card.id}`) &&
+              !(
+                card.status !== "pending" &&
+                lateQuestions.some((late) => coversQuestion(late, card))
+              ),
+          )
           .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
           .map((card) => ({ kind: "question" as const, id: card.id })),
     };
@@ -852,6 +865,7 @@ export function ActionScope({
     engineRuns,
     selected,
     startedTasks,
+    lateQuestions,
     handover,
     placement,
     ctx,
