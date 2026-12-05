@@ -40,6 +40,7 @@ import {
   MAX_ACCOUNTS,
   MAX_ALLOWLIST_ENTRIES,
   MAX_LOCK_CHECKS,
+  MAX_PREF_ID_CHARS,
   MAX_SECRET_CHARS,
   MAX_SECRET_JSON_CHARS,
   modelIdProblem,
@@ -454,6 +455,11 @@ export class AccountsEngine {
   /** Bots created here whose empty fallback list did not land. */
   private readonly unwritten = new Set<string>();
   /**
+   * The applied `config.get` revision (`appliedConfigHash`) each bot's current binding was read
+   * from, so an unapplied removal keeps that binding only while the gateway still runs it (#1279).
+   */
+  private readonly bindingRevisions = new Map<string, string>();
+  /**
    * The bots there before the first Create of the bot being made: kept while
    * that Create's answer is in doubt, so a retry adopts only a bot that was not.
    */
@@ -692,6 +698,7 @@ export class AccountsEngine {
         own: number,
         entry: RawRecord | null,
         applied: boolean,
+        appliedHash: string | null,
       ) => {
         if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
@@ -700,7 +707,17 @@ export class AccountsEngine {
             this.patchBinding(a, botId, (b) =>
               b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
                 ? b
-                : this.binding(botId, entry, view, b, startedAt, own, gateway, applied),
+                : this.binding(
+                    botId,
+                    entry,
+                    view,
+                    b,
+                    startedAt,
+                    own,
+                    gateway,
+                    applied,
+                    appliedHash,
+                  ),
             ),
           ),
         );
@@ -1052,6 +1069,7 @@ export class AccountsEngine {
       seq: number,
       entry: RawRecord | null,
       applied: boolean,
+      appliedHash: string | null,
     ) => void,
   ): Promise<{ views: Map<string, BotView>; config: RawRecord | null }> {
     const views = new Map<string, BotView>();
@@ -1085,9 +1103,16 @@ export class AccountsEngine {
                   const read = await settings;
                   const entry = entryOf(read, agentId);
                   // The bot's own provider first, so its account stays within the caps (#823).
-                  const view = readBotView(answer, providerOf(entry));
+                  const view = readBotView(answer, this.providerFor(agentId, entry, read));
                   if (read !== null && agentId && !view.unavailable)
-                    arrived(agentId, view, seq, entry, appliedConfig(read));
+                    arrived(
+                      agentId,
+                      view,
+                      seq,
+                      entry,
+                      appliedConfig(read),
+                      appliedConfigHashOf(read),
+                    );
                   return view;
                 }),
             ),
@@ -1223,6 +1248,7 @@ export class AccountsEngine {
         own,
         gateway,
         appliedConfig(config),
+        appliedConfigHashOf(config),
       );
     });
     return {
@@ -1260,6 +1286,22 @@ export class AccountsEngine {
     });
   }
 
+  /**
+   * The provider to keep ahead of the view cap for `botId`: its saved entry's provider, or the
+   * retained binding's when an unapplied removal still matches the running gateway's revision.
+   */
+  private providerFor(
+    botId: string,
+    entry: RawRecord | null,
+    config: RawRecord | null,
+  ): string | null {
+    const own = providerOf(entry);
+    if (own || appliedConfig(config)) return own;
+    const hash = appliedConfigHashOf(config);
+    if (hash === null || this.bindingRevisions.get(botId) !== hash) return null;
+    return this.ctx.get().bindings.find((each) => each.botId === botId)?.provider ?? null;
+  }
+
   private binding(
     botId: string,
     entry: RawRecord | null,
@@ -1269,19 +1311,48 @@ export class AccountsEngine {
     seq: number | null = null,
     gateway: string | null = null,
     applied = true,
+    appliedHash: string | null = null,
   ): BotBinding {
     // An account counts for a bot only if that bot's own view lists it: one another bot keeps is not its.
     const listed = new Set(view.profiles.map((profile) => profile.id));
     const saved = readModelConfig(entry?.model);
     // A saved file the running gateway hasn't applied (`appliedConfigHash`) may lack a model the
-    // gateway still runs: the bot's own model stays until the gateway applies it (#1279).
-    const { primary, fallbacks } =
-      !applied && saved.primary === null && before && before.mode !== "default-model"
-        ? before
-        : saved;
-    const ref = parseModelRef(primary);
+    // gateway still runs. Keep an earlier binding only when it was read from that same applied
+    // revision; otherwise say the change is waiting instead of naming a model (#1279).
+    let primary = saved.primary;
+    let fallbacks = saved.fallbacks;
+    let waiting = false;
+    if (applied) {
+      if (appliedHash !== null)
+        this.remember(this.bindingRevisions, botId, appliedHash, MAX_ACCOUNTS);
+      else this.bindingRevisions.delete(botId);
+    } else if (saved.primary === null) {
+      if (
+        before &&
+        before.mode !== "waiting" &&
+        appliedHash !== null &&
+        this.bindingRevisions.get(botId) === appliedHash
+      ) {
+        primary = before.primary;
+        fallbacks = before.fallbacks;
+      } else {
+        this.bindingRevisions.delete(botId);
+        primary = null;
+        fallbacks = null;
+        waiting = true;
+      }
+    } else {
+      this.bindingRevisions.delete(botId);
+    }
+    const ref = waiting ? null : parseModelRef(primary);
     const intent = this.intents.get(botId) ?? null;
-    const mode: BotBinding["mode"] = !ref ? "default-model" : ref.account ? "account" : "gateway";
+    const mode: BotBinding["mode"] = waiting
+      ? "waiting"
+      : !ref
+        ? "default-model"
+        : ref.account
+          ? "account"
+          : "gateway";
     const order: StoredOrder | null = ref ? (view.orders[ref.provider] ?? null) : null;
     const base = {
       account: ref?.account ?? null,
@@ -1430,10 +1501,12 @@ export class AccountsEngine {
     );
     let view: BotView;
     let config: RawRecord | null;
+    let entry: RawRecord | null;
     try {
       let answer: unknown;
       [answer, config] = await out;
-      view = readBotView(answer, providerOf(entryOf(config, botId)));
+      entry = entryOf(config, botId);
+      view = readBotView(answer, this.providerFor(botId, entry, config));
     } catch (error) {
       this.readFailed(ctx, botId, seq, "failed", this.scrub(errorText(error)));
       throw error;
@@ -1442,7 +1515,6 @@ export class AccountsEngine {
       this.readFailed(ctx, botId, seq, "unavailable", view.unavailable);
       return null;
     }
-    const entry = entryOf(config, botId);
     const gateway = answeredBy(on, ctx.readStamp());
     let applied = false;
     ctx.update((a) => {
@@ -1458,6 +1530,7 @@ export class AccountsEngine {
         seq,
         gateway,
         appliedConfig(config),
+        appliedConfigHashOf(config),
       );
       return settleClear({
         ...a,
@@ -5369,6 +5442,7 @@ export class AccountsEngine {
     this.intents.clear();
     this.pickerRead = null;
     this.unwritten.clear();
+    this.bindingRevisions.clear();
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
   }
@@ -5428,6 +5502,14 @@ function appliedConfig(config: RawRecord | null): boolean {
     config?.configRevisionHash === undefined ||
     config.appliedConfigHash === config.configRevisionHash
   );
+}
+
+/** The revision hash the running gateway has applied, when `config.get` names one within bounds. */
+function appliedConfigHashOf(config: RawRecord | null): string | null {
+  const hash = config?.appliedConfigHash;
+  return typeof hash === "string" && hash.length > 0 && hash.length <= MAX_PREF_ID_CHARS
+    ? hash
+    : null;
 }
 
 /** One JSON merge patch made of two: objects merged key by key, anything else from `b`. */

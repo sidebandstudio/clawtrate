@@ -471,9 +471,11 @@ export type BotBinding = {
   account: string | null;
   /**
    * `account`: its model names an account; `gateway`: its own model with no
-   * account ("Gateway chooses"); `default-model`: no model of its own.
+   * account ("Gateway chooses"); `default-model`: no model of its own;
+   * `waiting`: the saved file has no model for the bot and isn't applied yet,
+   * and no binding was read from the applied revision.
    */
-  mode: "account" | "gateway" | "default-model";
+  mode: "account" | "gateway" | "default-model" | "waiting";
   /** The fallback list on the gateway; null when the bot's model sets none. */
   fallbacks: string[] | null;
   /** Clawtrate set an account and the gateway's model no longer names it. */
@@ -1850,9 +1852,11 @@ export function providerNotListed(provider: string): string {
 }
 
 /** The word a bot's account row carries, from what was read. */
-export type AccountWord = "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model";
+export type AccountWord =
+  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
+  if (binding.mode === "waiting") return "waiting";
   if (binding.mode === "default-model") return "default-model";
   if (binding.mode === "gateway") return "gateway";
   if (binding.accountMissing) return "no-account";
