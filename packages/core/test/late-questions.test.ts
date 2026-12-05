@@ -263,7 +263,7 @@ describe("the one message a press sends", () => {
 });
 
 describe("item 2 and item 5: only ask_user is kept another way, scrubbed whole before any cut", () => {
-  const secret = "sk-live-0123456789abcdefghij";
+  const secret = "held-credential-0123456789";
   const scrub = (text: string) => text.split(secret).join("[credential]");
 
   it("a credential across the bound, in a question and in an option, never leaves a prefix", () => {
