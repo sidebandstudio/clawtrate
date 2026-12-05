@@ -504,14 +504,20 @@ import {
   type SidebarPrefs,
   type SidebarState,
 } from "./sidebar.ts";
-import { lateQuestionMessage, questionKind, selectLateQuestions } from "./late-questions.ts";
 import {
-  addOpenQuestion,
+  lateAnswerId,
+  lateQuestionMessage,
+  questionKind,
+  SKIP_ANSWER,
+  selectLateQuestions,
+  type LateChoice,
+} from "./late-questions.ts";
+import {
   OPEN_QUESTIONS_PREF_KEY,
-  openQuestionId,
   openQuestionOf,
   parseOpenQuestions,
-  reconcileOpenQuestions,
+  reconcileOpenQuestion,
+  withoutStale,
   type OpenQuestion,
 } from "./open-questions.ts";
 import {
@@ -2148,8 +2154,8 @@ export class ClawtrateClient {
   >();
   /** Bumped each time a task is opened afresh, so a read from an earlier opening is dropped. */
   private readonly incarnations = new Map<string, number>();
-  /** `needs_` questions seen asked, by the gateway's id: their task's key and hint id (bounded). */
-  private readonly needsQuestions = new Map<string, { key: string; id: string }>();
+  /** `needs_` questions seen asked, by the gateway's id: their task's key (bounded). */
+  private readonly needsQuestions = new Map<string, string>();
   private nextIncarnation = 0;
   private readonly afterRunning = new Set<string>();
   private readonly afterAgain = new Set<string>();
@@ -5164,6 +5170,8 @@ export class ClawtrateClient {
     filesFor?: { gatewayId: string | null; epoch?: number },
     // The gateway an earlier message was written for: its new attempt is for that one alone.
     writtenFor?: string,
+    // An id fixed by what it answers (`answerLateQuestion`), the same for every press.
+    fixedId?: string,
   ): string {
     this.requireStableSendSelection();
     const transcript = this.state.transcripts[key];
@@ -5213,7 +5221,7 @@ export class ClawtrateClient {
     )
       throw new Error("That message can't be replied to.");
     const message: OutgoingMessage = {
-      id: retry?.id ?? this.randomId(),
+      id: retry?.id ?? fixedId ?? this.randomId(),
       ...(retry ? { retryGatewayId: retry.gatewayId } : {}),
       text: body,
       mode: resolved,
@@ -9174,11 +9182,15 @@ export class ClawtrateClient {
     return out;
   }
 
-  /** Close a question card with its X: the bot is told there is no answer and carries on. */
+  /**
+   * Close a question card with its X: the bot is told there is no answer and carries on. With
+   * `skip` (a `needs_` question), it is answered `SKIP_ANSWER` instead, every question of the
+   * gateway's record by that record's own ids, so the bot is told what a skip means.
+   */
   async dismissQuestion(
     key: string,
     questionId: string,
-    options: { owner?: object; stamp?: GatewayStamp } = {},
+    options: { owner?: object; stamp?: GatewayStamp; skip?: boolean } = {},
   ): Promise<void> {
     if (options.stamp) this.requireShownGateway(options.stamp);
     this.pendingQuestion(key, questionId);
@@ -9186,42 +9198,69 @@ export class ClawtrateClient {
       key,
       questionId,
       options.owner ?? null,
-      () => ({ id: questionId, cancel: true }),
+      options.skip
+        ? async () => ({ id: questionId, answers: { answers: await this.skipAnswers(questionId) } })
+        : () => ({ id: questionId, cancel: true }),
       options.stamp,
     );
+  }
+
+  /** The skip for each question of a pending record, by the ids the gateway gave them. */
+  private async skipAnswers(questionId: string): Promise<Record<string, string[]>> {
+    const listed = asRecord(await this.request("question.list", {}));
+    const record = (Array.isArray(listed?.questions) ? listed.questions : [])
+      .map((entry) => asRecord(entry))
+      .find(
+        (entry) => typeof entry?.id === "string" && capId(entry.id, MAX_ID_CHARS) === questionId,
+      );
+    if (!record) throw new Error("That question is no longer open.");
+    const ids = (Array.isArray(record.questions) ? record.questions : []).flatMap((item) => {
+      const id = asRecord(item)?.questionId;
+      return typeof id === "string" ? [id] : [];
+    });
+    if (ids.length === 0) throw new Error("That question is no longer open.");
+    return Object.fromEntries(ids.map((id) => [id, [SKIP_ANSWER]]));
   }
 
   // Questions past the gateway's wait (`late-questions.ts`, `open-questions.ts`) -------------
 
   /**
-   * Answer, or skip, a question whose wait is over: one ordinary message in the conversation, in
-   * fixed words naming the question as the bot wrote it (scrubbed of held credentials) and the
-   * answer: a shown option by its place, typed text, or the skip. Returns the message id.
+   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message in
+   * the conversation. Acts only on the gateway the card was drawn on (`requireSameGateway`, as a
+   * task row's action does) and on the conversation, session, run and call it was drawn from. Its
+   * id is fixed by the call (`lateAnswerId`), so a press already in the outbox or in history sends
+   * nothing more. Returns the message's id.
    */
-  answerLateQuestion(
+  async answerLateQuestion(
     key: string,
-    stepId: string,
-    questionIndex: number,
-    choice: { option: number } | { text: string } | "skip",
-  ): string {
-    const card = selectLateQuestions(
-      this.state.transcripts[key] ?? { runs: [], items: [], outbox: [] },
-    ).find((each) => each.stepId === stepId);
-    if (!card) throw new Error("That question is no longer here.");
-    const text = lateQuestionMessage(card, questionIndex, choice, (each) => this.scrub(each));
-    return this.sendMessage(key, text);
+    at: { sessionId: string; runId: string; toolCallId: string },
+    choice: LateChoice,
+    stamp: GatewayStamp,
+  ): Promise<string> {
+    await this.requireSameGateway(stamp);
+    const transcript = this.state.transcripts[key];
+    if (!transcript || transcript.sessionId !== at.sessionId)
+      throw new Error("This chat has changed. Open it again.");
+    // A press of this card already on its way, from here or anywhere: the same message, once.
+    const id = lateAnswerId(at.sessionId, at.runId, at.toolCallId);
+    if (transcript.outbox.some((message) => message.id === id)) return id;
+    if (transcript.items.some((item) => item.idempotencyKey === `${id}:user`))
+      throw new Error("That question has an answer.");
+    const card = selectLateQuestions(transcript).find(
+      (each) => each.runId === at.runId && each.toolCallId === at.toolCallId,
+    );
+    if (!card || card.state === "closed") throw new Error("That question is no longer open.");
+    const text = lateQuestionMessage(card, choice, (each) => this.scrub(each));
+    return this.queueMessage(key, text, {}, undefined, undefined, undefined, id);
   }
 
   /** Remembers which questions asked are `needs_`, so their expiry can be told (bounded). */
   private noteNeedsQuestion(record: RawRecord): void {
-    const id = record.id;
-    const key = record.sessionKey;
     const first = asRecord((Array.isArray(record.questions) ? record.questions : [])[0]);
-    const runId = record.runId;
     const questionId = typeof first?.questionId === "string" ? first.questionId : null;
-    if (typeof id !== "string" || typeof key !== "string" || typeof runId !== "string") return;
+    if (typeof record.id !== "string" || typeof record.sessionKey !== "string") return;
     if (questionKind(questionId) !== "needs") return;
-    this.needsQuestions.set(id, { key, id: openQuestionId(runId, questionId!) });
+    this.needsQuestions.set(record.id, record.sessionKey);
     while (this.needsQuestions.size > 64)
       this.needsQuestions.delete(this.needsQuestions.keys().next().value as string);
   }
@@ -9234,10 +9273,20 @@ export class ClawtrateClient {
       );
       if (generation !== this.generation) return;
       const kept = answer?.status === "ok" ? "gateway" : "device";
-      const raw =
-        kept === "gateway"
-          ? asRecord(answer?.entries)?.[OPEN_QUESTIONS_PREF_KEY]
-          : JSON.parse((await this.host.storage.get(OPEN_QUESTIONS_PREF_KEY)) ?? "null");
+      let raw: unknown = null;
+      if (kept === "gateway") {
+        const entries = asRecord(answer?.entries);
+        raw =
+          entries && Object.hasOwn(entries, OPEN_QUESTIONS_PREF_KEY)
+            ? entries[OPEN_QUESTIONS_PREF_KEY]
+            : null;
+      } else {
+        try {
+          raw = JSON.parse((await this.host.storage.get(OPEN_QUESTIONS_PREF_KEY)) ?? "null");
+        } catch {
+          raw = null;
+        }
+      }
       this.setOpenQuestions(kept, parseOpenQuestions(raw));
     } catch (error) {
       this.logFailure("warn", "users.prefs.get", error);
@@ -9254,18 +9303,34 @@ export class ClawtrateClient {
       for (const key of Object.keys(this.state.transcripts)) this.reconcileOpenQuestionsOf(key);
   }
 
-  /** One change to the hint, under a compare-and-set against what the gateway holds. */
+  /** A task's session as its list row says, or undefined when the list doesn't hold it. */
+  private rowSession(key: string): string | null | undefined {
+    const row = this.rows.get(capId(key, MAX_ID_CHARS));
+    if (!row) return undefined;
+    return typeof row.sessionId === "string" ? row.sessionId : null;
+  }
+
+  /**
+   * One change to the hint, under a compare-and-set against what the gateway holds. Entries a list
+   * row says belong to another session of their task go with it. Nothing is written when the
+   * change and those leave it as it was.
+   */
   private async changeOpenQuestions(
     change: (open: OpenQuestion[]) => OpenQuestion[] | null,
   ): Promise<void> {
     const kept = this.state.openQuestions?.kept ?? null;
     if (kept === null || this.options.readOnly || !this.holds(WRITE_SCOPE)) return;
+    const next = (open: OpenQuestion[]) => {
+      const changed = change(open) ?? open;
+      const fresh = withoutStale(changed, (key) => this.rowSession(key));
+      return fresh.length === open.length && changed === open ? null : fresh;
+    };
     try {
       if (kept === "device") {
-        const next = change(this.state.openQuestions?.open ?? []);
-        if (next === null) return;
-        await this.host.storage.set(OPEN_QUESTIONS_PREF_KEY, JSON.stringify({ open: next }));
-        this.setOpenQuestions("device", next);
+        const open = next(this.state.openQuestions?.open ?? []);
+        if (open === null) return;
+        await this.host.storage.set(OPEN_QUESTIONS_PREF_KEY, JSON.stringify({ open }));
+        this.setOpenQuestions("device", open);
         return;
       }
       for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -9277,15 +9342,16 @@ export class ClawtrateClient {
         const raw = Object.hasOwn(entries, OPEN_QUESTIONS_PREF_KEY)
           ? entries[OPEN_QUESTIONS_PREF_KEY]
           : null;
-        const next = change(parseOpenQuestions(raw));
-        if (next === null) return this.setOpenQuestions("gateway", parseOpenQuestions(raw));
+        const now = parseOpenQuestions(raw);
+        const open = next(now);
+        if (open === null) return this.setOpenQuestions("gateway", now);
         const result = asRecord(
           await this.request("users.prefs.set", {
-            entries: { [OPEN_QUESTIONS_PREF_KEY]: { open: next } },
+            entries: { [OPEN_QUESTIONS_PREF_KEY]: { open } },
             expectedEntries: { [OPEN_QUESTIONS_PREF_KEY]: raw },
           }),
         );
-        if (result?.status === "ok") return this.setOpenQuestions("gateway", next);
+        if (result?.status === "ok") return this.setOpenQuestions("gateway", open);
         if (result?.status !== "conflict") return;
       }
     } catch (error) {
@@ -9294,27 +9360,24 @@ export class ClawtrateClient {
   }
 
   /**
-   * Keeps the hint in step with a conversation's own record each time that record changes: the one
-   * reconciliation that adds and removes entries, apart from any press.
+   * Keeps a task's entry in the hint in step with its conversation's own record each time that
+   * record changes: open while one of its late `needs_` cards is, in the session the record is of.
    */
   private reconcileOpenQuestionsOf(key: string): void {
     const hint = this.state.openQuestions;
     const transcript = this.state.transcripts[key];
-    if (!transcript || !hint || hint.kept === null) return;
-    const all = transcript.runs.flatMap((run) =>
-      run.steps.flatMap((step) => {
-        const first = asRecord((Array.isArray(step.args?.questions) ? step.args.questions : [])[0]);
-        return step.toolName === "ask_user" && typeof first?.id === "string"
-          ? [openQuestionId(run.id, first.id.trim())]
-          : [];
-      }),
-    );
-    const open = selectLateQuestions(transcript)
-      .filter((card) => card.state === "open")
-      .map((card) => openQuestionId(card.runId, card.questions[0]!.id));
+    if (!transcript || !hint || hint.kept === null || !transcript.sessionId) return;
+    const session = transcript.sessionId;
+    const open = selectLateQuestions(transcript).some((card) => card.state === "open");
     const now = this.now();
-    if (reconcileOpenQuestions(hint.open, key, open, all, now) !== null)
-      void this.changeOpenQuestions((each) => reconcileOpenQuestions(each, key, open, all, now));
+    if (reconcileOpenQuestion(hint.open, key, session, open, now) !== null)
+      void this.changeOpenQuestions((each) => reconcileOpenQuestion(each, key, session, open, now));
+  }
+
+  /** The app reset, deleted or archived a task: its entry goes in the same step. */
+  private forgetOpenQuestion(key: string): void {
+    if (this.state.openQuestions?.open.some((entry) => entry.key === key))
+      void this.changeOpenQuestions((each) => each.filter((entry) => entry.key !== key));
   }
 
   /**
@@ -15273,7 +15336,12 @@ export class ClawtrateClient {
         if (task.status !== "running") this.waiting.settle(task.key, task.updatedAt);
         // A run the row says started after a failure: the failure is no longer the latest (#664).
         this.waiting.settleFailure(task.key, numberOr(this.rows.get(task.key)?.startedAt));
-        const open = openQuestionOf(this.state.openQuestions?.open ?? [], task.key);
+        // Believed only for the session its list row shows.
+        const open = openQuestionOf(
+          this.state.openQuestions?.open ?? [],
+          task.key,
+          this.rowSession(task.key),
+        );
         const waiting =
           this.waiting.waitingFor(task.key) ??
           (open && task.status !== "running"
@@ -16353,11 +16421,14 @@ export class ClawtrateClient {
         // Read from the runs as they were, told once the transcript records the closure.
         const closed = this.questionClosures(id, payload.status);
         // A `needs_` question that ran out unanswered: its task waits for the person.
-        const needs = this.needsQuestions.get(id);
-        if (needs !== undefined && payload.status === "expired")
+        const needsKey = this.needsQuestions.get(id);
+        const needsSession = needsKey !== undefined ? this.rowSession(needsKey) : null;
+        if (needsKey !== undefined && needsSession && payload.status === "expired") {
+          const now = this.now();
           void this.changeOpenQuestions((open) =>
-            addOpenQuestion(open, { ...needs, since: this.now() }),
+            reconcileOpenQuestion(open, needsKey, needsSession, true, now),
           );
+        }
         const before = this.keptKeys();
         if (this.waiting.onQuestionResolved(id)) this.publishTasks(before);
         for (const [key, activity] of [...this.foreign.entries()]) {
@@ -17392,9 +17463,13 @@ export class ClawtrateClient {
     key: string,
     options: { stop?: boolean; owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<ArchiveResult> {
-    return archiveTask(await this.settleTaskWrite(options.owner ?? null, options.stamp), key, {
-      stop: options.stop === true,
-    });
+    const result = await archiveTask(
+      await this.settleTaskWrite(options.owner ?? null, options.stamp),
+      key,
+      { stop: options.stop === true },
+    );
+    this.forgetOpenQuestion(key);
+    return result;
   }
 
   /** With `stamp`, as for `archiveTask`. */
@@ -17411,6 +17486,7 @@ export class ClawtrateClient {
     options: { owner?: object; stamp?: GatewayStamp } = {},
   ): Promise<void> {
     await deleteTask(await this.settleTaskWrite(options.owner ?? null, options.stamp), key);
+    this.forgetOpenQuestion(key);
     // Its conversation is gone from the gateway: so are the pictures you sent in it, and the
     // title its first message made.
     this.dropDeletedPictures(({ task }) => task === key);

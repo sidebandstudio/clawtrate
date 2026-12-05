@@ -47,18 +47,14 @@ export type PlacementInput = Pick<TaskActivity, "runs" | "approvals" | "question
 };
 
 /**
- * Whether a late card is the gateway's question card of the same call: the same run and the same
- * questions' ids (the gateway's question names no tool call).
+ * Whether a late card is the gateway's question card of the same call: the gateway names its
+ * record after the run and the call (`askUserQuestionId`), so one record is one call's.
  */
 export function coversQuestion(
-  late: Pick<LateQuestion, "runId" | "questions">,
-  card: Pick<QuestionCard, "runId" | "questions">,
+  late: Pick<LateQuestion, "gatewayIds">,
+  card: Pick<QuestionCard, "id">,
 ): boolean {
-  return (
-    late.runId === card.runId &&
-    late.questions.length === card.questions.length &&
-    late.questions.every((each, index) => each.id === card.questions[index]?.id)
-  );
+  return late.gatewayIds.includes(card.id);
 }
 
 /** Only T3 Code calls get a card of their own; other tool servers' calls stay steps. */
@@ -109,7 +105,10 @@ export function placeCards(
   for (const card of selected.botMessages) pushCall(card, "bot-message");
   for (const card of codingCalls(selected)) pushCall(card, "t3-code");
   for (const card of startedTasks) pushCall(card, "started-task");
-  for (const card of lateQuestions)
+  // A late card gives way to a pending gateway card of its own call; an ended one to the late card.
+  const pending = input.questions.filter((card) => card.status === "pending");
+  for (const card of lateQuestions) {
+    if (pending.some((each) => coversQuestion(card, each))) continue;
     arrivals.push({
       at: timeOf(card.askedAt),
       kind: 0,
@@ -117,7 +116,7 @@ export function placeCards(
       runId: card.runId,
       ref: { kind: "late-question", id: card.id },
     });
-  // The gateway's card of a question whose wait is over gives way to the late card of its call.
+  }
 
   input.approvals.forEach((card, order) =>
     arrivals.push({

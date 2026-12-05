@@ -3,6 +3,7 @@
 // snapshots and sends commands. Transport is IPC in Electron and a WebSocket on the web.
 
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import type { LateChoice } from "./late-questions.ts";
 import { asRecord } from "./mapping.ts";
 import type {
   TaskModelPatch,
@@ -255,15 +256,18 @@ export type BridgeCommand =
       replyToId?: string;
     }
   /**
-   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message in
-   * fixed words, which core writes from the question's own record.
+   * Answer, or skip, a question whose wait is over (`late-questions.ts`): one ordinary message,
+   * which core writes from the call's own record. It names the gateway, session, run and call the
+   * card was drawn from; core refuses it anywhere else.
    */
   | {
       type: "answerLateQuestion";
       key: string;
-      stepId: string;
-      questionIndex: number;
-      choice: { option: number } | { text: string } | "skip";
+      sessionId: string;
+      runId: string;
+      toolCallId: string;
+      choice: LateChoice;
+      stamp: GatewayStamp;
     }
   /** Add, or with `remove` take back, this person's reaction on a message the task shows (F-283). */
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
@@ -333,7 +337,14 @@ export type BridgeCommand =
       answers: Record<string, QuestionAnswer[]>;
       stamp?: GatewayStamp;
     }
-  | { type: "dismissQuestion"; key: string; questionId: string; stamp?: GatewayStamp }
+  /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
+  | {
+      type: "dismissQuestion";
+      key: string;
+      questionId: string;
+      stamp?: GatewayStamp;
+      skip?: true;
+    }
   /**
    * Allow once, deny, or a standing allow; `expiresInDays` only with
    * `allow-always`. An approval whose text was cut is allowed only with the
@@ -2478,29 +2489,37 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     }
     case "answerLateQuestion": {
-      const index = command.questionIndex;
-      if (typeof index !== "number" || !Number.isInteger(index) || index < 0 || index > 2)
-        throw new Error("invalid question");
       const raw = command.choice;
-      let choice: { option: number } | { text: string } | "skip";
+      let choice: LateChoice;
       if (raw === "skip") choice = "skip";
       else {
-        const given = asRecord(raw);
-        if (
-          typeof given?.option === "number" &&
-          Number.isInteger(given.option) &&
-          given.option >= 0
-        )
-          choice = { option: given.option };
-        else if (typeof given?.text === "string") choice = { text: messageText(given.text) };
-        else throw new Error("invalid answer");
+        const given = asRecord(raw)?.answers;
+        if (!Array.isArray(given) || given.length < 1 || given.length > 3)
+          throw new Error("invalid answer");
+        choice = {
+          answers: given.map((each) => {
+            const answer = asRecord(each);
+            if (
+              typeof answer?.option === "number" &&
+              Number.isInteger(answer.option) &&
+              answer.option >= 0 &&
+              answer.option < 4
+            )
+              return { option: answer.option };
+            if (typeof answer?.text === "string") return { text: messageText(answer.text) };
+            throw new Error("invalid answer");
+          }),
+        };
       }
+      if (command.stamp === undefined) throw new Error("invalid gateway");
       return {
         type: "answerLateQuestion",
         key: sessionKey(command.key),
-        stepId: id(command.stepId, "step id"),
-        questionIndex: index,
+        sessionId: id(command.sessionId, "session id"),
+        runId: id(command.runId, "run id"),
+        toolCallId: id(command.toolCallId, "tool call id"),
         choice,
+        stamp: gatewayStampOf(command.stamp),
       };
     }
     case "setTurnLimit":
@@ -2637,6 +2656,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
+        ...(command.skip === true ? { skip: true as const } : {}),
       };
     case "resolveApproval": {
       const decision = command.decision;
@@ -3787,11 +3807,11 @@ class ViewerSession implements BridgeSession {
       }
       case "answerLateQuestion":
         return {
-          messageId: client.answerLateQuestion(
+          messageId: await client.answerLateQuestion(
             this.mine(command.key),
-            command.stepId,
-            command.questionIndex,
+            { sessionId: command.sessionId, runId: command.runId, toolCallId: command.toolCallId },
             command.choice,
+            command.stamp,
           ),
         };
       case "retryMessage":
@@ -3887,6 +3907,7 @@ class ViewerSession implements BridgeSession {
         return client.dismissQuestion(this.mine(command.key), command.questionId, {
           owner: command.stamp ? (this.open.get(command.key) ?? owner) : owner,
           ...(command.stamp ? { stamp: command.stamp } : {}),
+          ...(command.skip ? { skip: true } : {}),
         });
       case "resolveApproval":
         return client.resolveApproval(

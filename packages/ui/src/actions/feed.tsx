@@ -159,7 +159,7 @@ function runOfItem(
 }
 
 type CardsFor = {
-  card: (callId: string) => CardRef | null;
+  card: (callId: string, runId: string | null) => CardRef | null;
   approvals: (callId: string) => CardRef[];
   /**
    * The question card an `ask_user` call asked, by the gateway's question id
@@ -183,7 +183,7 @@ function callEntries(
   cards: CardsFor,
   runId: string | null,
 ): FeedEntry<FeedRef>[] {
-  const card = cards.card(callId);
+  const card = cards.card(callId, runId);
   const out: FeedEntry<FeedRef>[] = [];
   if (card && cards.taken.has(refKey(card))) return out;
   if (card) cards.taken.add(refKey(card));
@@ -686,13 +686,16 @@ export function ActionScope({
           : ref.kind === "question"
             ? (transcript.questions.find((card) => card.id === ref.id)?.createdAt ?? null)
             : null,
-      card: (callId) => {
+      card: (callId, runId) => {
         const message = selected.botMessages.find((card) => card.toolCallId === callId);
         if (message) return { kind: "bot-message", id: message.id };
         const started = startedTasks.find((card) => card.toolCallId === callId);
         if (started) return { kind: "started-task", id: started.id };
-        // A question past the gateway's wait is its late card, drawn from the call itself.
-        const late = lateQuestions.find((card) => card.toolCallId === callId);
+        // A question past the gateway's wait is its late card, drawn from the call itself: by its
+        // run and call, since a call's id can repeat in another run.
+        const late = lateQuestions.find(
+          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
+        );
         if (late) return { kind: "late-question", id: late.id };
         // A T3 Code call is its card once the card is drawn, and nothing else.
         const coding = t3.find((card) => card.toolCallId === callId);
@@ -704,12 +707,18 @@ export function ActionScope({
           .filter((card) => card.toolCallId === callId)
           .map((card) => ({ kind: "approval" as const, id: card.id })),
       question: (callId, runId) => {
-        if (lateQuestions.some((late) => late.toolCallId === callId)) return null;
         const card = transcript.questions.find((q) =>
           [q.runId, runId, transcript.sessionKey].some(
             (identity) => identity && q.id === askUserQuestionId(identity, callId),
           ),
         );
+        // The gateway's ended card of a call that has a late card gives way to it.
+        if (
+          card &&
+          card.status !== "pending" &&
+          lateQuestions.some((late) => coversQuestion(late, card))
+        )
+          return null;
         return card ? { kind: "question", id: card.id } : null;
       },
       questions: (runId) =>

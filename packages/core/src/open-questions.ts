@@ -1,83 +1,107 @@
 // "Waiting for you" for a task whose `needs_` question outlived the gateway's wait
 // (`late-questions.ts`). Once the gateway's question has ended, nothing the task list reads says a
 // question is open, so the app keeps a hint with the person's preferences on the gateway
-// (`users.prefs`, key `clawtrate.openQuestions`): each open question's task and its gateway id.
-// It is a hint for the list and nothing else. The card is always drawn from the conversation's own
-// record, and when the hint and the record disagree, the record wins the moment the task is open:
-// the same reconciliation adds and removes entries, on every path, apart from any press.
+// (`users.prefs`, key `clawtrate.openQuestions`): one entry a task, `{ key, session, since }`, the
+// task's key, the gateway's own session id for it and a time. Nothing the bot wrote is in it.
 //
-// It can be wrong in three ways: no device of the person's was connected when the question ended
-// (the task shows waiting only once it is opened here); it was answered from another app (it shows
-// waiting until it is opened here); a connection with no user profile keeps it on the device.
+// It is believed only for the same session: a list row whose session id differs is not waiting,
+// and the entry goes at the next write. The card is always drawn from the conversation's own
+// record, and the same reconciliation adds and removes a task's entry whenever that record
+// changes. It can be wrong in two ways: no device of the person's was connected when the question
+// ended (the task shows waiting once it is opened here), or it was answered from another app (it
+// shows waiting until it is opened here). A connection with no user profile keeps it on the device.
+
+import { utf8Bytes } from "./bytes.ts";
 
 export const OPEN_QUESTIONS_PREF_KEY = "clawtrate.openQuestions";
-/** Entries kept, the oldest dropped first: about 4 KiB, the gateway's bound for one preference. */
-export const MAX_OPEN_QUESTIONS = 30;
+/** The stored value's size in UTF-8, well under the gateway's 4,096-byte bound for a preference. */
+export const MAX_OPEN_QUESTIONS_BYTES = 3_584;
+/** Entries a stored value can hold at most, whatever their size (the state's bound). */
+export const MAX_OPEN_QUESTIONS = 64;
 
-/**
- * One open question: its task's key, its id (`openQuestionId`), and when it was seen open. The
- * gateway's question record names its run and its questions but not the tool call, so a question
- * is known by its run and its first question's id, which both the record and the call carry.
- */
-export type OpenQuestion = { key: string; id: string; since: number };
+export type OpenQuestion = { key: string; session: string; since: number };
 
 const KEY = /^agent:[^\s]{1,400}$/;
-const ID = /^[^\s]{1,400}$/;
+const SESSION = /^[^\s]{1,200}$/;
 
-/** A question's id in the hint: its run and its first question's `id`. */
-export const openQuestionId = (runId: string, questionId: string) => `${runId}/${questionId}`;
+const plain = (value: unknown): value is Record<string, unknown> => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+};
+const own = (record: Record<string, unknown>, name: string): unknown =>
+  Object.hasOwn(record, name) ? record[name] : undefined;
 
-/** The hint as the gateway keeps it; anything else in it is dropped. */
+/** The stored value's size, as the gateway measures it. */
+export const openQuestionsBytes = (open: OpenQuestion[]) =>
+  utf8Bytes(JSON.stringify({ open })).length;
+
+/** The hint as the gateway keeps it: own fields of plain records, exact kinds; the rest dropped. */
 export function parseOpenQuestions(raw: unknown): OpenQuestion[] {
-  const list = Array.isArray((raw as { open?: unknown } | null)?.open)
-    ? ((raw as { open: unknown[] }).open as unknown[])
-    : [];
+  const list = plain(raw) ? own(raw, "open") : undefined;
+  if (!Array.isArray(list)) return [];
   const out: OpenQuestion[] = [];
   for (const each of list) {
-    const entry = each as Partial<OpenQuestion> | null;
+    if (out.length >= MAX_OPEN_QUESTIONS || !plain(each)) continue;
+    const key = own(each, "key");
+    const session = own(each, "session");
+    const since = own(each, "since");
     if (
-      typeof entry?.key === "string" &&
-      KEY.test(entry.key) &&
-      typeof entry.id === "string" &&
-      ID.test(entry.id) &&
-      typeof entry.since === "number" &&
-      Number.isFinite(entry.since) &&
-      !out.some((kept) => kept.id === entry.id)
+      typeof key === "string" &&
+      KEY.test(key) &&
+      typeof session === "string" &&
+      SESSION.test(session) &&
+      typeof since === "number" &&
+      Number.isFinite(since) &&
+      !out.some((kept) => kept.key === key) &&
+      openQuestionsBytes([...out, { key, session, since }]) <= MAX_OPEN_QUESTIONS_BYTES
     )
-      out.push({ key: entry.key, id: entry.id, since: entry.since });
+      out.push({ key, session, since });
   }
-  return out.slice(-MAX_OPEN_QUESTIONS);
+  return out;
 }
 
 /**
- * The hint with one task's entries made what its record says: `open` are the gateway ids of its
- * open questions now, `seen` every question its loaded record holds. An entry for a question the
- * record doesn't hold (an earlier page not loaded) stays. Null when nothing changes.
+ * The hint with one task's entry made what its record says: `open` while it has an open question
+ * in session `session`. An entry of another session is replaced; a new one is added only while it
+ * fits, never by dropping another. Null when nothing changes.
  */
-export function reconcileOpenQuestions(
+export function reconcileOpenQuestion(
   hint: OpenQuestion[],
   key: string,
-  open: string[],
-  seen: string[],
+  session: string,
+  open: boolean,
   now: number,
 ): OpenQuestion[] | null {
+  const mine = hint.find((entry) => entry.key === key);
+  if (open && mine?.session === session) return null;
+  if (!open && !mine) return null;
   const others = hint.filter((entry) => entry.key !== key);
-  const mine = hint.filter((entry) => entry.key === key);
-  const kept = mine.filter((entry) => open.includes(entry.id) || !seen.includes(entry.id));
-  const added = open
-    .filter((id) => !mine.some((entry) => entry.id === id))
-    .map((id) => ({ key, id, since: now }));
-  if (kept.length === mine.length && added.length === 0) return null;
-  return [...others, ...kept, ...added].slice(-MAX_OPEN_QUESTIONS);
+  if (!open) return others;
+  if (!KEY.test(key) || !SESSION.test(session)) return mine ? others : null;
+  const next = [...others, { key, session, since: now }];
+  if (next.length > MAX_OPEN_QUESTIONS || openQuestionsBytes(next) > MAX_OPEN_QUESTIONS_BYTES)
+    return mine ? others : null;
+  return next;
 }
 
-/** The hint with one question added, as when the gateway says it ended unanswered. */
-export function addOpenQuestion(hint: OpenQuestion[], entry: OpenQuestion): OpenQuestion[] | null {
-  if (hint.some((each) => each.id === entry.id)) return null;
-  return [...hint, entry].slice(-MAX_OPEN_QUESTIONS);
+/** The hint without the entries a list row says belong to another session of their task. */
+export function withoutStale(
+  hint: OpenQuestion[],
+  sessionOf: (key: string) => string | null | undefined,
+): OpenQuestion[] {
+  return hint.filter((entry) => {
+    const session = sessionOf(entry.key);
+    return session === undefined || session === null || session === entry.session;
+  });
 }
 
-/** The oldest open question of a task, which its row's "Waiting for you" counts from. */
-export function openQuestionOf(hint: OpenQuestion[], key: string): OpenQuestion | null {
-  return hint.find((entry) => entry.key === key) ?? null;
+/** A task's entry, when it is for the session its row shows: what its "Waiting for you" counts from. */
+export function openQuestionOf(
+  hint: OpenQuestion[],
+  key: string,
+  session: string | null | undefined,
+): OpenQuestion | null {
+  const entry = hint.find((each) => each.key === key);
+  return entry && session && entry.session === session ? entry : null;
 }

@@ -1927,7 +1927,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   sidebar,
   openQuestions: object<NonNullable<ClawtrateState["openQuestions"]>>()({
     kept: ENUM,
-    open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, id: ID, since: NUMBER })),
+    open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
   }),
   computer: COMPUTER,
   setup,

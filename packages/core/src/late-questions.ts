@@ -3,20 +3,46 @@
 // the question's `id`, which the gateway keeps as written:
 // - `needs_…`: it can't go on without the answer. With none, the bot stops and says it is waiting;
 //   the card stays open, with its options and field, for as long as it takes.
-// - `default_…`: it goes ahead with its first option after the hour, and the card says so.
-// - anything else: a question that ran out says how long it waited and that the bot went on.
+// - `default_…`: it goes ahead with its first option after the wait, and the card says so.
+// - anything else: a question that ran out says how long it waited.
 // All of it rests on the bot following the guide: stock OpenClaw enforces none of it.
 //
-// A question whose wait is over is answered with an ordinary message in fixed words, naming the
-// question and the answer (or the skip): one press, one message. The card is drawn from the
-// conversation's own record of the call, so it survives a restart of the app or the gateway, and
-// it counts as answered when the conversation holds such a message after the question. Nothing is
-// stored beside it. The question's text in that message is the bot's, sent through the client's
-// held-credential scrub, so a credential in it reads `[credential]`; the match allows for that.
+// A card's state is read from the order of the conversation's own record and nothing else: it is
+// open while no message of the person's follows its call, and closed for good once one does,
+// whatever that message says. Nothing here reads a message's words or compares times with it. A
+// press sends one ordinary message whose id (the gateway's `idempotencyKey`) is fixed by the call,
+// from opaque ids the gateway made, so every press of the same card is the same message.
+//
+// A call is late only on positive evidence that its wait ran out: the gateway's own question record
+// for that call said `expired`, or, where this client never saw how it ended, the call lasted at
+// least its wait (a dismissal ends it sooner, with the same `no_answer`). The gateway names its
+// question record after the run and the call (`askUserQuestionId`), so a record pairs with exactly
+// one call.
 
+import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import { isTerminal, type OutgoingMessage, type Run, type Step } from "./runs.ts";
+import {
+  isTerminal,
+  type OutgoingMessage,
+  type OutgoingStatus,
+  type QuestionCard,
+  type Run,
+  type Step,
+} from "./runs.ts";
 import type { TranscriptItem } from "./types.ts";
+
+/**
+ * The id the gateway gives the question an `ask_user` call asks: `ask_` and
+ * the first 32 hex characters of SHA-256 over its run id (else its session
+ * key), a NUL, and the call's id (OpenClaw 2026.10.6 `buildAskUserQuestionId`); in this file, beside
+ * what pairs a record with its call, so it loads before the actions it never needs.
+ * It is computed before the call's input is checked, and the question is
+ * registered only when the input is valid: a call that failed first has no
+ * question, and a question is matched to its call by this id, never by order.
+ */
+export function askUserQuestionId(runIdOrSessionKey: string, toolCallId: string): string {
+  return `ask_${sha256Hex(utf8Bytes(`${runIdOrSessionKey.trim()}\0${toolCallId}`)).slice(0, 32)}`;
+}
 
 export type QuestionKind = "needs" | "default" | "plain";
 
@@ -25,90 +51,49 @@ export function questionKind(id: string | null | undefined): QuestionKind {
   return id?.startsWith("needs_") ? "needs" : id?.startsWith("default_") ? "default" : "plain";
 }
 
-/** The free text the X answers a live question with: a skip, in the person's own words. */
+/** The free text the X answers a live `needs_` question with: a skip, in the person's own words. */
 export const SKIP_ANSWER = "Skipped. Don't do anything that needed my answer.";
-const LATE_OPENING = "About your question ";
-
-/** The late answer, as the person's own message. */
-export function lateAnswerText(question: string, answer: string): string {
-  return `${LATE_OPENING}"${question}": ${answer}`;
-}
-
-/** The late skip, as the person's own message. */
-export function lateSkipText(question: string): string {
-  return lateAnswerText(question, "skipped. Don't do anything that needed my answer.");
-}
-
-/**
- * The one message a press on a late card sends: the question as the bot wrote it and the answer (a
- * shown option by its place, typed text, or the skip), the bot's words through `scrub`, the
- * client's held-credential scrub.
- */
-export function lateQuestionMessage(
-  card: LateQuestion,
-  questionIndex: number,
-  choice: { option: number } | { text: string } | "skip",
-  scrub: (text: string) => string,
-): string {
-  const item = card.questions[questionIndex];
-  if (!item) throw new Error("That question is no longer here.");
-  if (card.answers[questionIndex] !== null) throw new Error("That question has an answer.");
-  const question = scrub(item.question);
-  if (choice === "skip") return lateSkipText(question);
-  if ("option" in choice) {
-    const label = item.options[choice.option];
-    if (label === undefined) throw new Error("The card shows no such option.");
-    return lateAnswerText(question, scrub(label));
-  }
-  const own = choice.text.trim();
-  if (!own) throw new Error("Choose or type an answer.");
-  return lateAnswerText(question, own);
-}
-
-/** Whether a live question was answered with the skip, every question of it. */
-export function isSkipAnswer(answers: Record<string, string[]> | null | undefined): boolean {
-  const values = Object.values(answers ?? {});
-  return values.length > 0 && values.every((each) => each.length === 1 && each[0] === SKIP_ANSWER);
-}
+const SKIPPED = "skipped. Don't do anything that needed my answer.";
 
 /** The gateway's own wait limits for `ask_user` (all pinned versions): 30 s to an hour, 15 min. */
 const MIN_WAIT_S = 30;
 const MAX_WAIT_S = 3600;
 const DEFAULT_WAIT_S = 900;
+/** A timer fires at its time or after it; this much is allowed for the call's own timestamps. */
+const WAIT_SLACK_MS = 1_000;
 
+/** What an `ask_user` call keeps of its arguments (`projectAskUser`), as the card reads them. */
 export type LateQuestionItem = { id: string; question: string; options: string[] };
 
 export type LateQuestionState =
-  /** A `needs_` question nobody answered: open, with its options and field. */
+  /** A `needs_` question with no message of the person's after it: open, options and field. */
   | "open"
-  /** A `default_` question nobody answered: the bot went with its first option. */
+  /** A `default_` one: the bot said it would go with its first option. It still takes an answer. */
   | "went-default"
-  /** Any other question nobody answered: the bot carried on without one. */
+  /** Any other: the bot was free to carry on. It still takes an answer. */
   | "carried-on"
-  /** Answered late, in a message after it. */
-  | "answered"
-  /** Skipped late, in a message after it. */
-  | "skipped";
+  /** A message of the person's follows it: one line, nothing offered. */
+  | "closed";
 
 export type LateQuestion = {
-  /** `late:<step id>`; one card per call. */
+  /** `late:<run>:<call>`; one card per call. */
   id: string;
-  stepId: string;
-  toolCallId: string | null;
   runId: string;
+  toolCallId: string;
+  stepId: string;
   kind: QuestionKind;
   questions: LateQuestionItem[];
   /** How long the gateway waited, from the call's own `timeoutSeconds` as the gateway takes it. */
   waitMs: number;
-  /** Per question, in order: its late answer's words, `skipped`, or null while it has none. */
-  answers: Array<string | "skipped" | null>;
   state: LateQuestionState;
   askedAt: number | null;
+  /** The ids the gateway's question record of this call can have (`askUserQuestionId`). */
+  gatewayIds: string[];
 };
 
 const str = (value: unknown) => (typeof value === "string" ? value : null);
 
-/** The call's questions, as the bot wrote them: only their ids, sentences and options' labels. */
+/** The call's questions, as kept: ids, sentences and options' labels. */
 function itemsOf(args: RawRecord | null | undefined): LateQuestionItem[] {
   const list = Array.isArray(args?.questions) ? args.questions : [];
   return list.flatMap((raw) => {
@@ -116,8 +101,7 @@ function itemsOf(args: RawRecord | null | undefined): LateQuestionItem[] {
     const question = str(item?.question)?.trim();
     if (!item || !question) return [];
     const options = (Array.isArray(item.options) ? item.options : [])
-      // As the bot wrote them, `{label}`, or as the step keeps them, the label alone.
-      .map((option) => (str(option) ?? str(asRecord(option)?.label))?.trim())
+      .map((option) => str(option)?.trim())
       .filter((label): label is string => !!label);
     return [{ id: str(item.id)?.trim() ?? "", question, options }];
   });
@@ -137,139 +121,181 @@ function outcomeOf(step: Step): string | null {
   }
 }
 
-/** Whether a sent question's text, scrubbed, can be this question's: each `[credential]` a gap. */
-function sameQuestion(sent: string, question: string): boolean {
-  if (sent === question) return true;
-  const parts = sent.split("[credential]");
-  if (parts.length === 1) return false;
-  let at = 0;
-  for (const [index, part] of parts.entries()) {
-    const found = index === 0 ? (question.startsWith(part) ? 0 : -1) : question.indexOf(part, at);
-    if (found === -1) return false;
-    at = found + part.length;
-  }
-  return question.endsWith(parts.at(-1)!);
-}
+/** A message of the person's still on its way: it follows everything history holds. */
+const ON_ITS_WAY: ReadonlySet<OutgoingStatus> = new Set<OutgoingStatus>([
+  "awaiting-access",
+  "held",
+  "queued",
+  "sending",
+  "sent",
+  "checking",
+  "unconfirmed",
+  "unknown",
+]);
 
-type LaterMessage = { at: number; text: string };
-
-/** The person's messages, history's and those still on their way, with when each was written. */
-function personMessages(items: TranscriptItem[], outbox: OutgoingMessage[]): LaterMessage[] {
-  const sent = items
-    .filter((item) => item.role === "user")
-    .map((item) => ({
-      at: item.timestamp ?? Number.POSITIVE_INFINITY,
-      text: item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(""),
-    }));
-  return [...sent, ...outbox.map((message) => ({ at: message.createdAt, text: message.text }))];
-}
-
-/** A late reply's sentence and answer, when a message is one. */
-function lateReply(text: string): { question: string; answer: string } | null {
-  if (!text.startsWith(`${LATE_OPENING}"`)) return null;
-  const end = text.indexOf('": ', LATE_OPENING.length + 1);
-  if (end === -1) return null;
-  return { question: text.slice(LATE_OPENING.length + 1, end), answer: text.slice(end + 3) };
+/** The wait the gateway took for a call: its `timeoutSeconds`, clamped as the gateway clamps it. */
+function waitOf(args: RawRecord | null | undefined): number {
+  const given = Number(args?.timeoutSeconds);
+  const seconds = Number.isInteger(given)
+    ? Math.min(MAX_WAIT_S, Math.max(MIN_WAIT_S, given))
+    : DEFAULT_WAIT_S;
+  return seconds * 1000;
 }
 
 /**
- * The questions of a conversation whose wait is over with no answer from the gateway, as cards: an
- * `ask_user` call the gateway answered `no_answer`, or that has no result in a run that ended. A
- * call still waiting is the gateway's question card, not this. Each late reply answers the newest
- * question with its sentence asked before it, once.
+ * The questions of a conversation whose wait ran out, as cards. One pass over the record: where
+ * each call sits among the items, and where the person's last message does.
  */
 export function selectLateQuestions(input: {
+  sessionKey: string;
   runs: Run[];
   items: TranscriptItem[];
   outbox: OutgoingMessage[];
+  questions: QuestionCard[];
 }): LateQuestion[] {
-  const asked: Array<{ step: Step; run: Run; items: LateQuestionItem[] }> = [];
+  // Where each call is in the record: by its run and call, or by the call alone for a row that
+  // names no run. The first place a call is seen is its place.
+  const callAt = new Map<string, number>();
+  const itemAt = new Map<string, number>();
+  let lastPerson = -1;
+  input.items.forEach((item, index) => {
+    itemAt.set(item.id, index);
+    if (item.role === "user") lastPerson = index;
+    if (item.role !== "assistant") return;
+    for (const block of item.blocks) {
+      if (block.kind !== "tool-call") continue;
+      const at = item.runId ? `${item.runId}\0${block.callId}` : block.callId;
+      if (!callAt.has(at)) callAt.set(at, index);
+    }
+  });
+  // A message still on its way follows every call history holds.
+  const sending = input.outbox.some((message) => ON_ITS_WAY.has(message.status));
+  const records = new Map(input.questions.map((card) => [card.id, card]));
+  const out: LateQuestion[] = [];
   for (const run of input.runs)
     for (const step of run.steps) {
-      if (step.toolName !== "ask_user") continue;
-      const ended = step.status !== "running" && step.status !== "waiting";
-      const outcome = outcomeOf(step);
-      // Ended: only the gateway's own "no answer" (a refused call was never asked). Open: only in
-      // a run that ended, as a gateway restart leaves it.
-      const unanswered = ended ? outcome === "no_answer" : isTerminal(run.state);
-      if (!unanswered) continue;
+      if (step.toolName !== "ask_user" || !step.toolCallId) continue;
       const items = itemsOf(step.args);
-      if (items.length > 0) asked.push({ step, run, items });
+      // Fewer than two answers to choose from: never a question the gateway asked.
+      if (items.length === 0 || items.some((item) => item.options.length < 2)) continue;
+      const callId = step.toolCallId;
+      const gatewayIds = [
+        askUserQuestionId(run.id, callId),
+        askUserQuestionId(input.sessionKey, callId),
+      ];
+      const record = gatewayIds.map((id) => records.get(id)).find((card) => card !== undefined);
+      const kind = questionKind(items[0]!.id);
+      const waitMs = waitOf(step.args);
+      const ended = step.status !== "running" && step.status !== "waiting";
+      let late: boolean;
+      if (record && record.status !== "closed") late = record.status === "expired";
+      else if (ended)
+        late =
+          outcomeOf(step) === "no_answer" &&
+          step.startedAt !== null &&
+          step.endedAt !== null &&
+          step.endedAt - step.startedAt >= waitMs - WAIT_SLACK_MS;
+      // No result, in a run that ended without the person stopping it (a gateway restart).
+      else late = kind === "needs" && isTerminal(run.state) && run.state !== "stopped";
+      if (!late) continue;
+      const at =
+        callAt.get(`${run.id}\0${callId}`) ??
+        callAt.get(callId) ??
+        (run.anchorItemId !== null ? itemAt.get(run.anchorItemId) : undefined);
+      const followed = sending || (at !== undefined && lastPerson > at);
+      out.push({
+        id: `late:${run.id}:${callId}`,
+        runId: run.id,
+        toolCallId: callId,
+        stepId: step.id,
+        kind,
+        questions: items,
+        waitMs,
+        state: followed
+          ? "closed"
+          : kind === "needs"
+            ? "open"
+            : kind === "default"
+              ? "went-default"
+              : "carried-on",
+        askedAt: step.startedAt,
+        gatewayIds,
+      });
     }
-  // Newest question first, so a reply goes to the newest one asked before it.
-  const order = [...asked].sort((a, b) => (b.step.startedAt ?? 0) - (a.step.startedAt ?? 0));
-  const replies = personMessages(input.items, input.outbox)
-    .map((message) => ({ ...message, reply: lateReply(message.text) }))
-    .filter((message) => message.reply !== null);
-  const used = new Set<number>();
-  const answersOf = new Map<Step, Array<string | "skipped" | null>>();
-  for (const { step, items } of order) {
-    const answers = items.map((item) => {
-      const index = replies.findIndex(
-        (message, i) =>
-          !used.has(i) &&
-          message.at >= (step.startedAt ?? 0) &&
-          sameQuestion(message.reply!.question, item.question),
-      );
-      if (index === -1) return null;
-      used.add(index);
-      const answer = replies[index]!.reply!.answer;
-      return answer === "skipped. Don't do anything that needed my answer." ? "skipped" : answer;
-    });
-    answersOf.set(step, answers);
-  }
-  return asked.map(({ step, run, items }) => {
-    const kind = questionKind(items[0]!.id);
-    const answers = answersOf.get(step)!;
-    const given = Number(step.args?.timeoutSeconds);
-    const waitS = Number.isInteger(given)
-      ? Math.min(MAX_WAIT_S, Math.max(MIN_WAIT_S, given))
-      : DEFAULT_WAIT_S;
-    const state: LateQuestionState = answers.every((each) => each !== null)
-      ? answers.every((each) => each === "skipped")
-        ? "skipped"
-        : "answered"
-      : kind === "needs"
-        ? "open"
-        : kind === "default"
-          ? "went-default"
-          : "carried-on";
-    return {
-      id: `late:${step.id}`,
-      stepId: step.id,
-      toolCallId: step.toolCallId,
-      runId: run.id,
-      kind,
-      questions: items,
-      waitMs: waitS * 1000,
-      answers,
-      state,
-      askedAt: step.startedAt,
-    };
-  });
+  return out;
 }
 
 /**
- * A question's wait as a person says it: "40 seconds", "1 minute", "15 minutes", "1 hour".
+ * The id every press of a late card sends its message with, as the gateway's `idempotencyKey`:
+ * from the session's own id, the run and the call, all opaque ids the gateway made, hashed to a
+ * fixed length under every method's bound.
  */
-export function waitWords(ms: number): string {
-  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-  const seconds = Math.max(1, Math.round(ms / 1000));
-  if (seconds < 60) return count(seconds, "second");
-  if (seconds < 3600) return count(Math.round(seconds / 60), "minute");
-  return count(Math.round(seconds / 3600), "hour");
+export function lateAnswerId(sessionId: string, runId: string, toolCallId: string): string {
+  return `late-${sha256Hex(utf8Bytes(`${sessionId}\0${runId}\0${toolCallId}`)).slice(0, 32)}`;
 }
 
-/** The line under a late card whose bot went on; null for one that waits or was answered. */
+/** A press: every question's answer, a shown option by its place or typed text; or the skip. */
+export type LateChoice = { answers: Array<{ option: number } | { text: string }> } | "skip";
+
+/**
+ * The one message a press sends, the bot's words through `scrub`, the client's held-credential
+ * scrub. One question: `About your question "‹question›": ‹answer›`. Several: one line each under
+ * `About your questions:`. The skip says what it means.
+ */
+export function lateQuestionMessage(
+  card: Pick<LateQuestion, "questions">,
+  choice: LateChoice,
+  scrub: (text: string) => string,
+): string {
+  const answers = card.questions.map((item, index) => {
+    if (choice === "skip") return SKIPPED;
+    const given = choice.answers[index];
+    if (!given) throw new Error("Choose or type an answer to each question.");
+    if ("option" in given) {
+      const label = item.options[given.option];
+      if (label === undefined) throw new Error("The card shows no such option.");
+      return scrub(label);
+    }
+    const own = given.text.trim();
+    if (!own) throw new Error("Choose or type an answer to each question.");
+    return own;
+  });
+  if (choice !== "skip" && choice.answers.length !== card.questions.length)
+    throw new Error("Choose or type an answer to each question.");
+  const quoted = (index: number) => `"${scrub(card.questions[index]!.question)}"`;
+  if (card.questions.length === 1) return `About your question ${quoted(0)}: ${answers[0]}`;
+  return [
+    "About your questions:",
+    ...answers.map((answer, index) => `${quoted(index)}: ${answer}`),
+  ].join("\n");
+}
+
+/** A question's wait as a person says it: "40 seconds", "a minute", "15 minutes", "an hour". */
+export function waitWords(ms: number): string {
+  const count = (n: number, unit: string, one: string) => (n === 1 ? one : `${n} ${unit}s`);
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds < 60) return count(seconds, "second", "a second");
+  if (seconds < 3600) return count(Math.round(seconds / 60), "minute", "a minute");
+  return count(Math.round(seconds / 3600), "hour", "an hour");
+}
+
+/** The grey line under a card whose bot went on; null for one that waits or is closed. */
 export function lateQuestionLine(card: LateQuestion, botName: string): string | null {
   const wait = waitWords(card.waitMs);
-  if (card.state === "went-default") {
-    const first = card.questions[0]?.options[0];
-    return first
-      ? `No answer in ${wait === "1 hour" ? "an hour" : wait}, so ${botName} went with ${first}.`
-      : `No answer in ${wait}, so ${botName} carried on without one.`;
-  }
+  if (card.state === "went-default")
+    return `No answer in ${wait}. ${botName} said it would go with ${card.questions[0]!.options[0]}.`;
   if (card.state === "carried-on")
-    return `No answer in ${wait}, so ${botName} carried on without one.`;
+    return `No answer in ${wait}, so ${botName} was free to carry on without one.`;
   return null;
+}
+
+/** The one line a closed card folds to: who asked, then the question. */
+export function lateQuestionAsked(
+  card: LateQuestion,
+  botName: string,
+): {
+  who: string;
+  question: string;
+} {
+  return { who: `${botName} asked`, question: card.questions[0]!.question };
 }

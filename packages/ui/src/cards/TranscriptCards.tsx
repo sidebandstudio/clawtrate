@@ -62,6 +62,8 @@ type Scope = {
   startedTasks: StartedTaskCard[];
   /** Questions past the gateway's wait, drawn from the conversation's record (`late-questions.ts`). */
   lateQuestions: LateQuestion[];
+  /** The session the conversation's record is of: what a late card's press names. */
+  sessionId: string | null;
   /** The task list of the connection this conversation is shown from (`tasksShownHere`). */
   listed: Record<string, Task[]>;
 };
@@ -103,11 +105,19 @@ export function CardScope({
   const lateQuestions = useMemo(
     () =>
       selectLateQuestions({
+        sessionKey: transcript.sessionKey,
         runs: transcript.runs,
         items: transcript.items,
         outbox: transcript.outbox,
+        questions: transcript.questions,
       }),
-    [transcript.runs, transcript.items, transcript.outbox],
+    [
+      transcript.sessionKey,
+      transcript.runs,
+      transcript.items,
+      transcript.outbox,
+      transcript.questions,
+    ],
   );
   const placement = useMemo(
     () =>
@@ -258,7 +268,16 @@ export function CardScope({
   }, [taskKey, openTask]);
 
   return (
-    <ScopeContext.Provider value={{ placement, cards, startedTasks, lateQuestions, listed }}>
+    <ScopeContext.Provider
+      value={{
+        placement,
+        cards,
+        startedTasks,
+        lateQuestions,
+        sessionId: transcript.sessionId ?? null,
+        listed,
+      }}
+    >
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -298,7 +317,7 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
-  const { cards, startedTasks, lateQuestions, listed } = useScope();
+  const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
   switch (cardRef.kind) {
@@ -330,7 +349,7 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
     }
     case "late-question": {
       const card = lateQuestions.find((each) => each.id === cardRef.id);
-      return card ? <LateQuestionCard card={card} domId={domId} /> : null;
+      return card ? <LateQuestionCard card={card} sessionId={sessionId} domId={domId} /> : null;
     }
     case "started-task": {
       // Drawn from what the step keeps of the call and its result, so it never waits on a read of

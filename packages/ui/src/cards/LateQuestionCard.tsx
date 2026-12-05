@@ -1,70 +1,111 @@
 // A bot's question past the gateway's wait (core's `late-questions.ts`), drawn from the
 // conversation's own record of the call. A `needs_` question stays open with its options and its
-// field, with no line about time. A `default_` one says the bot went with its first option, and an
-// unmarked one that it carried on without one; both still take an answer. Each press sends one
-// ordinary message in fixed words, which core writes; the X skips the first open question.
+// field, with no line about time. A `default_` one says the bot said it would go with its first
+// option, and an unmarked one that the bot was free to carry on; both still take an answer. Once a
+// message of the person's follows it, it folds to one line, "Otto asked · Which route?", and
+// offers nothing. A press sends one message, which core writes; the X skips. Every press is
+// stamped with the gateway, session, run and call the card was drawn from.
 
-import { lateQuestionLine, type LateQuestion } from "@clawtrate/core";
+import {
+  lateQuestionAsked,
+  lateQuestionLine,
+  type LateChoice,
+  type LateQuestion,
+} from "@clawtrate/core";
 import { useState } from "react";
+import { useBridge } from "../bridge.tsx";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
 import { LETTERS } from "./model.ts";
 import { ArrowUpIcon, CloseIcon, Glyph } from "./parts.tsx";
 import { QUESTION_WORDS } from "./question-draft.ts";
 
-export function LateQuestionCard({ card, domId }: { card: LateQuestion; domId: string }) {
+type Given = { option: number } | { text: string };
+
+export function LateQuestionCard({
+  card,
+  sessionId,
+  domId,
+}: {
+  card: LateQuestion;
+  /** The session of the conversation the card was drawn from: what the press names. */
+  sessionId: string | null;
+  domId: string;
+}) {
   const env = useCardEnv();
+  const bridge = useBridge();
   const name = env.bot?.name ?? "The bot";
+  const [shown] = useState(() => shownStamp(env.connection));
+  const [given, setGiven] = useState<Record<number, Given>>({});
   const [own, setOwn] = useState<Record<number, string>>({});
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const writable = env.connected && env.connection.canWrite;
-  const settled = card.state === "answered" || card.state === "skipped";
-  const line = lateQuestionLine(card, name);
-  const firstOpen = card.answers.findIndex((each) => each === null);
+  const writable = env.connected && env.connection.canWrite && sessionId !== null;
+  const several = card.questions.length > 1;
 
-  const send = (questionIndex: number, choice: { option: number } | { text: string } | "skip") => {
+  if (card.state === "closed") {
+    const { who, question } = lateQuestionAsked(card, name);
+    return (
+      <p className="late-closed" id={domId} data-testid="late-question-card" data-late="closed">
+        <b>{who}</b>
+        <span aria-hidden="true">·</span>
+        <span>{question}</span>
+      </p>
+    );
+  }
+
+  const send = (choice: LateChoice) => {
     if (sending || !writable) return;
     setSending(true);
     setFailure(null);
-    env
-      .invoke({
-        type: "answerLateQuestion",
-        key: env.taskKey,
-        stepId: card.stepId,
-        questionIndex,
-        choice,
-      })
-      .then(
-        () => setSending(false),
-        (error: unknown) => {
-          setSending(false);
-          setFailure(error instanceof Error ? error.message : String(error));
-        },
-      );
+    void (async () => {
+      try {
+        await env.invoke({
+          type: "answerLateQuestion",
+          key: env.taskKey,
+          sessionId: sessionId!,
+          runId: card.runId,
+          toolCallId: card.toolCallId,
+          choice,
+          stamp: await screenStamp(bridge, shown),
+        });
+      } catch (error) {
+        setFailure(error instanceof Error ? error.message : String(error));
+      } finally {
+        setSending(false);
+      }
+    })();
   };
+
+  // One question goes at once; several go together, with Send, once each has an answer.
+  const give = (number: number, answer: Given) => {
+    if (!several) return send({ answers: [answer] });
+    setGiven((current) => ({ ...current, [number]: answer }));
+  };
+  const complete = card.questions.every((_, number) => given[number] !== undefined);
+  const line = lateQuestionLine(card, name);
 
   return (
     <section
       className="card request"
       data-kind="question"
-      // Drawn as a question that waits until it is answered; `data-late` says which stage.
-      data-state={settled ? "answered" : "pending"}
+      data-state="pending"
       data-late={card.state}
       data-pending={card.state === "open" ? "true" : undefined}
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${name} asks: ${card.questions[0]?.question ?? ""}`}
+      aria-label={`${name} asks: ${card.questions[0]!.question}`}
       aria-busy={sending || undefined}
       data-testid="late-question-card"
     >
       {card.questions.map((item, number) => {
-        const answer = card.answers[number] ?? null;
+        const chosen = given[number];
         return (
           <div className="question" key={number}>
             <header className="request-head">
               <h3 className="request-title">{item.question}</h3>
-              {number === 0 && !settled && writable && firstOpen !== -1 && (
+              {number === 0 && writable && (
                 <button
                   type="button"
                   className="icon-button"
@@ -72,82 +113,103 @@ export function LateQuestionCard({ card, domId }: { card: LateQuestion; domId: s
                   aria-label={`Skip ${name}'s question`}
                   title="Skip"
                   aria-disabled={sending || undefined}
-                  onClick={() => send(firstOpen, "skip")}
+                  onClick={() => send("skip")}
                 >
                   <CloseIcon />
                 </button>
               )}
             </header>
-            {answer === "skipped" ? (
-              <div className="answer">
-                <span />
-                <span>Skipped</span>
-              </div>
-            ) : answer !== null ? (
-              <div className="answer">
-                <span />
-                <span>{answer}</span>
-                <Glyph state="check" />
-              </div>
-            ) : (
-              <>
-                <ul className="options" role="radiogroup" aria-label={item.question}>
-                  {item.options.map((label, index) => (
-                    <li key={index}>
-                      <button
-                        type="button"
-                        className="option"
-                        role="radio"
-                        aria-checked={false}
-                        aria-disabled={sending || !writable || undefined}
-                        onClick={() => send(number, { option: index })}
-                      >
-                        <span className="option-key" aria-hidden="true">
-                          {LETTERS[index]}
-                        </span>
-                        <span>{label}</span>
-                        <Glyph state="check" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {writable && (
-                  <label className="own-answer">
-                    <span className="visually-hidden">{QUESTION_WORDS.ownAnswer}</span>
-                    <input
-                      type="text"
-                      placeholder={QUESTION_WORDS.ownAnswer}
-                      value={own[number] ?? ""}
-                      readOnly={sending}
-                      onChange={(event) => setOwn({ ...own, [number]: event.target.value })}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && (own[number] ?? "").trim() !== "") {
-                          event.preventDefault();
-                          send(number, { text: own[number]! });
-                        }
-                      }}
-                    />
+            <ul className="options" role="radiogroup" aria-label={item.question}>
+              {item.options.map((label, index) => {
+                const checked =
+                  chosen !== undefined && "option" in chosen && chosen.option === index;
+                return (
+                  <li key={index}>
                     <button
                       type="button"
-                      className="icon-button"
-                      aria-label={QUESTION_WORDS.sendOwn}
-                      disabled={(own[number] ?? "").trim() === ""}
-                      aria-disabled={sending || undefined}
-                      onClick={() => send(number, { text: own[number]! })}
+                      className="option"
+                      role="radio"
+                      aria-checked={checked}
+                      aria-disabled={sending || !writable || undefined}
+                      onClick={() => give(number, { option: index })}
                     >
-                      <ArrowUpIcon />
+                      <span className="option-key" aria-hidden="true">
+                        {LETTERS[index]}
+                      </span>
+                      <span>{label}</span>
+                      <Glyph state="check" />
                     </button>
-                  </label>
+                  </li>
+                );
+              })}
+            </ul>
+            {writable && (
+              <label className="own-answer">
+                <span className="visually-hidden">{QUESTION_WORDS.ownAnswer}</span>
+                <input
+                  type="text"
+                  placeholder={QUESTION_WORDS.ownAnswer}
+                  value={own[number] ?? ""}
+                  readOnly={sending}
+                  onChange={(event) => {
+                    const text = event.target.value;
+                    setOwn((current) => ({ ...current, [number]: text }));
+                    if (several)
+                      setGiven((current) => {
+                        const next = { ...current };
+                        if (text.trim()) next[number] = { text };
+                        else delete next[number];
+                        return next;
+                      });
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !several && (own[number] ?? "").trim() !== "") {
+                      event.preventDefault();
+                      give(number, { text: own[number]! });
+                    }
+                  }}
+                />
+                {!several && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={QUESTION_WORDS.sendOwn}
+                    disabled={(own[number] ?? "").trim() === ""}
+                    aria-disabled={sending || undefined}
+                    onClick={() => give(number, { text: own[number]! })}
+                  >
+                    <ArrowUpIcon />
+                  </button>
                 )}
-              </>
+              </label>
             )}
           </div>
         );
       })}
-      {line && !settled && (
-        <p className="request-foot" data-testid="late-question-line">
-          {line}
-        </p>
+      {(line || (several && writable)) && (
+        <div className="request-actions">
+          {line && (
+            <span className="request-foot" data-testid="late-question-line">
+              {line}
+            </span>
+          )}
+          {several && writable && (
+            <>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                aria-disabled={sending || !complete || undefined}
+                onClick={() =>
+                  complete && send({ answers: card.questions.map((_, number) => given[number]!) })
+                }
+              >
+                Send
+              </button>
+            </>
+          )}
+        </div>
       )}
       {failure && !sending && (
         <p className="standing-error" role="alert">

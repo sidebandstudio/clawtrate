@@ -3187,7 +3187,7 @@ function applyTool(run: Run, data: RawRecord, ts: number, ctx: EngineContext): R
             toolName: name ?? step.toolName,
             title: toolTitle(name ?? step.toolName),
             argsText: capText(prettyArgs(data.args)),
-            args: projectArgs(data.args),
+            args: projectArgs(data.args, name ?? step.toolName, ctx.scrub),
             ...(data.commandBearing === true ? { commandBearing: true } : {}),
             ...withFiles(stepFiles(name ?? step.toolName, data.args)),
           },
@@ -3681,7 +3681,7 @@ export function runsFromHistory(
             // The row's time is when the message was written, not when the call started.
             rowTimes: true,
             argsText: capText(prettyArgs(block.arguments ?? block.input)),
-            args: projectArgs(block.arguments ?? block.input),
+            args: projectArgs(block.arguments ?? block.input, name, ctx.scrub),
             ...withFiles(stepFiles(name, block.arguments ?? block.input)),
             truncated: meta(message).truncated === true,
           });

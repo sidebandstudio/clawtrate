@@ -2623,8 +2623,53 @@ function fit(
   return null;
 }
 
-/** What the reading needs of a call's arguments, within `MAX_ACTION_FACTS_CHARS`. */
-export function projectArgs(args: unknown): Rec | null {
+/** The gateway's contract for `ask_user`: one to three questions of two to four options. */
+const ASK_QUESTIONS = 3;
+const ASK_OPTIONS = 4;
+const ASK_ID_CHARS = 64;
+const ASK_LABEL_CHARS = 80;
+
+/** A string cut to `chars`, an ellipsis saying so. */
+const cutText = (text: string, chars: number) =>
+  text.length > chars ? `${text.slice(0, chars - 1)}…` : text;
+
+/**
+ * An `ask_user` call's arguments, as a late card reads them (`late-questions.ts`): at most three
+ * questions of four options, kept before anything is mapped; each sentence and label through
+ * `scrub` whole, then cut with an ellipsis, so no cut ever splits a held credential; each option
+ * by its label alone. Null when nothing fits.
+ */
+function projectAskUser(r: Rec, scrub: (text: string) => string): Rec | null {
+  const list = Array.isArray(r.questions) ? r.questions.slice(0, ASK_QUESTIONS) : [];
+  const timeoutSeconds = typeof r.timeoutSeconds === "number" ? r.timeoutSeconds : undefined;
+  for (const sentence of [240, 160, 96]) {
+    const questions = list.map((each) => {
+      const item = rec(each);
+      const options = Array.isArray(item?.options) ? item.options.slice(0, ASK_OPTIONS) : [];
+      return {
+        id: cutText(typeof item?.id === "string" ? item.id : "", ASK_ID_CHARS),
+        question: cutText(scrub(typeof item?.question === "string" ? item.question : ""), sentence),
+        options: options.map((option) => {
+          const label = rec(option)?.label;
+          return cutText(scrub(typeof label === "string" ? label : ""), ASK_LABEL_CHARS);
+        }),
+      };
+    });
+    const out: Rec = { questions, ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}) };
+    if (JSON.stringify(out).length <= MAX_ACTION_FACTS_CHARS) return out;
+  }
+  return null;
+}
+
+/**
+ * What the reading needs of a call's arguments, within `MAX_ACTION_FACTS_CHARS`. `tool` is the
+ * call's tool: only `ask_user` is kept another way (`projectAskUser`), through `scrub`.
+ */
+export function projectArgs(
+  args: unknown,
+  tool?: string | null,
+  scrub: (text: string) => string = (text) => text,
+): Rec | null {
   let value = args;
   if (typeof value === "string") {
     try {
@@ -2635,26 +2680,10 @@ export function projectArgs(args: unknown): Rec | null {
   }
   const r = rec(value);
   if (!r) return null;
+  if (tool === "ask_user") return projectAskUser(r, scrub);
   // A patch's input is read for its file lines only.
   const input = typeof r.input === "string" ? patchHeads(r.input) : undefined;
-  // A question's options are kept as their labels, one level up, so a late card can offer them
-  // (`late-questions.ts`) within the depth kept.
-  const questions = Array.isArray(r.questions)
-    ? r.questions.map((each) => {
-        const question = rec(each);
-        return question && Array.isArray(question.options)
-          ? {
-              ...question,
-              options: question.options.map((option) => str(rec(option)?.label) ?? option),
-            }
-          : each;
-      })
-    : undefined;
-  const base = {
-    ...r,
-    ...(input !== undefined ? { input } : {}),
-    ...(questions !== undefined ? { questions } : {}),
-  };
+  const base = input !== undefined ? { ...r, input } : r;
   const attempts: Array<[number, number, number]> = [
     [512, 32, 4],
     [160, 16, 3],

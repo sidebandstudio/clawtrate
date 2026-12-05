@@ -833,6 +833,37 @@
   color: var(--text-muted);
 }
 
+/* A late question with a message of the person's after it (LateQuestionCard.tsx): one line. */
+.late-closed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 640px;
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.late-closed b {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.late-closed span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card .request-actions .request-foot {
+  margin: 0;
+}
+
 .card .request-asker {
   margin: 4px 0 0;
   font-size: var(--text-md);
