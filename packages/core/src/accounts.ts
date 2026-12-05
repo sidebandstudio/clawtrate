@@ -1538,7 +1538,9 @@ export function readModelDefaults(root: unknown): ModelDefaults {
     fallbacks: backupsUnread ? null : fallbacks,
     ...(backupsUnread ? { backupsUnread } : {}),
     thinking: str(defaults.thinkingDefault),
-    fast: readFastMode(defaults.fastModeDefault),
+    ...(readFastMode(defaults.fastModeDefault) === null
+      ? {}
+      : { fast: readFastMode(defaults.fastModeDefault) }),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
 }
