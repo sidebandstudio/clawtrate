@@ -59,21 +59,19 @@ for (const size of [WIDE, PHONE])
       await page.keyboard.press("Escape");
     });
 
-    test("F-644: Claude Code not found says so, with Anthropic's own instructions and Check again", async ({
+    test("F-644: Claude Code not found says so plainly, then what to do, with Claude Code's own setup page and Check again", async ({
       page,
     }) => {
       await existing(page, "not-found");
       const status = plan(page).getByTestId("claude-plan-status");
-      await expect(status).toContainText(W.notFound);
-      await expect(status).toContainText(W.install);
-      await expect(status.getByRole("link", { name: W.setupLink })).toHaveAttribute(
+      await expect(status).toContainText(W.offerNotFound);
+      await expect(status).toContainText(W.offerNotFoundHint);
+      await expect(status.getByRole("link", { name: W.offerSetupLink })).toHaveAttribute(
         "href",
         "https://code.claude.com/docs/en/setup",
       );
-      await expect(status.getByRole("link", { name: W.signInLink })).toHaveAttribute(
-        "href",
-        "https://code.claude.com/docs/en/authentication",
-      );
+      // A state, not a warning.
+      await expect(status).not.toHaveAttribute("data-tone", /.+/);
       await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
       // Nothing to use: no bot choice and no Use this sign-in.
       await expect(plan(page).getByRole("button", { name: W.use })).toHaveCount(0);
@@ -100,8 +98,8 @@ test.describe("use an existing sign-in, each answer", () => {
   test.use(contextFor(WIDE, "dark"));
 
   for (const [claude, words] of [
-    ["signed-out", [W.signedOut, W.signIn]],
-    ["other", [W.otherSignIn, W.signIn]],
+    ["signed-out", [W.offerSignedOut, W.offerSignedOutHint]],
+    ["other", [W.otherSignIn, W.offerOtherHint]],
     ["unknown", [W.unknown]],
   ] as const)
     test(`F-644: ${claude} says so, and offers only signing in by Claude Code's own way and Check again`, async ({

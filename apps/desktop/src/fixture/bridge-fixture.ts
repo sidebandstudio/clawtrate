@@ -923,6 +923,8 @@ export function createFixtureBridge(
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  /** With `claudelate=1`: the held check of Claude Code answers now. */
+  answerClaudeCheck(): void;
   /** Every command the interface sent, for tests that check what was asked of the host. */
   sent: BridgeCommand[];
   /** The task of every history read, in order. */
@@ -1009,6 +1011,11 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
   const claudeCode = claudeCodeFixture(accountParams.claude);
+  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`.
+  let answerClaudeCheck = () => {};
+  const claudeLate = accountParams.claudelate
+    ? new Promise<void>((done) => (answerClaudeCheck = () => done()))
+    : null;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   /** A task of Wren's, for `newbot=written`: someone wrote to it. */
@@ -1404,6 +1411,7 @@ export function createFixtureBridge(
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
     let claude: unknown;
+    if (command.type === "checkClaudeCode" && claudeLate) await claudeLate;
     try {
       claude = claudeCode(command, state);
     } catch (error) {
@@ -2460,6 +2468,7 @@ export function createFixtureBridge(
       return info;
     },
     setState: (change) => set(change(state)),
+    answerClaudeCheck: () => answerClaudeCheck(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,

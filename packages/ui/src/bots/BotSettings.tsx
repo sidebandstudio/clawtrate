@@ -807,14 +807,17 @@ export function BotSettings({
                   {page.title}
                 </h3>
               </div>
-              {page.body}
-              {/* The person's Claude plan, for this bot, beside the providers (#1657). */}
-              {page.top && (
+              {/* The person's Claude plan, for this bot: first when found, else after the providers
+                  (#1657). */}
+              {page.top ? (
                 <ClaudePlanOffer
                   target={{ kind: "bot", bot }}
                   connection={connection}
                   announce={announce}
+                  before={page.body}
                 />
+              ) : (
+                page.body
               )}
               {page.foot && <div className="b-actions b-connect-foot">{page.foot}</div>}
             </>

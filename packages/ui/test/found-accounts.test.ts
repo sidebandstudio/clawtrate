@@ -84,7 +84,7 @@ function state(
               hint: null,
               kind: "oauth",
               flow: "paste" as const,
-              group: "subscription" as const,
+              billing: null,
             },
           ]
         : []),
@@ -96,7 +96,7 @@ function state(
         hint: null,
         kind: "oauth",
         flow: "paste",
-        group: "subscription",
+        billing: "plan" as const,
       },
     ],
     keyProviders: options.noKeyForm ? [] : [{ provider: "anthropic", hasKey: false, method: null }],

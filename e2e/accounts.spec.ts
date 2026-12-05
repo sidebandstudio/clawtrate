@@ -893,9 +893,13 @@ test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
   const settings = await connectFromSettings();
   await settings.getByRole("button", { name: "Connect an account" }).first().click();
   const tiles = settings.getByRole("list", { name: "Providers" }).getByRole("button");
-  await expect(tiles.nth(0)).toHaveText(/^OpenAI/);
-  await expect(tiles.nth(1)).toHaveText(/^Claude.*API key.*Billed per token/s);
-  await tiles.nth(1).click();
+  // A key alone is billed per token: Claude's tile waits behind Show more, after the plans.
+  await expect(tiles.filter({ hasText: /^Claude/ })).toHaveCount(0);
+  await settings.getByRole("button", { name: "Show more" }).click();
+  // One grey line: connected, or else billed per token.
+  const claude = tiles.filter({ hasText: /^Claude\s*(Connected|Billed per token)$/ });
+  await expect(claude).toHaveCount(1);
+  await claude.click();
   await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
   await expect(settings.getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
   await expect(settings.getByTestId("api-key")).toHaveValue("");
