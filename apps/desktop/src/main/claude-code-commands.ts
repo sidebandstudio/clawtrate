@@ -1,8 +1,9 @@
 // A bot on the person's Claude plan through Claude Code on this Mac (#1657), answered on the desktop
 // host: whether Claude Code is installed and signed in (only the host can ask a program on this
-// Mac, `setup/claude-code.ts`), the move that points one bot at it, a bot made on the plan (first-bot
-// setup, New bot), its Undo, and which moves of this host's making stand. Each is answered only where this host can look (the
-// packaged Mac app's local connect), only for the app's own page, and only while it is connected
+// Mac, `setup/claude-code.ts`), the move that points one bot at it, a bot made on the plan
+// (first-bot setup, New bot), its Undo, and which moves of this host's making stand. Each is
+// answered only where this host can look (the packaged Mac app's local connect), only for the
+// app's own page, and only while it is connected
 // now to a gateway proven to be on this Mac (`gatewayOnThisMac`, local connect's proof of the
 // socket), checked at entry and again after every wait. The check is always a value, never a
 // rejection, and only `ClaudeCodeCheck` crosses back. The move is kept here, by an id of the
