@@ -306,22 +306,26 @@ function OpenRow({
   return (
     <div data-machine={machine} data-machine-id={machineId}>
       <button type="button" className="b-open" data-testid={testId} onClick={onOpen}>
-        <span>{name}</span>
         {value && connected !== undefined ? (
-          <span className="settings-card-state">
-            <span
-              className="settings-card-dot"
-              data-tone={connected ? "ok" : undefined}
-              aria-hidden="true"
-            />
-            {value}
+          // The name and its state on one line; where they don't fit, the state goes under it.
+          <span className="m-row-main">
+            <span className="m-row-name">{name}</span>
+            <span className="settings-card-state">
+              <span
+                className="settings-card-dot"
+                data-tone={connected ? "ok" : undefined}
+                aria-hidden="true"
+              />
+              {value}
+            </span>
           </span>
         ) : (
-          value && (
-            <span className="b-open-value">
-              <span>{value}</span>
-            </span>
-          )
+          <span>{name}</span>
+        )}
+        {connected === undefined && value && (
+          <span className="b-open-value">
+            <span>{value}</span>
+          </span>
         )}
         <ChevronIcon />
       </button>
@@ -921,8 +925,7 @@ export function useMachinesSection({
           Seeing a machine&apos;s approvals needs admin access.
         </p>
       )}
-      <h4 className="b-group">Paired devices</h4>
-      <div className="facts settings-card">
+      <div className="facts settings-card settings-more-rows">
         <OpenRow
           name="Paired devices"
           value={"status" in devices ? undefined : String(devices.length + view.devicesOmitted)}
