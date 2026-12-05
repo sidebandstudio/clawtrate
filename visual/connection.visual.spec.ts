@@ -286,7 +286,8 @@ test("a gateway that could not be forgotten keeps Settings open and says so", as
   await page.keyboard.press("ControlOrMeta+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-  await dialog.getByRole("button", { name: "Use another gateway" }).click();
+  // Use another gateway's one button.
+  await dialog.getByRole("button", { name: "Switch" }).click();
   await expect(dialog.getByTestId("forget-problem")).toHaveText("Could not forget this gateway.");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId("gateway-state")).toHaveText("Connected");
@@ -312,10 +313,10 @@ test("F-227 F-387 F-457: focus stays in Settings when Disconnect and Reconnect r
   await page.getByRole("menuitem", { name: "Settings" }).press("Enter");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog.getByRole("button", { name: "Close settings" })).toBeFocused();
-  // The Gateway, its heading focused; Tab to Disconnect and press it: Reconnect takes its place,
-  // and focus.
+  // The Gateway, its heading focused; Disconnect, the This gateway card's last row, pressed from
+  // the keyboard: Reconnect takes its place, and focus.
   await dialog.getByRole("button", { name: "Gateway", exact: true }).press("Enter");
-  await page.keyboard.press("Tab");
+  await dialog.getByRole("button", { name: "Disconnect" }).focus();
   await expect(dialog.getByRole("button", { name: "Disconnect" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(dialog.getByTestId("gateway-state")).toHaveText("Disconnected");

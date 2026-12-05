@@ -5,7 +5,7 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - paragraph: Sign-in expired
+      - text: T3 Code Your bots can send work to your T3 Code threads. Sign-in expired Clawtrate keeps no T3 Code sign-in. The gateway does.
       - button "Connect again"
   - status
 - region "Conversation":

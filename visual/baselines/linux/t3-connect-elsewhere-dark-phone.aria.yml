@@ -5,11 +5,12 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - paragraph: Couldn't reach T3 Code at this address
-      - paragraph: Enter the address of T3 Code on the gateway's computer.
-      - textbox "T3 Code's MCP URL":
+      - text: T3 Code Your bots can send work to your T3 Code threads. Can't reach it Address of T3 Code on the gateway's computer
+      - textbox "Address of T3 Code on the gateway's computer":
         - /placeholder: https://t3.example.net
         - text: https://gateway.example.net/mcp
+      - paragraph: Enter the address of T3 Code on the gateway's computer.
+      - text: Clawtrate keeps no T3 Code sign-in. The gateway does.
       - button "Connect T3 Code"
   - status
 - region "Conversation":
