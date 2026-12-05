@@ -30,8 +30,10 @@ export type TaskFast = {
 };
 
 export const FAST_MODE_LABEL = "Fast mode";
-/** The one line of what it costs, beside the bot's switch: no number, no promise of speed. */
-export const FAST_MODE_COST = "Fast mode uses the plan's limit faster.";
+/** The one line of what it costs, under the bot's switch: no number, no figure for the speed. */
+/** True both on a plan, whose limit it spends faster, and on an account billed per token. */
+export const FAST_MODE_COST =
+  "Fast mode is quicker and costs more: on a plan it uses your limit faster.";
 
 /** A speed as the gateway's protocol sends it; null for anything else. */
 export function readFastMode(value: unknown): FastMode | null {
