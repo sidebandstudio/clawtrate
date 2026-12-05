@@ -5134,14 +5134,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
   // The browser directives are sent by the computer checks, #message-read
-  // by the rules checks, the bots plugin's by the bots checks, and #computer by
-  // the computer node's check (e2e-packaged/computer/check.ts), each on an
-  // instance of their own.
+  // by the rules checks, the bots plugin's by the bots checks, and #computer and
+  // #computer-hold by the computer node's check (e2e-packaged/computer/check.ts),
+  // each on an instance of their own.
   const covered = new Set([
     ...[...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
       (check) => check.covers,
     ),
     "#computer",
+    "#computer-hold",
   ]);
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }

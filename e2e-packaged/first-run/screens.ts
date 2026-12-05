@@ -24,6 +24,7 @@ export const PICTURE_SCREENS = [
   "where-openclaw-runs",
   "conversation",
   "set-up-your-first-bot",
+  "work-drawer",
 ] as const;
 export type PictureScreen = (typeof PICTURE_SCREENS)[number];
 
@@ -49,6 +50,8 @@ export function screenOf(elements: readonly Element[]): PictureScreen | null {
   if (has(elements, /^Setting up OpenClaw/i)) return "setting-up-openclaw";
   if (has(elements, /^Clawtrate didn't find OpenClaw here$/)) return "openclaw-not-found";
   if (has(elements, /^Where does OpenClaw run\?$/)) return "where-openclaw-runs";
+  // The Work pane as a drawer over the conversation, which is inert behind it.
+  if (has(elements, /^Close work panel$/, BUTTONS)) return "work-drawer";
   if (composerLabel(elements) !== null) return "conversation";
   if (has(elements, /^Set up your first bot$/) && has(elements, /^Get started$/, BUTTONS))
     return "set-up-your-first-bot";
@@ -184,6 +187,7 @@ export const WITHHELD = [
   "private-text",
   "unrecognised-screen",
   "screen-changed",
+  "not-in-front",
 ] as const;
 export type Withheld = (typeof WITHHELD)[number];
 
@@ -192,21 +196,25 @@ export function pictureDecision(
   before: readonly Element[] | null,
   after: readonly Element[] | null,
   cropped: boolean,
+  /** The app is in front, its window wholly on the screen, and no other window over it. */
+  shownWhole = true,
 ): { screen: PictureScreen | null; withheld: Withheld | null } {
   const screen = before && screenOf(before);
   const withheld: Withheld | null = !cropped
     ? "not-a-window-crop"
-    : !before || !after
-      ? "read-failed"
-      : [...before, ...after].some((element) => forbiddenKind(element) !== null)
-        ? "forbidden-screen"
-        : [...before, ...after].some(({ text }) => privateText(text))
-          ? "private-text"
-          : !screen
-            ? "unrecognised-screen"
-            : screenOf(after) !== screen
-              ? "screen-changed"
-              : null;
+    : !shownWhole
+      ? "not-in-front"
+      : !before || !after
+        ? "read-failed"
+        : [...before, ...after].some((element) => forbiddenKind(element) !== null)
+          ? "forbidden-screen"
+          : [...before, ...after].some(({ text }) => privateText(text))
+            ? "private-text"
+            : !screen
+              ? "unrecognised-screen"
+              : screenOf(after) !== screen
+                ? "screen-changed"
+                : null;
   return { screen: screen ?? null, withheld };
 }
 

@@ -45,6 +45,20 @@ import {
 } from "../e2e-packaged/first-run/sampler.ts";
 import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
+import { planReply } from "../tools/dev-gateway/src/scripts.ts";
+import {
+  appNotes,
+  computerMessage,
+  conversationFacts,
+  headingWords,
+  modelSawOf,
+  overlaps,
+  placeFor,
+  pointsIn,
+  within,
+  rowWordOf,
+  windowFacts,
+} from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
   settingsReadLog,
@@ -493,6 +507,17 @@ describe("Packaged first run pictures", () => {
 
   it("keeps a whole-display capture on the runner", () => {
     expect(pictureDecision(picker, picker, false).withheld).toBe("not-a-window-crop");
+    // Only when the app is in front, its window whole and uncovered (review B4).
+    expect(pictureDecision(picker, picker, true, false).withheld).toBe("not-in-front");
+    // The Work pane as a drawer over the conversation is a screen the walk knows.
+    const drawer = [
+      { role: "AXButton", text: "Close work panel" },
+      { role: "AXRadioButton", text: "Computer" },
+    ];
+    expect(pictureDecision(drawer, drawer, true)).toEqual({
+      screen: "work-drawer",
+      withheld: null,
+    });
   });
 
   it("keeps a capture on the runner when a read around it failed", () => {
@@ -1175,5 +1200,254 @@ describe("Packaged first run on a slow runner (#1316)", () => {
     const published = assertPublic(publicResult(raw));
     expect(published.accountTiming.saveTries).toBe(3);
     expect(published.trace.at(-1)).toMatchObject({ kind: "fixture", id: "account-save-retried" });
+  });
+});
+
+describe("The this-Mac phase's account of the app's set-up", () => {
+  it("keeps the set-up's fixed words after the step began, and nothing else of the app's output", () => {
+    const before = "[core] this-mac: the row's press starts the set-up\n";
+    const output = [
+      before,
+      "[core] this-mac: the helper reads Screen Recording as granted\n",
+      "[core] this-mac: ws://127.0.0.1:18789 token abc\n",
+      "[core] Could not reconnect to the gateway; trying again.\n",
+      "noise [core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by ws://127.0.0.1\n",
+    ].join("");
+    expect(appNotes(output, before.length)).toEqual([
+      "the helper reads Screen Recording as granted",
+      "the node's socket opened",
+      "the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent",
+    ]);
+  });
+});
+
+describe("The this-Mac phase's read of the row", () => {
+  it("takes the row's word from its button's name, the only place Accessibility gives it", () => {
+    // ThisMacRow.tsx names its button "<name>, <word>"; the word on screen is not its own element.
+    expect(
+      rowWordOf([
+        { role: "AXButton", text: "Show work panel" },
+        { role: "AXButton", text: "Clawtrate on this Mac, awake" },
+      ]),
+    ).toBe("awake");
+    expect(rowWordOf([{ role: "AXStaticText", text: "Awake" }])).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of a bot's use of the computer", () => {
+  const sent = "#computer 700 400 860 480";
+
+  it("reads the conversation after the step's own message, in fixed terms", () => {
+    expect(conversationFacts("This is the scripted development model.", sent)).toEqual({
+      messageShown: false,
+      computerStep: null,
+      runLine: null,
+      runEnded: null,
+    });
+    // An earlier run's words before the message don't count for this one.
+    const earlier = "Used the computer: 5 calls.";
+    expect(conversationFacts(`${earlier} ${sent} Using the computer`, sent)).toEqual({
+      messageShown: true,
+      computerStep: "using",
+      runLine: null,
+      runEnded: null,
+    });
+    expect(
+      conversationFacts(`${sent} Used the computer The screenshot had no size.`, sent),
+    ).toEqual({
+      messageShown: true,
+      computerStep: "used",
+      runLine: null,
+      runEnded: "no screenshot size",
+    });
+    // An ended run's cards fold under its line, which keeps the counts.
+    expect(
+      conversationFacts(
+        `${sent}\n3\tAXStaticText\t\t\tThe computer refused: …\n4\tAXGroup\t\t\tWorked for 3s · 5 actions · 4 failed`,
+        sent,
+      ),
+    ).toMatchObject({
+      computerStep: null,
+      runLine: { actions: 5, failed: 4 },
+      runEnded: "refused",
+    });
+    expect(conversationFacts(`${sent} Used the computer: 5 calls.`, sent).runEnded).toBe("used");
+  });
+
+  it("keeps the scripted model's record only in its fixed terms", () => {
+    const turn = {
+      requests: 2,
+      computerOffered: false,
+      results: ["answered"],
+      lastAnswer: "other",
+    };
+    expect(modelSawOf(turn)).toEqual(turn);
+    expect(modelSawOf({ ...turn, results: ["COMPUTER_REFUSED: that point"] })).toBeNull();
+    expect(modelSawOf({ ...turn, lastAnswer: "Used the computer" })).toBeNull();
+    expect(modelSawOf(null)).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of the app's windows", () => {
+  const screen = { width: 1920, height: 1080 };
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  const ids = { app: 10, testWindow: 20, frontmost: 10, settings: false };
+
+  it("takes the app in front from the system, never from the order of the window list", () => {
+    const app = { pid: 10, layer: 0, bounds: box(0, 25, 900, 560) };
+    const test = { pid: 20, layer: 0, bounds: box(16, 601, 328, 200) };
+    // The test window first in the list while Clawtrate is the active app, and the reverse.
+    expect(windowFacts([test, app], ids, screen, true).frontmost).toBe("Clawtrate");
+    expect(windowFacts([app, test], { ...ids, frontmost: 20 }, screen, true).frontmost).toBe(
+      "the test window",
+    );
+  });
+
+  it("names the main window, the app's windows, what is in front and what covers it", () => {
+    // The window server lists windows front to back; the menu bar is a layer of its own.
+    const list = [
+      { pid: 1, layer: 25, bounds: box(0, 0, 1920, 25) },
+      { pid: 10, layer: 0, bounds: box(800, 900, 300, 40) },
+      { pid: 20, layer: 0, bounds: box(1190, 324, 615, 280) },
+      { pid: 10, layer: 0, bounds: box(0, 25, 1114, 1020) },
+      { pid: 30, layer: 0, bounds: box(100, 100, 400, 300) },
+    ];
+    expect(windowFacts(list, ids, screen, true)).toEqual({
+      appAlive: true,
+      frontmost: "Clawtrate",
+      appWindows: 2,
+      mainWindow: { width: 1114, height: 1020, onScreen: true },
+      coveredBy: [],
+      // That list's 300 by 40 window of the app's is the pill.
+      pillUp: true,
+    });
+    // The pill, above every ordinary window: named as such, never taken for the app's window.
+    const withPill = [{ pid: 10, layer: 1000, bounds: box(362, 37, 300, 40) }, ...list];
+    expect(windowFacts(withPill, ids, screen, true)).toMatchObject({
+      pillUp: true,
+      mainWindow: { width: 1114, height: 1020 },
+    });
+    const covered = [list[4]!, ...list.slice(0, 4)];
+    expect(
+      windowFacts(covered, { ...ids, frontmost: 30, settings: true }, screen, true),
+    ).toMatchObject({ frontmost: "System Settings", coveredBy: ["another app"] });
+    expect(windowFacts([], { ...ids, frontmost: null }, screen, false)).toEqual({
+      appAlive: false,
+      frontmost: null,
+      appWindows: 0,
+      mainWindow: null,
+      coveredBy: [],
+      pillUp: false,
+    });
+  });
+});
+
+describe("The this-Mac phase's messages to the scripted computer scenarios", () => {
+  /** The scripted model's first answer to a message, as the gateway would send it. */
+  const answer = (text: string) =>
+    planReply(
+      [
+        { role: "system", content: "Runtime: agent=juniper | session=agent:juniper:main" },
+        { role: "user", content: text },
+      ],
+      new Set(["computer"]),
+    );
+
+  it("parse to the points the scenario needs: its first answer is the screenshot", () => {
+    for (const message of [
+      computerMessage("#computer", [700, 400, 860, 480]),
+      computerMessage("#computer-hold", [700, 400, 860, 480]),
+      computerMessage("#computer", [500, 980, 500, 980]),
+    ]) {
+      expect(message).not.toMatch(/\d \d/);
+      expect(answer(message)).toMatchObject([
+        { kind: "tool", name: "computer", arguments: { action: "screenshot" } },
+      ]);
+    }
+    // As the hosted Mac changed spaced points: the scenario asks for them again.
+    expect(answer("#computer. 700 400 860480")).toMatchObject([
+      { kind: "text", text: expect.stringMatching(/^Name the points/) },
+    ]);
+    // A period macOS may add after the marker leaves comma-joined points whole.
+    expect(answer("#computer. 700,400,860,480")[0]).toMatchObject({ kind: "tool" });
+  });
+
+  it("are found in the conversation's dump once sent as typed, and not when changed", () => {
+    const message = computerMessage("#computer", [700, 400, 860, 480]);
+    const dump = (words: string) =>
+      ["0\tAXGroup\tAXLandmarkRegion\tconversation\t", `3\tAXStaticText\t\t\t${words}`].join("\n");
+    expect(conversationFacts(dump(message), message).messageShown).toBe(true);
+    expect(conversationFacts(dump("#computer. 700,400,860480"), message).messageShown).toBe(false);
+  });
+});
+
+describe("The this-Mac phase's geometry", () => {
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  const screen = { width: 1280, height: 800 };
+  /** The app's window at the visible area's top left, at its minimum (900 by 560). */
+  const app = box(0, 25, 900, 560);
+
+  it("finds no point for the bot where the app's window covers the test window", () => {
+    // As the hosted Mac had them before: the app kept 900 over the test window's left part.
+    const covered = box(794, 240, 130, 208);
+    expect(overlaps(box(0, 25, 900, 686), covered)).toBe(true);
+    expect(pointsIn(covered, [box(0, 25, 900, 686)], screen)).toBeNull();
+  });
+
+  it("fits a small test window to the right of the app's when that strip is wide enough", () => {
+    const place = placeFor(app, box(0, 25, 1280, 705))!;
+    expect(place.arrangement).toBe("beside");
+    expect(place.box).toEqual({ X: 916, Y: 41, Width: 320, Height: 160 });
+    expect(overlaps(app, place.box)).toBe(false);
+    const points = pointsIn(place.box, [app], screen)!;
+    for (const [mx, my] of [points.slice(0, 2), points.slice(2)] as [number, number][]) {
+      const x = (mx / 1000) * screen.width;
+      const y = (my / 1000) * screen.height;
+      expect(x).toBeGreaterThan(place.box.X);
+      expect(x).toBeLessThan(place.box.X + place.box.Width);
+      expect(y).toBeGreaterThan(place.box.Y);
+      expect(y).toBeLessThan(place.box.Y + place.box.Height);
+    }
+  });
+
+  it("puts it below the app's on a screen too narrow beside it, above the Dock", () => {
+    const small = { width: 1024, height: 768 };
+    // The visible area ends where the Dock begins.
+    const visible = box(0, 25, 1024, 673);
+    const place = placeFor(app, visible)!;
+    expect(place.arrangement).toBe("below");
+    expect(place.box.Y).toBeGreaterThanOrEqual(app.Y + app.Height);
+    expect(place.box.Y + place.box.Height).toBeLessThanOrEqual(visible.Y + visible.Height);
+    expect(pointsIn(place.box, [app], small)).not.toBeNull();
+  });
+
+  it("takes the points from the test window's visible part, never under the Dock", () => {
+    // As the hosted Mac had them: 1024 by 768, visible to 711; the test window kept 328 by 200.
+    const hosted = { width: 1024, height: 768 };
+    const visible = box(0, 25, 1024, 686);
+    const test = box(16, 601, 328, 200);
+    const part = within(test, visible)!;
+    expect(part).toEqual(box(16, 601, 328, 110));
+    const points = pointsIn(part, [app], hosted)!;
+    for (const my of [points[1]!, points[3]!])
+      expect((my / 1000) * hosted.height).toBeLessThan(visible.Y + visible.Height);
+    // The points the hosted run gave were under the visible area's bottom.
+    expect((939 / 1000) * hosted.height).toBeGreaterThan(visible.Y + visible.Height);
+  });
+
+  it("says there is no room when the app's window fills the visible area", () => {
+    expect(placeFor(box(0, 25, 1024, 690), box(0, 25, 1024, 700))).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's failure record in fixed words (review B4)", () => {
+  it("keeps a heading only when the walk knows it", () => {
+    expect(headingWords("Make your first bot")).toBe("Make your first bot");
+    expect(headingWords("Where Juniper works")).toBe("Where the bot works");
+    expect(headingWords("Notes about a person's private folder")).toBe("another heading");
+    expect(headingWords(null)).toBeNull();
   });
 });
