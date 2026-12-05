@@ -15,6 +15,7 @@ import {
 } from "react";
 import { CollapseIcon } from "../icons.tsx";
 import { DesktopChannel } from "./desktop-channel.ts";
+import { DESKTOP_WORDS, desktopAccountLabel, desktopSignInBody } from "./desktop-words.ts";
 import "./desktop.css";
 
 /** The row's one state word; null while nothing is known yet. */
@@ -25,11 +26,11 @@ export function desktopWord(desktop: DesktopPane, working: boolean): string | nu
     case "checking":
       return "Checking";
     case "off":
-      return "Not set up";
+      return DESKTOP_WORDS.off;
     case "setting-up":
-      return "Setting up";
+      return DESKTOP_WORDS.settingUp;
     case "sign-in":
-      return "Needs its login";
+      return DESKTOP_WORDS.needsLogin;
     case "connecting":
       return "Connecting";
     case "live":
@@ -164,13 +165,14 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   // "Not now" on the sign-in card: the row says so and asks nothing until it is pressed again.
   const [notNow, setNotNow] = useState(false);
   if (notNow && status !== "sign-in") setNotNow(false);
-  const word = status === "sign-in" && notNow ? "Not signed in" : desktopWord(desktop, working);
+  const word =
+    status === "sign-in" && notNow ? DESKTOP_WORDS.notSignedIn : desktopWord(desktop, working);
   // One grey line: what a press will do before it changes the gateway, or what the card is for.
   const line =
     status === "off"
-      ? "Press to show this computer's screen here. Turns on screen viewing on the gateway."
+      ? DESKTOP_WORDS.setupLine
       : status === "sign-in" && !notNow
-        ? "Shows this computer's screen while your bots work."
+        ? DESKTOP_WORDS.signInLine
         : null;
   const send = (command: Parameters<ClawtrateBridge["send"]>[0]) =>
     void bridge.send(command).catch(() => {});
@@ -383,8 +385,8 @@ function SignIn({
     ? `${tooLong} is too long.`
     : refused
       ? passwordOnly
-        ? "That password didn't work."
-        : "That account name or password didn't work."
+        ? DESKTOP_WORDS.passwordRefused
+        : DESKTOP_WORDS.accountRefused
       : null;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -399,27 +401,25 @@ function SignIn({
   return (
     <form className="desktop-sign-in" onSubmit={submit} aria-label={`Sign in to ${name}`}>
       <p className="desktop-sign-in-why" data-testid="desktop-sign-in-why">
-        {passwordOnly
-          ? `${name} asks for its screen-sharing password before it shares its screen. It stays on this device.`
-          : `${name} asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.`}
+        {desktopSignInBody(name, passwordOnly)}
       </p>
       {!passwordOnly && (
         <label className="field">
-          <span className="desktop-field-label">Account name on {name}</span>
+          <span className="desktop-field-label">{desktopAccountLabel(name)}</span>
           <input
             className="input"
             name="desktop-account"
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             aria-invalid={tooLong === "Account name" || undefined}
-            placeholder="the short name you log in with"
+            placeholder={DESKTOP_WORDS.accountHint}
             autoComplete="off"
             spellCheck={false}
           />
         </label>
       )}
       <label className="field">
-        <span className="desktop-field-label">Password</span>
+        <span className="desktop-field-label">{DESKTOP_WORDS.password}</span>
         <input
           ref={passwordRef}
           className="input"
@@ -445,10 +445,10 @@ function SignIn({
           data-size="sm"
           onClick={onNotNow}
         >
-          Not now
+          {DESKTOP_WORDS.notNow}
         </button>
         <button type="submit" className="button" data-size="sm" data-variant="primary">
-          Sign in
+          {DESKTOP_WORDS.signIn}
         </button>
       </div>
     </form>

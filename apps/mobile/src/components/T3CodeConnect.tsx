@@ -299,7 +299,7 @@ export function T3CodeConnect({
     shown === "needs-update"
       ? "Update needed"
       : shown === "unreachable"
-        ? "Unreachable"
+        ? "Didn't start"
         : shown === "not-completed"
           ? "Sign-in incomplete"
           : shown === "unapplied"
