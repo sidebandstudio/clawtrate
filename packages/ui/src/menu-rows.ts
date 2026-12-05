@@ -51,11 +51,16 @@ export function menuAt(before: string, chosen: boolean): MenuAt | null {
 /** The most rows a menu shows at once. */
 export const MAX_SHOWN = 50;
 
-/** Whether a row matches what was typed after the trigger: by what it shows or inserts. */
+/**
+ * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
+ * only by its title: its link holds a session key no one sees.
+ */
 export function matches(row: MenuRow, query: string): boolean {
   const typed = query.toLowerCase();
   return (
-    !typed || row.name.toLowerCase().includes(typed) || row.insert.toLowerCase().includes(typed)
+    !typed ||
+    row.name.toLowerCase().includes(typed) ||
+    (row.kind !== "thread" && row.insert.toLowerCase().includes(typed))
   );
 }
 

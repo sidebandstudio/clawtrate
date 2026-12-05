@@ -62,7 +62,8 @@ describe("the composer menus' rules (F-071, F-070)", () => {
       insert: `[Trip notes](clawtrate://thread/${"0".repeat(64)}/agent:pip:trip)`,
     };
     expect(shown(trip)).toBe("Trip notes");
-    expect(matches(trip, "trip")).toBe(true);
+    expect(matches(trip, "notes")).toBe(true);
+    expect(matches(trip, "agent:pip"), "never by its key").toBe(false);
     // The words around it stay as typed; the caret goes where "@" was.
     expect(chosenText("compare @tri with", menuAt("compare @tri", false)!, 12, trip)).toEqual({
       text: "compare  with",
