@@ -2,6 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
+import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
 import {
@@ -14004,6 +14005,8 @@ export class ClawtrateClient {
     this.deviceApprovals.onClose();
     this.protocol?.stop();
     this.protocol = null;
+    // Leaving this gateway ends its node on this Mac first: nothing a bot held stays held.
+    this.thisMacMade?.leave();
     this.computer.connectionLost(options?.keepPendingAnswer);
     this.streams.clear();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
@@ -14339,6 +14342,7 @@ export class ClawtrateClient {
     this.titleAdvertised = listed === null ? null : listed.includes("sessions.title.prepare");
     // A hello without a method list says nothing about the plugin: unknown, never absent.
     this.computer.hello(listed);
+    void this.thisMac?.refresh();
     if (!this.isSetup(this.settings?.url)) this.deviceApprovals.onHello();
     const reason =
       this.pendingResync ?? (wasConnected && !this.quietReconnect ? "reconnect" : null);
@@ -16331,7 +16335,88 @@ export class ClawtrateClient {
     return this.computer.desktopRetry(viewer);
   }
   desktopSetUp(viewer: string): Promise<void> {
+    // On the gateway's own computer the row's press is this Mac's set-up.
+    if (this.thisMac && this.state.computer?.thisMac.status !== "unavailable")
+      return this.thisMac.press();
     return this.computer.desktopSetUp(viewer);
+  }
+
+  /** Read this Mac again: the host calls it when the app comes back to the front. */
+  thisMacRefresh(): Promise<void> {
+    return this.thisMac?.refresh() ?? Promise.resolve();
+  }
+
+  /** The pill's Stop: the use, and its task when the app can tell which. */
+  thisMacStop(): Promise<string | null> {
+    return this.thisMac?.stop() ?? Promise.resolve(null);
+  }
+
+  /** A node ran on this Mac in this run: the app's quit lets go of what it may still hold. */
+  get thisMacRan(): boolean {
+    return this.thisMacMade?.hasRun ?? false;
+  }
+
+  /** The app quits: this Mac's node stops with it, and what a bot held is let go. */
+  thisMacClose(): Promise<void> {
+    return this.thisMac?.close() ?? Promise.resolve();
+  }
+
+  /** The proved sockets of the connection to `url`: local connect's, from setup or the saved route. */
+  private provedSockets(url: string): WebSocketFactory | null {
+    const check = this.setupCheck?.url === url ? this.setupCheck : null;
+    if (check?.createSocket) return check.prove ? check.createSocket : null;
+    return this.savedRoute?.url === url && this.savedRoute.sockets
+      ? this.savedRoute.sockets.createSocket
+      : null;
+  }
+
+  /** This Mac (`this-mac.ts`), made on first use: the host is set by then. */
+  private thisMacMade: ThisMac | null | undefined;
+  private get thisMac(): ThisMac | null {
+    if (this.thisMacMade === undefined) this.thisMacMade = this.makeThisMac();
+    return this.thisMacMade;
+  }
+  private makeThisMac(): ThisMac | null {
+    return this.host.thisMac
+      ? new ThisMac({
+          host: this.host.thisMac,
+          storage: this.host.storage,
+          gatewayHere: () => {
+            const url = this.state.connection.gatewayUrl;
+            return url !== null && this.socketsProved(url) ? url : null;
+          },
+          gatewayId: () => this.state.connection.gatewayId,
+          createSocket: (url) => this.provedSockets(url),
+          canAdmin: () =>
+            this.state.connection.status === "connected" && this.state.connection.canAdmin,
+          pairingWaits: () =>
+            this.state.connection.status === "pairing" ||
+            this.state.connection.upgrade.status === "requesting" ||
+            this.state.connection.upgrade.status === "pending",
+          nodeCode: async (url) => {
+            const answer = asRecord(
+              await this.request("device.pair.setupCode", {
+                bootstrapProfile: "node",
+                includeQr: false,
+                publicUrl: url,
+              }).catch(() => null),
+            );
+            return typeof answer?.setupCode === "string" ? answer.setupCode : null;
+          },
+          tiedTask: (tie) => tiedTaskOf(this.state, tie),
+          stopTask: async (key) => {
+            await this.stopTask(key, null);
+          },
+          // Fixed words (`THIS_MAC_NOTES`): the packaged walk reads them in the app's output.
+          note: (words) => this.log("info", `this-mac: ${words}`),
+          get: () => this.state.computer?.thisMac ?? noThisMac,
+          set: (thisMac) =>
+            this.store.update((state) => ({
+              ...state,
+              computer: { ...(state.computer ?? initialComputerState), thisMac },
+            })),
+        })
+      : null;
   }
   desktopSignIn(viewer: string, signIn: DesktopSignIn): Promise<void> {
     return this.computer.desktopSignIn(viewer, signIn);

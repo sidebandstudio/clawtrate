@@ -193,6 +193,7 @@ import type {
   ControlRecord,
 } from "./computer.ts";
 import type { DesktopPane } from "./desktop.ts";
+import type { ThisMacPane } from "./this-mac.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
@@ -1479,6 +1480,7 @@ export const COMPUTER = object<ComputerState>()({
   desktop: FLAG,
   control: list(MAX_CONTROL_RECORDS, controlRecord),
   panes: map(MAX_COMPUTER_PANES, MAX_ID_CHARS, computerPane),
+  thisMac: object<ThisMacPane>()({ status: ENUM, bot: NAME }),
 });
 // Provider accounts (accounts.ts). Nothing here holds a credential or anything typed.
 const account = object<GatewayAccount>()({
