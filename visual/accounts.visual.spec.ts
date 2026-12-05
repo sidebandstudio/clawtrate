@@ -70,6 +70,16 @@ async function accounts(page: Page) {
   await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
 }
 
+/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
+async function wholeSection(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
+}
+
 /** The open bot's Account page, in the Work pane's Settings tab. */
 async function accountPage(page: Page) {
   await page.getByRole("button", { name: /^Account: / }).click();
@@ -601,6 +611,14 @@ for (const size of SIZES) {
           await picture(page, `${scene.name}-${theme}-${size.name}.png`);
         });
       }
+      // At phone width, Settings › Accounts whole: it runs past the phone's height.
+      if (size.phone)
+        test("accounts: settings-accounts, the whole section", async ({ page }) => {
+          await openFixture(page, ADMIN, theme);
+          await accounts(page);
+          await wholeSection(page);
+          await picture(page, `settings-accounts-whole-${theme}-${size.name}.png`);
+        });
     });
   }
 }

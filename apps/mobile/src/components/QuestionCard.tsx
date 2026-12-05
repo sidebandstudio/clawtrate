@@ -19,12 +19,17 @@
 // connection writes, the same line here. Every word the gateway sent is scrubbed of this host's
 // credentials, after an answer is matched to its option.
 
-import type {
-  ConnectionState,
-  GatewayStamp,
-  QuestionCard as Question,
-  QuestionItem,
-  Run,
+import {
+  lateQuestionAsked,
+  lateQuestionLine,
+  questionKind,
+  type BridgeCommand,
+  type ConnectionState,
+  type GatewayStamp,
+  type LateQuestion,
+  type QuestionCard as Question,
+  type QuestionItem,
+  type Run,
 } from "@clawtrate/core";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
@@ -59,7 +64,7 @@ import {
   settledSpoken,
   type AskedRow,
 } from "../presentation/questions.ts";
-import { questionKey, type QuestionAttempt } from "../question-drafts.ts";
+import { questionKey, type QuestionAttempt, type QuestionDrafts } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
@@ -73,17 +78,7 @@ const OWN_FIELD = 48;
 /** The own-answer field's row, which the chat keeps above the keyboard while it has the focus. */
 export type FieldRow = Pick<ComponentRef<typeof View>, "measureInWindow">;
 
-export function QuestionCard({
-  card,
-  botName,
-  taskKey,
-  connection,
-  opened,
-  wait,
-  run,
-  onFieldFocus,
-}: {
-  card: Question;
+type CardProps = {
   botName: string;
   taskKey: string;
   connection: ConnectionState;
@@ -91,33 +86,122 @@ export function QuestionCard({
   opened: GatewayStamp;
   /** Why a press waits, or null when it goes: the composer's `sendWait`. */
   wait: SendWait | null;
-  /** The run that asked, for how a closed card says it ended. */
-  run: Pick<Run, "state" | "outcomeKnown"> | undefined;
   /** An own-answer field took the focus (its row), or gave it up (null). */
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
+};
+
+export function QuestionCard({
+  card,
+  botName,
+  opened,
+  run,
+  ...props
+}: CardProps & {
+  card: Question;
+  /** The run that asked, for how a closed card says it ended. */
+  run: Pick<Run, "state" | "outcomeKnown"> | undefined;
 }) {
   const { redact, drafts, questions } = useRuntime();
   // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
-  const key = questionKey(drafts.place(connection, taskKey).key, card.id);
+  const key = questionKey(drafts.place(props.connection, props.taskKey).key, card.id);
   const settled = card.status !== "pending";
-  // Settled, what was chosen, typed and pressed for it goes.
+  // An expired or unconfirmed question may still become a late card with this draft.
   useEffect(() => {
-    if (settled) questions.clear(key);
-  }, [settled, key, questions]);
+    if (settled && card.status !== "expired" && card.status !== "closed") questions.clear(key);
+  }, [settled, card.status, key, questions]);
   const name = redact(botName);
   if (settled) return <Folded card={card} run={run} />;
   const shown = redactCard(card, redact);
   if (!shown.ordinary) return <Unanswerable card={shown} name={name} />;
   return (
     <Pending
-      card={shown}
+      {...props}
+      items={shown.questions}
       name={name}
-      taskKey={taskKey}
-      connection={connection}
       entryKey={key}
       stamp={opened}
-      wait={wait}
-      onFieldFocus={onFieldFocus}
+      source={{ kind: "live", card: shown }}
+    />
+  );
+}
+
+function carryLateDraft(store: QuestionDrafts, place: string, key: string, card: LateQuestion) {
+  if (Object.keys(store.get(key).choices).length !== 0) return;
+  const from = card.gatewayIds
+    .map((id) => questionKey(place, id))
+    .find((id) => Object.keys(store.get(id).choices).length !== 0);
+  if (from === undefined) return;
+  const earlier = store.get(from).choices;
+  const choices = Object.fromEntries(
+    card.questions.flatMap((item, index) => {
+      const draft = draftOf(earlier, item.id);
+      // A late card accepts one option or typed text per question.
+      const picked =
+        draft.picked.length === 1 && draft.picked[0]! < item.options.length ? draft.picked : [];
+      return draft.own || picked.length
+        ? [[String(index), { own: draft.own, picked }] as const]
+        : [];
+    }),
+  );
+  // An attempt to resolve the live question can never become a message by itself.
+  store.update(key, (entry) => ({ ...entry, choices }));
+  store.clear(from);
+}
+
+export function LateQuestionCard({
+  card,
+  sessionId,
+  botName,
+  opened,
+  ...props
+}: CardProps & { card: LateQuestion; sessionId: string | null }) {
+  const { redact, drafts, questions } = useRuntime();
+  const place = drafts.place(props.connection, props.taskKey).key;
+  const key = questionKey(place, JSON.stringify([sessionId, card.id]));
+  const name = redact(botName);
+  const settled = card.state === "closed";
+  useEffect(() => {
+    // An outgoing message folds the card while it sends. The bounded draft can still be used
+    // if that message never arrives and the card opens again.
+    if (!settled && sessionId !== null) carryLateDraft(questions, place, key, card);
+  }, [settled, sessionId, key, place, card, questions]);
+  if (settled) {
+    const { who, question } = lateQuestionAsked(card, name);
+    return (
+      <Frame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
+        <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
+          <Txt size={S["text-md"]} weight="medium">
+            {who}
+          </Txt>
+          {` · ${redact(question)}`}
+        </Txt>
+      </Frame>
+    );
+  }
+
+  // Use each question's place in the call for drafts and for the order of the answers.
+  const items: QuestionItem[] = card.questions.map(({ question, options }, index) => ({
+    id: String(index),
+    header: "",
+    question: redact(question),
+    options: options.map((label, index) => ({
+      index,
+      label: redact(label),
+      description: null,
+      value: null,
+    })),
+    optionsOmitted: 0,
+    multiSelect: false,
+    allowsOther: true,
+  }));
+  return (
+    <Pending
+      {...props}
+      items={items}
+      name={name}
+      entryKey={key}
+      stamp={opened}
+      source={{ kind: "late", card, sessionId }}
     />
   );
 }
@@ -292,7 +376,8 @@ function Unanswerable({ card, name }: { card: Question; name: string }) {
 }
 
 function Pending({
-  card,
+  source,
+  items,
   name,
   taskKey,
   connection,
@@ -301,7 +386,10 @@ function Pending({
   wait: sends,
   onFieldFocus,
 }: {
-  card: Question;
+  source:
+    | { kind: "live"; card: Question }
+    | { kind: "late"; card: LateQuestion; sessionId: string | null };
+  items: QuestionItem[];
   name: string;
   taskKey: string;
   connection: ConnectionState;
@@ -313,13 +401,20 @@ function Pending({
 }) {
   const { send, redact, questions } = useRuntime();
   const { c, scheme } = useTheme();
-  const items = card.questions;
+  const live = source.kind === "live" ? source.card : null;
+  const late = source.kind === "late" ? source.card : null;
+  const submitting = live?.submitting === true;
+  const skip = late !== null || questionKind(items[0]?.id) === "needs";
   const several = items.length > 1;
   const instant = answersAtOnce(items);
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
   const drafts = entry.choices;
-  const readOnly = readsOnly(connection.status === "connected", connection.canAnswer);
-  const busy = card.submitting || entry.sending;
+  const readOnly =
+    source.kind === "late"
+      ? !canWrite(connection) || source.sessionId === null
+      : readsOnly(connection.status === "connected", connection.canAnswer);
+  const busy = submitting || entry.sending;
+  const line = late ? lateQuestionLine(late, name) : null;
   // Send's wait (`sendWait`), and offline too: Send goes to core's outbox then, which holds a
   // message until the connection is back, but core holds no answer.
   const wait = sends ?? (connection.status === "connected" ? null : "waiting");
@@ -340,18 +435,28 @@ function Pending({
 
   /** The attempt goes to core, bound to where the card was shown; its outcome is this entry's. */
   const dispatch = (attempt: QuestionAttempt) => {
+    const target = { key: taskKey, stamp };
+    let command: BridgeCommand;
+    if (attempt.kind === "late") {
+      if (source.kind !== "late" || source.sessionId === null) return;
+      command = {
+        ...target,
+        type: "answerLateQuestion",
+        sessionId: source.sessionId,
+        runId: source.card.runId,
+        toolCallId: source.card.toolCallId,
+        choice: attempt.choice,
+      };
+    } else {
+      if (!live) return;
+      const question = { ...target, questionId: live.id };
+      command =
+        attempt.kind === "dismiss"
+          ? { ...question, type: "dismissQuestion", ...(skip ? { skip: true } : {}) }
+          : { ...question, type: "answerQuestion", answers: attempt.answers };
+    }
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
-    const sent =
-      attempt.kind === "dismiss"
-        ? send({ type: "dismissQuestion", key: taskKey, questionId: card.id, stamp })
-        : send({
-            type: "answerQuestion",
-            key: taskKey,
-            questionId: card.id,
-            answers: attempt.answers,
-            stamp,
-          });
-    void sent.then(
+    void send(command).then(
       () => questions.update(key, (now) => ({ ...now, sending: false })),
       (error: unknown) =>
         questions.update(key, (now) => ({
@@ -368,7 +473,7 @@ function Pending({
    */
   const go = (attempt: QuestionAttempt) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || card.submitting || now.sending) return;
+    if (!mounted.current || readOnly || submitting || now.sending) return;
     questions.update(key, (was) => ({ ...was, attempt, refused: null, waiting: wait !== null }));
     pressed.current.add(key);
     if (wait === null) dispatch(attempt);
@@ -378,16 +483,30 @@ function Pending({
   // and the press no longer waits.
   useEffect(() => {
     if (entry.waiting && readOnly) questions.update(key, (was) => ({ ...was, waiting: false }));
-    else if (entry.waiting && entry.attempt && wait === null && !card.submitting)
+    else if (entry.waiting && entry.attempt && wait === null && !submitting)
       dispatch(entry.attempt);
   });
 
-  const answer = () =>
-    go({ kind: "answer", answers: answersOf(items, questions.get(key).choices) });
-  const dismiss = () => go({ kind: "dismiss" });
+  const answer = () => {
+    const choices = questions.get(key).choices;
+    if (!readyToSend(items, choices)) return;
+    const answers = answersOf(items, choices);
+    if (late) {
+      go({
+        kind: "late",
+        choice: {
+          answers: items.map((item) => {
+            const given = answers[item.id]![0]!;
+            return typeof given === "string" ? { text: given } : given;
+          }),
+        },
+      });
+    } else go({ kind: "answer", answers });
+  };
+  const dismiss = () => go(late ? { kind: "late", choice: "skip" } : { kind: "dismiss" });
   const choose = (item: QuestionItem, index: number) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || card.submitting || now.sending) return;
+    if (!mounted.current || readOnly || submitting || now.sending) return;
     const choices = {
       ...now.choices,
       [item.id]: chooseOption(item, draftOf(now.choices, item.id), index),
@@ -401,11 +520,11 @@ function Pending({
       refused: null,
       waiting: false,
     }));
-    if (instant) go({ kind: "answer", answers: answersOf(items, choices) });
+    if (instant) answer();
   };
   const type = (item: QuestionItem, own: string) => {
     const now = questions.get(key);
-    if (card.submitting || now.sending) return;
+    if (submitting || now.sending) return;
     questions.update(key, (was) => ({
       ...was,
       choices: { ...was.choices, [item.id]: typedDraft(own) },
@@ -416,10 +535,11 @@ function Pending({
   };
   // Why the last press didn't go, while the answer is still the one pressed: scrubbed already,
   // the card's by `redactCard`, a refusal by `refusalWords`.
-  const failure = entry.attempt && !busy && !entry.waiting ? (entry.refused ?? card.error) : null;
+  const failure =
+    entry.attempt && !busy && !entry.waiting ? (entry.refused ?? live?.error ?? null) : null;
 
   return (
-    <Frame testID="question-card">
+    <Frame testID={late ? "late-question-card" : "question-card"}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-3"] }}>
         <Txt
           testID="question-title"
@@ -428,13 +548,15 @@ function Pending({
           weight="strong"
           style={{ flex: 1, paddingTop: S["space-2"] }}
         >
-          {pendingTitle(items, name)}
+          {late ? itemTitle(items[0]!) : pendingTitle(items, name)}
         </Txt>
         {!readOnly && (
           <Pressable
             testID="question-dismiss"
             accessibilityRole="button"
-            accessibilityLabel={dismissName(name, several)}
+            accessibilityLabel={
+              skip ? `Skip ${name}'s question${several ? "s" : ""}` : dismissName(name, several)
+            }
             accessibilityState={{ disabled: busy }}
             hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
             onPress={() => dismiss()}
@@ -456,11 +578,13 @@ function Pending({
         const typed = draft.own.trim() !== "";
         return (
           <View key={item.id} testID="question-item" style={{ gap: S["space-2"] }}>
-            {several && (
+            {several && (!late || number > 0) && (
               <Txt accessibilityRole="header" size={S["text-base"]} weight="strong">
-                <Txt size={S["text-xs"]} color="text-muted">
-                  {`${itemCount(number, items.length)}  `}
-                </Txt>
+                {!late && (
+                  <Txt size={S["text-xs"]} color="text-muted">
+                    {`${itemCount(number, items.length)}  `}
+                  </Txt>
+                )}
                 {itemTitle(item)}
               </Txt>
             )}
@@ -581,7 +705,7 @@ function Pending({
         );
       })}
       {readOnly &&
-        (canWrite(connection) ? (
+        (!late && canWrite(connection) ? (
           <Access connection={connection} need="answer" testID="question-access" />
         ) : (
           <Txt testID="question-read-only" size={S["text-sm"]} color="text-muted">
@@ -602,6 +726,7 @@ function Pending({
           )}
         </View>
       ) : (
+        !late &&
         instant &&
         busy && (
           <Txt testID="question-sending" size={S["text-sm"]} color="text-muted">
@@ -621,12 +746,10 @@ function Pending({
           }}
         >
           <Txt size={S["text-sm"]}>
-            <Txt size={S["text-sm"]} weight="strong">
-              {W.couldNotSend}
-            </Txt>
-            {` ${failure}`}
+            {!late && <Txt size={S["text-sm"]} weight="strong">{`${W.couldNotSend} `}</Txt>}
+            {failure}
           </Txt>
-          {!readOnly && (
+          {!late && !readOnly && (
             <Button
               label={CONVERSATION_WORDS.tryAgain}
               onPress={() => {
@@ -638,10 +761,15 @@ function Pending({
           )}
         </View>
       )}
+      {line !== null && (
+        <Txt testID="late-question-line" size={S["text-sm"]} color="text-muted">
+          {redact(line)}
+        </Txt>
+      )}
       {!instant && !readOnly && (
         <View style={{ gap: S["space-2"] }}>
           <Button
-            label={sendWords(busy, several)}
+            label={late && !busy ? "Send" : sendWords(busy, several)}
             variant="primary"
             large
             disabled={!readyToSend(items, drafts)}
@@ -649,14 +777,16 @@ function Pending({
             onPress={answer}
             testID="question-send"
           />
-          <Txt
-            testID="question-progress"
-            size={S["text-sm"]}
-            color="text-muted"
-            style={{ textAlign: "center" }}
-          >
-            {progressWords(items, drafts)}
-          </Txt>
+          {!late && (
+            <Txt
+              testID="question-progress"
+              size={S["text-sm"]}
+              color="text-muted"
+              style={{ textAlign: "center" }}
+            >
+              {progressWords(items, drafts)}
+            </Txt>
+          )}
         </View>
       )}
     </Frame>

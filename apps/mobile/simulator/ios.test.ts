@@ -6980,6 +6980,163 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-674: iPhone keeps a question open after its wait and sends a late answer", async () => {
+    const needs = await gatewayTask("pip", "Route question");
+    const fallback = await gatewayTask("pip", "Cache question");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(async () => {
+      await front.close();
+      for (const { key } of [needs, fallback])
+        await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    });
+    await pairWritingPhone(front.url);
+
+    const sender = await operator("Late question check", [
+      "operator.read",
+      "operator.write",
+      "operator.questions",
+    ]);
+    onTestFinished(() => sender.close());
+    const ask = async (key: string, message: string) => {
+      const { runId } = await sender.request<{ runId: string }>(
+        "chat.send",
+        { sessionKey: key, message, idempotencyKey: key },
+        180_000,
+      );
+      await sender.waitFor(
+        "the gateway's question",
+        (event) => {
+          const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
+          return (
+            event.event === "question.requested" &&
+            question?.sessionKey === key &&
+            question.runId === runId
+          );
+        },
+        180_000,
+      );
+    };
+    const history = async (sessionKey: string) =>
+      (
+        await sender.request<{ messages?: Array<{ role?: string; content?: unknown }> }>(
+          "chat.history",
+          { sessionKey, limit: 20 },
+        )
+      ).messages ?? [];
+    const replied = (key: string, text: string) =>
+      until(
+        text,
+        async () =>
+          (await history(key)).some(
+            (row) => row.role === "assistant" && contentText(row.content).includes(text),
+          ),
+        180_000,
+      );
+
+    const task = { id: `task-${lit(needs.key)}` };
+    const openCard = { id: "late-question-card" };
+    const route = "Which route should I plan for Saturday?";
+    const title = { id: "question-title", text: lit(route) };
+    const option = { id: "question-option-A", text: lit("A, Lake loop") };
+    const latest = { id: "jump-to-latest" };
+    const toEnd: Step = {
+      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
+    };
+    await steps("late-question-task-list", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor(task, 60_000),
+    ]);
+    await ask(needs.key, "#ask-needs");
+    await replied(needs.key, "I'll wait for your answer before I plan the route.");
+    await steps("late-question-task-waits", [
+      waitFor({ ...task, text: lit(`${needs.title}, needs you`) }, 120_000),
+    ]);
+    await shoot("late-question-waiting-task");
+    await steps("late-question-stays-open", [
+      tap(task),
+      waitFor(openCard, 120_000),
+      ...scrollToChat(title, "UP", TRANSCRIPT_SCROLL_MS),
+      see(option),
+      see({ id: "question-own" }),
+      notSee({ id: "late-question-line" }),
+      notSee({ id: "question-folded" }),
+    ]);
+
+    if (canUnfold && (await shoot())) {
+      try {
+        for (const [size, setting] of [
+          ["default", "large"],
+          ["ax5", "accessibility-extra-extra-extra-large"],
+        ] as const) {
+          textSize(setting);
+          for (const posture of ["folded", "upright", "wide"] as const) {
+            await duoPosture(posture);
+            // At AX5 the heading can be taller than the reading area. Bring an answer
+            // into view so the picture shows where the person can act.
+            const atLargestSize = size === "ax5";
+            if (posture === "folded") {
+              await steps(`late-question-${posture}-${size}`, [
+                toEnd,
+                ...scrollToChat(atLargestSize ? option : title, "UP", LARGEST_TEXT_SCROLL_MS),
+              ]);
+            } else {
+              // The chat preserves the reading position across the display change.
+              await steps(`late-question-${posture}-${size}`, [
+                waitFor({ id: "conversation-list" }),
+              ]);
+            }
+            await shoot(`late-question-open-${posture}-${size}`);
+          }
+        }
+      } finally {
+        await duoPosture("folded");
+        textSize("large");
+      }
+    } else {
+      await shoot("late-question-open");
+    }
+
+    await ask(fallback.key, "#ask-default");
+    const lateMessage = `About your question "${route}": Lake loop`;
+    const folded = { id: "late-question-folded", text: lit(`Pip asked · ${route}`) };
+    await answered("late-question-answer", needs.key, [
+      toEnd,
+      ...scrollToChat(option, "UP", TRANSCRIPT_SCROLL_MS),
+      tap(option),
+      waitFor(folded, 120_000),
+      notSee(openCard),
+    ]);
+    await replied(needs.key, "Got it: Lake loop. Planning that now.");
+    expect(
+      (await history(needs.key))
+        .filter((row) => row.role === "user")
+        .map((row) => contentText(row.content)),
+    ).toEqual(["#ask-needs", lateMessage]);
+    await steps("late-question-folded-in-view", scrollToChat(folded, "UP", TRANSCRIPT_SCROLL_MS));
+    await shoot("late-question-answered");
+    await replied(fallback.key, "I'll keep the old cache for a week.");
+    const cache = { id: `task-${lit(fallback.key)}` };
+    await steps("late-question-default", [
+      tap({ id: "back", text: "Back to Pip's tasks" }),
+      waitFor(task, 60_000),
+      notSee({ ...task, text: lit(`${needs.title}, needs you`) }),
+      waitFor(cache, 60_000),
+      tap(cache),
+      waitFor(openCard, 120_000),
+      ...scrollToChat(
+        {
+          id: "late-question-line",
+          text: lit('No answer in 30 seconds. Pip said it would go with "A week".'),
+        },
+        "UP",
+        TRANSCRIPT_SCROLL_MS,
+      ),
+      see({ id: "question-option-A", text: lit("A, A week") }),
+    ]);
+    await shoot("late-question-default");
+  });
+
   const questionAnswers = async ({ annotate }: TestContext) => {
     await firstRun("pip", annotate);
     const { key } = await gatewayTask("pip", "Question check");
