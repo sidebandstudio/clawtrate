@@ -84,6 +84,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
 import { NewBot } from "./bots/NewBot.tsx";
+import { BotComputer } from "./setup/BotComputer.tsx";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import { askAnswered, askGoing } from "./bots/setup-offers.ts";
 import { firstBotModel } from "./bots/words.ts";
@@ -97,7 +98,7 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
-import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
+import { listedThreads, ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -395,6 +396,8 @@ export function Shell({
   // New bot's first message for the bot it made (#1444): sent once, as soon as that bot's main
   // conversation is open, on the connection New bot was read on; or the line that it wasn't.
   const [setupAsk, setSetupAsk] = useState<SetupAsk | null>(null);
+  /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
+  const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
   // An ask made in a bot's Settings: its main conversation opens, and sends it once loaded.
@@ -463,6 +466,7 @@ export function Shell({
     duplicating !== null ||
     exporting !== null ||
     importing ||
+    botComputer !== null ||
     deviceSheetOpen;
   useEffect(() => {
     if (firstBotSetup && firstGateway !== null)
@@ -601,6 +605,8 @@ export function Shell({
     const wanted = focusCreatedComposer.current;
     if (
       newBot ||
+      // First-run setup's last step comes first; the composer takes focus once it closes.
+      botComputer !== null ||
       !wanted ||
       !taskKey ||
       !interactive ||
@@ -614,7 +620,7 @@ export function Shell({
       if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [newBot, taskKey, bot?.id, interactive, firstTarget, view]);
+  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view]);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
@@ -1161,20 +1167,21 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
-  // A thread's link opens it as its row does, from the list as the rail shows it, with its bot's face.
+  // A thread's link opens it as its row does, from the list as the rail shows it: only the
+  // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
-  const { selectTask } = selection;
+  const { selectTask, listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
-      tasks: Object.values(state.tasksByBot).flat(),
+      tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key) => {
         selectTask(botId, key);
         openDetail();
       },
       bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
     }),
-    [tasksRead, state.connection, state.tasksByBot, state.bots, selectTask, openDetail],
+    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
   );
   const workLinks = useMemo<WorkLinks>(
     () => ({
@@ -1590,6 +1597,9 @@ export function Shell({
             onClose={() => setNewBot(null)}
             onCreated={(id, key, setup) => {
               if (newBot === "first") setFirstConversation({ botId: id, target: firstTarget });
+              // On the gateway's own computer, this Mac not set up yet: the step that offers it.
+              if (newBot === "first" && state.computer?.thisMac.status === "off")
+                setBotComputer(id);
               setSetupAsk(setup ?? null);
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
@@ -1597,6 +1607,13 @@ export function Shell({
               else selection.selectBot(id);
               openDetail({ composer: true });
             }}
+          />
+        )}
+        {botComputer !== null && (
+          <BotComputer
+            bridge={bridge}
+            bot={state.bots.find((each) => each.id === botComputer)?.name ?? null}
+            onClose={() => setBotComputer(null)}
           />
         )}
         {exporting && (

@@ -60,6 +60,7 @@ import {
 import { elsewhere, refusalWords } from "../presentation/composer.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
+import { incomingMessageOf, wholeIncomingText } from "../presentation/messaged.ts";
 import {
   MESSAGE_ACTION_WORDS as W,
   messageActions,
@@ -112,6 +113,7 @@ export type MessageEnv = {
   copy: (messageId: string, text: string, bubbleKey?: string) => void;
   canReadWhole: boolean;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
+  selectIncoming: (itemId: string, text: string) => void;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
@@ -138,6 +140,7 @@ type Selection = {
   draft: string;
   messageId: string;
   bubbleKey?: string | undefined;
+  incoming?: boolean;
   result: ReadResult | null;
   whole?: MessageRead;
 };
@@ -268,13 +271,19 @@ export function useMessageActions({
   const staleSelection =
     selecting !== null &&
     (!transcript ||
-      !messageOf(transcript, selecting.messageId, selecting.bubbleKey) ||
+      !(selecting.incoming
+        ? incomingMessageOf(transcript, selecting.messageId)
+        : messageOf(transcript, selecting.messageId, selecting.bubbleKey)) ||
       (selecting.whole !== undefined && selecting.whole.visit !== visit));
   if (staleSelection) setSelecting(null);
   const open = selecting && !staleSelection && selecting.draft === here() ? selecting : null;
   const retry = open?.whole;
 
-  const messageAtPress = (messageId: string, bubbleKey: string | undefined) => {
+  const messageAtPress = (
+    messageId: string,
+    bubbleKey: string | undefined,
+    lookup: typeof messageOf | typeof incomingMessageOf = messageOf,
+  ) => {
     const at = latest.current;
     const state = client.store.get();
     const live = state.transcripts[at.taskKey];
@@ -283,10 +292,10 @@ export function useMessageActions({
       !live ||
       live.sessionId !== at.transcript.sessionId ||
       elsewhere(at.opened, gatewayStamp(state.connection)) ||
-      !messageOf(live, messageId, bubbleKey)
+      !lookup(live, messageId, bubbleKey)
     )
       return null;
-    return messageOf(at.transcript, messageId, bubbleKey);
+    return lookup(at.transcript, messageId, bubbleKey);
   };
 
   const prepareRead = (
@@ -294,9 +303,11 @@ export function useMessageActions({
     bubbleText: string,
     bubbleKey: string | undefined,
     priority?: "low",
+    incoming?: boolean,
   ): MessageRead | { text: string } | null => {
     const at = latest.current;
-    const message = messageAtPress(messageId, bubbleKey);
+    const lookup = incoming ? incomingMessageOf : messageOf;
+    const message = messageAtPress(messageId, bubbleKey, lookup);
     if (!message) return null;
     if (!message.cut) return { text: shownSource(bubbleText, redact) };
     const cut = message.cut;
@@ -309,7 +320,7 @@ export function useMessageActions({
       if (transcript === undefined || transcript.sessionId !== at.transcript?.sessionId)
         return false;
       if (transcript === at.transcript) return true;
-      const shown = messageOf(transcript, messageId, bubbleKey);
+      const shown = lookup(transcript, messageId, bubbleKey);
       return (
         shown?.role === message.role &&
         shown.text === message.text &&
@@ -339,15 +350,19 @@ export function useMessageActions({
       read: async () => {
         if (!current()) return null;
         try {
-          const text = await wholeMessageText(message, {
-            read: (itemId) =>
+          const reads = {
+            read: (itemId: string) =>
               send({
                 type: "readHistoryItem",
                 key: at.taskKey,
                 itemId,
                 ...(priority ? { priority } : {}),
               }),
-          });
+          };
+          const text =
+            message.role === "incoming"
+              ? await wholeIncomingText(message, reads)
+              : await wholeMessageText(message, reads);
           return current() ? { text: shownSource(text, redact) } : null;
         } catch (error: unknown) {
           const reason = error instanceof Error ? error.message : String(error);
@@ -404,11 +419,11 @@ export function useMessageActions({
         setSelecting((now) => (now === pending ? (result ? { ...now, result } : null) : now));
     });
   };
-  const select = (messageId: string, text: string, bubbleKey?: string) => {
+  const select = (messageId: string, text: string, bubbleKey?: string, incoming = false) => {
     const draft = here(latest.current);
-    const whole = prepareRead(messageId, text, bubbleKey);
+    const whole = prepareRead(messageId, text, bubbleKey, undefined, incoming);
     if (!whole) return;
-    const selection = { draft, messageId, bubbleKey, result: null };
+    const selection = { draft, messageId, bubbleKey, incoming, result: null };
     if ("text" in whole) setSelecting({ ...selection, result: whole });
     else if (whole.current()) readSelection(selection, whole);
   };
@@ -434,6 +449,7 @@ export function useMessageActions({
           copy: (id, text, key) => void copy(id, text, key),
           canReadWhole,
           select,
+          selectIncoming: (id, text) => select(id, text, undefined, true),
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
           drawn,

@@ -97,6 +97,7 @@ import {
   archiveWords,
   deleteQuestion,
   isActive,
+  linkOffered,
   markWords,
   neighbour,
   stopAndArchiveQuestion,
@@ -1839,7 +1840,7 @@ export function Rail({
             },
           ]
         : []),
-      ...(task
+      ...(linkOffered(task, tasks)
         ? [
             {
               kind: "item" as const,

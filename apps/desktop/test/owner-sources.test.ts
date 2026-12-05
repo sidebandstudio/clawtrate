@@ -70,8 +70,13 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/computer-node.ts:REFERENCES": "static, the contract's four window fields",
   "packages/core/src/computer-node.ts:NUMBERS": "static, the four coordinate fields",
   "packages/core/src/computer-node.ts:COUNTS": "static, the four whole-number fields",
-  "packages/core/src/node/computer-hands.ts:helperHands>pending":
-    "the helper's unanswered requests, each removed on its answer, its 30 s limit or the helper's end",
+  "apps/desktop/src/main/computer.ts:PILL_FADE": "static, the pill's four fade steps",
+  "packages/core/src/node/computer-hands.ts:helperHands>listeners":
+    "who is told of the helper's end: the one running node, removed when it stops",
+  "packages/core/src/node/computer-hands.ts:helperHands>waitingOn":
+    "each helper process's own unanswered requests, weakly, gone with the process",
+  "packages/core/src/node/computer-hands.ts:started>pending":
+    "one helper process's unanswered requests, each removed on its answer, its 30 s limit or that process's end",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "packages/core/src/openclaw-update.ts:RUN_STATUSES": "static, the gateway's five run statuses",
   "packages/core/src/openclaw-update.ts:UPDATE_ASK_WAITS_MS":
@@ -446,6 +451,12 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.left": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:LANTERN_HEADPHONES.box.right": "static, one headphone cup's centre",
   "packages/core/src/avatar.ts:wornAt>placed": "per call, at most three shapes for one pose",
+  "packages/core/src/computer-node.ts:REFUSAL_KINDS":
+    "static, the fixed words of each kind of refusal the computer node gives",
+  "packages/core/src/computer-node.ts:KIND_BY_MESSAGE":
+    "static, each of the node's own refusals by its message, to its fixed kind",
+  "packages/core/src/this-mac.ts:THIS_MAC_NOTES":
+    "static, the fixed words of this Mac's set-up notes for the app's log",
   "packages/core/src/guides.ts:SECTION_FIRST_LINES":
     "static, the first line of each section a build has written (two)",
   "packages/core/src/guides.ts:SECTION_LAST_LINES":

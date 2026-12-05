@@ -68,10 +68,14 @@ export function parseThreadLink(href: string): ThreadLink | null {
   return encodeKey(key) === tail ? { gateway, key } : null;
 }
 
-/** A title as a Markdown link's text: brackets, backslashes and line breaks as spaces, spaces run together. */
+/**
+ * A title as a Markdown link's text, which nothing in it can end or take over: brackets,
+ * backslashes, line breaks, backticks and pipes as spaces (a code span pairs a backtick in the text with
+ * one after the link and takes the link with it; a pipe ends a table cell), spaces run together.
+ */
 function linkLabel(title: string): string {
   return title
-    .replace(/[[\]\\\r\n]/g, " ")
+    .replace(/[[\]\\\r\n`|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

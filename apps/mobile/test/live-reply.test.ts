@@ -9,6 +9,7 @@ import {
   enforceState,
   initialState,
   mapHistory,
+  MAX_ITEM_TOOL_CHARS,
   MAX_TEXT_BLOCK_CHARS,
   RawTable,
   unfollowed,
@@ -283,6 +284,36 @@ describe("#952: a reply cut by this app's bounds", () => {
       streaming: true,
     });
     expect(after).toEqual(before);
+  });
+
+  it("F-665: a cut tool call and a clipped tool result leave the whole reply unmarked", () => {
+    const tool = {
+      ...call("c1"),
+      arguments: { path: "a".repeat(MAX_ITEM_TOOL_CHARS + 1) },
+    };
+    const result = failed("c1", 3);
+    const transcript = transcriptOf(
+      [],
+      [
+        user,
+        row("a-2", 2, [tool]),
+        { ...result, __openclaw: { ...result.__openclaw, truncated: true } },
+        row("a-4", 4, [words(ANSWER)]),
+      ],
+    );
+    expect(transcript.items[1]).toMatchObject({
+      truncated: true,
+      cut: expect.arrayContaining(["blocks[0].argumentsText"]),
+      blocks: [
+        { kind: "tool-call", result: { clipped: true } },
+        { kind: "text", text: ANSWER },
+      ],
+    });
+    const rows = rowsOf(transcript);
+    expect(rows.filter((each) => each.kind === "bot")).toEqual([
+      { kind: "bot", id: "a-2:1:t1", text: ANSWER, messageId: "a-4" },
+    ]);
+    expect(rows.filter((each) => each.kind === "note")).toEqual([]);
   });
 
   it("another block of the row cut: only that bubble keeps its cut mark", () => {

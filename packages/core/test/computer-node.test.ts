@@ -200,6 +200,23 @@ describe("Clawtrate's own windows", () => {
     expect(h.posts).toHaveLength(3);
   });
 
+  it("refuses a key whose recipient became Clawtrate while it was being sent, and stops there", async () => {
+    // The second key is under way in the helper when Clawtrate comes forward: its own check,
+    // made as it is posted, answers that, and nothing after it goes.
+    const h = hands();
+    let forward = false;
+    h.judge((index) => (forward && index >= 2 ? "own-focus" : null));
+    const open = h.hold(2);
+    const c = computer(h);
+    const typing = c.act(act({ action: "key", executionId: A, keys: "a b c" }), null);
+    await vi.waitFor(() => expect(h.posts).toHaveLength(3));
+    forward = true;
+    open();
+    const refused = await refusal(typing);
+    expect(refused.message).toMatch(/^COMPUTER_REFUSED: Clawtrate is the app in front/);
+    expect(h.posts).toHaveLength(3);
+  });
+
   it("refuses an event the helper could not check, and posts nothing after it", async () => {
     const h = hands();
     h.judge((index) => (index === 1 ? "unchecked" : null));
@@ -237,6 +254,24 @@ describe("Stop", () => {
     expect(h.calls.slice(h.calls.indexOf("stop"))).toEqual(["stop", "release"]);
     expect(h.posts).toHaveLength(2);
     expect(uses.at(-1)).toBeNull();
+  });
+
+  it("Stop and quit while a native request is under way: nothing more is posted, and all is let go", async () => {
+    const h = hands();
+    const c = computer(h);
+    const open = h.hold(1);
+    const dragging = c.act(drag(), "agent:marlow:task-1");
+    await vi.waitFor(() => expect(h.posts).toHaveLength(2));
+    // The person's Stop and the app's quit both come while the press is still with the helper.
+    const stopping = c.stop();
+    const closing = c.close();
+    await vi.waitFor(() => expect(h.double.stop).toHaveBeenCalledWith(A));
+    open();
+    await Promise.all([stopping, closing]);
+    expect((await refusal(dragging)).message).toMatch(/^COMPUTER_EXECUTION_CLOSED:/);
+    expect(h.posts).toHaveLength(2);
+    expect(h.calls.indexOf("stop")).toBeLessThan(h.calls.indexOf("release"));
+    expect(h.releases.flat().some((event) => event.type === "up")).toBe(true);
   });
 
   it("lets go of a press whose post was under way when Stop came", async () => {

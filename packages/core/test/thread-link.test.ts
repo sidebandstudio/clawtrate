@@ -121,6 +121,10 @@ describe("thread links", () => {
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, " [a]\\b\n\r c ")).toBe(
       `[a b c](clawtrate://thread/${GATEWAY}/${KEY})`,
     );
+    // A code span or a table cell can't take the link: backticks and pipes are spaces too.
+    expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, "Fix `npm install` | a*b_c")).toBe(
+      `[Fix npm install a*b_c](clawtrate://thread/${GATEWAY}/${KEY})`,
+    );
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: "x)y" }, "")).toBe(
       `[Thread](clawtrate://thread/${GATEWAY}/x%29y)`,
     );

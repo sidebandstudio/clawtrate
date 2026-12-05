@@ -26,6 +26,7 @@ import {
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
 import { MAX_HELD, MAX_STOPPED_USES } from "./computer-node.ts";
+import { MAX_WANTED_GATEWAYS } from "./this-mac.ts";
 import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
 import { MAX_DESKTOP_BUFFER, MAX_DESKTOP_PENDING, MAX_SIGN_IN_BYTES } from "./desktop.ts";
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
@@ -788,6 +789,7 @@ export function ownerClassFields(): Record<string, string[]> {
   const fields: Record<string, Set<string>> = {
     ClawtrateClient: new Set(),
     ThisComputer: new Set(Object.keys(COMPUTER_OWNERS)),
+    ThisMac: new Set(Object.keys(THIS_MAC_OWNERS)),
     ViewerSession: new Set(Object.keys(VIEWER_OWNERS)),
     AttachmentStore: new Set(Object.keys(ATTACHMENT_OWNERS)),
     PendingSaves: new Set(Object.keys(SAVE_OWNERS)),
@@ -837,6 +839,14 @@ export const UPDATE_PREFERENCE_OWNERS: Record<string, Owner> = {
 export const COMPUTER_OWNERS: Record<string, Owner> = {
   stopped: { max: MAX_STOPPED_USES, each: ID, row: null },
   held: { max: MAX_HELD, each: SHORT + 4 * N, row: null },
+};
+
+/**
+ * This Mac's set-up (`ThisMac`, this-mac.ts): the gateways the person said yes to in this run, by
+ * id or address. Not held by a bridge session, so counted in no row of the host's worst case.
+ */
+export const THIS_MAC_OWNERS: Record<string, Owner> = {
+  wanted: { max: MAX_WANTED_GATEWAYS, each: MAX_GATEWAY_URL_CHARS, row: null },
 };
 
 /** JSON characters each registry row adds to the host's worst case, with `viewers` bridge sessions. */
