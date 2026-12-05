@@ -1675,9 +1675,9 @@ for (const size of [{ name: "320", width: 320, height: 700, phone: true }, PHONE
       const name = row.locator(".m-row-name");
       const state = row.locator(".settings-card-state");
       await expect(state).toHaveText(/^Last seen /);
-      const [rowBox, nameBox, stateBox] = await Promise.all(
-        [row, name, state].map(async (each) => (await each.boundingBox())!),
-      );
+      const rowBox = (await row.boundingBox())!;
+      const nameBox = (await name.boundingBox())!;
+      const stateBox = (await state.boundingBox())!;
       expect(nameBox.width).toBeGreaterThanOrEqual(rowBox.width / 2);
       // Under the name, at its left, whole on one line.
       expect(stateBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
