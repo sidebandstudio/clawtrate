@@ -230,14 +230,14 @@ test("F-482 F-487: one press connects T3 Code, switched off again with the sign-
   const part = await t3Part();
   if (!linkSignIn) {
     // A gateway without the sign-in by link (before OpenClaw 2026.12.1): nothing to press, nothing written.
-    await expect(part.getByTestId("t3-state")).toHaveText("OpenClaw needs an update for this");
+    await expect(part.getByTestId("t3-state")).toHaveText("Needs an update");
     await expect(part.getByRole("button", { name: /Connect/ })).toHaveCount(0);
     expect(await t3Entry()).toBeUndefined();
     return;
   }
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   await part.getByRole("button", { name: "Connect T3 Code" }).click();
-  await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve", {
+  await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you", {
     timeout: 30_000,
   });
   await expect(part.getByTestId("t3-window")).toHaveText(
@@ -311,12 +311,12 @@ test("F-482: Disconnect takes out exactly the entry Clawtrate wrote, and says so
   const part = await t3Part();
   if (!linkSignIn) {
     // Nothing of Clawtrate's to take out: the entry written past the app is shown as it is.
-    await expect(part.getByRole("button", { name: "Disconnect T3 Code" })).toHaveCount(0);
+    await expect(part.getByRole("button", { name: "Disconnect", exact: true })).toHaveCount(0);
     expect(await t3Entry()).toEqual(ENTRY());
     await page.keyboard.press("Escape");
     return;
   }
-  await part.getByRole("button", { name: "Disconnect T3 Code" }).click();
+  await part.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected", { timeout: 30_000 });
   const after = (await read()).config;
   expect(after.mcp?.servers ?? {}).toEqual(before.mcp?.servers ?? {});
@@ -330,11 +330,11 @@ test("F-482: a T3 Code server entry Clawtrate didn't write, one of exactly its s
   await page.reload();
   await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
   const part = await t3Part();
-  await expect(part.getByTestId("t3-state")).toHaveText("Added outside Clawtrate");
+  await expect(part.getByTestId("t3-state")).toHaveText("Added elsewhere");
   await expect(part.getByTestId("t3-url")).toHaveText(standIn);
   await expect(
     part.getByRole("button", {
-      name: /^(Connect T3 Code|Connect again|Disconnect T3 Code|Turn off)$/,
+      name: /^(Connect T3 Code|Connect again|Disconnect|Turn off)$/,
     }),
   ).toHaveCount(0);
   expect(await t3Entry()).toEqual(ENTRY());
