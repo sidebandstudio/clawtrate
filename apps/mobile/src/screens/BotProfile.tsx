@@ -20,6 +20,7 @@ import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ProfileEffort } from "../components/ProfileEffort.tsx";
+import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
@@ -336,6 +337,18 @@ export function BotProfile({
       bot.model === `${configuredModel.provider}/${configuredModel.model}`)
       ? configuredModel
       : null;
+  const profileModel =
+    effortModel ??
+    parseModelRef(
+      bot.model ??
+        (settings.status === "ready" && !settings.value.model.cut
+          ? settings.value.model.text
+          : null),
+    );
+  const modelKey = settingsKey && profileModel ? JSON.stringify([settingsKey, profileModel]) : null;
+  const [details, retryDetails] = useKeyedRead(modelKey, () =>
+    ask("profile-model", () => client.readProfileModel(bot.id, stamp, profileModel!), modelKey!),
+  );
   const renameWarning = state.botNames?.find(
     (line) =>
       line.botId === bot.id &&
@@ -457,6 +470,12 @@ export function BotProfile({
                               shown={identityStamp}
                               model={effortModel}
                               effort={value.effort.cut ? null : value.effort.text}
+                              levels={
+                                details.status === "ready"
+                                  ? { status: "ready", value: [...new Set(details.value?.levels)] }
+                                  : details
+                              }
+                              retry={retryDetails}
                               reread={retrySettings}
                             />
                           )}
@@ -465,6 +484,15 @@ export function BotProfile({
                     </Result>
                   )}
                 </Section>
+                {settings.status === "ready" && (!modelKey || details.status !== "loading") && (
+                  <ProfileFastMode
+                    key={settingsKey}
+                    botId={bot.id}
+                    shown={identityStamp}
+                    setting={settings.value}
+                    model={details.status === "ready" ? details.value : null}
+                  />
+                )}
               </View>
               {at === null ? (
                 <Txt color="text-muted">Not connected to the gateway.</Txt>

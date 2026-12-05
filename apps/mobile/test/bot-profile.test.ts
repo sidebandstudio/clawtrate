@@ -45,6 +45,7 @@ vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
   Text: "Text",
+  Switch: "Switch",
   TextInput: "TextInput",
   Pressable: "Pressable",
   ScrollView: "ScrollView",
@@ -973,7 +974,10 @@ async function checkProfileEffort(available: boolean) {
     const catalogs = gateway.calls("models.list").length;
     await reopen();
     expect(hosts("profile-effort-value")[0]!.props.children).toBe("Medium");
-    expect(gateway.calls("models.list")).toHaveLength(catalogs);
+    // The default model still has a catalogue read for the bot switch.
+    expect(gateway.calls("models.list").slice(catalogs)).toEqual([
+      { agentId: botId, provider: "demo", includeDetails: true },
+    ]);
     expect(change()).toHaveLength(0);
   } finally {
     if (view) await act(async () => view!.unmount());

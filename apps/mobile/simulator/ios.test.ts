@@ -16,6 +16,7 @@ import {
   AVATAR_COLORS,
   contentText,
   choiceFromPicture,
+  FAST_MODE_COST,
   MAX_STEP_BODY_CHARS,
   SHELLFOLK_CREAM,
   avatarScene,
@@ -7723,6 +7724,154 @@ describe("the iOS app", () => {
         await setModels(current.hash, original);
       }
     }
+  });
+
+  it("F-669: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
+    const { key } = await gatewayTask("otto", "Fast mode check");
+    const session = async () =>
+      (
+        await gatewayCall<{
+          session: {
+            fastMode?: boolean;
+            effectiveFastMode: boolean;
+            effectiveFastModeSource: string;
+          };
+        }>("sessions.describe", { key })
+      ).session;
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "sessions.patch") writes.push(frame.params);
+        return null;
+      },
+    });
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    onTestFinished(() => front.close());
+    expect(await session()).toMatchObject({
+      effectiveFastMode: false,
+      effectiveFastModeSource: "default",
+    });
+    await pairWritingPhone(front.url);
+    const toggle = { id: "task-fast-mode" };
+    const line = { id: "task-fast-mode-line", text: "Set for this task" };
+    await steps("task-fast-mode-open", [
+      waitFor({ id: "bot-otto" }, 120_000),
+      ...openBotTasks("otto"),
+      scrollTo({ id: `task-${lit(key)}` }, "DOWN"),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "title-pill" }),
+      ...chatAction("Task details"),
+      waitFor({ id: "task-model-row" }),
+      tap({ id: "task-model-row" }),
+      waitFor({ id: "task-model-page" }),
+      scrollTo(toggle, "DOWN"),
+      still,
+      see({ ...toggle, checked: false }),
+    ]);
+    await shoot("task-fast-off");
+    await steps("task-fast-mode-on", [
+      tap(toggle),
+      waitFor(line),
+      see({ ...toggle, checked: true }),
+    ]);
+    expect(await session()).toMatchObject({
+      fastMode: true,
+      effectiveFastMode: true,
+      effectiveFastModeSource: "session",
+    });
+    await shoot("task-fast-on");
+    await steps("task-fast-mode-off", [
+      tap(toggle),
+      waitFor({ ...toggle, checked: false, enabled: true }),
+      see(line),
+      tap({ id: "back", text: "Back to task info" }),
+      tap({ id: "back", text: "Back to chat" }),
+      see({ id: "task-model-change", text: "Fast mode on · from the next turn" }),
+      see({ id: "task-model-change", text: "Fast mode off · from the next turn" }),
+    ]);
+    expect(await session()).toMatchObject({
+      fastMode: false,
+      effectiveFastMode: false,
+      effectiveFastModeSource: "session",
+    });
+    expect(writes).toEqual(
+      [true, false].map((fastMode) => ({
+        key,
+        expectedSessionId: expect.any(String),
+        fastMode,
+      })),
+    );
+  });
+
+  it("F-670: on iPhone, a bot's fast mode shows below admin and saves both choices with admin", async () => {
+    const name = "Laurel";
+    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+      name,
+      workspace: workspaceFor("profile-laurel"),
+      model: "scripted/dev-1",
+    });
+    onTestFinished(() => gatewayCall("agents.delete", { agentId, deleteFiles: true }));
+    const setting = async () =>
+      (
+        await gatewayCall<{
+          config: { agents: { entries: Record<string, { fastModeDefault?: boolean }> } };
+        }>("config.get", {})
+      ).config.agents.entries[agentId]?.fastModeDefault;
+    const writes: unknown[] = [];
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone(frame) {
+        if (frame.method === "config.patch")
+          writes.push(JSON.parse((frame.params as { raw: string }).raw));
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const phone = await pairWritingPhone(front.url);
+    const toggle = { id: "bot-fast-mode" };
+    const cost = { id: "bot-fast-mode-line", text: `.*${lit(FAST_MODE_COST)}` };
+    await steps("bot-fast-mode-below-admin", [
+      waitFor({ id: `bot-${agentId}` }, 120_000),
+      ...tapUntilShown({ id: `bot-${agentId}` }, { id: "chat-more" }, "Open Laurel"),
+      ...chatTasks(),
+      tap({ id: "bot-name", text: name }),
+      waitFor({ id: "bot-profile" }),
+      scrollTo(toggle, "DOWN"),
+      see({ ...toggle, checked: false, enabled: false }),
+      see(cost),
+    ]);
+    await shoot("bot-fast-disabled");
+    await steps("bot-fast-mode-request-admin", [
+      scrollTo({ id: "bot-job-access-ask" }, "UP"),
+      tap({ id: "bot-job-access-ask" }),
+    ]);
+    const admin = await until("the phone's admin request", async () =>
+      (await devices()).pending.find(
+        (r) => r.deviceId === phone.deviceId && r.scopes?.includes("operator.admin"),
+      ),
+    );
+    await openclaw(["devices", "approve", admin.requestId!, "--json"]);
+    await steps("bot-fast-mode-on", [
+      scrollTo({ id: "profile-edit" }, "UP", 120_000),
+      scrollTo(toggle, "DOWN"),
+      still,
+      waitFor({ ...toggle, enabled: true }),
+      tap(toggle),
+      waitFor({ ...toggle, checked: true, enabled: true }),
+      see(cost),
+    ]);
+    expect(await setting()).toBe(true);
+    await shoot("bot-fast-on");
+    await steps("bot-fast-mode-off", [
+      tap(toggle),
+      waitFor({ ...toggle, checked: false, enabled: true }),
+      see(cost),
+    ]);
+    expect(await setting()).toBe(false);
+    expect(writes).toEqual(
+      [true, false].map((fastModeDefault) => ({
+        agents: { entries: { [agentId]: { fastModeDefault } } },
+      })),
+    );
   });
 
   it("F-322 F-450: on iPhone, task info lists changed and read files, opens a workspace file with share actions, and Back restores the chat", async () => {

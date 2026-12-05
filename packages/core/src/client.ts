@@ -90,12 +90,12 @@ import { readInstructions, writeInstruction, type InstructionWrite } from "./ins
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
+  catalogModel,
   type ChosenDefaults,
   type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
   type ModelRef,
-  modelEfforts,
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
@@ -11694,7 +11694,12 @@ export class ClawtrateClient {
     );
   }
 
-  readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+  async readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+    const model = await this.readProfileModel(botId, stamp, ref);
+    return [...new Set(model?.levels)];
+  }
+
+  readProfileModel(botId: string, stamp: GatewayStamp, ref: ModelRef) {
     return this.profileRead(botId, stamp, async () => {
       // The level belongs to the model. authProfileId selects a personal account and
       // cannot name the shared account in a bot's configured model.
@@ -11703,7 +11708,9 @@ export class ClawtrateClient {
         provider: ref.provider,
         includeDetails: true,
       });
-      return modelEfforts(answer, ref.provider, ref.model);
+      if (!Array.isArray(asRecord(answer)?.models))
+        throw new Error("The model list was unreadable.");
+      return catalogModel(answer, ref.provider, ref.model);
     });
   }
 

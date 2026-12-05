@@ -21,6 +21,7 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/core/src/fast-mode.ts": "reads a row's speed; the words",
     "packages/core/src/accounts.ts": "reads the bot's and the gateway's default, and models.list",
     "packages/core/src/accounts-engine.ts": "reads the bot's default; setFastMode writes it",
+    "packages/core/src/bot-profile.ts": "reads the bot's and the gateway's defaults for the phone",
     "packages/core/src/state-bounds.ts": "keeps the row's three fields",
     "packages/core/src/bridge.ts": "checks the switches' commands",
     "packages/core/src/client.ts": "passes the bot's switch on; keeps a row's speed",
@@ -31,6 +32,10 @@ describe("every place in Clawtrate that names fast mode", () => {
     "packages/ui/src/bots/BotSettings.tsx": "the bot's switch",
     "apps/desktop/src/fixture/accounts.ts": "the pictures' bot switch, as the engine writes it",
     "apps/desktop/src/fixture/task-model.ts": "the pictures' task switch, as core writes it",
+    "apps/mobile/src/components/FastModeRow.tsx": "the native switch and its label",
+    "apps/mobile/src/components/ProfileFastMode.tsx": "the phone's bot switch",
+    "apps/mobile/src/screens/BotProfile.tsx": "places the bot switch below Model and Effort",
+    "apps/mobile/src/screens/TaskModel.tsx": "the phone's task switch",
   };
   const files = (dir: string): string[] => {
     let names: string[];
@@ -50,7 +55,7 @@ describe("every place in Clawtrate that names fast mode", () => {
     path: relative(ROOT, path),
     text: readFileSync(path, "utf8"),
   }));
-  const naming = sources.filter(({ text }) => /fastMode|setBotFastMode|fast_mode/.test(text));
+  const naming = sources.filter(({ text }) => /[fF]astMode|FAST_MODE|fast_mode/.test(text));
 
   it("is listed, with what it does", () => {
     expect(naming.map(({ path }) => path).sort()).toEqual(Object.keys(NAMES_IT).sort());
@@ -74,7 +79,11 @@ describe("every place in Clawtrate that names fast mode", () => {
     // through it (`setTaskModel`).
     expect(
       [...new Set(sites(/[{,]\s*fastMode\b\s*[:},]/g).map(({ path }) => path))].sort(),
-    ).toEqual(["packages/core/src/task-model.ts", "packages/ui/src/TaskModel.tsx"]);
+    ).toEqual([
+      "apps/mobile/src/screens/TaskModel.tsx",
+      "packages/core/src/task-model.ts",
+      "packages/ui/src/TaskModel.tsx",
+    ]);
     for (const { text } of naming) {
       expect(text).not.toMatch(/defaults\s*:\s*\{[^}]*fastMode/);
       expect(text).not.toMatch(/params\s*:\s*\{[^}]*fast_?[mM]ode/);

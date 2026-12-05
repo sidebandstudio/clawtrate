@@ -83,6 +83,7 @@ export type ModelChange = TaskModelReceipt & {
   id: number;
   target: TaskModelTarget;
   stamp: GatewayStamp;
+  text?: string;
 };
 const stores = new WeakMap<object, ReturnType<typeof newChanges>>();
 const newChanges = () => createStore<readonly ModelChange[]>([]);
@@ -116,10 +117,11 @@ export function rememberModelChange(
   target: TaskModelTarget,
   stamp: GatewayStamp,
   receipt: TaskModelReceipt,
+  text?: string,
 ) {
   modelChanges(runtime).update((changes) => [
     ...changes.slice(-127),
-    { ...receipt, target, stamp, id: (changes.at(-1)?.id ?? 0) + 1 },
+    { ...receipt, target, stamp, id: (changes.at(-1)?.id ?? 0) + 1, ...(text && { text }) },
   ]);
 }
 
