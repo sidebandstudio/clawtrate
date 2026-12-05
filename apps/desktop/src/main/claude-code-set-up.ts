@@ -131,10 +131,18 @@ export class ClaudeCodeSetUps {
       try {
         bytes = await host.fetch();
       } catch {
-        this.seen = { normal: true, cause: { kind: "download" } };
+        this.seen = { normal: true, cause: { kind: "network" } };
         return release();
       }
-      const script = await host.prepare(bytes);
+      let script: string;
+      try {
+        script = await host.prepare(bytes);
+      } catch (error) {
+        // No room for it on this Mac: said, and Try again stays (nothing started).
+        if ((error as NodeJS.ErrnoException).code === "ENOSPC")
+          this.seen = { normal: true, cause: { kind: "room" } };
+        return release();
+      }
       attempt.script = script;
       const find = host.find!;
       const child = await host.looks.run(async () => {
@@ -174,7 +182,7 @@ export class ClaudeCodeSetUps {
       // Nothing ran.
       host.removeAttempt(script);
       host.record.remove();
-      this.seen = { normal: true, cause: { kind: "start" } };
+      this.seen = { normal: true, cause: { kind: "refused" } };
     } else if (end.signal !== null || end.code === null || end.code === NOT_NORMAL) {
       // Not a normal end: its writer may still run. The record and the script stay; it fails closed.
       this.seen = { normal: false, cause: null };
@@ -186,7 +194,7 @@ export class ClaudeCodeSetUps {
     } else {
       host.removeAttempt(script);
       host.record.remove();
-      this.seen = { normal: true, cause: end.code === 0 ? null : { kind: "exit", code: end.code } };
+      this.seen = { normal: true, cause: end.code === 0 ? null : { kind: "other" } };
     }
   }
 

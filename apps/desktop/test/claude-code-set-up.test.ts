@@ -514,7 +514,22 @@ describe("Set up on the desktop host", () => {
     expect(await setUps.state(made.host, page)).toEqual({
       phase: "unfinished",
       retry: true,
-      cause: { kind: "download" },
+      cause: { kind: "network" },
+    });
+  });
+
+  it("F-644: no room on this Mac for the attempt starts nothing and is said; Try again is offered", async () => {
+    const made = setUpHost();
+    made.host.prepare = async () => {
+      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    };
+    const setUps = new ClaudeCodeSetUps();
+    expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: false });
+    expect(made.started).toEqual([]);
+    expect(await setUps.state(made.host, page)).toEqual({
+      phase: "unfinished",
+      retry: true,
+      cause: { kind: "room" },
     });
   });
 
@@ -542,7 +557,7 @@ describe("Set up on the desktop host", () => {
     expect(await setUps.state(made.host, page)).toEqual({
       phase: "unfinished",
       retry: true,
-      cause: { kind: "exit", code: 1 },
+      cause: { kind: "other" },
     });
     expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
     expect(made.started).toHaveLength(2);

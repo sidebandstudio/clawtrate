@@ -395,14 +395,15 @@ export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> 
  */
 export const CLAUDE_CODE_SET_UP = true;
 
-/** Why an install the app saw end left no Claude Code, when its end said: shown in plain words. */
-export type ClaudeCodeSetUpCause =
-  /** The installer exited with this code. */
-  | { kind: "exit"; code: number }
-  /** The installer couldn't be downloaded. */
-  | { kind: "download" }
-  /** The installer couldn't be started. */
-  | { kind: "start" };
+/**
+ * Why an install the app saw end left no Claude Code, as far as the app can know it, shown in plain
+ * words: its own download of the installer failed (`network`); there was no room for it on this
+ * Mac (`room`); the system refused to start it (`refused`); the installer stopped with an error
+ * (`other`).
+ */
+export type ClaudeCodeSetUpCause = {
+  kind: "network" | "room" | "refused" | "other";
+};
 
 /**
  * What the card shows of Set up, from the desktop host (#1657). `none`: nothing going or left, and
