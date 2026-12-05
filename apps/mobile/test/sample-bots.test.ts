@@ -32,6 +32,7 @@ describe("sample bots", () => {
       expect(bot.theme).toBeTruthy();
       expect(tasksByBot[bot.id]!.filter((task) => task.isMain)).toHaveLength(1);
       expect(tasksByBot[bot.id]!.filter((task) => !task.isMain)).toHaveLength(2);
+      for (const task of tasksByBot[bot.id]!) expect(task.preview).not.toMatch(/\*\*/);
       expect((await sample.send({ type: "readBotJob", botId: bot.id })).job).toBeTruthy();
     }
     const key = main(sample);

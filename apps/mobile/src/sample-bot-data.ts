@@ -214,7 +214,8 @@ export function sampleState(now: number, visit: number): ClawtrateState {
         key,
         botId: id,
         title,
-        preview: reply.split("\n")[0]!,
+        // A row shows words, not a bold heading.
+        preview: reply.split("\n").find((line) => line && !/^\*\*.*\*\*$/.test(line))!,
         updatedAt: at,
         isMain: slug === "main",
         sessionId: null,
