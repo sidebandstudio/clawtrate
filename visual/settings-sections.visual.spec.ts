@@ -3,7 +3,7 @@
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
 // Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -19,6 +19,13 @@ async function open(page: Page) {
 
 const heading = (page: Page) =>
   page.getByRole("dialog", { name: "Settings" }).locator("#b-section-title");
+
+/** How far the section's content runs past what the view shows. */
+const scrolledPast = (page: Page) =>
+  page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
@@ -44,7 +51,6 @@ for (const size of [WIDE, PHONE]) {
 
       for (const [name, open_] of [
         ["general", ["General"]],
-        ["computer", ["Computer"]],
         ["usage", ["Usage"]],
         ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
@@ -67,6 +73,16 @@ for (const size of [WIDE, PHONE]) {
           );
         });
       }
+      // Computer. It fits a phone's height, so its one picture there is the whole section; one
+      // that grows past it needs a picture of the whole scrolled section too.
+      test("Computer", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        await settings.getByRole("button", { name: "Computer", exact: true }).click();
+        await expect(heading(page)).toHaveText("Computer");
+        await picture(page, `settings-sections-computer-${theme}-${size.name}.png`);
+        if (size.phone) expect(await scrolledPast(page)).toBe(0);
+      });
     });
   }
 }

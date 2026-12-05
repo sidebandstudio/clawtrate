@@ -1611,3 +1611,35 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await expect(page.getByTestId("machine-rows")).toBeVisible();
   await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });
+
+// Computer's first level as cards: Machines, then Paired devices, each machine's state a dot and
+// words, no filled button with full access, and each row still opening its page.
+test("Computer is cards: Machines with each state a dot and words, then Paired devices", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=offline`, "light");
+  await openMachines(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const body = settings.locator(".b-section-body");
+  await expect(body.locator("h4.b-group")).toHaveText(["Machines", "Paired devices"]);
+  await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+  const cards = body.locator(".settings-card");
+  await expect(cards).toHaveCount(2);
+  await expect(body.locator("button")).toHaveCount(await cards.locator("button").count());
+  // Each machine's name and state, as before; the dot says connected only when it is.
+  for (const [name, state, tone] of [
+    ["The gateway's machine", "Connected", "ok"],
+    ["media-box", /^Last seen /, null],
+    ["studio-mac", /^Last seen /, null],
+  ] as const) {
+    const row = cards.nth(0).locator(`[data-machine="${name}"] button`);
+    await expect(row.locator(".settings-card-state")).toHaveText(state);
+    const dot = row.locator(".settings-card-dot");
+    if (tone) await expect(dot).toHaveAttribute("data-tone", tone);
+    else await expect(dot).not.toHaveAttribute("data-tone");
+  }
+  await expect(cards.nth(1).getByTestId("paired-devices")).toHaveAccessibleName("Paired devices 2");
+  await machinePage(page, "media-box");
+  await backToComputer(page);
+  await expect(cards.nth(0).locator('[data-machine="media-box"] button')).toBeFocused();
+});
