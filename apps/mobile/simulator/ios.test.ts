@@ -6991,11 +6991,34 @@ describe("the iOS app", () => {
     });
     await pairWritingPhone(front.url);
 
-    const ask = (key: string, message: string) =>
-      gatewayCall("chat.send", { sessionKey: key, message, idempotencyKey: key });
+    const sender = await operator("Late question check", [
+      "operator.read",
+      "operator.write",
+      "operator.questions",
+    ]);
+    onTestFinished(() => sender.close());
+    const ask = async (key: string, message: string) => {
+      const { runId } = await sender.request<{ runId: string }>(
+        "chat.send",
+        { sessionKey: key, message, idempotencyKey: key },
+        180_000,
+      );
+      await sender.waitFor(
+        "the gateway's question",
+        (event) => {
+          const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
+          return (
+            event.event === "question.requested" &&
+            question?.sessionKey === key &&
+            question.runId === runId
+          );
+        },
+        180_000,
+      );
+    };
     const history = async (sessionKey: string) =>
       (
-        await gatewayCall<{ messages?: Array<{ role?: string; content?: unknown }> }>(
+        await sender.request<{ messages?: Array<{ role?: string; content?: unknown }> }>(
           "chat.history",
           { sessionKey, limit: 20 },
         )
@@ -7015,11 +7038,14 @@ describe("the iOS app", () => {
     const route = "Which route should I plan for Saturday?";
     const title = { id: "question-title", text: lit(route) };
     const option = { id: "question-option-A", text: lit("A, Lake loop") };
+    await steps("late-question-task-list", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor(task, 60_000),
+    ]);
     await ask(needs.key, "#ask-needs");
     await replied(needs.key, "I'll wait for your answer before I plan the route.");
     await steps("late-question-task-waits", [
-      waitFor({ id: "home" }, 120_000),
-      ...openBotTasks("pip"),
       waitFor({ ...task, text: lit(`${needs.title}, needs you`) }, 120_000),
     ]);
     await shoot("late-question-waiting-task");
