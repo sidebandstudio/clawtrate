@@ -1,5 +1,14 @@
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settle,
+  showList,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const states = [
   "not-checked",
@@ -132,10 +141,13 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
             await settle(page);
             expect(
               await page
-                .locator(".updates-section dd,.update-source")
+                .locator(
+                  ".updates-section dd,.update-status-line,.update-source,.updates-section .settings-card-title",
+                )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
-            await expect(page.getByRole("dialog")).toHaveScreenshot(
+            await picture(
+              page.getByRole("dialog"),
               `updates/${state}-${tracks}-${size.name}-${theme}.png`,
             );
           });
@@ -192,15 +204,16 @@ test("F-030: opens Updates from the footer and keeps keyboard focus on the chose
   await entry.click();
   const group = page.getByRole("radiogroup", { name: "Update track" });
   await group.getByRole("radio", { name: "Stable" }).focus();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  // The update's own row, with Try again, comes first in its card; the track is one stop after it.
   await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(group.getByRole("radio", { name: "Stable" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
   const nightly = group.getByRole("radio", { name: "Beta" });
   await expect(nightly).toBeChecked();
   await expect(nightly).toBeFocused();
-  await expect(page.locator(".update-result dd")).toHaveText("Not checked yet.");
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
   await page.keyboard.press("Escape");
   await expect(entry).toHaveCount(0);
   await expect(page.locator(".gateway-pill")).toBeFocused();
@@ -226,11 +239,11 @@ test.describe("what an update adds", () => {
     await page.getByRole("button", { name: "Check for Updates" }).click();
     await expect(page.getByRole("group", { name: "Update status" })).toContainText("0.2.0");
     await expect(sections(page).locator(":scope > summary")).toHaveText([
-      "What's new in this build",
       "What's new in 0.2.0-beta.20261116.1",
       "What's new in 0.1.1-beta.20261115.4",
+      "What's new in this build",
     ]);
-    const [running, offered, skipped] = await sections(page).all();
+    const [offered, skipped, running] = await sections(page).all();
     await expect(offered!).toHaveAttribute("open", "");
     await expect(skipped!).not.toHaveAttribute("open");
     await expect(running!).not.toHaveAttribute("open");
@@ -270,18 +283,14 @@ for (const size of SIZES)
       await openBetaUpdates(page, "offered", "&track=nightly");
       await expect(sections(page)).toHaveCount(3);
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-offered-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-offered-${size.name}.png`);
     });
     test(`F-554: this build's list, opened, at ${size.name}`, async ({ page }) => {
       await openBetaUpdates(page, "nothing-newer", "&track=nightly");
       await sections(page).locator(":scope > summary").click();
       await expect(sections(page).getByRole("listitem").first()).toBeVisible();
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-running-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-running-${size.name}.png`);
     });
   });
 
@@ -303,8 +312,6 @@ test.describe("what this build added, by keyboard", () => {
     await expect(sections(page)).toHaveAttribute("open", "");
     await expect(sections(page).getByRole("listitem").first()).toBeVisible();
     await settle(page);
-    await expect(page.getByRole("dialog")).toHaveScreenshot(
-      "updates/whats-new-keyboard-light-1440.png",
-    );
+    await picture(page.getByRole("dialog"), "updates/whats-new-keyboard-light-1440.png");
   });
 });

@@ -3,17 +3,12 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
-    - term: Version
-    - definition:
-      - text: Clawtrate 0.1.0
-      - paragraph: This copy is a Stable build.
+    - heading "Clawtrate on this device" [level=4]
     - group "Update status":
-      - term: Updates
-      - definition: Clawtrate 0.2.0 is offered by the update source.
+      - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is available.
       - button "Download"
-      - paragraph: Downloads Clawtrate 0.2.0, only when you choose to.
-    - text: Download updates in the background
+    - text: Download updates in the background Downloads Clawtrate 0.2.0, only when you choose to.
     - switch "Download updates in the background"
-    - status: Clawtrate 0.2.0 is offered by the update source.
+    - group: Build details
     - button "Credits and licenses"
+    - status: Clawtrate 0.2.0 is available.
