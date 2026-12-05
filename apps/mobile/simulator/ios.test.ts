@@ -6665,12 +6665,12 @@ describe("the iOS app", () => {
     textSize("accessibility-extra-extra-extra-large");
     try {
       await steps("ax5-read-back", [
-        "hideKeyboard",
         {
           repeat: {
             times: 4,
             while: { notVisible: jump },
-            commands: [{ swipe: { start: "45%,42%", end: "45%,73%", duration: 450 } }, still],
+            // A drag in the transcript dismisses the multiline composer's keyboard.
+            commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
           },
         },
         see(jump),
