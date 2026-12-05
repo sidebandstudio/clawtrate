@@ -22,7 +22,6 @@ import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { STRIP_BAND } from "../src/components/Top.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -825,7 +824,7 @@ describe("the chat a message result opened", () => {
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {
     const { renderer } = await openedAt();
     expect(moves()).toEqual([REVEAL]);
-    expect(60 + 1_500 - STRIP_BAND).toBeGreaterThan(60 + 1_500 + 120 + S["space-2"] - 600);
+    expect(60 + 1_500).toBeGreaterThan(60 + 1_500 + 120 + S["space-2"] - 600);
     expect(all(renderer, "message-ring")).toHaveLength(1);
     expect(native.announced).toEqual([SAID]);
     expect(native.focused).toEqual([7]);

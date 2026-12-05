@@ -298,6 +298,11 @@ export function panesFor(
   return { list, chat: chat ? "task" : "none" };
 }
 
+/** Put chat connection notices beside the conversation they describe. */
+export function statusPane(show: ReturnType<typeof panesFor>): "list" | "chat" {
+  return show.chat === "task" ? "chat" : "list";
+}
+
 /** A task this device has just created, as its chat shows it until the gateway's list has it. */
 export function startedTask(botId: string, key: string): Task {
   return {

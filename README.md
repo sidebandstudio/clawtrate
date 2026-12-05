@@ -106,12 +106,14 @@ Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUT
 
 ## Credits
 
-Clawtrate is built on two open-source projects, and is a fork of neither.
+Clawtrate takes advantage of some code from two major open-source projects (not a fork), and is heavily inspired by them! :)
 
 - [OpenClaw](https://github.com/openclaw/openclaw) (MIT, OpenClaw Foundation) runs the bots. Clawtrate is a client for its gateway, uses its client and protocol packages, and carries code ported from it.
 - [T3 Code](https://github.com/pingdotgg/t3code) (MIT, T3 Tools Inc.) is where a lot of Clawtrate's approach comes from. Clawtrate carries code ported from it, follows its lead on how threads work, and can hand work to it.
 
 Clawtrate also builds on noVNC, pdf.js, highlight.js, unified, Noble cryptography, Figtree, JetBrains Mono, Electron, React, Expo, and other open-source work. See [CREDITS.md](CREDITS.md) for project credits and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported-code, asset, and library license notices. Clawtrate is an independent project and is not affiliated with OpenClaw or T3 Code.
+
+### thank you to the great maintainers of all of these OSS projects!
 
 ## License
 
