@@ -20,9 +20,10 @@ import {
   type GatewayStamp,
   type SidebarChange,
   type SidebarOrderGroup,
+  type Task,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { homeArrangement } from "../lists.ts";
@@ -35,6 +36,7 @@ import {
   botSheet,
   changeFor,
   isMove,
+  mainTaskForCopy,
   placeOf,
   shownArrangement,
   spokenBotWords,
@@ -44,7 +46,7 @@ import {
   type MoveAction,
   type PendingChange,
 } from "../presentation/bot-actions.ts";
-import { refusalWords } from "../presentation/composer.ts";
+import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
@@ -168,7 +170,12 @@ export function useBotActions({
    * Act on a choice offered on `offer`, read again from core's state now: only on that gateway,
    * for a bot still there, kept where it was, and offering that choice still.
    */
-  const act = (bot: Bot, action: BotAction, offer: Offer, choice?: SectionChoice) => {
+  const act = (
+    bot: Bot,
+    action: Exclude<BotAction, "copy">,
+    offer: Offer,
+    choice?: SectionChoice,
+  ) => {
     const now = client.store.get();
     const at = gatewayStamp(now.connection);
     if (!sameStamp(offer.at, at)) return tell(TASK_ACTION_WORDS.connectionChanged);
@@ -339,11 +346,35 @@ export function useBotActions({
     });
   };
 
+  const copyMain = async (main: Task, at: GatewayStamp) => {
+    const { copyTaskLink } = await import("../screens/SelectText.tsx");
+    const now = client.store.get();
+    if (!mounted.current || AppState.currentState !== "active" || sendWait(at, now) !== null)
+      return tell(TASK_ACTION_WORDS.connectionChanged);
+    const task = mainTaskForCopy(main.botId, now.tasksByBot[main.botId] ?? []);
+    if (
+      !now.bots.some((bot) => bot.id === main.botId) ||
+      !task ||
+      task.key !== main.key ||
+      task.sessionId !== main.sessionId
+    )
+      return tell(TASK_ACTION_WORDS.taskChanged);
+    await copyTaskLink(task, at.gatewayId, redact);
+  };
+
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
   const held = (bot: Bot, shown: BotPlace): HeldRow => {
-    const actions = botActions({ writes, editable: place.editable, ...shown });
     if (stamp.gatewayId === null) return {};
+    const main =
+      sendWait(stamp, state) === null
+        ? mainTaskForCopy(bot.id, state.tasksByBot[bot.id] ?? [])
+        : null;
+    const actions = botActions({ writes, editable: place.editable, ...shown, copy: main !== null });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
+    const choose = (action: BotAction | undefined) => {
+      if (action === "copy" && main) void copyMain(main, offer.at);
+      else if (action && action !== "copy") act(bot, action, offer);
+    };
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {
@@ -365,8 +396,7 @@ export function useBotActions({
           },
           (index) => {
             if (index === sheet.cancelButtonIndex || ticket !== asked.current) return;
-            const action = actions[index];
-            if (action) act(bot, action, offer);
+            choose(actions[index]);
           },
         );
       },
@@ -375,8 +405,7 @@ export function useBotActions({
         label: redact(spokenBotWords(action, place)),
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
-        const action = actions.find((each) => each === nativeEvent.actionName);
-        if (action) act(bot, action, offer);
+        choose(actions.find((each) => each === nativeEvent.actionName));
       },
     };
   };

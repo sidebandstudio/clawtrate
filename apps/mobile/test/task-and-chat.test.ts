@@ -10,6 +10,7 @@ import {
   AttachmentStore,
   createBridgeSession,
   gatewayStamp,
+  threadLinkMarkdown,
   type BridgeCommand,
   type ClawtrateClient,
 } from "@clawtrate/core";
@@ -47,6 +48,8 @@ import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
+import { ThreadLinksContext } from "../src/thread-links.ts";
+import { homeThreadList, openHomeThread } from "../src/lists.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -132,6 +135,8 @@ vi.mock("../src/host/index.ts", () => ({
 
 const SECRET = "device-token-7f3a9c2e";
 const BACKUPS = "agent:otto:backups";
+const HIDDEN = "agent:main:routing";
+const LINK_GATEWAY = "a".repeat(64);
 const RUN = "run-q";
 const ASKED = askUserQuestionId(RUN, "call_ask");
 const BOT_TEXT = "Saturday looks dry.";
@@ -192,16 +197,26 @@ async function phone(
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
+    links?: { sent: string; reply: string };
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
   const archived = options.archived ?? (async () => {});
   const gateway = grantingGateway();
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-a" });
+  const identity = options.links ? LINK_GATEWAY : "gateway-a";
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
   const rows = new Map<string, Row>([
     [KEY, { key: KEY, agentId: "otto", sessionId: "s-disk", label: "Saturday", updatedAt: 20 }],
     [BACKUPS, { key: BACKUPS, agentId: "otto", sessionId: "s-b", label: "Backups", updatedAt: 10 }],
   ]);
+  if (options.links)
+    rows.set(HIDDEN, {
+      key: HIDDEN,
+      agentId: "main",
+      sessionId: "s-hidden",
+      label: "Routing",
+      updatedAt: 5,
+    });
   const listed = () => [...rows.values()].filter((row) => row.archived !== true);
   gateway.handlers["agents.list"] = () => ({
     defaultId: "main",
@@ -233,7 +248,15 @@ async function phone(
     gateway.emit("sessions.changed", { sessionKey: key, agentId: "otto", reason: "deleted" });
     return { ok: true };
   };
-  gateway.handlers["chat.history"] = () => ({ messages: HISTORY, hasMore: false });
+  gateway.handlers["chat.history"] = () => ({
+    messages: options.links
+      ? [
+          { ...HISTORY[0], content: options.links.sent },
+          { ...HISTORY[1], content: [{ type: "text", text: options.links.reply }] },
+        ]
+      : HISTORY,
+    hasMore: false,
+  });
   gateway.handlers["question.list"] = () => ({ questions: options.question ? [record] : [] });
   gateway.handlers["chat.abort"] = (params) => {
     const { runId } = params as { runId?: string };
@@ -252,7 +275,7 @@ async function phone(
   await until(
     () =>
       (!options.question || opened.transcript().questions[0]?.status === "pending") &&
-      client.state.connection.gatewayId === "gateway-a" &&
+      client.state.connection.gatewayId === identity &&
       (client.state.tasksByBot.otto?.length ?? 0) === 2,
   );
   return { client, gateway, rows };
@@ -324,6 +347,7 @@ async function draw(
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     const [openKey, setOpenKey] = useState<string | null>(KEY);
+    const selectTask = (_: string, key: string) => setOpenKey(key);
     close = () => setOpenKey(null);
     const bot = state.bots.find((each) => each.id === "otto")!;
     const task = state.tasksByBot.otto?.find((each) => each.key === openKey);
@@ -338,20 +362,29 @@ async function draw(
         openKey,
         onBack: () => {},
         onProfile: () => {},
-        onOpenTask: setOpenKey,
+        onOpenTask: (key) => selectTask(bot.id, key),
         onTaskGone: (key: string) => setOpenKey((now) => (now === key ? null : now)),
       }),
       task &&
-        createElement(Chat, {
-          setupAsk,
-          key: task.key,
-          state,
-          bot,
-          task,
-          now: 0,
-          onBack: () => {},
-          onRead: () => {},
-        }),
+        createElement(
+          ThreadLinksContext.Provider,
+          {
+            value: {
+              ...homeThreadList(state, null),
+              open: (link) => openHomeThread(client.store.get(), null, link, selectTask),
+            },
+          },
+          createElement(Chat, {
+            setupAsk,
+            key: task.key,
+            state,
+            bot,
+            task,
+            now: 0,
+            onBack: () => {},
+            onRead: () => {},
+          }),
+        ),
     );
   }
   let renderer!: ReactTestRenderer;
@@ -392,6 +425,42 @@ const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
+
+it("F-671: chips in both messages open through task selection and unavailable threads stay put", async () => {
+  const written = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: BACKUPS }, "Old name")!;
+  const gone = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: "agent:otto:old" }, "Old plans")!;
+  const hidden = threadLinkMarkdown({ gateway: LINK_GATEWAY, key: HIDDEN }, "Routing")!;
+  const elsewhere = threadLinkMarkdown({ gateway: "b".repeat(64), key: KEY }, "Travel")!;
+  const { client } = await phone({
+    links: {
+      sent: `Read ${written} first.`,
+      reply: `${written}\n\n${gone}\n\n${hidden}\n\n${elsewhere}\n\n[Web](https://example.com)\n\n${BACKUPS}`,
+    },
+  });
+  try {
+    const drawn = await draw(client);
+    expect(client.state.tasksByBot.main?.some((task) => task.key === HIDDEN)).toBe(true);
+    const open = all(drawn, "thread-link-open");
+    expect(open.map((chip) => chip.props.accessibilityLabel)).toEqual(["Backups", "Backups"]);
+    for (const chip of open)
+      expect(chip.props).toMatchObject({ accessible: true, accessibilityRole: "link" });
+    const unavailable = [...all(drawn, "thread-link-gone"), one(drawn, "thread-link-elsewhere")];
+    expect(unavailable.map((chip) => chip.props.accessibilityLabel)).toEqual([
+      "Old plans, No longer available",
+      "Routing, No longer available",
+      "Travel, On another gateway",
+    ]);
+    for (const chip of unavailable) expect(chip.props.onPress).toBeUndefined();
+    const selected = (key: string) => one(drawn, `task-${key}`).props.accessibilityState.selected;
+    expect(selected(KEY)).toBe(true);
+    await act(async () => open[0]!.props.onPress({ nativeEvent: {} }));
+    expect(selected(BACKUPS)).toBe(true);
+    await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+    expect(selected(KEY)).toBe(true);
+  } finally {
+    client.stop();
+  }
+});
 
 it("F-059: Task details needs both context counts of its own and follows later runs", async () => {
   const { client, gateway } = await phone();
