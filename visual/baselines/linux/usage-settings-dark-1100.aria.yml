@@ -20,7 +20,7 @@
     - text: OpenAI · Weekly 62% used resets Nov 17
     - 'meter "OpenAI''s Weekly limit: 62% used, as of 5:38 PM"'
     - text: xAI No limits reported
-    - heading "This week as of 5:39 PM" [level=4]
+    - heading "Every bot · This week as of 5:39 PM" [level=4]
     - radiogroup "Period":
       - radio "Today"
       - radio "This week" [checked]
