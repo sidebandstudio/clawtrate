@@ -1001,10 +1001,6 @@ div.status-line:hover {
   color: var(--text-muted);
 }
 
-.access-bar .button:not([data-variant]) {
-  background: var(--bg-selected);
-}
-
 .icon-button.copy {
   width: 24px;
   height: 24px;

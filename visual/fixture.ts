@@ -22,6 +22,7 @@ export const expect = baseExpect.extend({
   ) {
     const failures: string[] = [];
     let pictureFailed = false;
+    failures.push(...(await bareButtons(target, name)));
     try {
       await baseExpect(target).toHaveScreenshot(name, options);
     } catch (error) {
@@ -49,6 +50,49 @@ export const expect = baseExpect.extend({
     };
   },
 });
+
+/**
+ * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
+ * surface (rule 8 of docs/design/standard.md), each with what is broken. A prefix of the
+ * picture's name.
+ */
+const BARE_BUTTON_SCENES: Record<string, string> = {};
+
+/**
+ * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
+ * fill that differs from the fill of the surface under it (its nearest ancestor with a fill).
+ * Colours are compared as drawn, so `color-mix()` and `rgb()` of one grey are the same.
+ */
+async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
+  if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
+  const region = "goto" in target ? target.locator("body") : target;
+  const bare = await region.evaluate((root) => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    const drawn = (colour: string) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 1, 1);
+      return context.getImageData(0, 0, 1, 1).data.join(",");
+    };
+    const fill = (element: Element) => drawn(getComputedStyle(element).backgroundColor);
+    const buttons = [root, ...root.querySelectorAll(".button")].filter(
+      (button): button is HTMLElement =>
+        button instanceof HTMLElement &&
+        button.matches(".button:not([data-variant='quiet'])") &&
+        button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    );
+    return buttons
+      .filter((button) => {
+        let surface = button.parentElement;
+        while (surface && fill(surface).endsWith(",0")) surface = surface.parentElement;
+        return surface !== null && fill(button) === fill(surface);
+      })
+      .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
+  });
+  return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
+}
 
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a
 // changed duration or count would still match. This keeps the snapshot verbatim.

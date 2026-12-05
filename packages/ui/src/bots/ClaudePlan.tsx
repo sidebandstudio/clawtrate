@@ -123,7 +123,6 @@ export function ClaudePlan({
     <button
       type="button"
       className="button"
-      data-variant="pill"
       data-size="sm"
       data-plan-focus=""
       onClick={checkAgain}
