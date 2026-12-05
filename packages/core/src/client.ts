@@ -9283,16 +9283,17 @@ export class ClawtrateClient {
     const hint = this.state.openQuestions;
     const transcript = this.state.transcripts[key];
     if (!transcript || !hint || hint.kept === null) return;
-    const all: string[] = [];
-    const open: string[] = [];
-    for (const run of transcript.runs)
-      for (const step of run.steps) {
+    const all = transcript.runs.flatMap((run) =>
+      run.steps.flatMap((step) => {
         const first = asRecord((Array.isArray(step.args?.questions) ? step.args.questions : [])[0]);
-        if (step.toolName === "ask_user" && typeof first?.id === "string")
-          all.push(openQuestionId(run.id, first.id.trim()));
-      }
-    for (const card of selectLateQuestions(transcript))
-      if (card.state === "open") open.push(openQuestionId(card.runId, card.questions[0]!.id));
+        return step.toolName === "ask_user" && typeof first?.id === "string"
+          ? [openQuestionId(run.id, first.id.trim())]
+          : [];
+      }),
+    );
+    const open = selectLateQuestions(transcript)
+      .filter((card) => card.state === "open")
+      .map((card) => openQuestionId(card.runId, card.questions[0]!.id));
     const now = this.now();
     if (reconcileOpenQuestions(hint.open, key, open, all, now) !== null)
       void this.changeOpenQuestions((each) => reconcileOpenQuestions(each, key, open, all, now));
