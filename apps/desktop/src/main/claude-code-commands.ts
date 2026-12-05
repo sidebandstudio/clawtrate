@@ -72,7 +72,7 @@ export type ClaudeCodeClient = {
     change: ClaudeCodeChange,
     stamp: GatewayStamp,
     hooks: Pick<ClaudeCodeHooks, "guard">,
-  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }>;
+  ): Promise<ClaudeCodeUndo>;
   createClaudeCodeBot(
     input: { name: string; avatar: string | null; job?: string },
     stamp: GatewayStamp,

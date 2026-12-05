@@ -80,6 +80,11 @@ export const CLAUDE_PLAN_WORDS = {
    */
   undoneMade: (name: string) =>
     `${name} is no longer on your Claude plan, and has no account that can answer yet.`,
+  /** Undo of a bot made on the plan, where the gateway's own default still routes its model. */
+  undoneMadeDefault: (name: string) =>
+    `${name} no longer has its own setting for your Claude plan. It still runs through Claude Code because this gateway's default does.`,
+  /** The plan chosen as the account of a bot not made yet (first-bot setup, New bot). */
+  planChosen: "Uses your Claude plan, through Claude Code on this Mac.",
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
 } as const;

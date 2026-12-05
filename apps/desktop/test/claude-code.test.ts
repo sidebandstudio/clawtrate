@@ -312,7 +312,7 @@ function host(
       guard?.();
       calls.push(`undo ${change.botId}`);
       if (options.undo === "refused") throw new Error("The gateway refused the change.");
-      return { kept: [], restored: true };
+      return { kept: [], restored: true, throughProgram: false };
     },
     createClaudeCodeBot: async ({ name }, _stamp, { guard, ready }) => {
       await options.catalog;
@@ -524,6 +524,7 @@ describe("the commands on the desktop host", () => {
     expect(await answerClaudeCodeCommand(undo("move-1"), at.parts, page)).toEqual({
       kept: [],
       restored: true,
+      throughProgram: false,
     });
     expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toEqual([]);
   });

@@ -587,13 +587,13 @@ describe("the writes of a bot made or moved on the plan", () => {
   };
   const held = () => {
     let release!: () => void;
-    const promise = new Promise<void>((done) => (release = done));
+    const promise = new Promise<void>((done) => (release = () => done()));
     return { promise, release };
   };
   const waitFor = async (check: () => boolean) => {
     for (let tries = 0; !check(); tries++) {
       if (tries > 200) throw new Error("never came");
-      await new Promise((done) => setTimeout(done, 5));
+      await new Promise<void>((done) => setTimeout(() => done(), 5));
     }
   };
 

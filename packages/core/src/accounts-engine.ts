@@ -14,7 +14,9 @@ import {
   pickClaudeModel,
   restoredAsBefore,
   routedAsWritten,
+  routedThroughProgram,
   undoClaudeCodeRoute,
+  type ClaudeCodeUndo,
   type ClaudeCodeChange,
 } from "./claude-code.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
@@ -4233,7 +4235,7 @@ export class AccountsEngine {
   async undoClaudeCode(
     change: ClaudeCodeChange,
     beforeSend?: (sent: boolean) => void,
-  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+  ): Promise<ClaudeCodeUndo> {
     this.requireAdmin("Changing a bot's settings");
     const { ctx, check } = this.checked(beforeSend);
     let undo: ReturnType<typeof undoClaudeCodeRoute> | null = null;
@@ -4245,7 +4247,12 @@ export class AccountsEngine {
     this.rereadSoon(this.resets);
     const made = undo as ReturnType<typeof undoClaudeCodeRoute> | null;
     const kept = made?.kept ?? [];
-    return { kept, restored: kept.length === 0 && applied && restoredAsBefore(config, change) };
+    return {
+      kept,
+      restored: kept.length === 0 && applied && restoredAsBefore(config, change),
+      // Read from the config as it resolves now: a gateway default may still route the model.
+      throughProgram: routedThroughProgram(config, change.botId),
+    };
   }
 
   async setModel(

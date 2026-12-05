@@ -2,7 +2,12 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
-import { CLAUDE_PROVIDER, type ClaudeCodeChange, type ClaudeCodeHooks } from "./claude-code.ts";
+import {
+  CLAUDE_PROVIDER,
+  type ClaudeCodeChange,
+  type ClaudeCodeHooks,
+  type ClaudeCodeUndo,
+} from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -10082,7 +10087,7 @@ export class ClawtrateClient {
     change: ClaudeCodeChange,
     stamp: GatewayStamp,
     hooks: Pick<ClaudeCodeHooks, "guard"> = {},
-  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+  ): Promise<ClaudeCodeUndo> {
     await this.requireSameGateway(stamp);
     return this.accounts.undoClaudeCode(
       change,

@@ -191,7 +191,7 @@ test.describe("use an existing sign-in, each answer", () => {
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
     await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: true }),
+      W.undone("Otto", { kept: [], restored: true, throughProgram: false }),
     );
   });
 
@@ -202,7 +202,7 @@ test.describe("use an existing sign-in, each answer", () => {
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
     await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: false }),
+      W.undone("Otto", { kept: [], restored: false, throughProgram: false }),
     );
   });
 
@@ -229,7 +229,7 @@ test.describe("use an existing sign-in, each answer", () => {
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
     await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: ["model"], restored: false }),
+      W.undone("Otto", { kept: ["model"], restored: false, throughProgram: false }),
     );
   });
 });

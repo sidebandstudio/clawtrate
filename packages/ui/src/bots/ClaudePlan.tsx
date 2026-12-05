@@ -69,9 +69,9 @@ export function ClaudePlan({
   );
   const bot = pickable.find((each) => each.id === chosen) ?? pickable[0] ?? null;
   const nameOf = (botId: string) => bots.find((each) => each.id === botId)?.name ?? botId;
-  // The latest move standing, unless it is the one just undone (then that is said instead).
-  const latest = standing.at(-1) ?? null;
-  const shown = latest !== null && latest.id !== undone?.id ? latest : null;
+  // The latest move the host says stands: Undo is drawn from that alone, also after an Undo
+  // that didn't put it back.
+  const shown = standing.at(-1) ?? null;
 
   const use = async () => {
     if (!bot) return;
@@ -177,6 +177,7 @@ export function ClaudePlan({
     <MovedNote
       name={nameOf(move.botId)}
       move={move}
+      said={undone?.id === move.id ? W.undone(undone.name, undone.undo) : null}
       undoError={undoError?.id === move.id ? undoError.message : null}
       undoing={undoing}
       onUndo={() => void undo(move)}
@@ -206,7 +207,7 @@ export function ClaudePlan({
           </div>
         </Note>
       )}
-      {undone && !pointing && (
+      {undone && !pointing && undone.id !== shown?.id && (
         <Note testId="claude-plan-done">
           <p role="status">{W.undone(undone.name, undone.undo)}</p>
         </Note>

@@ -66,7 +66,11 @@ export function useClaudeCodeCheck(): { check: ClaudeCodeCheck | null; again: ()
 export function useStandingMoves(openedOn: ShownStamp) {
   const bridge = useBridge();
   const live = useRef(true);
-  useEffect(() => () => void (live.current = false), []);
+  // Set again on each setup: the development renderer's replay runs cleanup, then setup.
+  useEffect(() => {
+    live.current = true;
+    return () => void (live.current = false);
+  }, []);
   const [standing, setStanding] = useState<readonly ClaudeCodeMove[]>([]);
   const ask = useCallback(async (): Promise<readonly ClaudeCodeMove[]> => {
     let found: readonly ClaudeCodeMove[] = [];
@@ -90,6 +94,7 @@ export function useStandingMoves(openedOn: ShownStamp) {
 export function MovedNote({
   name,
   move,
+  said,
   undoError,
   undoing,
   onUndo,
@@ -97,6 +102,8 @@ export function MovedNote({
 }: {
   name: string;
   move: ClaudeCodeMove;
+  /** What an Undo answered while the host still lists the move (not put back): said above Undo. */
+  said: string | null;
   undoError: string | null;
   undoing: boolean;
   onUndo: () => void;
@@ -118,6 +125,7 @@ export function MovedNote({
             : W.unknownApplied(name)}
       </p>
       {confirmed && <p className="b-hint">{W.tryIt}</p>}
+      {said !== null && <p>{said}</p>}
       {undoError !== null && <p role="alert">{undoError}</p>}
       <div className="b-actions">
         {confirmed && onMessage && (

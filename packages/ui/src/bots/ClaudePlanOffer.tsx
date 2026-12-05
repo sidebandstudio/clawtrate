@@ -1,26 +1,19 @@
 // The person's Claude plan, offered where someone with no account that can answer is stuck
-// (#1657): first-bot setup and New bot, which make the bot on the plan, and the Connect page a
-// message that couldn't run for want of an account leads to, which moves that bot. It is the same
-// choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx), in its words: the
-// host checks Claude Code on this Mac and points the bot at it, and the page says what the host did;
-// whether the bot then answers is for its own conversation. Undo comes from what the host says
+// (#1657), as the same choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx),
+// in its words. In first-bot setup and New bot it is the bot's account: "Use this sign-in" chooses
+// it and makes nothing, and the bot is made by the sheet's own Create, on the plan
+// (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run
+// for want of an account leads to, it moves that bot. Undo comes only from what the host says
 // stands. Where the host can't look (not the Mac app, or not a gateway proved on this Mac) nothing
 // is offered. Not installed, signed out or signed in another way, it says in one sentence what the
 // person does, in Claude Code itself, with a link to Claude Code's own page in their browser.
 // Nothing here signs in, and nothing of a sign-in is ever asked for.
 
-import type {
-  Bot,
-  ClaudeCodeMade,
-  ClaudeCodeMove,
-  ClaudeCodeUndo,
-  ConnectionState,
-  GatewayStamp,
-} from "@clawtrate/core";
+import type { Bot, ClaudeCodeMove, ClaudeCodeUndo, ConnectionState } from "@clawtrate/core";
 import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { Note } from "./parts.tsx";
 import {
   errorText,
@@ -33,35 +26,24 @@ import {
 } from "./claude-plan-parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
-/** An Undo that put the settings back as the bot was made: the made bot's own sentence. */
-const madeUndone = (undo: ClaudeCodeUndo) => undo.restored && undo.kept.length === 0;
-
 export type ClaudePlanTarget =
-  /** A new bot, made on the plan by `make` (first-bot setup, New bot); `onOpen` opens it. */
-  | {
-      kind: "make";
-      name: string;
-      make: (stamp: GatewayStamp) => Promise<ClaudeCodeMade>;
-      onOpen: (botId: string) => void;
-      /** After its Undo: the bot's Connect page, and Delete bot (with its own confirmation). */
-      onConnect: (botId: string) => void;
-      onDelete: ((botId: string) => void) | null;
-    }
+  /** The account of a bot being made (first-bot setup, New bot): chosen here, made by Create. */
+  | { kind: "choose"; onChoose: () => void }
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
-/** What the page itself says after an answer: never a move, which only the host keeps. */
-type Said =
-  | { kind: "working" }
-  /** Nothing was made or moved. */
-  | { kind: "failed"; message: string }
-  /** Made, but not whole: New bot's own Finish takes it from here. */
-  | { kind: "not-whole" }
-  /** Made whole, then not moved after all (the plan gone, the page or the gateway left). */
-  | { kind: "not-moved"; botId: string; message: string }
-  | { kind: "undone"; id: string; botId: string; undo: ClaudeCodeUndo };
+/** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
+export function ClaudePlanOffer(props: {
+  target: ClaudePlanTarget;
+  connection: ConnectionState;
+  announce: (text: string) => void;
+}) {
+  const { connection, target } = props;
+  const key = `${connection.gatewayId}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
+  return <Offer key={key} {...props} />;
+}
 
-export function ClaudePlanOffer({
+function Offer({
   target,
   connection,
   announce,
@@ -72,67 +54,50 @@ export function ClaudePlanOffer({
 }) {
   const bridge = useBridge();
   const { check, again: checkAgain } = useClaudeCodeCheck();
-  const [said, setSaid] = useState<Said | null>(null);
-  /** The bot this offer is for: the one it made, or the one it was opened on. */
-  const [madeId, setMadeId] = useState<string | null>(null);
-  const [undoing, setUndoing] = useState(false);
-  const [undoError, setUndoError] = useState<string | null>(null);
   const [openedOn] = useState(() => shownStamp(connection));
   const { standing, ask, live } = useStandingMoves(openedOn);
-  const name = target.kind === "make" ? target.name : target.bot.name;
-  const botId = target.kind === "make" ? madeId : target.bot.id;
-  // The move the host says stands for this bot, unless it is the one just undone.
-  const move: ClaudeCodeMove | null =
-    (botId !== null && standing.findLast((each) => each.botId === botId)) || null;
-  const shown = move !== null && !(said?.kind === "undone" && said.id === move.id) ? move : null;
+  const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [undone, setUndone] = useState<ClaudeCodeUndo | null>(null);
+  const bot = target.kind === "bot" ? target.bot : null;
+  // Undo only while the host says a move of its making stands for this bot.
+  const move = bot ? (standing.findLast((each) => each.botId === bot.id) ?? null) : null;
 
   // Where the host can't look, or before it has said, nothing is offered.
   if (!check || check.status === "unavailable") return null;
 
   const use = async () => {
-    setSaid({ kind: "working" });
-    setUndoError(null);
-    announce(target.kind === "make" ? W.making(name) : W.pointing(name));
-    let next: Said | null = null;
-    let moved: string | null = target.kind === "bot" ? target.bot.id : null;
+    if (target.kind === "choose") {
+      target.onChoose();
+      return;
+    }
+    setWorking(true);
+    setFailed(null);
+    setUndone(null);
+    announce(W.pointing(target.bot.name));
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      if (target.kind === "make") {
-        const made = await target.make(stamp);
-        moved = made.botId;
-        if (live.current) setMadeId(made.botId);
-        if (made.missing.length > 0) next = { kind: "not-whole" };
-        else if (made.notMoved !== null)
-          next = { kind: "not-moved", botId: made.botId, message: made.notMoved };
-      } else await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp });
     } catch (error) {
-      next = { kind: "failed", message: errorText(error) };
+      if (live.current) setFailed(errorText(error));
     }
     const found = await ask();
     if (!live.current) return;
-    setSaid(next);
-    if (next?.kind === "not-whole") announce(W.notWhole(name));
-    const now = found.findLast((each) => each.botId === moved);
-    if (now?.applied === "yes") announce(W.setToRun(name, now.plan));
+    setWorking(false);
+    const now = found.findLast((each) => each.botId === target.bot.id);
+    if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
   };
 
   const undo = async (standingMove: ClaudeCodeMove) => {
-    setUndoing(true);
-    setUndoError(null);
-    try {
-      const stamp = await screenStamp(bridge, openedOn);
-      const done = await bridge.invoke({ type: "undoClaudeCode", id: standingMove.id, stamp });
-      if (!live.current) return;
-      setSaid({ kind: "undone", id: standingMove.id, botId: standingMove.botId, undo: done });
-      announce(
-        target.kind === "make" && madeUndone(done) ? W.undoneMade(name) : W.undone(name, done),
-      );
-    } catch (error) {
-      // The host keeps the move it couldn't put back, and so Undo stays.
-      if (live.current) setUndoError(errorText(error));
+    if (!bot) return;
+    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (done) {
+      setUndone(done);
+      announce(W.undone(bot.name, done));
     }
     await ask();
-    if (live.current) setUndoing(false);
   };
 
   const again = (
@@ -147,85 +112,39 @@ export function ClaudePlanOffer({
       <span className="b-hint">({W.offerWhere})</span>
     </>
   );
-  /** The app's own next steps for a bot made here that has no account that can answer. */
-  const nextSteps = (made: string) =>
-    target.kind === "make" && (
-      <div className="b-actions">
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          data-variant="primary"
-          onClick={() => target.onConnect(made)}
-        >
-          {W.connectAccount}
-        </button>
-        {target.onDelete && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-tone="danger"
-            onClick={() => target.onDelete?.(made)}
-          >
-            {W.deleteBot}
-          </button>
-        )}
-      </div>
-    );
 
   let body: ReactNode;
-  if (said?.kind === "working")
+  if (working && bot)
     body = (
       <p className="b-lead" role="status" aria-busy="true">
-        {target.kind === "make" ? W.making(name) : W.pointing(name)}
+        {W.pointing(bot.name)}
       </p>
     );
-  else if (shown)
+  else if (move && bot)
     body = (
       <MovedNote
-        name={name}
-        move={shown}
+        name={bot.name}
+        move={move}
+        said={undone ? W.undone(bot.name, undone) : null}
         undoError={undoError}
         undoing={undoing}
-        onUndo={() => void undo(shown)}
-        onMessage={target.kind === "make" ? () => target.onOpen(shown.botId) : null}
+        onUndo={() => void undo(move)}
+        // The bot's conversation is open beside its Connect page.
+        onMessage={null}
       />
     );
-  else if (said?.kind === "not-whole")
-    body = (
-      <Note tone="warn" testId="claude-plan-done">
-        <p role="status">{W.notWhole(name)}</p>
-      </Note>
-    );
-  else if (said?.kind === "not-moved")
-    body = (
-      <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-done">
-        <p role="alert">{said.message}</p>
-        {nextSteps(said.botId)}
-      </Note>
-    );
-  else if (said?.kind === "undone" && target.kind === "make" && madeUndone(said.undo))
-    // A bot made here never ran any other way: it is said to be off the plan with no account
-    // yet, and the app's own next steps are offered. Undo itself removes nothing.
+  else if (undone && bot)
     body = (
       <Note testId="claude-plan-done">
-        <p role="status">{W.undoneMade(name)}</p>
-        {nextSteps(said.botId)}
+        <p role="status">{W.undone(bot.name, undone)}</p>
       </Note>
     );
-  else if (said?.kind === "undone")
-    body = (
-      <Note testId="claude-plan-done">
-        <p role="status">{W.undone(name, said.undo)}</p>
-      </Note>
-    );
-  else if (said?.kind === "failed")
+  else if (failed !== null)
     body = (
       <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-done">
-        <p role="alert">{said.message}</p>
+        <p role="alert">{failed}</p>
         <div className="b-actions">
-          <button type="button" className="button" data-size="sm" onClick={() => setSaid(null)}>
+          <button type="button" className="button" data-size="sm" onClick={() => setFailed(null)}>
             {W.back}
           </button>
         </div>
@@ -288,3 +207,147 @@ export function ClaudePlanOffer({
     </section>
   );
 }
+
+/** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */
+async function undoMove(
+  bridge: ReturnType<typeof useBridge>,
+  openedOn: ShownStamp,
+  move: ClaudeCodeMove,
+  setUndoing: (undoing: boolean) => void,
+  setUndoError: (error: string | null) => void,
+  live: { current: boolean },
+): Promise<ClaudeCodeUndo | null> {
+  setUndoing(true);
+  setUndoError(null);
+  try {
+    const stamp = await screenStamp(bridge, openedOn);
+    return await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+  } catch (error) {
+    // The host keeps the move it couldn't put back, and so Undo stays.
+    if (live.current) setUndoError(errorText(error));
+    return null;
+  } finally {
+    if (live.current) setUndoing(false);
+  }
+}
+
+/**
+ * The bot New bot or first-bot setup made on the plan, for one gateway: the host's word on its
+ * move (the desk's sentence, "Send a message to try it.", Message ‹Bot› and Undo, Undo only while
+ * the host lists the move), or why it wasn't moved; after Undo, what the gateway's settings say it
+ * runs on now.
+ */
+export function PlanMadeCard(props: {
+  botId: string;
+  name: string;
+  /** Why the bot made whole wasn't moved, from the host; null when it was. */
+  notMoved: string | null;
+  connection: ConnectionState;
+  announce: (text: string) => void;
+  onMessage: () => void;
+  /** After it is off the plan: the bot's Connect page, and Delete bot (with its own confirmation). */
+  onConnect: () => void;
+  onDelete: (() => void) | null;
+}) {
+  const key = `${props.connection.gatewayId}\n${props.connection.target}\n${props.botId}`;
+  return <MadeCard key={key} {...props} />;
+}
+
+function MadeCard({
+  botId,
+  name,
+  notMoved,
+  connection,
+  announce,
+  onMessage,
+  onConnect,
+  onDelete,
+}: Parameters<typeof PlanMadeCard>[0]) {
+  const bridge = useBridge();
+  const [openedOn] = useState(() => shownStamp(connection));
+  const { standing, ask, live } = useStandingMoves(openedOn);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+  const [undone, setUndone] = useState<ClaudeCodeUndo | null>(null);
+  const move = standing.findLast((each) => each.botId === botId) ?? null;
+
+  const undo = async (standingMove: ClaudeCodeMove) => {
+    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (done) {
+      setUndone(done);
+      announce(madeUndoneWords(name, done));
+    }
+    await ask();
+  };
+
+  /** The app's own next steps for a bot made here that has no account that can answer. */
+  const nextSteps = (
+    <div className="b-actions">
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        data-variant="primary"
+        onClick={onConnect}
+      >
+        {W.connectAccount}
+      </button>
+      {onDelete && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          data-tone="danger"
+          onClick={onDelete}
+        >
+          {W.deleteBot}
+        </button>
+      )}
+    </div>
+  );
+
+  if (move)
+    return (
+      <MovedNote
+        name={name}
+        move={move}
+        said={undone ? madeUndoneWords(name, undone) : null}
+        undoError={undoError}
+        undoing={undoing}
+        onUndo={() => void undo(move)}
+        onMessage={onMessage}
+      />
+    );
+  if (undone)
+    return (
+      <Note testId="claude-plan-done">
+        <p role="status">{madeUndoneWords(name, undone)}</p>
+        {/* Still routed through Claude Code by the gateway's default: no account is missing. */}
+        {!undone.throughProgram && undone.kept.length === 0 && nextSteps}
+      </Note>
+    );
+  if (notMoved !== null)
+    return (
+      <Note tone="warn" icon={<WarnIcon />} testId="claude-plan-done">
+        <p role="alert">{notMoved}</p>
+        {nextSteps}
+      </Note>
+    );
+  return (
+    <p className="b-lead" role="status" aria-busy="true">
+      {W.pointing(name)}
+    </p>
+  );
+}
+
+/**
+ * Undo of a bot made on the plan, said by what the gateway's settings resolve to now: off Claude
+ * Code with no account yet; still through it by the gateway's default; or, when it didn't come
+ * back whole, as for any bot.
+ */
+const madeUndoneWords = (name: string, undo: ClaudeCodeUndo) =>
+  undo.kept.length > 0 || !undo.restored
+    ? W.undone(name, undo)
+    : undo.throughProgram
+      ? W.undoneMadeDefault(name)
+      : W.undoneMade(name);
