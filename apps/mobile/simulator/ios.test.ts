@@ -7080,16 +7080,8 @@ describe("the iOS app", () => {
                 toEnd,
                 ...scrollToChat(atLargestSize ? option : title, "UP", LARGEST_TEXT_SCROLL_MS),
               ]);
-            } else if (duoTouchTool) {
-              if (atLargestSize) {
-                // The display change preserves the row, whose height can change at AX5.
-                try {
-                  scrollDuoUntilVisible("A, Lake loop", "UP");
-                } catch {
-                  scrollDuoUntilVisible("A, Lake loop", "DOWN");
-                }
-              } else scrollDuoUntilVisible(route, "UP");
             } else {
+              // The chat preserves the reading position across the display change.
               await steps(`late-question-${posture}-${size}`, [
                 waitFor({ id: "conversation-list" }),
               ]);
@@ -7100,7 +7092,6 @@ describe("the iOS app", () => {
       } finally {
         await duoPosture("folded");
         textSize("large");
-        if (duoTouchTool) stopDuoTouch();
       }
     } else {
       await shoot("late-question-open");
