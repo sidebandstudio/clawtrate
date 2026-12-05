@@ -128,12 +128,14 @@ describe("a thread link in a message", () => {
   it("is one chip for its thread whatever its title holds, beside code, emphasis and another link", () => {
     const links = here("Weekend trip");
     for (const char of ["`", "*", "_", "<", ">", "!", "~", "|", "&", "\\", "[", "]"]) {
-      const title = `Fix ${char}npm install`;
+      const title =
+        char === "<" ? "Fix <https://example.com/?search=npm" : `Fix ${char}npm install`;
       const link = threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, title)!;
       for (const text of [
         `See ${link} and run \`npm ci\` *first* or _then_ ~~not~~ [docs](https://example.com) now.`,
         `| a | b |\n| - | - |\n| ${link} | \`x\` |`,
         `${link} \`x <b>\` y>`,
+        `${link}> after it`,
       ]) {
         const html = draw(text, links);
         expect(html.match(/class="thread-link"/g), `${char}: ${text}`).toHaveLength(1);

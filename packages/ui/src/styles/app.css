@@ -1173,7 +1173,9 @@ button.thread-link:hover {
   height: 14px;
 }
 
+/* Short of room, the title gives way and the words saying why it can't open stay whole. */
 .thread-link b {
+  min-width: 0;
   overflow: hidden;
   font-weight: var(--weight-medium);
   white-space: nowrap;
@@ -1181,6 +1183,7 @@ button.thread-link:hover {
 }
 
 .thread-link span {
+  flex: none;
   white-space: nowrap;
   color: var(--text-muted);
 }

@@ -783,17 +783,8 @@ div.status-line:hover {
   color: var(--text);
 }
 
-/* The threads a message links, above its words, each as the message will show it (ThreadLink.tsx). */
-.composer-threads {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 4px;
-  padding: 2px 4px 0;
-  list-style: none;
-}
-
-.composer-threads .thread-link {
+/* A thread the message links, in the row with its files, as the message will show it (ThreadLink.tsx). */
+.attachments .thread-link {
   padding-right: 2px;
   animation: thread-in 140ms ease-out;
 }
@@ -813,7 +804,7 @@ div.status-line:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer-threads .thread-link {
+  .attachments .thread-link {
     animation: none;
   }
 }

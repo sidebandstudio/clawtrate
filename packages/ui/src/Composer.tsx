@@ -1306,37 +1306,34 @@ export function Composer({
               ))}
             </ul>
           )}
-          {threads.length > 0 && (
-            <ul className="composer-threads" aria-label="Threads">
-              {threads.map((thread) => {
-                const chip = threadNow(thread);
-                return (
-                  <li
-                    key={`${thread.link.gateway}/${thread.link.key}`}
-                    className="thread-link"
-                    data-state={chip.state === "open" ? undefined : chip.state}
-                    data-testid="thread-chip"
-                  >
-                    <ThreadChipFace chip={chip} />
-                    <button
-                      type="button"
-                      className="chip-remove"
-                      aria-label={`Remove ${chip.title}`}
-                      onClick={() => {
-                        setThreads((current) => current.filter((each) => each !== thread));
-                        focusRef.current?.focus();
-                      }}
-                    >
-                      <CloseIcon />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {files.length > 0 && (
+          {/* What goes with the words, in one row: the threads linked, then the files. */}
+          {(threads.length > 0 || files.length > 0) && (
             <div className="attachments">
               <ul className="chips">
+                {threads.map((thread) => {
+                  const chip = threadNow(thread);
+                  return (
+                    <li
+                      key={`${thread.link.gateway}/${thread.link.key}`}
+                      className="thread-link"
+                      data-state={chip.state === "open" ? undefined : chip.state}
+                      data-testid="thread-chip"
+                    >
+                      <ThreadChipFace chip={chip} />
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={`Remove ${chip.title}`}
+                        onClick={() => {
+                          setThreads((current) => current.filter((each) => each !== thread));
+                          focusRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  );
+                })}
                 {files.map((file) => (
                   <li
                     key={file.key}
