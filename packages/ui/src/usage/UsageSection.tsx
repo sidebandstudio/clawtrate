@@ -428,7 +428,8 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
   const periodName = PERIODS.find(([id]) => id === period)![1];
   return (
     <>
-      <GroupHeading name={periodName} when={when} />
+      {/* Whose total the tiles hold, and for which period. */}
+      <GroupHeading name={`Every bot · ${periodName}`} when={when} />
       <PeriodChoice value={period} onChange={setPeriod} />
       {report.status === "loading" && report.waiting && (
         <p className="b-hint" role="status" data-testid="usage-waiting">

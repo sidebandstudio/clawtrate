@@ -143,12 +143,12 @@ export function budgetInput(
 /** " so far" after a figure the gateway is still counting. */
 const soFar = (counting: boolean) => (counting ? " so far" : "");
 
-/** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
 /** The tokens as the Tokens tile's figure: the number, and whether it is still counting. */
 export function tokensFigure(figure: UsageFigure): string {
   return `${full(figure.tokens.total)}${soFar(figure.counting)}`;
 }
 
+/** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
 export function tokensText(figure: UsageFigure): string {
   return `${full(figure.tokens.total)} tokens${soFar(figure.counting)}`;
 }

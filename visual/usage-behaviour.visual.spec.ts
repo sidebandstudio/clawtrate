@@ -437,8 +437,8 @@ test("Usage is cards in the design's order: the limits, the period's totals, By 
   const settings = await settingsUsage(page);
   const section = settings.getByTestId("usage-section");
   const labels = await section.locator("h4.b-group").allInnerTexts();
-  const order = ["Provider limits", "This week", "By bot", "By source", "Budgets"].map((name) =>
-    labels.findIndex((label) => label.startsWith(name)),
+  const order = ["Provider limits", "Every bot · This week", "By bot", "By source", "Budgets"].map(
+    (name) => labels.findIndex((label) => label.startsWith(name)),
   );
   expect(order.every((at) => at >= 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
