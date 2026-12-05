@@ -5,6 +5,7 @@ Every document in the repository, by what you want to do.
 ## Use Clawtrate
 
 - [Clawtrate docs](https://clawtrate.dev/docs/): installing, connecting to OpenClaw and everyday use, for people using the app. Its source is [`site/docs/index.html`](../site/docs/index.html).
+- [Clawtrate use cases](https://clawtrate.dev/use-cases/): four ways to use a few bots, with setup steps. Its source is [`site/use-cases/index.html`](../site/use-cases/index.html).
 
 ## Run or change Clawtrate
 

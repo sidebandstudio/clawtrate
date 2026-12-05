@@ -1,0 +1,155 @@
+/* The use cases page. It is built from the home page's parts (the bar, the steps band, the
+   pill, the close and the footer, in ../style.css); this file adds only what the page has of
+   its own, under classes the home page never uses. */
+
+.bar nav a[aria-current="page"],
+.foot nav a[aria-current="page"] {
+  color: var(--text);
+}
+
+/* The opening: the page's name, one paragraph, and the four cases to jump to. */
+.uc-intro {
+  padding-top: clamp(48px, 7vw, 96px);
+}
+.uc-intro h1 {
+  font-size: var(--t-xl);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+.uc-lede {
+  margin-top: clamp(18px, 2vw, 26px);
+  max-width: 38em;
+  font-size: clamp(17px, 1.35vw, 20px);
+  color: var(--text-muted);
+}
+.uc-jump {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+}
+.uc-jump a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: var(--bg-bubble);
+  font-size: var(--t-s);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+/* A case: its words beside its screen, on the home page's band. Every other one puts the
+   screen first on a wide window. */
+.uc {
+  padding-top: clamp(40px, 5vw, 72px);
+}
+.uc-band {
+  align-items: start;
+}
+.uc-flip .uc-pic {
+  order: -1;
+}
+.uc-text h2 {
+  margin-top: 14px;
+}
+.uc-text > p {
+  margin-top: 16px;
+  max-width: 34em;
+}
+.uc-coming {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.uc-how {
+  margin-top: 28px;
+  font-size: var(--t-b);
+}
+.uc-text .steps {
+  margin-top: 12px;
+}
+.uc-text .steps b,
+.uc-adds b {
+  font-weight: 600;
+}
+.uc-note {
+  margin-top: 16px;
+  max-width: 34em;
+  font-size: var(--t-s);
+  color: var(--text-muted);
+}
+.uc-pic {
+  min-width: 0;
+  align-self: center;
+}
+.uc-pic-card .uc-shot {
+  max-width: 560px;
+}
+
+/* A screen of the app, in the theme the page is in. */
+.uc-shot {
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 14px;
+  box-shadow: var(--shadow-raised);
+}
+.uc-shot-light,
+:root[data-theme="light"] .uc-shot-dark {
+  display: none;
+}
+:root[data-theme="light"] .uc-shot-light {
+  display: block;
+}
+
+/* What the app adds: one short card each. */
+.uc-adds {
+  padding-top: var(--gap-section);
+  padding-bottom: var(--gap-section);
+}
+.uc-adds-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 32px;
+}
+.uc-adds-list li {
+  padding: 22px 24px;
+  border-radius: 24px;
+  background: var(--bg-bubble);
+}
+.uc-adds-list h3 {
+  font-size: var(--t-b);
+}
+.uc-adds-list p {
+  margin-top: 8px;
+  font-size: var(--t-s);
+  color: var(--text-muted);
+}
+
+@media (max-width: 1040px) {
+  .uc-flip .uc-pic {
+    order: 0;
+  }
+  .uc-adds-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 760px) {
+  .uc-adds-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

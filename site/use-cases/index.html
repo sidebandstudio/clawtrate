@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clawtrate use cases</title>
+    <meta
+      name="description"
+      content="Four ways to use a few bots with Clawtrate and your OpenClaw gateway: research and reading, routines and check-ins, coding with T3 Code, and a home server."
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#101112" />
+    <!-- The link preview, the home page's card. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Clawtrate" />
+    <meta property="og:url" content="https://clawtrate.dev/use-cases/" />
+    <meta property="og:title" content="Clawtrate use cases" />
+    <meta
+      property="og:description"
+      content="Four ways to use a few bots with Clawtrate and your OpenClaw gateway: research and reading, routines and check-ins, coding with T3 Code, and a home server."
+    />
+    <meta property="og:image" content="https://clawtrate.dev/social.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="The Clawtrate logo and name, the words Your OpenClaw agents, orchestrated, and a row of Claws along the bottom."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="../favicon.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <link
+      rel="preload"
+      href="../fonts/figtree-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="../style.css" />
+    <link rel="stylesheet" href="use-cases.css" />
+    <script>
+      // Dark unless this visitor chose light on the site.
+      try {
+        if (localStorage.getItem("theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch (e) {}
+      document.documentElement.classList.add("js");
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+
+    <header class="bar">
+      <div class="bar-inner">
+        <a class="brand" href="../" aria-label="Clawtrate, home">
+          <img src="../logo.webp" width="32" height="32" alt="" />
+          <span>Clawtrate</span>
+        </a>
+        <nav aria-label="Site">
+          <a href="../">Overview</a>
+          <a href="./" aria-current="page">Use cases</a>
+          <a href="../docs/">Docs</a>
+          <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
+        </nav>
+        <div class="bar-end">
+          <button class="theme" type="button" aria-label="Switch to light" data-theme-toggle>
+            <svg class="i-sun" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.75" />
+              <path
+                d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"
+              />
+            </svg>
+            <svg class="i-moon" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z" />
+            </svg>
+          </button>
+          <a class="btn btn-small" href="../download/mac/">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- The opening: what a person does with a few bots, and the four cases to jump to. -->
+      <section class="uc-intro" aria-labelledby="uc-title">
+        <h1 id="uc-title" class="rise">Use cases</h1>
+        <p class="uc-lede rise">
+          Clawtrate is a desktop app for your own OpenClaw gateway. You give each bot one job, start
+          tasks under it, and read what it did in plain words. These four setups work in the Mac
+          beta, and each one names the screens and buttons to use.
+        </p>
+        <ul class="uc-jump rise" aria-label="Use cases on this page">
+          <li><a href="#research">Research and reading</a></li>
+          <li><a href="#routines">Routines and check-ins</a></li>
+          <li><a href="#coding">Coding with T3 Code</a></li>
+          <li><a href="#home-server">A home server</a></li>
+        </ul>
+      </section>
+
+      <!-- Each case: what the bots do and how to set it up, beside one screen of the app in the
+           page's theme. Pictures are the fixture mode's scenes. -->
+      <section id="research" class="uc" aria-labelledby="research-title">
+        <div class="start-band uc-band">
+          <div class="uc-text">
+            <span class="pill rise">Reading</span>
+            <h2 id="research-title" class="rise">Research and reading</h2>
+            <p class="rise">
+              A research bot reads the files you give it and the files it writes, and answers in the
+              task. Those files open in the Work pane beside the conversation: PDFs, spreadsheets,
+              documents, code and pictures. Select a passage and ask about it, and the bot gets the
+              quote with its page.
+            </p>
+            <h3 class="uc-how rise">How to set it up</h3>
+            <ol class="steps rise">
+              <li>
+                Choose <b>New bot</b> in the sidebar's <b>+</b> menu. Name it, describe its job,
+                choose <b>Next</b>, pick an <b>Account</b> and <b>Model</b>, then
+                <b>Create and set up</b>.
+              </li>
+              <li>
+                Start a task with <b>New task</b>, and add files with <b>Attach files</b> or by
+                dragging them onto the chat.
+              </li>
+              <li>
+                Choose <b>Show work panel</b>, then <b>Files</b>, to read what was sent in chat or
+                changed by the task.
+              </li>
+              <li>
+                Select text in the reader and choose <b>Ask about this</b> to quote it in your next
+                message.
+              </li>
+            </ol>
+          </div>
+          <figure class="uc-pic rise">
+            <img
+              class="uc-shot uc-shot-dark"
+              src="shots/ask-pdf-dark.webp"
+              width="1920"
+              height="1200"
+              alt="A conversation beside the Work pane, open to page 2 of a PDF field guide. A passage quoted from page 2 sits above the question Where is the first double blaze?"
+              loading="lazy"
+              decoding="async"
+            /><img
+              class="uc-shot uc-shot-light"
+              src="shots/ask-pdf-light.webp"
+              width="1920"
+              height="1200"
+              alt="A conversation beside the Work pane, open to page 2 of a PDF field guide. A passage quoted from page 2 sits above the question Where is the first double blaze?"
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section id="routines" class="uc" aria-labelledby="routines-title">
+        <div class="start-band uc-band uc-flip">
+          <div class="uc-text">
+            <span class="pill rise">Routines</span>
+            <h2 id="routines-title" class="rise">Routines and check-ins</h2>
+            <p class="rise">
+              A routine runs a bot's instruction on a schedule, such as a digest every weekday
+              morning or a backup check every night. The Routines page shows every routine on a
+              calendar, and each run keeps its output so you can read it later. A check-in asks a
+              bot every so often whether anything needs your attention.
+            </p>
+            <h3 class="uc-how rise">How to set it up</h3>
+            <ol class="steps rise">
+              <li>Choose <b>Routines</b> at the top of the sidebar, then <b>New routine</b>.</li>
+              <li>
+                Pick a <b>Bot</b>, enter a <b>Name</b>, and write what it should do in
+                <b>Instruction</b>.
+              </li>
+              <li>
+                Under <b>When</b>, choose a schedule such as <b>Weekdays</b> and a time, then choose
+                <b>Save</b>.
+              </li>
+              <li>
+                For check-ins, open <b>Settings</b> → <b>General</b> → <b>Check-ins</b> and choose
+                how often each bot checks in.
+              </li>
+            </ol>
+            <p class="uc-note rise">
+              Creating and changing routines and check-ins needs admin access.
+            </p>
+          </div>
+          <figure class="uc-pic rise">
+            <img
+              class="uc-shot uc-shot-dark"
+              src="../docs/shots/routines-calendar-dark.webp"
+              width="1920"
+              height="1322"
+              alt="Routines in Week view showing All bots, 8 routines, Today and date arrows, view tabs and recurring entries including Nightly backup check, Morning digest and Plan the week."
+              loading="lazy"
+              decoding="async"
+            /><img
+              class="uc-shot uc-shot-light"
+              src="../docs/shots/routines-calendar-light.webp"
+              width="1920"
+              height="1322"
+              alt="Routines in Week view showing All bots, 8 routines, Today and date arrows, view tabs and recurring entries including Nightly backup check, Morning digest and Plan the week."
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section id="coding" class="uc" aria-labelledby="coding-title">
+        <div class="start-band uc-band">
+          <div class="uc-text">
+            <span class="pill rise">T3 Code</span>
+            <span class="uc-coming rise">Partly coming</span>
+            <h2 id="coding-title" class="rise">Coding with T3 Code</h2>
+            <p class="rise">
+              When a bot sends coding work to T3 Code through your gateway, the conversation shows
+              the call as a <b>Messaged T3 Code</b> card: what the bot sent, what came back, any
+              files, and <b>Open thread</b> when the reply links to one. Clawtrate never connects to
+              T3 Code itself. Your gateway does.
+            </p>
+            <h3 class="uc-how rise">How to set it up</h3>
+            <ol class="steps rise">
+              <li>
+                Open <b>Settings</b> → <b>Gateway</b> and find the <b>T3 Code</b> card. This needs
+                admin access and OpenClaw 2026.12.1 or later.
+              </li>
+              <li>
+                Choose <b>Connect T3 Code</b>. If your gateway runs on another computer, first enter
+                the address of T3 Code on that computer.
+              </li>
+              <li>
+                In T3 Code, choose <b>Full access</b>, then approve. The card reads
+                <b>Connected</b> once the gateway has signed in.
+              </li>
+            </ol>
+            <p class="uc-note rise">
+              Coming: letting a bot use T3 Code from Clawtrate. In this beta, a bot reaches T3 Code
+              only when its tools are set up on the gateway outside Clawtrate.
+            </p>
+          </div>
+          <figure class="uc-pic uc-pic-card rise">
+            <img
+              class="uc-shot uc-shot-dark"
+              src="shots/t3-call-made-dark.webp"
+              width="1280"
+              height="708"
+              alt="A Messaged T3 Code card marked Call made. Otto asks T3 Code to make the weekly backup check skip sleeping machines, in project backup-scripts on branch main, and T3 Code replies that it started a thread, with a plan.md file and Open thread."
+              loading="lazy"
+              decoding="async"
+            /><img
+              class="uc-shot uc-shot-light"
+              src="shots/t3-call-made-light.webp"
+              width="1280"
+              height="708"
+              alt="A Messaged T3 Code card marked Call made. Otto asks T3 Code to make the weekly backup check skip sleeping machines, in project backup-scripts on branch main, and T3 Code replies that it started a thread, with a plan.md file and Open thread."
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <section id="home-server" class="uc" aria-labelledby="home-server-title">
+        <div class="start-band uc-band uc-flip">
+          <div class="uc-text">
+            <span class="pill rise">Home server</span>
+            <h2 id="home-server-title" class="rise">A home server</h2>
+            <p class="rise">
+              A home server bot looks after the machines you point it at. It checks disk space,
+              rotates logs and confirms that last night's backups finished. Its commands run on the
+              gateway's machine or on a node your gateway lists. When your gateway asks for
+              approval, the bot waits on a card that shows the command and the machine until you
+              answer.
+            </p>
+            <h3 class="uc-how rise">How to set it up</h3>
+            <ol class="steps rise">
+              <li>
+                Create a bot with <b>New bot</b>, with a job such as "Look after the home server:
+                disk space, logs and backups."
+              </li>
+              <li>
+                In the Work pane, open the bot's <b>Settings</b> tab, then <b>Runs on</b>, and under
+                <b>Commands</b> pick <b>The gateway's machine</b> or a node.
+              </li>
+              <li>
+                Add a routine for a nightly backup check, as in
+                <a href="#routines">Routines and check-ins</a>.
+              </li>
+              <li>
+                When an approval card appears, read the command and the machine, then choose
+                <b>Allow once</b>, <b>Always allow…</b> or <b>Deny</b>.
+              </li>
+            </ol>
+          </div>
+          <figure class="uc-pic uc-pic-card rise">
+            <img
+              class="uc-shot uc-shot-dark"
+              src="../docs/shots/card-approval-pending-dark.webp"
+              width="1280"
+              height="526"
+              alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
+              loading="lazy"
+              decoding="async"
+            /><img
+              class="uc-shot uc-shot-light"
+              src="../docs/shots/card-approval-pending-light.webp"
+              width="1280"
+              height="526"
+              alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
+              loading="lazy"
+              decoding="async"
+            />
+          </figure>
+        </div>
+      </section>
+
+      <!-- What the app adds to a gateway the person already runs, in its own terms. -->
+      <section id="adds" class="uc-adds" aria-labelledby="adds-title">
+        <h2 id="adds-title" class="rise">What Clawtrate adds to your gateway</h2>
+        <p class="uc-lede rise">
+          Your OpenClaw gateway runs the bots and keeps your provider sign-ins. Clawtrate connects
+          to it and gives you one place to work with them.
+        </p>
+        <ul class="uc-adds-list rise">
+          <li>
+            <h3>Bots in a sidebar</h3>
+            <p>
+              Each bot has its own row with its tasks under it. Pin, sort, group into sections or
+              hide bots.
+            </p>
+          </li>
+          <li>
+            <h3>What a bot did, in plain words</h3>
+            <p>
+              A run's actions sit behind one line at its end and open to plain-words cards.
+              <b>Show thinking</b> and <b>Show commands</b> in <b>Settings</b> → <b>General</b> show
+              the reasoning and the raw calls.
+            </p>
+          </li>
+          <li>
+            <h3>Approvals and questions in the chat</h3>
+            <p>
+              They stay in the conversation until you answer them, and ⌘J jumps to the next one.
+              Answering them from the iPhone app is coming.
+            </p>
+          </li>
+          <li>
+            <h3>Each bot under your control</h3>
+            <p>
+              Its model and reasoning effort, the machine it runs commands on, and its memory, from
+              its Settings tab. Per-tool allow, ask or never rules are coming.
+            </p>
+          </li>
+          <li>
+            <h3>Bots messaging each other</h3>
+            <p>
+              A Messaged card shows the request, the reply, and a link to open the other bot's task.
+            </p>
+          </li>
+        </ul>
+      </section>
+
+      <!-- The close: download, and the source. -->
+      <section id="get" class="close" aria-labelledby="get-title">
+        <div class="close-inner">
+          <div class="close-text">
+            <h2 id="get-title" class="rise">Get the beta</h2>
+            <p class="rise">Free, open source, and yours to read before you run it.</p>
+            <div class="close-actions rise">
+              <a class="btn btn-close" href="../download/mac/">Download for Mac</a>
+              <a class="btn btn-ghost" href="https://github.com/sidebandstudio/clawtrate">
+                <svg viewBox="0 0 16 16" aria-hidden="true" class="star">
+                  <path
+                    d="m8 1.9 1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5L8 1.9Z"
+                  />
+                </svg>
+                Star on GitHub
+              </a>
+            </div>
+          </div>
+          <div class="close-side rise">
+            <p class="cmd-label" id="cmd-close-label">Or from Terminal</p>
+            <div class="cmd-switch" data-cmd>
+              <div class="cmd-tabs" data-cmd-tabs>
+                <button type="button" id="cmd-close-tab-brew" data-tool="brew">Homebrew</button>
+                <button type="button" id="cmd-close-tab-curl" data-tool="curl">curl</button>
+              </div>
+              <div class="cmd-box cmd-close" id="cmd-close-brew" data-tool="brew">
+                <span class="cmd-tool">Homebrew</span>
+                <pre
+                  tabindex="0"
+                  aria-label="Homebrew command"
+                ><code>brew install --cask sidebandstudio/tap/clawtrate</code></pre>
+                <button class="copy" type="button" data-copy>Copy</button>
+              </div>
+              <div class="cmd-box cmd-close" id="cmd-close-curl" data-tool="curl">
+                <span class="cmd-tool">curl</span>
+                <pre
+                  tabindex="0"
+                  aria-label="curl command"
+                ><code>curl -fsSL https://clawtrate.dev/install.sh | sh</code></pre>
+                <button class="copy" type="button" data-copy>Copy</button>
+              </div>
+            </div>
+            <p class="oss">
+              MIT licensed. Setup, connecting and everyday use are in the
+              <a href="../docs/">docs</a>. The source lives on
+              <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <p>Clawtrate — Your OpenClaw agents, orchestrated.</p>
+      <nav aria-label="Project">
+        <a href="./" aria-current="page">Use cases</a>
+        <a href="../docs/">Docs</a>
+        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/CREDITS.md">Credits</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/THIRD_PARTY_NOTICES.md"
+          >Notices</a
+        >
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
+        <a href="../fonts/OFL.txt">Font license</a>
+        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
+      </nav>
+      <p>Not affiliated with OpenClaw or xAI. No analytics on this site.</p>
+    </footer>
+
+    <script src="../theme.js" defer></script>
+    <script
+      src="../main.js"
+      defer
+      onerror="document.documentElement.classList.remove('js')"
+    ></script>
+  </body>
+</html>

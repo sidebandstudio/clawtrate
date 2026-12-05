@@ -97,7 +97,7 @@ A check that fails only sometimes is a defect. Find out whether the app or the c
 ## Documentation
 
 - The README is for someone deciding whether to use Clawtrate. Keep it short, and put the detail in `docs/`.
-- `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does.
+- `site/docs/index.html` is the docs page for people using Clawtrate, at clawtrate.dev/docs/. Update it when the words on a screen or the steps of a flow change. It says only what a released build does. The same holds for `site/use-cases/index.html`, the use cases page.
 - `docs/development/` explains how to run, test and package Clawtrate. Update it when a command or a flag changes.
 - `docs/decisions.md` records why things are the way they are, where the code cannot show it. When a decision changes, rewrite its section instead of adding a second account below it.
 - `docs/parity.md` changes only in the rows your work covers. Never renumber a row.
