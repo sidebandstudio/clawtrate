@@ -45,12 +45,15 @@ SOFTWARE.
 
 Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title logic. Licence: MIT.
 
-| File in this repository                               | Ported from                                                                                                    |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `packages/relay-protocol/src/register-proof.ts`       | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                            |
-| `packages/relay-protocol/test/register-proof.test.ts` | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)` |
-| `packages/core/src/task-names.ts`                     | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                      |
-| `packages/core/src/thread-link.ts`                    | `packages/shared/src/threadLinks.ts (a thread's title as a link's text, commit e82da03f)`                      |
+| File in this repository                               | Ported from                                                                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/relay-protocol/src/register-proof.ts`       | `packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)`                                                        |
+| `packages/relay-protocol/test/register-proof.test.ts` | `packages/shared/src/dpop.test.ts, infra/relay/src/auth/DpopProofs.verifyAndConsume.test.ts (commit 18d1c4db)`                             |
+| `packages/core/src/task-names.ts`                     | `ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)`                                                  |
+| `packages/core/src/thread-link.ts`                    | `packages/shared/src/threadLinks.ts (a thread's title as a link's text, commit e82da03f)`                                                  |
+| `packages/ui/src/ThreadLink.tsx`                      | `apps/web/src/components/chat/MarkdownThreadLink.tsx, apps/web/src/components/ThreadContextChip.tsx (a thread as a chip, commit e82da03f)` |
+| `packages/ui/src/Composer.tsx`                        | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a thread dropped on the composer, commit e82da03f)`        |
+| `packages/core/src/composer-menus.ts`                 | `apps/web/src/components/ThreadLinkPicker.tsx (threads in the mention list, commit e82da03f)`                                              |
 
 ```text
 MIT License
