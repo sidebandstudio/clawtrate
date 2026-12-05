@@ -380,6 +380,42 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(filled).toBeFocused();
   });
 
+  test("an account's row has the same edges with and without accounts found on the computer", async ({
+    page,
+  }) => {
+    const edges = async (query: string) => {
+      await openFixture(page, query, "dark");
+      const settings = await open(page);
+      if (query.includes("found")) await expect(settings.getByTestId("found")).toBeVisible();
+      const box = (await settings.locator('[data-account="openai:work"]').boundingBox())!;
+      await page.keyboard.press("Escape");
+      return [box.x, box.x + box.width];
+    };
+    const without = await edges(ADMIN);
+    expect(await edges(`${ADMIN}&found=1`)).toEqual(without);
+  });
+
+  test("Back from Connect returns to the button or the found row that opened it", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&accounts=none`, "dark");
+    let settings = await open(page);
+    const empty = settings.locator('.work-empty [data-open="connect"]');
+    await empty.focus();
+    await page.keyboard.press("Enter");
+    await expect(heading(page)).not.toHaveText("Accounts");
+    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await expect(empty).toBeFocused();
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    settings = await open(page);
+    const row = settings.getByTestId("found").locator("[data-found]").first();
+    const kind = await row.getAttribute("data-found");
+    await row.click();
+    await expect(heading(page)).not.toHaveText("Accounts");
+    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await expect(settings.locator(`[data-found="${kind}"]`)).toBeFocused();
+  });
+
   test("Accounts on a read-only connection offers no Connect an account and no filled button", async ({
     page,
   }) => {
@@ -424,5 +460,50 @@ test.describe("settings sections, how they move and where they open", () => {
         .getByRole("dialog", { name: "Settings" })
         .getByRole("heading", { name: "Devices asking" }),
     ).toBeVisible();
+  });
+});
+
+// A long default model's name wraps beside its line at phone width: the whole value and the
+// chevron stay on the screen.
+test.describe("a long default model at phone width", () => {
+  test.use(contextFor(PHONE, "dark"));
+  test("the value wraps and the chevron stays on the screen", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(
+              change: (state: {
+                accounts: { models: Array<{ id: string; name: string }> };
+              }) => unknown,
+            ): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          models: state.accounts.models.map((model) =>
+            model.id === "gpt-5.5"
+              ? { ...model, name: "GPT-5.5 Enterprise Preview with Extended Context" }
+              : model,
+          ),
+        },
+      })),
+    );
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+    const model = settings.getByRole("button", { name: /^Default model GPT-5\.5 Enterprise/ });
+    await model.scrollIntoViewIfNeeded();
+    const chevron = (await model.locator(".icon").last().boundingBox())!;
+    expect(chevron.x + chevron.width).toBeLessThanOrEqual(PHONE.width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      PHONE.width,
+    );
+    await expect(model.locator(".b-open-value")).toHaveText(
+      "GPT-5.5 Enterprise Preview with Extended Context, OpenAI",
+    );
+    await picture(page, "settings-accounts-long-model-dark-phone.png");
   });
 });

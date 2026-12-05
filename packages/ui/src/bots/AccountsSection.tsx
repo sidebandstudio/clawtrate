@@ -42,7 +42,7 @@ type Page =
   | { page: "list" }
   | { page: "existing" }
   | { page: "account"; id: string }
-  | { page: "connect"; startWith: string | null; found?: FoundPath };
+  | { page: "connect"; startWith: string | null; found?: FoundPath; foundKind?: string };
 
 export function useAccountsSection({
   accounts,
@@ -100,7 +100,9 @@ export function useAccountsSection({
         ? page.page === "account"
           ? `[data-account="${CSS.escape(page.id)}"]`
           : page.page === "connect"
-            ? '[data-open="connect"]'
+            ? page.foundKind
+              ? `[data-found="${CSS.escape(page.foundKind)}"]`
+              : '[data-open="connect"]'
             : page.page === "existing"
               ? '[data-open="existing"]'
               : null
@@ -580,6 +582,7 @@ export function useAccountsSection({
                     type="button"
                     className="button"
                     data-variant="primary"
+                    data-open="connect"
                     onClick={() => go({ page: "connect", startWith: null })}
                   >
                     Connect an account
@@ -591,7 +594,16 @@ export function useAccountsSection({
           <FoundRows
             choices={found}
             connection={connection}
-            onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+            onChoose={(path) => {
+              // Back returns to the found row that was pressed.
+              const foundKind = found.find((each) => each.path === path)?.row.kind;
+              go({
+                page: "connect",
+                startWith: null,
+                found: path,
+                ...(foundKind ? { foundKind } : {}),
+              });
+            }}
           />
           {moreRows}
         </>
