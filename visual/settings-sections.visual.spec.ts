@@ -3,7 +3,7 @@
 // foot shows the app's version. Where each way into Settings lands. Pictures: the list with
 // Accounts open (dark and light), General, the Gateway, its Details, and a page once it is in.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -19,6 +19,16 @@ async function open(page: Page) {
 
 const heading = (page: Page) =>
   page.getByRole("dialog", { name: "Settings" }).locator("#b-section-title");
+
+/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
+async function wholeSection(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
+}
 
 for (const size of [WIDE, PHONE]) {
   for (const theme of ["dark", "light"] as const) {
@@ -42,8 +52,19 @@ for (const size of [WIDE, PHONE]) {
 
       if (theme === "light") return;
 
+      // General, and at phone width the whole section, down to its last card.
+      test("General", async ({ page }) => {
+        await openFixture(page, ADMIN, theme);
+        const settings = await open(page);
+        await settings.getByRole("button", { name: "General", exact: true }).click();
+        await expect(heading(page)).toHaveText("General");
+        await picture(page, `settings-sections-general-${theme}-${size.name}.png`);
+        if (!size.phone) return;
+        await wholeSection(page);
+        await picture(page, `settings-sections-general-whole-${theme}-${size.name}.png`);
+      });
+
       for (const [name, open_] of [
-        ["general", ["General"]],
         ["computer", ["Computer"]],
         ["usage", ["Usage"]],
         ["machine", ["Computer", "media-box"]],
@@ -254,6 +275,44 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
     await settings.getByRole("button", { name: "Back to Gateway" }).click();
     await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
+  });
+
+  // General as cards: three labels in order, no filled button, every control inside a card, and
+  // each row where it belongs. One press of a switch is one write of what was pressed.
+  test("General is cards under their labels, with no filled button, and Other chats under Bots", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    const body = settings.locator(".b-section-body");
+    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Bots", "Notifications"]);
+    await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+    const cards = body.locator(".settings-card");
+    await expect(cards).toHaveCount(3);
+    const controls = body.locator("button, input");
+    const inCards = cards.locator("button, input");
+    await expect(controls).toHaveCount(await inCards.count());
+    const [conversation, bots, notifications] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    await expect(conversation.getByRole("switch")).toHaveCount(2);
+    await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
+    const otherChats = bots.getByRole("button", { name: "Other chats", exact: true });
+    await expect(otherChats).toHaveAccessibleDescription(
+      "Chats from channels and from other tools.",
+    );
+    await expect(bots.getByRole("switch", { name: "Bot voice" })).toBeVisible();
+    await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
+    await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
+    const thinking = conversation.getByRole("switch", { name: "Show thinking" });
+    await expect(thinking).toHaveAccessibleDescription(
+      /^A bot's reasoning, when its model shares it\./,
+    );
+    await thinking.click();
+    await expect(thinking).toHaveAttribute("aria-checked", "true");
+    await otherChats.click();
+    await expect(heading(page)).toHaveText("Other chats");
+    await settings.getByRole("button", { name: "Back to General" }).click();
+    await expect(otherChats).toBeFocused();
   });
 
   // One rule for every page one level down: Back returns focus to the row that opened it.

@@ -20,6 +20,7 @@ import {
 import {
   useContext,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -202,20 +203,26 @@ export function viewMove(
   return to.depth > from.depth ? "in" : to.depth < from.depth ? "back" : "cross";
 }
 
-/** A row that opens a page or a sheet: its name, at most one short value, and a chevron. */
+/**
+ * A row that opens a page or a sheet: its name, at most one short value or one grey line under the
+ * name, and a chevron. The button is named by its name alone; the line describes it.
+ */
 function OpenRow({
   name,
   value,
+  line,
   page,
   onOpen,
   testId,
 }: {
   name: string;
   value?: ReactNode;
+  line?: string;
   page?: SettingsPage;
   onOpen: () => void;
   testId?: string;
 }) {
+  const id = useId();
   return (
     <div>
       <button
@@ -223,9 +230,18 @@ function OpenRow({
         className="b-open"
         data-page={page}
         data-testid={testId}
+        aria-labelledby={line ? `${id}-name` : undefined}
+        aria-describedby={line ? `${id}-line` : undefined}
         onClick={onOpen}
       >
-        <span>{name}</span>
+        {line ? (
+          <span className="b-row-main">
+            <span id={`${id}-name`}>{name}</span>
+            <small id={`${id}-line`}>{line}</small>
+          </span>
+        ) : (
+          <span>{name}</span>
+        )}
         {value && (
           <span className="b-open-value">
             <span>{value}</span>
@@ -244,6 +260,7 @@ function OpenRow({
 function SwitchRow({
   id,
   label,
+  line,
   note,
   on,
   onToggle,
@@ -252,26 +269,38 @@ function SwitchRow({
 }: {
   id: string;
   label: string;
+  /** One grey line under the name, on a card. */
+  line?: string;
   note: string;
   on: boolean;
   onToggle: () => void;
   error?: string | null;
   testId?: string | undefined;
 }) {
+  const name = (
+    <span>
+      <span id={`${id}-label`}>{label}</span>
+      <InfoTip id={`${id}-note`} about={label} />
+    </span>
+  );
   return (
     <>
       <div className="b-row">
-        <span>
-          <span id={`${id}-label`}>{label}</span>
-          <InfoTip id={`${id}-note`} about={label} />
-        </span>
+        {line ? (
+          <span className="b-row-main">
+            {name}
+            <small id={`${id}-line`}>{line}</small>
+          </span>
+        ) : (
+          name
+        )}
         <button
           type="button"
           className="b-switch"
           role="switch"
           aria-checked={on}
           aria-labelledby={`${id}-label`}
-          aria-describedby={`${id}-note`}
+          aria-describedby={line ? `${id}-line ${id}-note` : `${id}-note`}
           data-testid={testId}
           onClick={onToggle}
         />
@@ -295,6 +324,7 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
       <SwitchRow
         id="show-thinking"
         label="Show thinking"
+        line="A bot's reasoning, when its model shares it."
         note="Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works."
         on={thinking}
         onToggle={() => {
@@ -1592,22 +1622,29 @@ export function Settings({
         return {
           title: "General",
           back: toNav,
+          // General's first level as cards under their labels: what the conversation shows, then
+          // what the bots do, then this device's quiet hours.
           body: (
-            <>
+            <div className="settings-cards settings-general">
               <h4 className="b-group">Conversation</h4>
-              <div className="facts">
+              <div className="facts settings-card">
                 <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
-                {pageRow("otherchats")}
               </div>
               <h4 className="b-group">Bots</h4>
-              <div className="facts">
+              <div className="facts settings-card">
+                <OpenRow
+                  name={SETTINGS_PAGES.otherchats[1]}
+                  line="Chats from channels and from other tools."
+                  page="otherchats"
+                  onOpen={() => openPage("otherchats")}
+                />
                 {botVoice.row}
                 {pageRow("checkins", checkInsValue(checkIns, bots))}
               </div>
               <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
               <QuietHoursRow announce={announce} />
-            </>
+            </div>
           ),
           foot: null,
         };
