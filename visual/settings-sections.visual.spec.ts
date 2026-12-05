@@ -67,6 +67,8 @@ for (const size of [WIDE, PHONE]) {
               .first()
               .click();
           await expect(heading(page)).toHaveText(open_.at(-1)!);
+          // No row of the page under the pointer the click left behind.
+          await page.mouse.move(0, 0);
           await settle(page);
           await expect(page).toHaveScreenshot(
             `settings-sections-${name}-${theme}-${size.name}.png`,

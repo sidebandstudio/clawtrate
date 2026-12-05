@@ -55,14 +55,19 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
   const share = `${percent}% used`;
-  const reset = window.resetAt
-    ? `resets ${new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+  const day = window.resetAt
+    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
     : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
     heading: `${provider} · ${window.label}`,
     share,
-    reset,
+    // The share alone, the figure the card shows large; "used" follows it.
+    percent: `${percent}%`,
+    // Inside a sentence, as the phone's spoken label has it: "…, resets Nov 17."
+    reset: day ? `resets ${day}` : null,
+    // By itself, the card's grey line: a sentence like every other.
+    resetLine: day ? `Resets ${day}.` : null,
     width: Math.min(100, window.usedPercent),
     tone: meterTone(percent, 100),
     spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
@@ -141,6 +146,11 @@ export function budgetInput(
 /** " so far" after a figure the gateway is still counting. */
 const soFar = (counting: boolean) => (counting ? " so far" : "");
 
+/** The tokens as the Tokens tile's figure: the number, and whether it is still counting. */
+export function tokensFigure(figure: UsageFigure): string {
+  return `${full(figure.tokens.total)}${soFar(figure.counting)}`;
+}
+
 /** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
 export function tokensText(figure: UsageFigure): string {
   return `${full(figure.tokens.total)} tokens${soFar(figure.counting)}`;
@@ -216,15 +226,22 @@ export function barText(row: BarRow): string {
     : `${full(row.tokens)} tokens${row.note ?? ""}${row.age ? `, ${row.age}` : ""}`;
 }
 
-/** Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. */
+/**
+ * Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. The
+ * largest first; a bot with nothing, or no figure, after the rest.
+ */
 export function botBars(report: UsageReport, nameOf: (botId: string) => string): BarRow[] {
-  return (report.bots ?? []).map((each) => ({
-    id: each.botId,
-    name: nameOf(each.botId),
-    tokens: each.figure ? each.figure.tokens.total : null,
-    note: each.figure ? soFar(each.figure.counting) : "",
-    ...(each.figure ? { age: figureAge(each.figure) } : {}),
-  }));
+  const tokens = (each: NonNullable<UsageReport["bots"]>[number]) => each.figure?.tokens.total ?? 0;
+  // A stable sort: bots with the same figure keep the gateway's order between reads.
+  return [...(report.bots ?? [])]
+    .sort((a, b) => tokens(b) - tokens(a))
+    .map((each) => ({
+      id: each.botId,
+      name: nameOf(each.botId),
+      tokens: each.figure ? each.figure.tokens.total : null,
+      note: each.figure ? soFar(each.figure.counting) : "",
+      ...(each.figure ? { age: figureAge(each.figure) } : {}),
+    }));
 }
 
 const SOURCE_NAMES: Array<[keyof Omit<UsageSources, "partial">, string]> = [
