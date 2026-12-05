@@ -2582,6 +2582,10 @@ button.b-open > .icon {
 }
 
 /* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
+.b-fast {
+  margin-top: 8px;
+}
+
 .b-fast-text {
   display: flex;
   flex-direction: column;

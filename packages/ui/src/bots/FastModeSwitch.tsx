@@ -28,7 +28,7 @@ export function FastSwitch({
   onSwitch: (on: boolean) => void;
 }) {
   return (
-    <div className="facts b-notify" data-testid={testId}>
+    <div className="facts b-notify b-fast" data-testid={testId}>
       <div>
         <span className="b-fast-text">
           <span id={`${id}-label`}>{FAST_MODE_LABEL}</span>
