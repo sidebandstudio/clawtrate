@@ -106,6 +106,8 @@ import {
   foldTool,
   scrollDuoUntilVisible,
   stopDuoTouch,
+  tapDuo,
+  waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
@@ -1579,6 +1581,8 @@ describe("the iOS app", () => {
     const more = { id: "chat-more" };
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
+    if (canUnfold && !duoTouchTool)
+      throw new Error("Set CLAWTRATE_IOS_SIM_USE to check the chat menu on the inner display.");
     try {
       await steps("chat-menu-start", [
         waitFor({ id: "home" }),
@@ -1593,20 +1597,30 @@ describe("the iOS app", () => {
           for (const appearance of ["light", "dark"] as const) {
             simctlOnce(["ui", env.device, "appearance", appearance]);
             const name = `chat-menu-${duo ? posture : "iphone"}-${size}`;
-            await steps(`${name}-${appearance}-open`, [
-              waitFor(more),
-              tap(more),
-              waitFor("Tasks \\(\\d+\\)"),
-              see("Task details"),
-              notSee("Cancel"),
-            ]);
+            if (posture === "folded") {
+              await steps(`${name}-${appearance}-open`, [
+                waitFor(more),
+                tap(more),
+                waitFor("Tasks \\(\\d+\\)"),
+                see("Task details"),
+                notSee("Cancel"),
+              ]);
+            } else {
+              tapDuo(more);
+              await waitForDuoLabels(/^Tasks \(\d+\)$/, /^Task details$/);
+            }
             const tookPicture = await shoot(name, appearance);
-            await steps(`${name}-${appearance}-close`, [
-              tap("Task details"),
-              waitFor({ id: "task-info" }),
-              tap({ id: "back", text: "Back to chat" }),
-              waitFor(more),
-            ]);
+            if (posture === "folded") {
+              await steps(`${name}-${appearance}-close`, [
+                tap("Task details"),
+                waitFor({ id: "task-info" }),
+                tap({ id: "back", text: "Back to chat" }),
+                waitFor(more),
+              ]);
+            } else {
+              tapDuo({ label: "Task details" });
+              tapDuo({ label: "Back to chat" });
+            }
             if (!tookPicture) break;
           }
         }
@@ -1615,6 +1629,7 @@ describe("the iOS app", () => {
       textSize("large");
       simctlOnce(["ui", env.device, "appearance", "light"]);
       if (canUnfold) await duoPosture("folded");
+      if (canUnfold) stopDuoTouch();
     }
     await steps("chat-menu-tasks", [
       ...chatTasks(),
