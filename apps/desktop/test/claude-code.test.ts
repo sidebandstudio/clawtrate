@@ -290,6 +290,8 @@ function host(
     missing?: Array<"task" | "identity">;
     /** Holds the client's own catalog read, before its write, as the real one waits for it. */
     catalog?: Promise<void>;
+    /** Holds the client's config read after the host's last word, right before its write. */
+    configRead?: Promise<void>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -304,6 +306,7 @@ function host(
     useClaudeCode: async (botId, _stamp, { guard, ready }) => {
       await options.catalog;
       await ready?.();
+      await options.configRead;
       guard?.();
       calls.push(`use ${botId}`);
       return { change: { ...CHANGE, botId }, applied: options.applied ?? "yes" };
@@ -317,6 +320,7 @@ function host(
     createClaudeCodeBot: async ({ name }, _stamp, { guard, ready }) => {
       await options.catalog;
       await ready?.();
+      await options.configRead;
       guard?.();
       calls.push(`make ${name}`);
       return { botId: name.toLowerCase(), missing: options.missing ?? [] };
@@ -491,6 +495,20 @@ describe("the commands on the desktop host", () => {
         // No probe either: the context is checked before it starts.
         expect(checks).toBe(0);
       }
+  });
+
+  it("F-644: the guard the client asks right before its write stops it for a context gone after the plan was found", async () => {
+    for (const command of [use(), make()]) {
+      const configRead = deferred<void>();
+      const at = host({ configRead: configRead.promise });
+      const asked = answerClaudeCodeCommand(command, at.parts, page);
+      // The plan found, then the proof drops while the client reads the config it writes from.
+      await new Promise((done) => setTimeout(done, 10));
+      at.at.proved = false;
+      configRead.resolve();
+      await expect(asked).rejects.toThrow(ELSEWHERE);
+      expect(at.calls).toEqual([]);
+    }
   });
 
   it("F-644: the plan is found after the client's own reads, right before its first write", async () => {

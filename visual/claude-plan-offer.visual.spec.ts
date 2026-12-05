@@ -20,9 +20,17 @@ const sheet = (page: Page) => page.getByTestId("new-bot");
 const NOT_RESTORED = { kept: [], restored: false, throughProgram: false };
 const RESTORED = { kept: [], restored: true, throughProgram: false };
 
-/** The offer, and what is above it, whole in the view: its top at the sheet's scrolled edge. */
-const showOffer = async (page: Page) => {
-  await offer(page).evaluate((el) => el.scrollIntoView({ block: "start" }));
+/**
+ * The sheet's whole scrolled area in the picture: the view grows by what its body holds past its
+ * height, so nothing is cut at a scroll edge.
+ */
+const wholeSheet = async (page: Page) => {
+  const extra = await sheet(page).evaluate((dialog) => {
+    const body = dialog.querySelector<HTMLElement>(".b-body");
+    return body ? body.scrollHeight - body.clientHeight : 0;
+  });
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
   await settle(page);
 };
 const withClaude = (claude: string | null) => (claude ? `&claude=${claude}` : "");
@@ -118,7 +126,7 @@ for (const size of [WIDE, PHONE])
           await place.open(page, claude);
           await expect(offer(page)).toContainText(W.title);
           await expect(offer(page)).toContainText(line);
-          await showOffer(page);
+          await wholeSheet(page);
           await expect(page).toHaveScreenshot(
             `plan-offer-${where}-${claude}-dark-${size.name}.png`,
           );
@@ -130,14 +138,14 @@ for (const size of [WIDE, PHONE])
         await place.open(page, "plan");
         await offer(page).getByRole("button", { name: W.use }).click();
         await expect(sheet(page).getByTestId("claude-plan-chosen")).toBeVisible();
-        await settle(page);
+        await wholeSheet(page);
         await expect(page).toHaveScreenshot(`plan-chosen-${where}-dark-${size.name}.png`);
       });
 
       test(`F-644: ${place.name}: the bot Create made on the plan`, async ({ page }) => {
         await place.open(page, "plan");
         await chooseAndCreate(page);
-        await settle(page);
+        await wholeSheet(page);
         await expect(page).toHaveScreenshot(`plan-made-${where}-dark-${size.name}.png`);
       });
     }

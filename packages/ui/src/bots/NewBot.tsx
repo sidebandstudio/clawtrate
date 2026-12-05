@@ -13,7 +13,7 @@ import type {
 import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
@@ -881,7 +881,7 @@ export function NewBot({
   );
   /** The plan as the chosen account, before Create. */
   const planChosen = (
-    <Note testId="claude-plan-chosen">
+    <Note icon={<CheckIcon />} testId="claude-plan-chosen">
       <p>{CLAUDE_PLAN_WORDS.planChosen}</p>
     </Note>
   );
@@ -1567,7 +1567,7 @@ export function NewBot({
               : "Waiting for the gateway to say which gateway it is."}
           </p>
         )}
-        {!draft.account && !busy && (
+        {!draft.account && !onPlan && !busy && (
           <p className="b-hint" style={{ textAlign: "center", margin: 0 }}>
             Choose an account, or let the gateway choose.
           </p>
