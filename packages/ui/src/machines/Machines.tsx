@@ -281,10 +281,14 @@ function Rename({
   );
 }
 
-/** A row that opens a page one level down: its name, at most one short value, and a chevron. */
+/**
+ * A row that opens a page one level down: its name, at most one short value, and a chevron. A
+ * machine's value is its state, a dot and words.
+ */
 function OpenRow({
   name,
   value,
+  connected,
   onOpen,
   testId,
   machine,
@@ -292,6 +296,8 @@ function OpenRow({
 }: {
   name: string;
   value?: string | undefined;
+  /** Set for a state: whether its dot says connected. */
+  connected?: boolean;
   onOpen: () => void;
   testId?: string;
   machine?: string;
@@ -301,10 +307,21 @@ function OpenRow({
     <div data-machine={machine} data-machine-id={machineId}>
       <button type="button" className="b-open" data-testid={testId} onClick={onOpen}>
         <span>{name}</span>
-        {value && (
-          <span className="b-open-value">
-            <span>{value}</span>
+        {value && connected !== undefined ? (
+          <span className="settings-card-state">
+            <span
+              className="settings-card-dot"
+              data-tone={connected ? "ok" : undefined}
+              aria-hidden="true"
+            />
+            {value}
           </span>
+        ) : (
+          value && (
+            <span className="b-open-value">
+              <span>{value}</span>
+            </span>
+          )
         )}
         <ChevronIcon />
       </button>
@@ -865,9 +882,10 @@ export function useMachinesSection({
     return { title: "Paired devices", back: pageBack, body, foot };
   }
 
-  // The first level: each machine a row, then the paired devices.
+  // The first level as cards under their labels: each machine a row with its state, then the
+  // paired devices.
   const body = (
-    <div className="m-page" data-testid="machines">
+    <div className="m-page settings-cards m-cards" data-testid="machines">
       <h4 className="b-group">
         Machines
         {view.machines.length === 1 && <InfoTip id="machines-note" about="Machines" />}
@@ -880,12 +898,13 @@ export function useMachinesSection({
           </span>
         </InfoCard>
       )}
-      <div className="facts" data-testid="machine-rows">
+      <div className="facts settings-card" data-testid="machine-rows">
         {view.machines.map((machine) => (
           <OpenRow
             key={machine.id}
             name={machine.name}
             value={rowState(machine, now)}
+            connected={!machine.node || machine.node.connected}
             machine={machine.name}
             machineId={machine.id}
             onOpen={() => setOpen({ kind: "machine", id: machine.id })}
@@ -902,7 +921,8 @@ export function useMachinesSection({
           Seeing a machine&apos;s approvals needs admin access.
         </p>
       )}
-      <div className="facts settings-more-rows">
+      <h4 className="b-group">Paired devices</h4>
+      <div className="facts settings-card">
         <OpenRow
           name="Paired devices"
           value={"status" in devices ? undefined : String(devices.length + view.devicesOmitted)}
