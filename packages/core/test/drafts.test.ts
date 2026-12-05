@@ -79,7 +79,9 @@ describe("drafts in a reply", () => {
       kind: "post",
       body: "Shipped it.",
     });
-    expect(only("Draft reply for the forum\nIn reply to @maya\nTen is the plan.\nEnd draft")).toMatchObject({
+    expect(
+      only("Draft reply for the forum\nIn reply to @maya\nTen is the plan.\nEnd draft"),
+    ).toMatchObject({
       replyTo: { name: null, handle: "@maya" },
       quote: null,
     });
@@ -167,7 +169,9 @@ describe("a draft card's words", () => {
     expect(draftLength(email)).toBeNull();
     expect(draftLength(only("Draft post for the forum\nHi\nEnd draft"))).toBeNull();
     // X: a link is 23, an emoji 2, a character outside its light ranges 2.
-    expect(draftLength(only("Draft post for X\nhi https://example.com/a/long/path 🦀 日本\nEnd draft"))).toEqual({
+    expect(
+      draftLength(only("Draft post for X\nhi https://example.com/a/long/path 🦀 日本\nEnd draft")),
+    ).toEqual({
       used: 3 + 23 + 1 + 2 + 1 + 4,
       limit: 280,
     });

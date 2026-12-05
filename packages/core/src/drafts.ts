@@ -74,6 +74,7 @@ export const DRAFT_WORDS = {
   discard: "Discard",
   bringBack: "Bring back",
   copy: "Copy",
+  copied: "Copied",
 } as const;
 
 const KINDS: Record<DraftKind, string> = {
@@ -124,7 +125,15 @@ function draftOf(kind: DraftKind, place: string | null, lines: string[]): Draft 
     at += 1;
     return field(line.slice(label.length));
   };
-  const draft: Draft = { kind, place, replyTo: null, quote: null, to: null, subject: null, body: "" };
+  const draft: Draft = {
+    kind,
+    place,
+    replyTo: null,
+    quote: null,
+    to: null,
+    subject: null,
+    body: "",
+  };
   if (kind === "reply") {
     const who = take("In reply to ");
     if (who === null) return null;
