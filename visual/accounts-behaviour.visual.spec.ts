@@ -6,10 +6,12 @@ import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index
 import { expect, test, type Page } from "@playwright/test";
 import {
   contextFor,
+  hold,
   moveTarget,
   NOW,
   openFixture,
   OTTO_DISK,
+  release,
   sentStamp,
   settle,
   SIZES,
@@ -662,8 +664,9 @@ test("F-474: a pasted code is a password field, cleared as it is sent", async ({
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeVisible();
   expect(await page.content()).not.toContain("made-up-code-0001");
-  // The label step: another OpenAI account exists, so a label is required.
-  await expect(page.getByRole("textbox", { name: "Label" })).toBeFocused();
+  // The label step, under the finished row, which takes focus: another OpenAI account exists, so
+  // a label is required.
+  await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
   await expect(page.getByRole("button", { name: "Done" })).toBeDisabled();
   await page.getByRole("textbox", { name: "Label" }).fill("Studio");
   await page.getByRole("button", { name: "Done" }).click();
@@ -3397,4 +3400,112 @@ test("F-474: a label saved after its Connect has gone leaves the next Connect on
   await page.getByRole("button", { name: /^Connect an account/ }).click();
   await expect(page.getByRole("textbox", { name: "Label" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+});
+
+// Connecting, in one card. The code's field: a system paste of a whole code sends it once, with the
+// waiting face drawn at once; the same code, or a paste while one is out, sends nothing more; a
+// paste that isn't a code, or typing, sends nothing until Enter. The cursor is in the field when the
+// step shows and again when the window comes back from the browser.
+async function pasteStep(page: Page) {
+  await openFixture(page, ADMIN, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^OpenAI\b/ })
+    .click();
+  await newBot(page).getByRole("button", { name: "Sign in with a browser" }).click();
+  return page.getByTestId("paste");
+}
+/** A system paste of `text` into the field; whether the card's waiting face was drawn by then. */
+const systemPaste = (page: Page, text: string) =>
+  page.getByTestId("paste").evaluate((input, text) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    input.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    return document.querySelector(".b-connect-wait") !== null;
+  }, text);
+const answers = async (page: Page) =>
+  (await sent(page)).filter((each) => each.type === "answerSignIn");
+
+test("the connect card: a pasted whole code goes once, with the waiting face at once, and never twice", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("placeholder", "Paste the code");
+  await expect(page.getByTestId("connect-card")).toContainText("Code from the OpenAI page");
+  // Not a code: nothing goes.
+  expect(await systemPaste(page, "two words")).toBe(false);
+  expect(await answers(page)).toHaveLength(0);
+  // Typed: nothing goes until Enter.
+  await field.fill("made-up-code-0003");
+  expect(await answers(page)).toHaveLength(0);
+  await field.fill("");
+  // A whole code: one answer, and the waiting face drawn in the same turn.
+  await hold(page);
+  expect(await systemPaste(page, "made-up-code-0001")).toBe(true);
+  expect(await answers(page)).toHaveLength(1);
+  // The same code again, or another while the first is out: nothing more.
+  await systemPaste(page, "made-up-code-0001");
+  await systemPaste(page, "made-up-code-0002");
+  await page.keyboard.press("Enter");
+  expect(await answers(page)).toHaveLength(1);
+  expect((await answers(page))[0]).toMatchObject({ value: "made-up-code-0001" });
+  await release(page);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+  expect(await page.content()).not.toContain("made-up-code-0001");
+  // The finished row names the account and takes focus.
+  const done = page.getByTestId("connect-done");
+  await expect(done).toContainText("Connected");
+  await expect(done).toContainText("OpenAI");
+  await expect(done.locator(".b-connect-head")).toBeFocused();
+});
+
+test("the connect card: a typed code goes by Enter, once", async ({ page }) => {
+  const field = await pasteStep(page);
+  await field.fill("made-up-code-0004");
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: the cursor goes back to the code's field when the window comes back", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  // The browser opened: the window loses focus, then comes back to it.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    window.dispatchEvent(new Event("blur"));
+  });
+  await expect(field).not.toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(field).toBeFocused();
+});
+
+test("the connect card: Open browser opens the provider's page, the link copies, and Cancel cancels once", async ({
+  page,
+}) => {
+  await pasteStep(page);
+  const card = page.getByTestId("connect-card");
+  const open = card.getByTestId("open-page");
+  await expect(open).toHaveText("Open browser");
+  await expect(open).toHaveAttribute("target", "_blank");
+  const href = await open.getAttribute("href");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await card.getByRole("button", { name: "Copy the sign-in link" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(href);
+  const before = (await sent(page)).filter((each) => each.type === "cancelSignIn").length;
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  expect((await sent(page)).filter((each) => each.type === "cancelSignIn")).toHaveLength(
+    before + 1,
+  );
 });
