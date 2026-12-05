@@ -12,7 +12,6 @@
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
     - group "Update status": Clawtrate This build's version couldn't be read. It can't check for updates. Clawtrate couldn't read the running version.
     - button "Credits and licenses"
     - status: This build's version couldn't be read. It can't check for updates. Clawtrate couldn't read the running version.

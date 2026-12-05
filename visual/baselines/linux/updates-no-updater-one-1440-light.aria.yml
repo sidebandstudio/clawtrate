@@ -12,7 +12,6 @@
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
     - group "Update status": "Clawtrate This copy can't check for updates: no update source is set up for it."
     - button "Credits and licenses"
     - status: "This copy can't check for updates: no update source is set up for it."

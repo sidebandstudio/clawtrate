@@ -12,13 +12,13 @@
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
-    - group "Update status": Clawtrate 0.1.0 This copy is a Stable build. Handing Clawtrate 0.2.0 to the system updater…
+    - group "Update status": Clawtrate 0.1.0 Handing Clawtrate 0.2.0 to the system updater…
     - text: Update track
     - radiogroup "Update track":
       - radio "Stable" [checked] [disabled]
       - text: Stable
       - radio "Beta" [disabled]
       - text: Beta
+    - group: Build details
     - button "Credits and licenses"
     - status: Handing Clawtrate 0.2.0 to the system updater…

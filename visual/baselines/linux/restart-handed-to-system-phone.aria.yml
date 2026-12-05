@@ -4,13 +4,13 @@
     - button "Back to settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
-    - group "Update status": Clawtrate 0.1.0 This copy is a Stable build. Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
+    - group "Update status": Clawtrate 0.1.0 Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
     - text: Update track
     - radiogroup "Update track":
       - radio "Stable" [checked] [disabled]
       - text: Stable
       - radio "Beta" [disabled]
       - text: Beta
+    - group: Build details
     - button "Credits and licenses"
     - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.

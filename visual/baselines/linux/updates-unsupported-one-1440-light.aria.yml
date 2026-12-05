@@ -12,8 +12,8 @@
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
     - paragraph: Clawtrate can't install updates on this system.
-    - group "Update status": Clawtrate 0.1.0 This copy is a Stable build. This build can't check for updates on this system.
+    - group "Update status": Clawtrate 0.1.0 This build can't check for updates on this system.
+    - group: Build details
     - button "Credits and licenses"
     - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.
