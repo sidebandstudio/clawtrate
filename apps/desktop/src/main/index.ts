@@ -966,7 +966,7 @@ async function main(): Promise<void> {
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
-    if (!quitting && BrowserWindow.getAllWindows().length === 0) window = createWindow();
+    if (!quitting && !window) window = createWindow();
   });
   // Back from System Settings, a permission granted there is read again.
   app.on("did-become-active", () => void runtime?.client.thisMacRefresh());

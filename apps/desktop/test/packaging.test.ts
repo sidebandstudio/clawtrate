@@ -290,6 +290,17 @@ describe("the computer helper", () => {
     expect(capture).toContain("SCContentFilter(display: display, including: shown)");
     expect(capture).not.toContain("excludingApplications");
     expect(capture).toMatch(/return !exclude\.contains\(Int\(owner\.processID\)\)/);
+    // A window whose owner can't be told could be the app's: it is left out.
+    expect(capture).toContain("guard let owner = window.owningApplication else { return false }");
+  });
+
+  it("lets a key go only where its press went, never across the machine", () => {
+    const source = readFileSync(join(APP, "packaging", "mac", "computer.swift"), "utf8");
+    const release = /func release\([\s\S]*?\n}\n/.exec(source)?.[0] ?? "";
+    expect(release).toMatch(
+      /if type == "keyup" \|\| type == "text" \{[^}]*if let pid = keyTargets\.take\(keyName\(event\)\) \{ made\.postToPid\(pid\) \}\s*\} else \{\s*made\.post\(tap: \.cghidEventTap\)/,
+    );
+    expect(release.match(/\.post\(tap: \.cghidEventTap\)/g)).toHaveLength(1);
   });
 
   it("sends a key only to the process it checked, asked of Accessibility for each event", () => {

@@ -262,7 +262,7 @@ func capture(_ request: [String: Any]) async throws -> [String: Any] {
     // window on screen when the list was made. A list that can't be made refuses the capture.
     let exclude = Set((request["exclude"] as? [Int]) ?? [])
     let shown = content.windows.filter { window in
-        guard let owner = window.owningApplication else { return true }
+        guard let owner = window.owningApplication else { return false }
         return !exclude.contains(Int(owner.processID))
     }
     let filter = SCContentFilter(display: display, including: shown)
@@ -479,8 +479,9 @@ func release(_ request: [String: Any]) throws -> [String: Any] {
         let made = try build(event)
         // A key or a character is let go in the process its press went to.
         let type = event["type"] as? String
-        if (type == "keyup" || type == "text"), let pid = keyTargets.take(keyName(event)) {
-            made.postToPid(pid)
+        if type == "keyup" || type == "text" {
+            // Only where its press went: a key this helper never pressed is let go nowhere.
+            if let pid = keyTargets.take(keyName(event)) { made.postToPid(pid) }
         } else {
             made.post(tap: .cghidEventTap)
         }
