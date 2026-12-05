@@ -4851,6 +4851,11 @@ describe("the iOS app", () => {
     });
     const standInLog = async (): Promise<T3HttpLog> =>
       (await fetch(new URL("/stand-in/log", standIn))).json() as Promise<T3HttpLog>;
+    const approvalPages = async (): Promise<number> =>
+      (await fetch(new URL("/stand-in/approval-pages", standIn))).json() as Promise<number>;
+    // WebKit can paint the page after Maestro has taken the sheet's accessibility snapshot.
+    const waitForApprovalPage = (previous: number) =>
+      until("the fixture's approval page", async () => (await approvalPages()) > previous, 120_000);
     const before = await standInLog();
 
     let waitingForUpgrade: unknown;
@@ -4971,13 +4976,15 @@ describe("the iOS app", () => {
     ]);
     expect(configWrites).toBe(writesBefore);
     expect(await read()).toMatchObject({ entry: "ours", url: inferred, on: false });
+    const pagesBeforeConnect = await approvalPages();
     await steps("t3-code-address", [
       scrollTo(address, "UP"),
       typeInto(address.id, standIn),
       { pressKey: "Enter" },
       waitFor(sheet, gatewayChangeTimeout),
-      waitFor(approve, 90_000),
     ]);
+    await waitForApprovalPage(pagesBeforeConnect);
+    await steps("t3-code-approval-page", [waitFor(approve, 120_000)]);
     expect(await read()).toMatchObject({ entry: "ours", on: true, signedInAt: null });
     await shoot("t3-code-approval");
     await steps("t3-code-cancel", [
@@ -4995,14 +5002,18 @@ describe("the iOS app", () => {
     });
     await shoot("t3-code-cancelled");
 
-    await steps("t3-code-approve", [
+    const pagesBeforeRetry = await approvalPages();
+    await steps("t3-code-retry", [
       tap(connect),
       scrollTo(address, "DOWN", 90_000),
       see({ ...address, text: lit(standIn) }),
       scrollTo(submit, "DOWN", 90_000),
       tap(submit),
       waitFor(sheet, gatewayChangeTimeout),
-      waitFor(approve, 90_000),
+    ]);
+    await waitForApprovalPage(pagesBeforeRetry);
+    await steps("t3-code-approve", [
+      waitFor(approve, 120_000),
       tap(approve),
       waitGone(sheet, gatewayChangeTimeout),
       waitFor(disconnect, 120_000),
