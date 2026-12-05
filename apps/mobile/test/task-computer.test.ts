@@ -156,7 +156,7 @@ it("F-660: the row explains setup before enabling screen viewing", async () => {
     "Press to show this computer's screen here. Turns on screen viewing on the gateway.",
   );
   expect(view.send).not.toHaveBeenCalledWith({ type: "desktopSetUp" });
-  await act(() => view.item("phone-computer-open").props.onPress());
+  await act(() => view.item("phone-computer-open").props.onPress({ nativeEvent: {} }));
   expect(view.send).toHaveBeenLastCalledWith({ type: "desktopSetUp" });
   await view.update({ ...connecting, status: "setting-up" });
   expect(view.item("phone-computer-state").props.children).toBe("Setting up");
@@ -198,11 +198,11 @@ it("F-660: Not now leaves the login closed until the row is pressed", async () =
   const view = await mount(accountSignIn);
   view.send.mockClear();
   expect(view.item("phone-computer-not-now").props.label).toBe("Not now");
-  await act(() => view.item("phone-computer-not-now").props.onPress());
+  await act(() => view.item("phone-computer-not-now").props.onPress({ nativeEvent: {} }));
   await view.update({ ...accountSignIn });
   expect(view.item("phone-computer-state").props.children).toBe("Not signed in");
   expect(view.shown("phone-computer-password")).toBe(false);
-  await act(() => view.item("phone-computer-open").props.onPress());
+  await act(() => view.item("phone-computer-open").props.onPress({ nativeEvent: {} }));
   expect(view.item("phone-computer-state").props.children).toBe("Needs its login");
   expect(view.shown("phone-computer-password")).toBe(true);
   expect(view.send).not.toHaveBeenCalled();
