@@ -127,13 +127,24 @@ export function T3CodeRow({
 }) {
   return (
     <div>
-      <button type="button" className="b-open settings-card-row" data-page="t3" onClick={onOpen}>
+      <button
+        type="button"
+        className="b-open settings-card-row"
+        data-page="t3"
+        aria-labelledby="t3-row-title t3-row-state"
+        aria-describedby="t3-row-line"
+        onClick={onOpen}
+      >
         <T3Mark />
         <span className="settings-card-text">
-          <span className="settings-card-title">T3 Code</span>
-          <small>{T3_FOR}</small>
+          <span className="settings-card-title" id="t3-row-title">
+            T3 Code
+          </span>
+          <small id="t3-row-line">{T3_FOR}</small>
         </span>
-        <T3State tone={state.tone} words={state.words} />
+        <span id="t3-row-state">
+          <T3State tone={state.tone} words={state.words} />
+        </span>
         <span className="settings-card-open" aria-hidden="true">
           Open
           <ChevronIcon />

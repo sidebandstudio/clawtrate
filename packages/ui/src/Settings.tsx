@@ -1387,11 +1387,17 @@ export function Settings({
             type="button"
             className="b-open settings-card-row"
             data-page="openclaw"
+            aria-labelledby="openclaw-row-title"
+            aria-describedby="openclaw-row-line"
             onClick={() => openPage("openclaw")}
           >
             <span className="settings-card-text">
-              <span className="settings-card-title">{OPENCLAW_SETTINGS_NAME}</span>
-              <small>Everything the gateway has, for changes Clawtrate doesn&apos;t cover.</small>
+              <span className="settings-card-title" id="openclaw-row-title">
+                {OPENCLAW_SETTINGS_NAME}
+              </span>
+              <small id="openclaw-row-line">
+                Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
+              </small>
             </span>
             <span className="settings-card-open" aria-hidden="true">
               Open
