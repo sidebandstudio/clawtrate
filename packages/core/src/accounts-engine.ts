@@ -686,7 +686,13 @@ export class AccountsEngine {
       };
       // Each bot's reading is shown as it arrives, whatever becomes of the others': a press on the
       // bot is held back only by a read of its own still out or failed.
-      const arrived = (botId: string, view: BotView, own: number, entry: RawRecord | null) => {
+      const arrived = (
+        botId: string,
+        view: BotView,
+        own: number,
+        entry: RawRecord | null,
+        applied: boolean,
+      ) => {
         if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
         ctx.update((a) =>
@@ -694,7 +700,7 @@ export class AccountsEngine {
             this.patchBinding(a, botId, (b) =>
               b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
                 ? b
-                : this.binding(botId, entry, view, b, startedAt, own, gateway),
+                : this.binding(botId, entry, view, b, startedAt, own, gateway, applied),
             ),
           ),
         );
@@ -1040,7 +1046,13 @@ export class AccountsEngine {
     sent: Map<string, number>,
     readConfig: () => Promise<RawRecord | null>,
     current: () => boolean,
-    arrived: (botId: string, view: BotView, seq: number, entry: RawRecord | null) => void,
+    arrived: (
+      botId: string,
+      view: BotView,
+      seq: number,
+      entry: RawRecord | null,
+      applied: boolean,
+    ) => void,
   ): Promise<{ views: Map<string, BotView>; config: RawRecord | null }> {
     const views = new Map<string, BotView>();
     let config: RawRecord | null = null;
@@ -1075,7 +1087,7 @@ export class AccountsEngine {
                   // The bot's own provider first, so its account stays within the caps (#823).
                   const view = readBotView(answer, providerOf(entry));
                   if (read !== null && agentId && !view.unavailable)
-                    arrived(agentId, view, seq, entry);
+                    arrived(agentId, view, seq, entry, appliedConfig(read));
                   return view;
                 }),
             ),
@@ -1210,6 +1222,7 @@ export class AccountsEngine {
         startedAt,
         own,
         gateway,
+        appliedConfig(config),
       );
     });
     return {
@@ -1255,10 +1268,17 @@ export class AccountsEngine {
     at: number,
     seq: number | null = null,
     gateway: string | null = null,
+    applied = true,
   ): BotBinding {
     // An account counts for a bot only if that bot's own view lists it: one another bot keeps is not its.
     const listed = new Set(view.profiles.map((profile) => profile.id));
-    const { primary, fallbacks } = readModelConfig(entry?.model);
+    const saved = readModelConfig(entry?.model);
+    // A saved file the running gateway hasn't applied (`appliedConfigHash`) may lack a model the
+    // gateway still runs: the bot's own model stays until the gateway applies it (#1279).
+    const { primary, fallbacks } =
+      !applied && saved.primary === null && before && before.mode !== "default-model"
+        ? before
+        : saved;
     const ref = parseModelRef(primary);
     const intent = this.intents.get(botId) ?? null;
     const mode: BotBinding["mode"] = !ref ? "default-model" : ref.account ? "account" : "gateway";
@@ -1429,7 +1449,16 @@ export class AccountsEngine {
       const current = a.bindings.find((each) => each.botId === botId) ?? before;
       if (current.evidence.attemptSeq !== null && current.evidence.attemptSeq > seq) return a;
       applied = true;
-      const next = this.binding(botId, entry, view, current, at, seq, gateway);
+      const next = this.binding(
+        botId,
+        entry,
+        view,
+        current,
+        at,
+        seq,
+        gateway,
+        appliedConfig(config),
+      );
       return settleClear({
         ...a,
         bindings: a.bindings.map((each) => (each.botId === botId ? next : each)),

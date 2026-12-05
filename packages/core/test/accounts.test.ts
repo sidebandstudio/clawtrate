@@ -682,6 +682,29 @@ describe("a bot's account: bound, locked, and the gateway choosing", () => {
     client.stop();
   });
 
+  it("F-042: a model removal saved but not applied keeps the bot's own model until the gateway applies it", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let applied = `r${fake.revision}`;
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as Record<string, unknown>),
+      appliedConfigHash: applied,
+    });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    delete entries.otto!.model;
+    fake.revision += 1;
+    const own = { primary: "acme/dev-1@acme:work", account: "acme:work", mode: "account" };
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject(own);
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto")).toMatchObject(own);
+    applied = `r${fake.revision}`;
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject({ primary: null, mode: "default-model" });
+    client.stop();
+  });
+
   it("is locked only for a stored one-account order naming the bound account, however it arose", async () => {
     const fake = new AccountsGateway();
     fake.orders.otto = { acme: ["acme:work"] };
