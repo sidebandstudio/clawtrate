@@ -28,6 +28,16 @@ export type RoutinesRoute = {
   profile?: ProfileRoute;
 };
 
+type MainChatRoute = { name: "task"; botId: string; key: string; main: true; from?: "search" };
+type TaskConversationRoute = {
+  name: "task";
+  botId: string;
+  key: string;
+  from?: "search" | "message";
+  main?: true;
+  listMain?: MainChatRoute;
+};
+
 export type Route =
   | { name: "home" }
   | { name: "bot"; botId: string; returnTo?: Extract<Route, { name: "task" }> }
@@ -38,7 +48,7 @@ export type Route =
    * `from: "search"` when Search opened it: Back goes to Search. `from: "message"` when a card's
    * "Open in <bot>" opened it over another chat: Back goes to that chat (`backFrom`).
    */
-  | { name: "task"; botId: string; key: string; from?: "search" | "message"; main?: true }
+  | TaskConversationRoute
   /** A new task under a bot: `key` once its first message created it. */
   | { name: "new"; botId: string; key: string | null };
 
@@ -62,10 +72,41 @@ export function conversationRoute(
   state: ConversationLists,
   target: { botId: string; key: string },
   from?: "search" | "message",
-): Extract<Route, { name: "task"; main?: true }> {
+): TaskConversationRoute {
   const { botId, key } = target;
   const main = key === botMainConversationKey(botId, state.tasksByBot[botId]);
   return { name: "task", botId, key, ...(from ? { from } : {}), ...(main ? { main: true } : {}) };
+}
+
+/** Keep the bot's main chat under its own Tasks list and the task the list opens. */
+export function taskFromList(
+  state: ConversationLists,
+  list: Route,
+  target: { botId: string; key: string },
+): Route {
+  const next = conversationRoute(state, target);
+  const main = list.name === "bot" ? list.returnTo : undefined;
+  if (
+    !main ||
+    !("main" in main && main.main) ||
+    main.from === "message" ||
+    main.botId !== target.botId ||
+    next.main
+  )
+    return next;
+  const listMain: MainChatRoute = {
+    name: "task",
+    botId: main.botId,
+    key: main.key,
+    main: true,
+    ...(main.from ? { from: main.from } : {}),
+  };
+  return { ...next, listMain };
+}
+
+export function chatUnderTaskList(route: Route): Extract<Route, { name: "task" }> | undefined {
+  if (route.name === "bot") return route.returnTo;
+  if (route.name === "task" && "listMain" in route) return route.listMain;
 }
 
 /** A main conversation can be opened before the gateway lists its session. */
@@ -96,7 +137,12 @@ export function back(route: Route): Route {
   switch (route.name) {
     case "task":
       if (route.from === "routines") return route.routine;
-      return route.from === "search" || route.main ? HOME : { name: "bot", botId: route.botId };
+      if (route.from === "search" || route.main) return HOME;
+      return {
+        name: "bot",
+        botId: route.botId,
+        ...(route.listMain ? { returnTo: route.listMain } : {}),
+      };
     case "profile":
       if (route.page !== "overview") return { ...route, page: "overview" };
       return route.fromChat ?? (route.fromHome ? HOME : { name: "bot", botId: route.botId });

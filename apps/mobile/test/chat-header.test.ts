@@ -171,7 +171,7 @@ it("F-666: the conversation toggle reports its state and restores focus after mo
       .findAllByType("Pressable" as never)
       .find((node) => node.props.testID === "conversation-list-toggle")!;
   expect(control().props.accessibilityState).toEqual({ expanded: true });
-  control().props.onPress();
+  control().props.onPress({ nativeEvent: {} });
   expect(native.accessibility).not.toHaveBeenCalled();
   await act(async () => renderer!.update(render(true)));
   toggle.mock.calls[0]![0]();

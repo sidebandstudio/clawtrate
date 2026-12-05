@@ -50,6 +50,7 @@ import {
   back,
   backFrom,
   backFromTaskList,
+  chatUnderTaskList,
   connectView,
   conversationRoute,
   created,
@@ -67,6 +68,7 @@ import {
   settled,
   settledUnder,
   sameRoutineGateway,
+  taskFromList,
   type ProfileRoute,
   type Route,
 } from "./navigation.ts";
@@ -417,14 +419,14 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
-  const chatUnderTasks =
-    shown.name === "bot" && shown.returnTo ? routeTask(state, shown.returnTo) : undefined;
+  const tasksReturn = chatUnderTaskList(shown);
+  const chatUnderTasks = tasksReturn ? routeTask(state, tasksReturn) : undefined;
   const chatUnderTasksKey = chatUnderTasks ? `chat:${chatUnderTasks.key}` : null;
   const show = panesFor(shown, split, searching);
   const statusInList = statusPane(show) === "list";
   const conversations = split && show.chat === "task" && bot !== undefined;
   const hidden = conversations && !!task && listHidden;
-  const toggleList = (after: () => void) => {
+  const toggleList = (after?: () => void) => {
     if (paneSearching) {
       Keyboard.dismiss();
       setPaneSearching(false);
@@ -435,7 +437,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         after,
         after,
       );
-    } else requestAnimationFrame(after);
+    } else if (after) requestAnimationFrame(after);
     setListHidden(!listHidden);
   };
   // Each pane keeps its key whichever way the window is split, so folding or
@@ -505,7 +507,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
       onOpenTask={(key) => {
         setSearchAt(null);
         setArrive(null);
-        setRoute(conversationRoute(state, { botId: listedBot.id, key }));
+        setRoute(taskFromList(state, shown, { botId: listedBot.id, key }));
       }}
       onProfile={() => openProfile(listedBot.id)}
       onRoutines={() =>
