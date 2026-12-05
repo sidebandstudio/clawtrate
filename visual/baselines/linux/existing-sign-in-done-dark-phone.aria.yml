@@ -6,10 +6,11 @@
     - heading "Use an existing sign-in" [level=3]
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
     - paragraph: Claude Code on this Mac is signed in to your Claude plan (Max).
-    - status: Otto answered through your Claude plan.
-    - paragraph: The reply is in a new task under Otto, "First reply on your plan".
+    - status: Otto is set to run on your Claude Max plan, through Claude Code on this Mac.
+    - paragraph: Send a message to try it.
+    - button "Message Otto"
     - button "Undo"
-  - status: Otto answered through your Claude plan.
+  - status: Otto is set to run on your Claude Max plan, through Claude Code on this Mac.
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
