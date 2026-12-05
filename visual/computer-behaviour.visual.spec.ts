@@ -1459,8 +1459,8 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
       "Shows this computer's screen while your bots work.",
     );
     const form = row.getByRole("form", { name: /^Sign in to / });
-    await expect(form.getByTestId("desktop-sign-in-why")).toContainText(
-      "It goes only to the gateway, and this device keeps it in its secure storage",
+    await expect(form.getByTestId("desktop-sign-in-why")).toHaveText(
+      /^.+ asks for a login before it shares its screen\. It goes only to the gateway, and Clawtrate stores it nowhere but this device\.$/,
     );
     await expect(form.getByLabel(/^Account name on /)).toHaveAttribute(
       "placeholder",
@@ -1558,6 +1558,10 @@ test.describe("the Computer tab shows the computer and nothing else (#1440)", ()
     const row = computerPanel(page).getByTestId("desktop-row");
     const form = row.getByRole("form", { name: /^Sign in to/ });
     await expect(form.getByLabel(/^Account name on /)).toHaveCount(0);
+    // Neither "saved" nor "forgotten": true too while the gateway hasn't said who it is.
+    await expect(form.getByTestId("desktop-sign-in-why")).toHaveText(
+      /^.+ asks for its screen-sharing password before it shares its screen\. It stays on this device\.$/,
+    );
     await form.getByLabel("Password").fill("anything");
     await form.getByRole("button", { name: "Sign in" }).click();
     await expect(row.getByTestId("desktop-word")).toHaveText("Awake");

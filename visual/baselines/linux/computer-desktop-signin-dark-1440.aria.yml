@@ -71,7 +71,7 @@
   - tabpanel "Computer":
     - button "127.0.0.1:18789, needs its login" [disabled]: 127.0.0.1:18789 Shows this computer's screen while your bots work. Needs its login
     - form "Sign in to 127.0.0.1:18789":
-      - paragraph: 127.0.0.1:18789 asks for a login before it shares its screen. It goes only to the gateway, and this device keeps it in its secure storage, or until Clawtrate quits where there is none.
+      - paragraph: 127.0.0.1:18789 asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.
       - text: Account name on 127.0.0.1:18789
       - textbox "Account name on 127.0.0.1:18789":
         - /placeholder: the short name you log in with

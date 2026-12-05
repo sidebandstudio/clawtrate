@@ -400,8 +400,8 @@ function SignIn({
     <form className="desktop-sign-in" onSubmit={submit} aria-label={`Sign in to ${name}`}>
       <p className="desktop-sign-in-why" data-testid="desktop-sign-in-why">
         {passwordOnly
-          ? `${name} asks for its screen sharing password before it shares its screen. It stays here: this device signs in, and keeps it in its secure storage, or until Clawtrate quits where there is none.`
-          : `${name} asks for a login before it shares its screen. It goes only to the gateway, and this device keeps it in its secure storage, or until Clawtrate quits where there is none.`}
+          ? `${name} asks for its screen-sharing password before it shares its screen. It stays on this device.`
+          : `${name} asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.`}
       </p>
       {!passwordOnly && (
         <label className="field">
