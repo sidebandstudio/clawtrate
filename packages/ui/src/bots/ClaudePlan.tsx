@@ -129,30 +129,33 @@ export function ClaudePlan({
             <p>{W.signedIn(check.plan)}</p>
           </Note>
         );
+      // Not found, signed out and another sign-in are states, not warnings: the state first, then
+      // in grey what to do, as where a person is stuck (the product desk's words, rule 9).
       case "not-found":
-        return (
-          <Note tone="warn" testId="claude-plan-status">
-            <p>{W.notFound}</p>
-            <p>{W.install}</p>
-            <div className="b-actions">
-              <Link href={SETUP_PAGE}>{W.setupLink}</Link>
-              <Link href={SIGN_IN_PAGE}>{W.signInLink}</Link>
-              {again}
-            </div>
-          </Note>
-        );
       case "signed-out":
       case "other":
         return (
-          <Note tone="warn" testId="claude-plan-status">
-            <p>{check.status === "other" ? W.otherSignIn : W.signedOut}</p>
+          <Note icon={false} testId="claude-plan-status">
             <p>
-              {W.signIn.split("claude auth login")[0]}
-              <code>claude auth login</code>
-              {W.signIn.split("claude auth login")[1]}
+              {check.status === "not-found"
+                ? W.offerNotFound
+                : check.status === "signed-out"
+                  ? W.offerSignedOut
+                  : W.otherSignIn}
+            </p>
+            <p className="b-hint">
+              {check.status === "not-found"
+                ? W.offerNotFoundHint
+                : check.status === "signed-out"
+                  ? W.offerSignedOutHint
+                  : W.offerOtherHint}
             </p>
             <div className="b-actions">
-              <Link href={SIGN_IN_PAGE}>{W.signInLink}</Link>
+              {check.status === "not-found" ? (
+                <Link href={SETUP_PAGE}>{W.offerSetupLink}</Link>
+              ) : (
+                <Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>
+              )}
               {again}
             </div>
           </Note>
