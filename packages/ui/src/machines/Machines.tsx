@@ -288,15 +288,17 @@ function OpenRow({
   onOpen,
   testId,
   machine,
+  machineId,
 }: {
   name: string;
   value?: string | undefined;
   onOpen: () => void;
   testId?: string;
   machine?: string;
+  machineId?: string;
 }) {
   return (
-    <div data-machine={machine}>
+    <div data-machine={machine} data-machine-id={machineId}>
       <button type="button" className="b-open" data-testid={testId} onClick={onOpen}>
         <span>{name}</span>
         {value && (
@@ -359,10 +361,23 @@ export function useMachinesSection({
   // The page one level down; Computer opens at its first level each time it is shown.
   const [open, setOpenState] = useState<Open>(null);
   if (!active && open !== null) setOpenState(null);
+  // Opening a page puts focus on its heading; Back puts it on the row that opened it, as Settings'
+  // other pages do, or on the heading when that row is gone.
   const setOpen = (next: Open) => {
+    const was = open;
     setOpenState(next);
     setRenaming(null);
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+    requestAnimationFrame(() => {
+      const opener =
+        next === null && was
+          ? document.querySelector<HTMLElement>(
+              was.kind === "devices"
+                ? '[data-testid="paired-devices"]'
+                : `[data-machine-id="${CSS.escape(was.id)}"] button`,
+            )
+          : null;
+      (opener ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
+    });
   };
   /**
    * Each machine's defaults write: pending, then the reload asked once it answered. Its choices
@@ -872,6 +887,7 @@ export function useMachinesSection({
             name={machine.name}
             value={rowState(machine, now)}
             machine={machine.name}
+            machineId={machine.id}
             onOpen={() => setOpen({ kind: "machine", id: machine.id })}
           />
         ))}

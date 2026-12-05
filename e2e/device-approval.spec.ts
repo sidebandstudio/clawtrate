@@ -102,7 +102,9 @@ test.beforeAll(async ({ browser }) => {
   await devices.getByRole("button", { name: "Request access" }).click();
   await expect(devices).toContainText("Waiting for the gateway's owner.", { timeout: 15_000 });
   await approveHost();
-  // The new access reads Computer again; the devices are one level down.
+  // The new access reads Computer again, back at its first level: open the devices only once the
+  // access is granted, so that reset can't undo the press.
+  await expect(devices).toHaveCount(0, { timeout: 30_000 });
   await settings.getByTestId("paired-devices").click({ timeout: 30_000 });
   await expect(settings.getByTestId("device-list")).toBeVisible({ timeout: 30_000 });
   await settings.getByRole("button", { name: "General", exact: true }).click();

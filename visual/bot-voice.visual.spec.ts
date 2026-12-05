@@ -692,3 +692,84 @@ for (const size of [WIDE, PHONE]) {
     });
   }
 }
+
+test.describe("bot voice on a phone", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("F-527: going back to the section list ends General's visit: a save on its way isn't announced there, and General reads again", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&voicesave=slow`, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("switch", { name: "Bot voice" }).click();
+    // Back to the list while the save is on its way.
+    await settings.getByRole("button", { name: "Back to settings" }).click();
+    await expect(settings.getByRole("button", { name: "General", exact: true })).toBeVisible();
+    const before = await allReads(page);
+    await releaseSaves(page, 1);
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Bot voice off");
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await expect.poll(() => allReads(page)).toBeGreaterThan(before);
+  });
+});
+
+test.describe("bot voice on General's row", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  const general = async (page: Page, query: string) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed${query}`, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    return settings;
+  };
+
+  test("F-527: a save whose answer was lost but was stored says nothing once read back", async ({
+    page,
+  }) => {
+    const settings = await general(page, "&voicesave=lost");
+    const voice = settings.getByRole("switch", { name: "Bot voice" });
+    await expect(voice).toBeChecked();
+    await voice.click();
+    // Read back: off, as asked. The save happened, so no "Not changed".
+    await expect(voice).not.toBeChecked();
+    await expect(settings.getByTestId("bot-voice-line")).toHaveCount(0);
+  });
+
+  test("F-527: a refused save says Not changed once the read back shows the old value", async ({
+    page,
+  }) => {
+    const settings = await general(page, "&voice=off&voicesave=fail");
+    const voice = settings.getByRole("switch", { name: "Bot voice" });
+    await voice.click();
+    await expect(settings.getByTestId("bot-voice-line")).toHaveText(
+      /^Not changed\. missing scope: operator\.write$/,
+    );
+    await expect(voice).not.toBeChecked();
+  });
+
+  test("F-527: Bot voice opened before the read says there is no plugin goes back to General", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed&voice=missing`, "dark");
+    await page.evaluate(() => {
+      (window as unknown as { voiceReadsHeld: boolean }).voiceReadsHeld = true;
+    });
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings
+      .getByRole("button", { name: /^Bot voice/ })
+      .first()
+      .click();
+    await expect(settings.locator("#b-section-title")).toHaveText("Bot voice");
+    await page.evaluate(() => {
+      (window as unknown as { voiceReadsHeld: boolean }).voiceReadsHeld = false;
+    });
+    await expect(settings.locator("#b-section-title")).toHaveText("General");
+    await expect(settings.getByRole("button", { name: /^Bot voice/ })).toHaveCount(0);
+  });
+});

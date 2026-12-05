@@ -1603,7 +1603,11 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
   await page.evaluate(() => (window as unknown as { finishRemove: () => void }).finishRemove());
   await expect(settingsAnnouncer(page)).toHaveText("Removed");
-  await expect(page.locator('[data-machine="studio-mac"]')).toHaveCount(0);
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
+  // The machine is gone from Computer's own list, which the devices page doesn't draw.
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await backToComputer(page);
+  await expect(page.getByTestId("machine-rows")).toBeVisible();
+  await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });

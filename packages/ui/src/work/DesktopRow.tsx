@@ -29,7 +29,7 @@ export function desktopWord(desktop: DesktopPane, working: boolean): string | nu
     case "setting-up":
       return "Setting up";
     case "sign-in":
-      return "Sign in";
+      return "Needs its login";
     case "connecting":
       return "Connecting";
     case "live":
@@ -161,7 +161,17 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
   const { made, focus, rescale } = useRfb(bridge, desktop, open ? screen : null);
   const from = useGrow(picture, full, rescale);
   const rowRef = useRef<HTMLButtonElement | null>(null);
-  const word = desktopWord(desktop, working);
+  // "Not now" on the sign-in card: the row says so and asks nothing until it is pressed again.
+  const [notNow, setNotNow] = useState(false);
+  if (notNow && status !== "sign-in") setNotNow(false);
+  const word = status === "sign-in" && notNow ? "Not signed in" : desktopWord(desktop, working);
+  // One grey line: what a press will do before it changes the gateway, or what the card is for.
+  const line =
+    status === "off"
+      ? "Press to show this computer's screen here. Turns on screen viewing on the gateway."
+      : status === "sign-in" && !notNow
+        ? "Shows this computer's screen while your bots work."
+        : null;
   const send = (command: Parameters<ClawtrateBridge["send"]>[0]) =>
     void bridge.send(command).catch(() => {});
 
@@ -217,9 +227,10 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
     inside[next]!.focus();
   };
 
-  const pressable = status === "off" || status === "live";
+  const pressable = status === "off" || status === "live" || (status === "sign-in" && notNow);
   const press = () => {
     if (status === "off") send({ type: "desktopSetUp" });
+    else if (status === "sign-in") setNotNow(false);
     else if (status === "live") {
       watchOnly();
       from();
@@ -301,7 +312,14 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
         onClick={press}
         aria-label={word ? `${name}, ${word.toLowerCase()}` : name}
       >
-        <span className="desktop-name">{name}</span>
+        <span className="desktop-text">
+          <span className="desktop-name">{name}</span>
+          {line && (
+            <small className="desktop-line" data-testid="desktop-line">
+              {line}
+            </small>
+          )}
+        </span>
         {word && (
           <span className="desktop-word" key={word} data-testid="desktop-word">
             {word}
@@ -318,30 +336,40 @@ export function DesktopRow({ bridge, name, desktop, working }: DesktopRowProps) 
           Retry
         </button>
       )}
-      {status === "sign-in" && (
+      {status === "sign-in" && !notNow && (
         <SignIn
           name={name}
           password={desktop.asks === "password"}
           refused={desktop.refused}
           onSignIn={(signIn) => send(signIn)}
+          onNotNow={() => {
+            setNotNow(true);
+            requestAnimationFrame(() => rowRef.current?.focus());
+          }}
         />
       )}
     </div>
   );
 }
 
-/** The computer's account name and password, once: they go to the host and nowhere else. */
+/**
+ * The computer's login, once. An account's goes only to the gateway, which signs in; a password
+ * alone stays here, where this device signs in. Either is kept in this device's secure storage
+ * (`desktopSignIns` in core), or only for this session on a device without one.
+ */
 function SignIn({
   name,
   password: passwordOnly,
   refused,
   onSignIn,
+  onNotNow,
 }: {
   name: string;
   /** The computer asks for its VNC password alone, not an account. */
   password: boolean;
   refused: boolean;
   onSignIn: (command: { type: "desktopSignIn"; username: string; password: string }) => void;
+  onNotNow: () => void;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -370,23 +398,28 @@ function SignIn({
   };
   return (
     <form className="desktop-sign-in" onSubmit={submit} aria-label={`Sign in to ${name}`}>
+      <p className="desktop-sign-in-why" data-testid="desktop-sign-in-why">
+        {passwordOnly
+          ? `${name} asks for its screen-sharing password before it shares its screen. It stays on this device.`
+          : `${name} asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.`}
+      </p>
       {!passwordOnly && (
         <label className="field">
-          <span className="visually-hidden">Account name</span>
+          <span className="desktop-field-label">Account name on {name}</span>
           <input
             className="input"
             name="desktop-account"
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             aria-invalid={tooLong === "Account name" || undefined}
-            placeholder="Account name"
+            placeholder="the short name you log in with"
             autoComplete="off"
             spellCheck={false}
           />
         </label>
       )}
       <label className="field">
-        <span className="visually-hidden">Password</span>
+        <span className="desktop-field-label">Password</span>
         <input
           ref={passwordRef}
           className="input"
@@ -394,20 +427,30 @@ function SignIn({
           type="password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          placeholder="Password"
           autoComplete="off"
           aria-invalid={refused || tooLong === "Password" || undefined}
           aria-describedby={note ? "desktop-sign-in-note" : undefined}
         />
       </label>
-      <button type="submit" className="button" data-size="sm" data-variant="primary">
-        Sign in
-      </button>
       {note && (
         <p className="desktop-sign-in-note" id="desktop-sign-in-note" role="alert">
           {note}
         </p>
       )}
+      <div className="desktop-sign-in-foot">
+        <button
+          type="button"
+          className="button"
+          data-variant="quiet"
+          data-size="sm"
+          onClick={onNotNow}
+        >
+          Not now
+        </button>
+        <button type="submit" className="button" data-size="sm" data-variant="primary">
+          Sign in
+        </button>
+      </div>
     </form>
   );
 }
