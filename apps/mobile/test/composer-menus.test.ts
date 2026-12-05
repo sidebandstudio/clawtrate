@@ -43,6 +43,7 @@ import { homeThreadList } from "../src/lists.ts";
 import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
+import { TASK_LINKS_OFFLINE } from "../src/components/Composer.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext } from "../src/thread-links.ts";
@@ -435,6 +436,27 @@ describe("F-649: task keys in the iPhone composer", () => {
     expect(sentTexts(gateway)).toEqual([`Consult these\n\n${taskLinkMarkdown(OTHER, identity)}`]);
     expect(drawn.drafts.taskKeys(key)).toEqual([trip.key]);
     expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+    client.stop();
+  });
+
+  it("keeps words and tasks together offline instead of sending the words alone", async () => {
+    const { drawn, client, gateway, key } = await taskPicker();
+    await typeAt(drawn, "@Back");
+    await flush();
+    await choose(drawn, backupRow);
+    await typeAt(drawn, "Read this task");
+    await flush();
+    gateway.refuseConnections = true;
+    gateway.dropAll();
+    await act(async () => {
+      await until(() => client.state.connection.status !== "connected");
+    });
+    await press(one(drawn, "send"));
+    await flush();
+    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_LINKS_OFFLINE);
+    expect(drawn.drafts.get(key)).toBe("Read this task");
+    expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
+    expect(client.state.transcripts[KEY]?.outbox ?? []).toHaveLength(0);
     client.stop();
   });
 

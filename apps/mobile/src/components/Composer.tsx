@@ -179,6 +179,9 @@ const say = (words: string) =>
 
 const FIELD_VERTICAL_PADDING = 10;
 
+/** Why a message with tasks waits: their links are made from the connected gateway's list. */
+export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
+
 export function Composer({
   bot,
   taskKey,
@@ -568,6 +571,8 @@ export function Composer({
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
     const plain = bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
+    // Offline, no list can make the links: the words wait with their tasks, never go without them.
+    if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
     const linked = client.linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
     const body = withThreadLinks(plain, linked);
