@@ -1356,19 +1356,24 @@ export function NewBot({
     const failed = accounts.status === "error";
     const line = gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null);
     const who = provider ? providerName(provider) : null;
-    const noAccounts = (
-      <div className="work-empty">
-        <span className="empty-mark">
-          <LockIcon />
-        </span>
-        <h4>No accounts yet</h4>
-        <p>Sign in with a subscription you already have, and {name} runs on it.</p>
+    // "No accounts yet", or, beside the plan found first, only a quiet Connect an account: one
+    // element whichever, its button in one place, so a check that answers while it has focus
+    // changes only its look.
+    const noAccounts = (found: boolean) => (
+      <div className={found ? "b-actions" : "work-empty"} data-testid="no-accounts">
+        {!found && (
+          <span className="empty-mark">
+            <LockIcon />
+          </span>
+        )}
+        {!found && <h4>No accounts yet</h4>}
+        {!found && <p>Sign in with a subscription you already have, and {name} runs on it.</p>}
         {admin && (
-          <div style={{ marginTop: 12 }}>
+          <div style={found ? undefined : { marginTop: 12 }}>
             <button
               type="button"
               className="button"
-              data-variant="primary"
+              data-variant={found ? "quiet" : "primary"}
               onClick={() => setStep("connect")}
             >
               Connect an account
@@ -1432,21 +1437,10 @@ export function NewBot({
           shared.length === 0 &&
           !onPlan &&
           (partial
-            ? noAccounts
+            ? noAccounts(false)
             : planOffer({
-                instead: noAccounts,
-                whenFound: admin && (
-                  <div className="b-actions">
-                    <button
-                      type="button"
-                      className="button"
-                      data-variant="quiet"
-                      onClick={() => setStep("connect")}
-                    >
-                      Connect an account
-                    </button>
-                  </div>
-                ),
+                instead: noAccounts(planFound),
+                whenFound: admin && noAccounts(planFound),
               }))}
         {onPlan && planChosen}
         {planFailed}

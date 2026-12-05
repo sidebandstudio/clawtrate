@@ -74,7 +74,18 @@ import {
   ClaudeCodeMoves,
   isClaudeCodeCommand,
 } from "./claude-code-commands.ts";
-import { checkClaudeCode, claudeCodeQuestions, runnableFile } from "../setup/claude-code.ts";
+import {
+  answerClaudeCodeSignIn,
+  ClaudeCodeLooks,
+  ClaudeCodeSignIns,
+  isClaudeCodeSignInCommand,
+} from "./claude-code-sign-in.ts";
+import {
+  claudeCodeQuestions,
+  claudeCodeSignInStarter,
+  findClaudeCode,
+  runnableFile,
+} from "../setup/claude-code.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -399,9 +410,9 @@ const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.ho
  * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
  * app, through its own runner; every other launch has no check, and answers `unavailable`.
  */
-const claudeCode = LOCAL_CONNECT
+const claudeFind = LOCAL_CONNECT
   ? () =>
-      checkClaudeCode({
+      findClaudeCode({
         home: LOCAL_CONNECT.home,
         folder: CLAUDE_CODE_FOLDER,
         run: claudePrograms.run,
@@ -409,6 +420,14 @@ const claudeCode = LOCAL_CONNECT
         lang: process.env.LANG,
       })
   : null;
+/** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
+const claudeLooks = new ClaudeCodeLooks();
+const claudeCode = claudeFind
+  ? () => claudeLooks.run(claudeFind).then((found) => found.check)
+  : null;
+/** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
+const claudeSignIns = new ClaudeCodeSignIns();
+const startClaudeSignIn = claudeCodeSignInStarter(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -868,6 +887,14 @@ async function main(): Promise<void> {
         { check: claudeCode, client, moves: claudeCodeMoves },
         stillAppPage(event),
       );
+    // Sign in to Claude Code (#1657): the same guard; the page sends only its stamp.
+    if (isClaudeCodeSignInCommand(command))
+      return answerClaudeCodeSignIn(
+        command,
+        claudeSignIns,
+        { find: claudeFind, looks: claudeLooks, start: startClaudeSignIn, client },
+        stillAppPage(event),
+      );
     // Only the command's plain-data answer crosses back to the renderer.
     return session.apply(command);
   });
@@ -1037,17 +1064,26 @@ let thisMacClosed = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
-  // Quitting goes ahead: no question of Claude Code's starts from here on (#1657).
+  // Quitting goes ahead: no question of Claude Code's, and no sign-in, starts from here on (#1657).
   claudePrograms.stop();
-  // The programs setup started, and Claude Code's questions (#1657), and the workers in their
-  // groups, end before the app does: quitting waits for them (killed after their grace), then
-  // quits again.
+  void claudeSignIns.stopAndWait();
+  // The programs setup started, Claude Code's questions and its sign-in (#1657), and the workers
+  // in setup's groups, end before the app does: quitting waits for them (killed after their
+  // grace), then quits again.
   if (
     !programsEnded &&
-    programs.running().length + programs.groupsLeft() + claudePrograms.left() > 0
+    programs.running().length +
+      programs.groupsLeft() +
+      claudePrograms.left() +
+      claudeSignIns.left() >
+      0
   ) {
     event.preventDefault();
-    void Promise.all([programs.stopAllAndWait(), claudePrograms.stopAndWait()]).finally(() => {
+    void Promise.all([
+      programs.stopAllAndWait(),
+      claudePrograms.stopAndWait(),
+      claudeSignIns.stopAndWait(),
+    ]).finally(() => {
       programsEnded = true;
       app.quit();
     });

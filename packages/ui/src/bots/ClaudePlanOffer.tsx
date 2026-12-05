@@ -16,7 +16,7 @@ import type {
   ClaudePlanName,
   ConnectionState,
 } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -65,7 +65,12 @@ type OfferProps = {
 /** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
 export function ClaudePlanOffer(props: OfferProps) {
   const { connection, target } = props;
-  const key = `${connection.gatewayId}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
+  // Every connect clears the gateway's id until its identity read answers. The offer, and the
+  // picker it holds, stay through that; only another gateway starts them again.
+  const [gateway, setGateway] = useState(connection.gatewayId);
+  if (connection.gatewayId !== null && connection.gatewayId !== gateway)
+    setGateway(connection.gatewayId);
+  const key = `${gateway}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
   return <Offer key={key} {...props} />;
 }
 
@@ -83,7 +88,9 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   // Undo only while the host says a move of its making stands for this bot.
   const move = bot ? (standing.findLast((each) => each.botId === bot.id) ?? null) : null;
   const found = check?.status === "plan";
-  useEffect(() => onFound?.(found), [onFound, found]);
+  // Told before the page is painted, so what the page draws beside the found row is never seen
+  // in its look from before.
+  useLayoutEffect(() => onFound?.(found), [onFound, found]);
   const tipId = useId();
   // Focus follows a move on a bot's Connect page: to the working line, then to its result while
   // the person is still there.

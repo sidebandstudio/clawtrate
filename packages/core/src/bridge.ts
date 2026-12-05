@@ -36,6 +36,7 @@ import type {
   ClaudeCodeCheck,
   ClaudeCodeMade,
   ClaudeCodeMove,
+  ClaudeCodeSignInEnd,
   ClaudeCodeUndo,
 } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
@@ -538,6 +539,15 @@ export type BridgeCommand =
       job?: string;
       stamp: GatewayStamp;
     }
+  /**
+   * Sign in to Claude Code on the gateway's Mac: the host starts Claude Code's own sign-in, the
+   * program its own check has just found signed out, and answers once its wait ends. Only the
+   * stamp crosses: what is started, and how, is the host's alone. Answered only by the desktop
+   * host, for a gateway on its own Mac; every other host refuses it.
+   */
+  | { type: "signInClaudeCode"; stamp: GatewayStamp }
+  /** Cancel of that sign-in: the host ends what it started. Nothing anywhere else. */
+  | { type: "cancelClaudeCodeSignIn"; stamp: GatewayStamp }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1119,6 +1129,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoClaudeCode: ClaudeCodeUndo;
   claudeCodeMoves: ClaudeCodeMove[];
   createClaudeCodeBot: ClaudeCodeMade;
+  signInClaudeCode: ClaudeCodeSignInEnd;
+  cancelClaudeCodeSignIn: void;
   findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
@@ -2111,6 +2123,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
+    // The stamp alone: nothing the page sends names a program, an argument or a variable.
+    case "signInClaudeCode":
+    case "cancelClaudeCodeSignIn":
+      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
     case "createClaudeCodeBot":
       return {
         type: "createClaudeCodeBot",
@@ -3660,7 +3676,10 @@ class ViewerSession implements BridgeSession {
       case "useClaudeCode":
       case "undoClaudeCode":
       case "createClaudeCodeBot":
+      case "signInClaudeCode":
         throw new Error(CLAUDE_CODE_ELSEWHERE);
+      case "cancelClaudeCodeSignIn":
+        return;
       case "claudeCodeMoves":
         return [];
       case "findAccounts":
