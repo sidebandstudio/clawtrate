@@ -116,6 +116,7 @@ import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-acco
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
+import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
 import {
@@ -1157,7 +1158,10 @@ describe("the iOS app", () => {
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     it("F-622 F-668: one Back and one More stay in order around the centered chat header", async () => {
+      quit();
+      launch({ devGateway: gateway });
       await steps("duo-chat-controls", [
+        waitFor({ id: "home" }),
         tap({ id: "bot-otto" }),
         waitFor({ id: "title-pill", text: "Otto" }),
         see({ id: "back" }),
@@ -1187,7 +1191,7 @@ describe("the iOS app", () => {
         await shoot(`duo-chat-controls-${posture}`);
       };
       await check("folded");
-      if (foldTool) {
+      if (canUnfold) {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
@@ -6626,6 +6630,93 @@ describe("the iOS app", () => {
           await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(
             () => {},
           );
+    }
+  });
+
+  it("F-668: at the largest text size a pending question stays reachable above the keyboard", async () => {
+    const { key, title } = await gatewayTask("pip", "Trip questions");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(async () => {
+      await front.close();
+      await gatewayCall("sessions.delete", { key, deleteTranscript: true });
+    });
+    await inject(
+      key,
+      Array.from(
+        { length: 12 },
+        (_, i) =>
+          `Day ${i + 1}. The itinerary leaves time for a walk and a stop for lunch before we check in.`,
+      ).join("\n\n"),
+    );
+    await pairWritingPhone(front.url);
+    await steps("ax5-open-question-task", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "composer-field" }),
+    ]);
+    await answered("ax5-ask-for-a-name", key, [
+      typeInto("composer-field", "#ask-text"),
+      tap({ id: "send" }),
+      waitFor({ id: "question-card" }, 180_000),
+    ]);
+    const heading = { id: "task-line", text: lit(title) };
+    const jump = { id: "jump-to-latest" };
+    textSize("accessibility-extra-extra-extra-large");
+    try {
+      await steps("ax5-read-back", [scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS), see(jump)]);
+      const resting = (await layout()).get("composer")?.[0];
+      expect(resting).toBeDefined();
+      await steps("ax5-focus-draft", [typeInto("composer-field", "Friday\nSaturday\nSunday")]);
+      expect(front.dropPhones()).toBeGreaterThan(0);
+      const hold = setInterval(() => front.dropPhones(), 750);
+      try {
+        await steps("ax5-jump-while-reconnecting", [
+          waitFor({ id: "status-strip" }),
+          waitFor({ id: "chat-header-compact" }),
+          see(jump),
+          tap(jump),
+          waitGone(jump),
+        ]);
+      } finally {
+        clearInterval(hold);
+      }
+      await steps("ax5-focus-answer", [
+        waitGone({ id: "status-strip" }, 90_000),
+        scrollTo({ id: "question-own" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        typeInto("question-own", "Weekend by the coast"),
+      ]);
+      await until("the entire typed-answer field and Send inside the transcript", async () => {
+        const boxes = await layout();
+        const transcript = boxes.get("transcript")?.[0];
+        const field = boxes.get("question-own")?.[0];
+        const send = boxes.get("question-send-own")?.[0];
+        const composer = boxes.get("composer")?.[0];
+        const header = boxes.get("chat-header-overlay")?.[0];
+        const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
+        return (
+          top !== undefined &&
+          resting &&
+          field &&
+          send &&
+          composer &&
+          composer.y2 < resting.y2 - resting.y2 * 0.15 &&
+          Math.min(field.y1, send.y1) >= top - 1 &&
+          Math.max(field.y2, send.y2) <= composer.y1 + 1
+        );
+      });
+      await shoot("chat-ax5-typed-answer");
+      if (canUnfold) {
+        try {
+          await duoPosture("wide");
+          await shoot("chat-ax5-open-wide-keyboard");
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+    } finally {
+      textSize("large");
     }
   });
 

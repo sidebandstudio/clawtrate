@@ -1,13 +1,35 @@
 import { describe, expect, it } from "vitest";
 import {
+  CHAT_HEADER_FADE,
+  chatReadingTop,
+  compactChatHeader,
+} from "../src/presentation/chat-header-layout.ts";
+import {
   finishesReturn,
   keptPlace,
   nextReturning,
   offsetFor,
   readingPlace,
   returnOffset,
+  revealOffset,
   type RowBox,
 } from "../src/presentation/reading-place.ts";
+
+it("F-668: the compact header leaves space for a question above the keyboard at AX5", () => {
+  const regularHeader = 146;
+  const keyboardViewport = 204;
+  const compact = compactChatHeader(keyboardViewport, regularHeader);
+  expect(compact).toBe(true);
+  const band = chatReadingTop(compact, regularHeader);
+  expect(band).toBe(0);
+  const question = { y: 265, height: 82 };
+  const at = { scrollY: 60, view: 146, content: 600, band, gap: 8 };
+  const y = revealOffset(question, at);
+  expect(question.y >= y + band).toBe(true);
+  expect(question.y + question.height + at.gap).toBeLessThanOrEqual(y + at.view);
+  expect(compactChatHeader(420, regularHeader)).toBe(false);
+  expect(chatReadingTop(false, regularHeader)).toBe(regularHeader + CHAT_HEADER_FADE);
+});
 
 /** A chat at phone width: the title, then three messages with gaps between them. */
 const NARROW: RowBox[] = [

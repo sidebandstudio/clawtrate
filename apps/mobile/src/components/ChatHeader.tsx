@@ -67,6 +67,7 @@ export function ChatHeader({
   visible,
   vertical,
   duo = false,
+  compact = false,
   back,
   onBack,
   onProfile,
@@ -82,6 +83,7 @@ export function ChatHeader({
   visible: boolean;
   vertical: boolean;
   duo?: boolean;
+  compact?: boolean;
   back: string;
   onBack: () => void;
   onProfile?: (() => void) | undefined;
@@ -178,29 +180,33 @@ export function ChatHeader({
           maxWidth: "100%",
           alignItems: "center",
           paddingHorizontal: S["space-3"],
-          paddingBottom: S["space-2"],
+          paddingBottom: compact ? 0 : S["space-2"],
+          minHeight: compact ? CONTROL_SIZE : undefined,
+          justifyContent: "center",
           borderRadius: 30,
           backgroundColor: pressed ? c["bg-selected"] : c["bg-raised"],
           borderWidth: 1,
           borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
         })}
       >
-        <AvatarMotion
-          name={moving ? reaction?.motion : undefined}
-          unit={FACE_SIZE / 40}
-          repeat={false}
-          sequence={reaction ?? undefined}
-          onDone={clearReaction}
-        >
-          <View testID="chat-face" collapsable={false}>
-            <Avatar
-              bot={bot}
-              size={FACE_SIZE}
-              state={reactionPose ?? pose}
-              animate={moving && !reactionPose}
-            />
-          </View>
-        </AvatarMotion>
+        {!compact && (
+          <AvatarMotion
+            name={moving ? reaction?.motion : undefined}
+            unit={FACE_SIZE / 40}
+            repeat={false}
+            sequence={reaction ?? undefined}
+            onDone={clearReaction}
+          >
+            <View testID="chat-face" collapsable={false}>
+              <Avatar
+                bot={bot}
+                size={FACE_SIZE}
+                state={reactionPose ?? pose}
+                animate={moving && !reactionPose}
+              />
+            </View>
+          </AvatarMotion>
+        )}
         <Txt
           size={S["text-md"]}
           weight="medium"

@@ -1,5 +1,6 @@
 import { createContext, useContext, type ComponentType } from "react";
 import type { ViewProps } from "react-native";
+import { CHAT_HEADER_FADE } from "../presentation/chat-header-layout.ts";
 import { useTheme } from "../theme/index.ts";
 
 export type ChatBackdropProps = ViewProps & {
@@ -11,8 +12,6 @@ export const ChatBackdropHost = createContext<{
   BackdropView: ComponentType<ChatBackdropProps>;
 } | null>(null);
 
-const FADE = 24;
-
 export function ChatBackdrop() {
   const host = useContext(ChatBackdropHost);
   const { scheme } = useTheme();
@@ -20,10 +19,10 @@ export function ChatBackdrop() {
     host && (
       <host.BackdropView
         appearance={scheme}
-        fadeHeight={FADE}
+        fadeHeight={CHAT_HEADER_FADE}
         pointerEvents="none"
         accessibilityElementsHidden
-        style={{ position: "absolute", top: 0, bottom: -FADE, left: 0, right: 0 }}
+        style={{ position: "absolute", top: 0, bottom: -CHAT_HEADER_FADE, left: 0, right: 0 }}
       />
     )
   );

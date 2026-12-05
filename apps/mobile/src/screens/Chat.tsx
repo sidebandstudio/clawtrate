@@ -1,7 +1,7 @@
 // A task's chat (visual-language.md, sections 8 and 12; conversation.md,
 // section 18). The bot's face and floating controls stay above the transcript.
-// The status strip overlays the transcript, so the rows stay put when it
-// comes or goes. A named task opens at its start, its title first. The
+// The status strip sits above the transcript, in its own space. A named task
+// opens at its start, its title first. The
 // stamps, your messages and the bot's as bubbles, the files you sent under your
 // message (a picture is read once it is on screen), the bot's markdown, the files
 // it handed over under the message that carried them (Save, F-115), and
@@ -13,8 +13,7 @@
 // explanation with its request for access (`Access`). Nothing shown
 // carries a credential the gateway sent back. When the chat changes width
 // (iPhone Duo folding, unfolding or turning), the reader stays at the same
-// message (presentation/reading-place.ts). Beside the list with no task open,
-// the chat pane says so (`NoChat`). A task whose reload or live updates failed says
+// message (presentation/reading-place.ts). A task whose reload or live updates failed says
 // which, with Try again: above what was loaded, or in the status strip after a drop
 // (`failureInChat`), one place at a time. Pressed, it says "Retrying…" there until
 // the task settles. The note coming or going keeps the reader at the same message.
@@ -97,6 +96,7 @@ import { useOutside } from "../components/ComposerMenu.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
+import { chatReadingTop, compactChatHeader } from "../presentation/chat-header-layout.ts";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
@@ -738,6 +738,7 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
         left: gutter,
         right: gutter,
         bottom: 10,
+        zIndex: 2,
         flexDirection: "row",
         justifyContent: "center",
       }}
@@ -862,7 +863,11 @@ export function Chat({
   const [contentHeight, setContentHeight] = useState(0);
   const [viewHeight, setViewHeight] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(0);
-  const readingTop = headerHeight + S["space-2"];
+  const [chatHeight, setChatHeight] = useState(0);
+  const [noticeHeight, setNoticeHeight] = useState(0);
+  const compactHeader =
+    chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight);
+  const readingTop = chatReadingTop(compactHeader, headerHeight);
   // Where the title and each row sit in the scroll content, the reader's place
   // among them, and, while the view goes back to that place after the chat
   // changed width, that width and whether the content has its layout there
@@ -1247,9 +1252,18 @@ export function Chat({
     if (!row || !view) return;
     view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
       row.measureInWindow((_x, y, _w, height) => {
-        const below = y + height + S["space-2"] - (viewY + viewHeight);
-        if (below <= 0) return;
-        const to = scrollY.current + below;
+        const { content } = extent.current;
+        const to = revealOffset(
+          { y: scrollY.current + y - viewY, height },
+          {
+            scrollY: scrollY.current,
+            view: viewHeight,
+            content,
+            band: readingTop,
+            gap: S["space-2"],
+          },
+        );
+        if (to === scrollY.current) return;
         scroller.current?.scrollTo({ y: to, animated: true });
         scrollY.current = to;
       }),
@@ -1688,20 +1702,39 @@ export function Chat({
       edges={["top", "bottom", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View style={{ flex: 1 }} onTouchStart={outside.tap}>
-        <View
-          testID="chat-header-overlay"
-          pointerEvents="box-none"
-          onLayout={({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 0,
-            right: 0,
-            zIndex: 1,
-          }}
+      <View
+        style={{ flex: 1 }}
+        onTouchStart={outside.tap}
+        onLayout={({ nativeEvent }) => setChatHeight(nativeEvent.layout.height)}
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          onLayout={({ nativeEvent }) => setNoticeHeight(nativeEvent.layout.height)}
+          style={{ flexGrow: 0, maxHeight: "20%", zIndex: 3, backgroundColor: c.bg }}
         >
-          <ChatBackdrop />
+          {!obscured && statusStrip}
+        </ScrollView>
+        <View
+          testID={compactHeader ? "chat-header-compact" : "chat-header-overlay"}
+          pointerEvents="box-none"
+          onLayout={
+            compactHeader
+              ? undefined
+              : ({ nativeEvent }) => setHeaderHeight(nativeEvent.layout.height)
+          }
+          style={
+            compactHeader
+              ? undefined
+              : {
+                  position: "absolute",
+                  top: noticeHeight,
+                  left: 0,
+                  right: 0,
+                  zIndex: 1,
+                }
+          }
+        >
+          {!compactHeader && <ChatBackdrop />}
           <ChatHeader
             bot={bot}
             pose={faceState}
@@ -1711,6 +1744,7 @@ export function Chat({
             visible={!obscured}
             vertical={vertical}
             duo={duo}
+            compact={compactHeader}
             back={back}
             onBack={onBack}
             onProfile={canShowInfo ? onProfile : undefined}
@@ -1718,7 +1752,6 @@ export function Chat({
             moreRef={moreButton}
             sidebar={sidebar}
           />
-          {!obscured && statusStrip}
         </View>
         <ScrollView
           ref={scroller}
@@ -1728,7 +1761,7 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: readingTop,
+            paddingTop: readingTop + S["space-2"],
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}
@@ -1782,11 +1815,12 @@ export function Chat({
             returning.current = nextReturning(returning.current, { kind: "reader-scrolled" });
           }}
           onLayout={({ nativeEvent }) => {
-            const { y: top, width, height } = nativeEvent.layout;
+            const { y, width, height } = nativeEvent.layout;
+            const top = y + readingTop;
             setViewHeight(height);
             const { top: previousTop, width: was, view, content } = extent.current;
-            // The strip changes where the viewport starts. Keep the same words at the same
-            // screen position, as far as the transcript can scroll.
+            // A notice or a compact header can move the clear reading area. Keep the same
+            // words at the same screen position, as far as the transcript can scroll.
             if (!showingInfo && height !== view && following.current) {
               scroller.current?.scrollToEnd({ animated: false });
             } else if (!showingInfo && view > 0 && was === width && top !== previousTop) {
