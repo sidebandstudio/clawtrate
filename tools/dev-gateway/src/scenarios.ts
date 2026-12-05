@@ -645,9 +645,9 @@ const NEW_BOT_JOB = {
   ],
 };
 
-const ask = (questions: unknown[]): Step[] => [
+const ask = (questions: unknown[], timeoutSeconds = 600): Step[] => [
   think("I need a decision from you before I go on."),
-  tool("ask_user", { questions, timeoutSeconds: 600 }),
+  tool("ask_user", { questions, timeoutSeconds }),
   answerText,
 ];
 
@@ -1531,15 +1531,20 @@ export const SCENARIOS: Scenario[] = [
     phrase: "ask me to type an answer",
     summary:
       "A question meant to be answered in free text (every question also accepts typed text).",
-    steps: () =>
-      ask([
-        {
-          id: "trip_name",
-          header: "Name",
-          question: "What should I call this trip? Type any name.",
-          options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
-        },
-      ]),
+    defaultArg: 600,
+    maxArg: 3600,
+    steps: (seconds) =>
+      ask(
+        [
+          {
+            id: "trip_name",
+            header: "Name",
+            question: "What should I call this trip? Type any name.",
+            options: [{ label: "Mountain weekend" }, { label: "Lake getaway" }],
+          },
+        ],
+        seconds,
+      ),
   },
   {
     name: "reply",

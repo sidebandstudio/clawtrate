@@ -38,9 +38,10 @@ import { CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** How tall the screen's keyboard is now: 0 while it is down, or a hardware keyboard is used. */
-function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+export function useKeyboardHeight(enabled = true): number {
+  const [height, setHeight] = useState<number | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
       setHeight(endCoordinates.height),
     );
@@ -49,8 +50,8 @@ function useKeyboardHeight(): number {
       shown.remove();
       hidden.remove();
     };
-  }, []);
-  return height;
+  }, [enabled]);
+  return enabled ? (height ?? Keyboard.metrics()?.height ?? 0) : 0;
 }
 
 /** Taps on the screen outside the composer: an open menu closes on one. */

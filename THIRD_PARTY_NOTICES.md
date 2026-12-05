@@ -83,14 +83,18 @@ SOFTWARE.
 
 Source: https://github.com/pingdotgg/t3code, commit 8ce78ccf427aa58ae0462bad9a3350eb79083af6. Licence: MIT.
 
-| File in this repository                        | Ported from                                                                                                           |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx (retained split panes and sidebar visibility)`           |
-| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/workspace-pane-animation.ts (split pane motion timing)`                              |
-| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/useSidebarToggle.ts (sidebar toggle availability and state)`                         |
-| `apps/mobile/src/components/ChatHeader.tsx`    | `apps/mobile/src/features/layout/useWorkspaceSidebarHeaderItem.ts (sidebar header action)`                            |
-| `apps/mobile/src/screens/ConversationList.tsx` | `apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx (selected conversation and in-pane navigation)` |
-| `apps/mobile/src/screens/ConversationList.tsx` | `apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)`                              |
+| File in this repository                                                | Ported from                                                                                                           |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `apps/mobile/src/App.tsx`                                              | `apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx (retained split panes and sidebar visibility)`           |
+| `apps/mobile/src/App.tsx`                                              | `apps/mobile/src/features/layout/workspace-pane-animation.ts (split pane motion timing)`                              |
+| `apps/mobile/src/App.tsx`                                              | `apps/mobile/src/features/layout/useSidebarToggle.ts (sidebar toggle availability and state)`                         |
+| `apps/mobile/src/components/ChatHeader.tsx`                            | `apps/mobile/src/features/layout/useWorkspaceSidebarHeaderItem.ts (sidebar header action)`                            |
+| `apps/mobile/src/screens/ConversationList.tsx`                         | `apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx (selected conversation and in-pane navigation)` |
+| `apps/mobile/src/screens/ConversationList.tsx`                         | `apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)`                              |
+| `apps/mobile/modules/clawtrate-layout/ios/ClawtrateChatBackdrop.swift` | `apps/mobile/modules/t3-native-controls/ios/T3FrostedCutoutView.swift (masked UIKit blur)`                            |
+| `apps/mobile/src/components/ChatBackdrop.tsx`                          | `apps/mobile/src/components/ui/FrostedCutout.tsx (noninteractive native backdrop wrapper)`                            |
+| `apps/mobile/src/components/ChatBackdrop.tsx`                          | `apps/mobile/src/components/ui/GlassBackdrop.tsx (appearance-aware blur)`                                             |
+| `apps/mobile/src/screens/Chat.tsx`                                     | `apps/mobile/src/native/glass-header-options.ts (transparent header above scrolling content)`                         |
 
 ```text
 MIT License
