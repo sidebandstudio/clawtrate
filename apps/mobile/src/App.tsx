@@ -183,7 +183,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         "key" in target ? conversationRoute(latest, target) : mainRoute(latest, target.botId),
       );
     },
-    [client],
+    [client, setRoute],
   );
   const endCode = useCallback(() => {
     void setupCodes?.cancel().then(leaveCode, () => {});
