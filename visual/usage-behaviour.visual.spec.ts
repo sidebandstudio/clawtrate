@@ -90,9 +90,8 @@ test("F-232: a figure still being counted says so, with its total marked so far 
   await expect(page.getByTestId("usage-cost")).toHaveText("About $3.29 so far");
   await expect(page.getByTestId("budget-meter")).toContainText("tokens this week so far");
   const settings = await settingsUsage(page);
-  await expect(settings.getByTestId("usage-all-total")).toContainText(
-    "tokens so far · about $11.05 so far",
-  );
+  await expect(settings.getByTestId("usage-all-tokens")).toHaveText(/^[\d,]+ so far$/);
+  await expect(settings.getByTestId("usage-all-cost")).toHaveText("About $11.05 so far");
   // That it is still being counted is said once, by By bot's heading.
   await expect(settings.locator(".c-group-when").last()).toHaveText("still being counted");
 });
@@ -416,7 +415,7 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
   await expect(limit).toHaveCount(1);
   await expect(limit.locator(".c-limit-which")).toHaveText("OpenAI · Weekly");
   await expect(limit.locator(".c-limit-share")).toHaveText("62% used");
-  await expect(limit.locator(".c-limit-reset")).toHaveText("resets Nov 17");
+  await expect(limit.locator(".c-limit-reset")).toHaveText("Resets Nov 17.");
   // The gateway's time, once, by the group's heading.
   await expect(settings.locator(".c-group-when").first()).toHaveText("as of 5:38 PM");
   const silent = settings.getByTestId("limit-silent");
@@ -431,11 +430,33 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
   ).toHaveCount(1);
 });
 
+test("Usage is cards in the design's order: the limits, the period's totals, By bot, By source, then Budgets, with no filled button (fixture)", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+  const settings = await settingsUsage(page);
+  const section = settings.getByTestId("usage-section");
+  const labels = await section.locator("h4.b-group").allInnerTexts();
+  const order = ["Provider limits", "Every bot · This week", "By bot", "By source", "Budgets"].map(
+    (name) => labels.findIndex((label) => label.startsWith(name)),
+  );
+  expect(order.every((at) => at >= 0)).toBe(true);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  // The period's totals: the tokens and the cost, each its own tile.
+  await expect(section.locator(".c-tile dt")).toHaveText(["Tokens", "Cost"]);
+  // Usage has no filled button; Add a budget is a quiet pill named for what it adds.
+  await expect(section.locator('button[data-variant="primary"]')).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Add a budget" })).toHaveText("Add");
+  // The period chosen names the totals' label.
+  await section.getByRole("radio", { name: "Today" }).click();
+  await expect(section.locator("h4.b-group").nth(order[1]!)).toContainText("Today");
+});
+
 for (const [name, size] of [
   ["desktop", { width: 1440, height: 900 }],
   ["phone", { width: 390, height: 844 }],
 ] as const)
-  test(`F-235: a provider limit's share used and reset on its row, over its bar, at ${name} width (fixture)`, async ({
+  test(`F-235: a provider limit's share large, then its bar and when it resets, at ${name} width (fixture)`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
@@ -446,12 +467,20 @@ for (const [name, size] of [
       limit
         .locator(selector)
         .evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), property);
-    // A row of the card: its name and its value in the rows' one size, the bar under them.
-    const rowSize = await px(".c-limit-which", "font-size");
-    expect(await px(".c-limit-share", "font-size")).toBe(rowSize);
-    expect(await px(".c-limit-reset", "font-size")).toBe(rowSize);
+    // Its share is the card's large figure, with "used" beside it in the quieter size; the reset
+    // is a grey line under the bar.
+    await expect(limit.locator(".c-limit-big")).toHaveText("62%");
+    const big = parseFloat(await px(".c-limit-big", "font-size"));
+    expect(big).toBeGreaterThan(parseFloat(await px(".c-limit-which", "font-size")));
+    // "used" beside it in the row's quieter size, the reset in the grey line's.
+    expect(parseFloat(await px(".c-limit-share", "font-size"))).toBeLessThan(big);
+    expect(await px(".c-limit-reset", "font-size")).toBe("13px");
     const bar = await limit.getByRole("meter").boundingBox();
     expect(bar!.height).toBe(6);
+    const shareBox = (await limit.locator(".c-limit-share").boundingBox())!;
+    const resetBox = (await limit.locator(".c-limit-reset").boundingBox())!;
+    expect(shareBox.y + shareBox.height).toBeLessThanOrEqual(bar!.y + 1);
+    expect(resetBox.y).toBeGreaterThanOrEqual(bar!.y + bar!.height - 1);
     // Everything fits the width: nothing is cut or scrolls sideways.
     const share = (await limit.locator(".c-limit-share").boundingBox())!;
     const reset = (await limit.locator(".c-limit-reset").boundingBox())!;
@@ -570,9 +599,9 @@ test.describe("on a phone", () => {
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
     const expected = [
-      ["5h", "41% used", "resets Nov 17"],
-      ["168h", "78% used", "resets Nov 23"],
-      ["37h", "12% used", "resets Nov 18"],
+      ["5h", "41% used", "Resets Nov 17."],
+      ["168h", "78% used", "Resets Nov 23."],
+      ["37h", "12% used", "Resets Nov 18."],
       ["Limit", "55% used", null],
     ] as const;
     for (const [i, [label, share, reset]] of expected.entries()) {
@@ -899,7 +928,7 @@ test("F-237: through a switch of host, Settings drops the old gateway's figures 
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
   const settings = await settingsUsage(page);
-  await expect(settings.getByTestId("usage-all-total")).toContainText("tokens");
+  await expect(settings.getByTestId("usage-all-tokens")).toHaveText(/^[\d,]+$/);
   const before = await usageReads(page);
   const setConnection = (change: Record<string, unknown>) =>
     page.evaluate(
@@ -951,7 +980,7 @@ test("F-237: through a switch of host, Settings drops the old gateway's figures 
   // While the new host's report is read, the old gateway's total stays hidden.
   await expect(settings.getByTestId("usage-all")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { releaseReport: () => void }).releaseReport());
-  await expect(settings.getByTestId("usage-all-total")).toContainText("9,999 tokens");
+  await expect(settings.getByTestId("usage-all-tokens")).toHaveText("9,999");
 });
 
 test("F-237: a period whose figures couldn't be read says so, and never shows another period's (fixture)", async ({
@@ -1046,3 +1075,27 @@ test("F-234: Raise budget over Otto's Account page, then Back, returns focus to 
   await usage(page).getByRole("button", { name: "Back to settings" }).click();
   await expect(tab.getByRole("heading", { name: "Account", exact: true })).toBeFocused();
 });
+
+// By bot's heading and its "i" stay while the report loads and when it fails: the "i" is where a
+// capped list says how many bots it leaves out.
+for (const answer of ["busy", "fail"] as const)
+  test(`F-237: with the report ${answer === "busy" ? "still loading" : "failed"}, By bot's "i" still says how many bots aren't listed (fixture)`, async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(f: (s: { cut?: string[] }) => unknown): void };
+        }
+      ).clawtrateFixture.setState((state) => ({ ...state, cut: ["bots[8<]"] })),
+    );
+    await answerReadsWith(page, answer);
+    const settings = await settingsUsageWaiting(page);
+    if (answer === "fail") await expect(settings.getByTestId("usage-error")).toBeVisible();
+    await expect(settings.getByTestId("usage-all")).toHaveCount(0);
+    await settings.getByRole("button", { name: "About By bot" }).click();
+    await expect(settings.locator("#usage-bots-note")).toHaveText(
+      "8 more bots aren't shown by name: Clawtrate lists at most 32 bots.",
+    );
+  });
