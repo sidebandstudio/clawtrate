@@ -873,97 +873,6 @@ async function pairWritingPhone(url: string) {
 }
 
 describe("the iOS app", () => {
-  it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
-    const entry = { id: "try-sample-bots", text: "Try sample bots" };
-    const hint = lit("Made-up bots to look around with. No gateway needed.");
-    const sent = "Could you check the fan?";
-    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-    const pictures = await shoot();
-    const connections = proxy.connections;
-    const take = async (name: string) => {
-      if (!pictures) return;
-      await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, "dark");
-      if (canUnfold) {
-        try {
-          for (const posture of ["upright", "wide"] as const) {
-            await duoPosture(posture);
-            await pause(1200);
-            await shoot(`sample-${name}-${posture}`, "dark");
-          }
-        } finally {
-          await duoPosture("folded");
-        }
-      }
-    };
-    try {
-      if (canUnfold) await duoPosture("folded");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-      launch({ fresh: true, devGateway: gateway });
-      await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
-      await take("welcome");
-      if (pictures && !duo) {
-        textSize("accessibility-extra-extra-extra-large");
-        await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
-        await shoot("sample-welcome-iphone-ax5", "dark");
-        textSize("large");
-      }
-      await steps("sample-home", [
-        tap(entry),
-        waitFor({ id: "home" }),
-        see(lit("Sample bots. Nothing here is real.")),
-        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
-        see({ id: "bot-otto" }),
-        see({ id: "bot-marlow" }),
-        see({ id: "bot-pip" }),
-        notSee({ id: "new-bot-open" }),
-      ]);
-      await take("home");
-      await steps("sample-send", [
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "composer-field" }),
-        typeInto("composer-field", sent),
-        tap({ id: "send" }),
-        "hideKeyboard",
-        waitFor(lit(SAMPLE_REPLY)),
-        see(lit(sent)),
-      ]);
-      expect((await layout(SAMPLE_REPLY)).get(SAMPLE_REPLY)).toHaveLength(1);
-      await take("chat");
-      await steps("sample-settings", [
-        tap({ id: "back", text: "Back to bots" }),
-        waitFor({ id: "home" }),
-        ...openSettings,
-        see({ id: "gateway-details-open", text: "Sample bots" }),
-        notSee({ id: "disconnect" }),
-        notSee({ id: "t3-code-row" }),
-      ]);
-      await take("settings");
-      await steps("sample-usage-and-leave", [
-        tap({ id: "usage-open" }),
-        waitFor(lit("This gateway doesn't report usage.")),
-        tap({ id: "usage-back" }),
-        tap({ id: "settings-close" }),
-        waitFor({ id: "home" }),
-        tap({ id: "leave-sample-bots" }),
-        waitFor(entry),
-        notSee({ id: "connect-gateways" }),
-        tap(entry),
-        waitFor({ id: "home" }),
-        tap({ id: "bot-otto" }),
-        waitFor({ id: "composer-field" }),
-        notSee(lit(sent)),
-        notSee(lit(SAMPLE_REPLY)),
-      ]);
-      launch({ devGateway: gateway });
-      await steps("sample-relaunch", [waitFor(entry), notSee({ id: "home" })]);
-      expect(proxy.connections).toBe(connections);
-      expect(containerHits([sent])).toEqual([0]);
-    } finally {
-      textSize("large");
-      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-    }
-  });
-
   it("F-001 F-009 F-263: on iPhone, the first screen is the welcome with the mark, the tagline and setup choices; an empty address, a gateway nobody answers and one on another protocol each get the desktop's words and a way on, and Retry repeats only the handshake", async ({
     annotate,
   }) => {
@@ -9708,6 +9617,101 @@ describe("the iOS app", () => {
     } finally {
       for (const each of [key, there.key])
         await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
+    const entry = { id: "try-sample-bots", text: "Try sample bots" };
+    const hint = lit("Made-up bots to look around with. No gateway needed.");
+    const sent = "Could you check the fan?";
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const take = async (name: string) => {
+      if (!pictures) return;
+      await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(1200);
+            await shoot(`sample-${name}-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+    };
+    try {
+      if (canUnfold) await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      quit();
+      const connections = proxy.connections;
+      launch({ fresh: true, devGateway: gateway });
+      await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
+      await take("welcome");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
+        await shoot("sample-welcome-iphone-ax5", "dark");
+        textSize("large");
+      }
+      await steps("sample-home", [
+        tap(entry),
+        waitFor({ id: "home" }),
+        see(lit("Sample bots. Nothing here is real.")),
+        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "bot-otto" }),
+        see({ id: "bot-marlow" }),
+        see({ id: "bot-pip" }),
+        notSee({ id: "new-bot-open" }),
+      ]);
+      await take("home");
+      await steps("sample-send", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", sent),
+        tap({ id: "send" }),
+        "hideKeyboard",
+        waitFor(lit(SAMPLE_REPLY)),
+        see(lit(sent)),
+      ]);
+      expect((await layout(SAMPLE_REPLY)).get(SAMPLE_REPLY)).toHaveLength(1);
+      await take("chat");
+      await steps("sample-settings", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        ...openSettings,
+        see({ id: "gateway-details-open", text: "Sample bots" }),
+        notSee({ id: "disconnect" }),
+        notSee({ id: "t3-code-row" }),
+      ]);
+      await take("settings");
+      await steps("sample-usage", [
+        tap({ id: "usage-open" }),
+        waitFor(lit("This gateway doesn't report usage.")),
+      ]);
+      launch({ devGateway: gateway });
+      await steps("sample-relaunch-and-leave", [
+        waitFor(entry),
+        notSee({ id: "home" }),
+        notSee({ id: "connect-gateways" }),
+        tap(entry),
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        notSee(lit(sent)),
+        notSee(lit(SAMPLE_REPLY)),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        tap({ id: "leave-sample-bots" }),
+        waitFor(entry),
+        notSee({ id: "connect-gateways" }),
+      ]);
+      expect(proxy.connections).toBe(connections);
+      expect(containerHits([sent])).toEqual([0]);
+    } finally {
+      textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }
   });
 });

@@ -512,15 +512,18 @@ export function Composer({
             ...(replyTo ? { replyToId: replyTo } : {}),
           });
         });
-        held.sent(taskKey, messageId);
-        const said =
-          as.mode === "hold"
-            ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-            : as.mode === "queue"
-              ? O.queued
-              : first;
-        say(said);
-        told.current!.set(messageId, said);
+        if (sample) held.release();
+        else {
+          held.sent(taskKey, messageId);
+          const said =
+            as.mode === "hold"
+              ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
+              : as.mode === "queue"
+                ? O.queued
+                : first;
+          say(said);
+          told.current!.set(messageId, said);
+        }
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else {
         say(first);

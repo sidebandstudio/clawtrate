@@ -11,6 +11,9 @@ import {
 
 export const SAMPLE_NAME = "Sample bots";
 
+const cleanupResult = "Removed temporary previews. The video library was left in place.";
+const cleanupCall = { callId: "clear-previews", name: "clear_previews" };
+
 const bots = [
   {
     id: "otto",
@@ -139,19 +142,18 @@ function answeredPicnic(runId: string, at: number): QuestionCard {
 }
 
 function previewCleanup(at: number): Step {
-  const result = "Removed temporary previews. The video library was left in place.";
   return {
-    id: "tool:clear-previews",
+    id: `tool:${cleanupCall.callId}`,
     kind: "tool",
     title: "Clear old previews",
-    toolName: "clear_previews",
-    toolCallId: "clear-previews",
+    toolName: cleanupCall.name,
+    toolCallId: cleanupCall.callId,
     status: "done",
     startedAt: at,
     endedAt: at + 1000,
     argsText: null,
     output: null,
-    result: { text: result, totalChars: result.length },
+    result: { text: cleanupResult, totalChars: cleanupResult.length },
     error: null,
     approvalId: null,
     failureKind: null,
@@ -201,6 +203,13 @@ export function sampleState(now: number, visit: number): ClawtrateState {
       const runId = `${key}:run`;
       const person = sampleMessage(`${key}:user`, "user", prompt, at - 4000);
       const bot = sampleMessage(`${key}:bot`, "assistant", reply, at);
+      if (activity)
+        bot.blocks.unshift({
+          kind: "tool-call",
+          ...cleanupCall,
+          argumentsText: "{}",
+          result: { text: cleanupResult, isError: false },
+        });
       const row = {
         key,
         botId: id,

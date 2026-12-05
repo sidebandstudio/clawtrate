@@ -1,8 +1,11 @@
-import { botMainConversation, splitDrafts } from "@clawtrate/core";
+import { botMainConversation, callFromStep, splitDrafts } from "@clawtrate/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { DRAFTS_KEY } from "../src/drafts.ts";
+import { withQuestions } from "../src/presentation/questions.ts";
+import { withRunActivity } from "../src/presentation/run-activity.ts";
 import { createSampleBots, SAMPLE_READ_ONLY, SAMPLE_REPLY } from "../src/sample-bots.ts";
+import { chatRows } from "../src/transcript.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -91,19 +94,30 @@ describe("sample bots", () => {
     expect(await next.client.savedSettings()).toBeNull();
   });
 
-  it("has a completed action, an answered question and a marked draft in the built-in history", () => {
+  it("F-675: draws folded activity, an answered question and a draft from the built-in history", () => {
     const { state } = createSampleBots().client;
-    const transcript = (botId: string, title: string) =>
-      state.transcripts[state.tasksByBot[botId]!.find((task) => task.title === title)!.key]!;
-    const work = transcript("otto", "Free up space");
-    expect(work.runs[0]?.state).toBe("completed");
-    expect(work.runs[0]?.steps[0]?.status).toBe("done");
-    const picnic = transcript("pip", "Plan a picnic");
-    expect(picnic.questions[0]?.status).toBe("answered");
-    expect(picnic.questions[0]?.answers).toEqual({ time: ["Lunch"] });
-    const draft = transcript("marlow", "Write a garden note").items[1]?.blocks[0];
-    expect(
-      draft?.kind === "text" && splitDrafts(draft.text).some(({ type }) => type === "draft"),
-    ).toBe(true);
+    const rows = (botId: string, title: string, name: string) => {
+      const task = state.tasksByBot[botId]!.find((item) => item.title === title)!;
+      const transcript = state.transcripts[task.key]!;
+      const base = chatRows(task, transcript, name, Date.now(), { connected: true, closed: false });
+      return withRunActivity(
+        withQuestions(base, transcript, state.connection),
+        transcript,
+        false,
+        callFromStep,
+        undefined,
+        () => false,
+      );
+    };
+    const work = rows("otto", "Free up space", "Otto");
+    expect(work.some(({ kind }) => kind === "action")).toBe(false);
+    expect(work.find((row) => row.kind === "activity")?.details).toMatchObject([
+      { kind: "action" },
+    ]);
+    expect(work.find((row) => row.kind === "bot")?.text).toContain("There are 24 GB free now.");
+    const picnic = rows("pip", "Plan a picnic", "Pip").find((row) => row.kind === "question");
+    expect(picnic?.card).toMatchObject({ status: "answered", answers: { time: ["Lunch"] } });
+    const draft = rows("marlow", "Write a garden note", "Marlow").find((row) => row.kind === "bot");
+    expect(splitDrafts(draft!.text).some(({ type }) => type === "draft")).toBe(true);
   });
 });
