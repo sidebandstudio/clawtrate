@@ -110,33 +110,32 @@ describe("a draft in a reply", () => {
 });
 
 describe("the discard reaction's badge", () => {
-  const badges = (role: "user" | "assistant", text: string, cut?: { itemId: string }) =>
-    renderToStaticMarkup(
-      createElement(
-        BridgeProvider,
-        { bridge: {} as ClawtrateBridge },
-        createElement(
-          MessageProvider,
-          {
-            env: {
-              taskKey: "agent:otto:main",
-              transcript: {
-                items: [],
-                outbox: [],
-                runs: [],
-                reactions: { m1: [{ emoji: DRAFT_DISCARD_EMOJI, count: 1, mine: true }] },
-              } as unknown as Transcript,
-              botName: "Otto",
-              canWrite: false,
-              connected: true,
-              openThread: () => {},
-              announce: () => {},
-            },
-          },
-          createElement(MessageUnit, { message: { messageId: "m1", role, text, cut } }, null),
-        ),
-      ),
+  const badges = (role: "user" | "assistant", text: string, cut?: { itemId: string }) => {
+    const env = {
+      taskKey: "agent:otto:main",
+      transcript: {
+        items: [],
+        outbox: [],
+        runs: [],
+        reactions: { m1: [{ emoji: DRAFT_DISCARD_EMOJI, count: 1, mine: true }] },
+      } as unknown as Transcript,
+      botName: "Otto",
+      canWrite: false,
+      connected: true,
+      openThread: () => {},
+      announce: () => {},
+    };
+    const unit = createElement(MessageUnit, {
+      message: { messageId: "m1", role, text, cut },
+      children: null,
+    });
+    return renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {} as ClawtrateBridge,
+        children: createElement(MessageProvider, { env, children: unit }),
+      }),
     );
+  };
   const marked = "Draft post\nShipped.\nEnd draft";
 
   it("is hidden only under a message that draws a draft card", () => {
