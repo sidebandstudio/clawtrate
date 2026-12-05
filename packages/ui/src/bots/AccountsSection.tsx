@@ -92,13 +92,28 @@ export function useAccountsSection({
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, refreshOnOpen]);
 
-  const focusTitle = () =>
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  // Opening a page puts focus on its heading; back to the list puts it on the row that opened the
+  // page (the account's, Connect an account, or Use an existing sign-in), as Settings' other pages do, else the heading.
   const go = (next: Page) => {
+    const opener =
+      next.page === "list"
+        ? page.page === "account"
+          ? `[data-account="${CSS.escape(page.id)}"]`
+          : page.page === "connect"
+            ? '[data-open="connect"]'
+            : page.page === "existing"
+              ? '[data-open="existing"]'
+              : null
+        : null;
     setPage(next);
     setEditing(false);
     setLabelError(null);
-    focusTitle();
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
   };
   const back = (label: string, to: () => void) => (
     <button
@@ -440,6 +455,7 @@ export function useAccountsSection({
       <button
         type="button"
         className="b-open"
+        data-open="connect"
         onClick={() => go({ page: "connect", startWith: null })}
       >
         <span>Connect an account</span>
@@ -457,6 +473,7 @@ export function useAccountsSection({
           type="button"
           className="b-open"
           data-testid="existing-sign-in"
+          data-open="existing"
           aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
           onClick={() => go({ page: "existing" })}
         >

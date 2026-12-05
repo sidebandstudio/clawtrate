@@ -55,6 +55,8 @@ export function checkInsCount(
 ): string | null {
   // "None" only when a read says so: nothing before one has landed, or after one failed.
   if (!checkIns || checkIns.status !== "ready" || checkIns.model !== "heartbeat") return null;
+  // A bot in the list that the read didn't cover: no count, never a lower one or "None".
+  if (bots.some((bot) => !checkIns.readBotIds.includes(bot.id))) return null;
   const count = bots.filter(
     (bot) =>
       checkIns.readBotIds.includes(bot.id) &&
