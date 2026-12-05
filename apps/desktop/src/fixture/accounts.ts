@@ -105,7 +105,6 @@ import {
   type MissingStep,
   type SignInState,
   isPlanSignIn,
-  type SignInMethod,
 } from "@clawtrate/core";
 
 export type AccountParams = {
@@ -570,167 +569,176 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
     mainShared: !params.kept,
     defaultModelAccounts: sharedAccountIds(accounts),
     accounts,
-    methods: (
-      [
-        {
-          id: "xai/xai-oauth",
-          provider: "xai",
-          providerLabel: "xAI (Grok)",
-          label: "xAI",
-          hint: "SuperGrok or X Premium",
-          kind: "device-code",
-          flow: "code",
-        },
-        {
-          id: "openai/openai-device-code",
-          provider: "openai",
-          providerLabel: "OpenAI",
-          label: "ChatGPT",
-          hint: "Plus, Pro or Business",
-          kind: "device-code",
-          flow: "code",
-        },
-        {
-          id: "openai/openai",
-          provider: "openai",
-          providerLabel: "OpenAI",
-          label: "ChatGPT in the browser",
-          hint: "Plus, Pro or Business",
-          kind: "oauth",
-          flow: "paste",
-        },
-        {
-          id: "openai/openai-token-sharing",
-          provider: "openai",
-          providerLabel: "OpenAI",
-          label: "Sign in with ChatGPT",
-          hint: "on the gateway's machine",
-          kind: "oauth",
-          flow: "host",
-        },
-        {
-          id: "github-copilot/github-copilot",
-          provider: "github-copilot",
-          providerLabel: "Copilot",
-          label: "GitHub Copilot",
-          hint: "Copilot subscription",
-          kind: "device-code",
-          flow: "code",
-        },
-        {
-          id: "github-copilot/github-copilot-enterprise",
-          provider: "github-copilot",
-          providerLabel: "Copilot",
-          label: "GitHub Copilot Enterprise",
-          hint: "Your company's GitHub",
-          kind: "device-code",
-          flow: "domain",
-        },
-        ...(params.ultra
-          ? [
-              {
-                id: "google/google-ai-ultra",
-                provider: "google",
-                providerLabel: "Google",
-                label: "Sign in with Google (AI Ultra)",
-                hint: "Use your Google AI Ultra plan",
-                kind: "oauth",
-                flow: "paste" as const,
-              },
-            ]
-          : []),
-        {
-          id: "minimax/minimax-global-oauth",
-          provider: "minimax-portal",
-          providerLabel: "MiniMax",
-          label: "MiniMax",
-          hint: "Coding plan",
-          kind: "device-code",
-          flow: "code",
-        },
-        {
-          id: "minimax/minimax-cn-oauth",
-          provider: "minimax-portal",
-          providerLabel: "MiniMax",
-          label: "MiniMax China",
-          hint: "Coding plan",
-          kind: "device-code",
-          flow: "code",
-        },
-        {
-          id: "opencode-go/opencode-go-console",
-          provider: "opencode-go",
-          providerLabel: "OpenCode Go",
-          label: "OpenCode Go",
-          hint: "Go plan",
-          kind: "oauth",
-          flow: "paste",
-        },
-        {
-          id: "openrouter/openrouter-oauth",
-          provider: "openrouter",
-          providerLabel: "OpenRouter",
-          label: "OpenRouter",
-          hint: "Credits",
-          kind: "oauth",
-          flow: "paste",
-        },
-        // A Claude plan's setup token, through the gateway's setup sign-in.
-        ...(params.plan
-          ? [
-              {
-                id: "anthropic/setup-token",
-                provider: "anthropic",
-                providerLabel: "Anthropic",
-                label: "Claude plan setup token",
-                hint: null,
-                kind: "secret",
-                flow: "token" as const,
-              },
-            ]
-          : []),
-        // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
-        ...(params.plugin
-          ? [
-              {
-                id: "nimbus/nimbus-device",
-                provider: "nimbus",
-                providerLabel: "Nimbus Cloud",
-                label: "Nimbus device login",
-                hint: null,
-                kind: "device-code",
-                flow: "code" as const,
-              },
-              {
-                id: "nimbus/nimbus-browser",
-                provider: "nimbus",
-                providerLabel: "Nimbus Cloud",
-                label: "Nimbus in the browser",
-                hint: null,
-                kind: "oauth",
-                flow: "paste" as const,
-              },
-            ]
-          : []),
-        ...(params.keyfails
-          ? [
-              {
-                id: "xai/xai-api-key",
-                provider: "xai",
-                providerLabel: "xAI (Grok)",
-                label: "xAI API key",
-                hint: null,
-                kind: "api-key",
-                flow: "key" as const,
-              },
-            ]
-          : []),
-      ] satisfies Array<Omit<SignInMethod, "plan">>
-    ).map((method) => ({
-      ...method,
-      // As the gateway's list is read: a plan's sign-in only by its exact id, never a typed key.
-      plan: method.kind !== "secret" && isPlanSignIn(method.provider, method.id),
-    })),
+    methods: [
+      {
+        id: "xai/xai-oauth",
+        provider: "xai",
+        providerLabel: "xAI (Grok)",
+        label: "xAI",
+        hint: "SuperGrok or X Premium",
+        kind: "device-code",
+        flow: "code",
+        plan: isPlanSignIn("xai", "xai/xai-oauth"),
+      },
+      {
+        id: "openai/openai-device-code",
+        provider: "openai",
+        providerLabel: "OpenAI",
+        label: "ChatGPT",
+        hint: "Plus, Pro or Business",
+        kind: "device-code",
+        flow: "code",
+        plan: isPlanSignIn("openai", "openai/openai-device-code"),
+      },
+      {
+        id: "openai/openai",
+        provider: "openai",
+        providerLabel: "OpenAI",
+        label: "ChatGPT in the browser",
+        hint: "Plus, Pro or Business",
+        kind: "oauth",
+        flow: "paste",
+        plan: isPlanSignIn("openai", "openai/openai"),
+      },
+      {
+        id: "openai/openai-token-sharing",
+        provider: "openai",
+        providerLabel: "OpenAI",
+        label: "Sign in with ChatGPT",
+        hint: "on the gateway's machine",
+        kind: "oauth",
+        flow: "host",
+        plan: isPlanSignIn("openai", "openai/openai-token-sharing"),
+      },
+      {
+        id: "github-copilot/github-copilot",
+        provider: "github-copilot",
+        providerLabel: "Copilot",
+        label: "GitHub Copilot",
+        hint: "Copilot subscription",
+        kind: "device-code",
+        flow: "code",
+        plan: isPlanSignIn("github-copilot", "github-copilot/github-copilot"),
+      },
+      {
+        id: "github-copilot/github-copilot-enterprise",
+        provider: "github-copilot",
+        providerLabel: "Copilot",
+        label: "GitHub Copilot Enterprise",
+        hint: "Your company's GitHub",
+        kind: "device-code",
+        flow: "domain",
+        plan: isPlanSignIn("github-copilot", "github-copilot/github-copilot-enterprise"),
+      },
+      ...(params.ultra
+        ? [
+            {
+              id: "google/google-ai-ultra",
+              provider: "google",
+              providerLabel: "Google",
+              label: "Sign in with Google (AI Ultra)",
+              hint: "Use your Google AI Ultra plan",
+              kind: "oauth",
+              flow: "paste" as const,
+              plan: isPlanSignIn("google", "google/google-ai-ultra"),
+            },
+          ]
+        : []),
+      {
+        id: "minimax/minimax-global-oauth",
+        provider: "minimax-portal",
+        providerLabel: "MiniMax",
+        label: "MiniMax",
+        hint: "Coding plan",
+        kind: "device-code",
+        flow: "code",
+        plan: isPlanSignIn("minimax-portal", "minimax/minimax-global-oauth"),
+      },
+      {
+        id: "minimax/minimax-cn-oauth",
+        provider: "minimax-portal",
+        providerLabel: "MiniMax",
+        label: "MiniMax China",
+        hint: "Coding plan",
+        kind: "device-code",
+        flow: "code",
+        plan: isPlanSignIn("minimax-portal", "minimax/minimax-cn-oauth"),
+      },
+      {
+        id: "opencode-go/opencode-go-console",
+        provider: "opencode-go",
+        providerLabel: "OpenCode Go",
+        label: "OpenCode Go",
+        hint: "Go plan",
+        kind: "oauth",
+        flow: "paste",
+        plan: isPlanSignIn("opencode-go", "opencode-go/opencode-go-console"),
+      },
+      {
+        id: "openrouter/openrouter-oauth",
+        provider: "openrouter",
+        providerLabel: "OpenRouter",
+        label: "OpenRouter",
+        hint: "Credits",
+        kind: "oauth",
+        flow: "paste",
+        plan: isPlanSignIn("openrouter", "openrouter/openrouter-oauth"),
+      },
+      // A Claude plan's setup token, through the gateway's setup sign-in.
+      ...(params.plan
+        ? [
+            {
+              id: "anthropic/setup-token",
+              provider: "anthropic",
+              providerLabel: "Anthropic",
+              label: "Claude plan setup token",
+              hint: null,
+              kind: "secret",
+              flow: "token" as const,
+              plan: false,
+            },
+          ]
+        : []),
+      // A plugin's provider Clawtrate has no name or logo for: shown under the gateway's name.
+      ...(params.plugin
+        ? [
+            {
+              id: "nimbus/nimbus-device",
+              provider: "nimbus",
+              providerLabel: "Nimbus Cloud",
+              label: "Nimbus device login",
+              hint: null,
+              kind: "device-code",
+              flow: "code" as const,
+              plan: isPlanSignIn("nimbus", "nimbus/nimbus-device"),
+            },
+            {
+              id: "nimbus/nimbus-browser",
+              provider: "nimbus",
+              providerLabel: "Nimbus Cloud",
+              label: "Nimbus in the browser",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              plan: isPlanSignIn("nimbus", "nimbus/nimbus-browser"),
+            },
+          ]
+        : []),
+      ...(params.keyfails
+        ? [
+            {
+              id: "xai/xai-api-key",
+              provider: "xai",
+              providerLabel: "xAI (Grok)",
+              label: "xAI API key",
+              hint: null,
+              kind: "api-key",
+              flow: "key" as const,
+              plan: isPlanSignIn("xai", "xai/xai-api-key"),
+            },
+          ]
+        : []),
+    ],
     keyProviders: [
       { provider: "openai", hasKey: false, method: null },
       { provider: "anthropic", hasKey: !none, method: null },

@@ -406,6 +406,26 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
   );
 });
 
+test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google among the plans; one that doesn't shows no Google", async ({
+  page,
+}) => {
+  for (const ultra of [true, false]) {
+    await openFixture(page, `${ADMIN}${ultra ? "&ultra=1" : ""}`, "light");
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Connect another account" }).click();
+    const grid = newBot(page).getByRole("list", { name: "Providers" });
+    await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+    // In the gateway's order, before Show more: Google comes after GitHub Copilot, as listed.
+    const names = await grid.getByRole("button").allTextContents();
+    if (ultra) expect(names.findIndex((each) => each.startsWith("Google"))).toBe(3);
+    else expect(names.some((each) => each.startsWith("Google"))).toBe(false);
+    await newBot(page).getByRole("button", { name: "Show more" }).click();
+    if (!ultra) await expect(grid.getByRole("button", { name: /^Google/ })).toHaveCount(0);
+  }
+});
+
 test("F-474: Connect an account is a grid of providers, each named, reached by keyboard in reading order", async ({
   page,
 }) => {
