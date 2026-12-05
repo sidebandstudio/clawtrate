@@ -1106,6 +1106,7 @@ const task = flagged<Task>()({
   preview: text(MAX_TASK_LINE_CHARS),
   updatedAt: NUMBER,
   lastInteractionAt: NUMBER,
+  runStartedAt: NUMBER,
   status: ENUM,
   unread: FLAG,
   isMain: FLAG,
@@ -1896,6 +1897,7 @@ const T3_CODE = object<T3CodeState>()({
   waiting: FLAG,
   ended: ENUM,
   tried: text(MAX_T3_ADDRESS_CHARS),
+  away: FLAG,
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */

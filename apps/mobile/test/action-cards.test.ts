@@ -34,7 +34,6 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { DetailContext } from "../src/conversation-details.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { truncatedWords } from "../../../packages/ui/src/cards/raw-format.ts";
@@ -284,8 +283,6 @@ const createNodeMock = (element: ReactElement) =>
 type Screen = {
   task?: Task;
   dark?: boolean;
-  thinking?: boolean;
-  commandsShown?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
 };
 /** A command whose answer waits until the test lets it go, fails it, or answers it itself. */
@@ -340,13 +337,12 @@ async function draw(
       remove: () => {},
     }),
   } as unknown as Runtime;
-  function Live({ task, state: shape, thinking = false }: Screen) {
+  function Live({ task, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: BOT,
       task: task ?? TASK,
-      showThinking: thinking,
       now: 0,
       onBack: () => {},
       onRead: () => {},
@@ -359,29 +355,21 @@ async function draw(
       createElement(
         ThemeContext.Provider,
         { value: themeFor(each.dark ? "dark" : "light") },
-        createElement(
-          DetailContext.Provider,
-          {
-            value: {
-              thinking: each.thinking ?? false,
-              commands: each.commandsShown ?? false,
-              choose: () => {},
-            },
-          },
-          createElement(Live, each),
-        ),
+        createElement(Live, each),
       ),
     );
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(tree(screen), { createNodeMock });
   });
-  return {
+  const drawn: Drawn = {
     renderer,
     commands,
     held,
     update: (next) => act(async () => renderer.update(tree(next))),
   };
+  await openActivity(drawn);
+  return drawn;
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -396,6 +384,13 @@ const one = (drawn: Drawn, id: string, within?: ReactTestInstance) => {
 };
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+/** These checks exercise individual cards after their activity line is open. */
+async function openActivity(drawn: Drawn) {
+  for (const id of ["run-line", "running"]) {
+    for (const line of all(drawn, id))
+      if (line.props.accessibilityState?.expanded === false) await press(line);
+  }
+}
 const settle = (check: () => boolean) => act(() => until(check));
 /** The line of the card, or fold, VoiceOver reads starting with these words. */
 const card = (drawn: Drawn, words: string) => {
@@ -882,7 +877,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     client.stop();
   });
 
-  it("F-423 F-090: the live Thought keeps its gateway duration and exact Raw through history, behind both device switches", async () => {
+  it("F-423 F-090: the live Thought keeps its gateway duration and exact Raw through history, inside run activity", async () => {
     const text = "Check the forecast date.";
     const reply = "Rain on Monday.";
     const user = {
@@ -915,16 +910,13 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       const line = () => one(drawn, "thought-line");
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
-      await drawn.update({ task, thinking: true });
+      await openActivity(drawn);
       expect(line().props.accessibilityLabel).toBe("Thought for 4s");
       expect(isOpen(line())).toBe(false);
       expect(all(drawn, "thought-text")).toHaveLength(0);
       await press(line());
       expect(textOf(one(drawn, "thought-text"))).toBe(text);
-      expect(all(drawn, "thought-raw-toggle")).toHaveLength(0);
       expect(drawn.commands.some((c) => c.type === "readStepRaw")).toBe(false);
-      const both = { task, thinking: true, commandsShown: true };
-      await drawn.update(both);
       await press(one(drawn, "thought-raw-toggle"));
       await settle(() => all(drawn, "action-raw-block").length === 1);
       await press(one(drawn, "action-more"));
@@ -945,8 +937,8 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(isOpen(line())).toBe(true);
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
       expect(all(drawn, "action-line")).toHaveLength(0);
-      expect(all(drawn, "run-line")).toHaveLength(0);
-      await drawn.update({ task, commandsShown: true });
+      expect(one(drawn, "run-line").props.accessibilityLabel).toBe("Thought for 4s");
+      await press(one(drawn, "run-line"));
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
     } finally {
@@ -966,11 +958,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     ];
     const { client, gateway, task } = await opened({ rows });
     try {
-      const drawn = await draw(
-        client,
-        { task, thinking: true, commandsShown: true },
-        (command) => command.type === "readStepRaw",
-      );
+      const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
       await press(one(drawn, "thought-line"));
       await press(one(drawn, "thought-raw-toggle"));
       expect(drawn.held).toHaveLength(1);
@@ -1025,7 +1013,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       blocks(sessionKey === other ? ["Check a different calendar."] : thoughts),
     ];
     const { client, gateway, task } = await opened({ rows });
-    const both = { task, thinking: true, commandsShown: true };
+    const both = { task };
     try {
       const drawn = await draw(client, both);
       const line = () => one(drawn, "thought-line");
@@ -1037,7 +1025,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       client.openSession(other);
       await settle(() => client.state.transcripts[other]?.status === "ready");
       await drawn.update({ ...both, task: { ...task, key: other, botId: "fern" } });
-      expect(isOpen(line())).toBe(false);
+      expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update(both);
       expect(isOpen(line())).toBe(true);
@@ -1168,7 +1156,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
         __openclaw: { id: "a9", seq: 2, runId: run },
       },
     ];
+    const historyReads = gateway.calls("chat.history").length;
     gateway.emit("session.message", { sessionKey: task.key });
+    await settle(() => gateway.calls("chat.history").length > historyReads);
+    await openActivity(drawn);
     await settle(() => all(drawn, "action-line").length === 1);
     const line = () => one(drawn, "action-line");
     expect(line().props.accessibilityLabel).toMatch(/^Running du/);

@@ -1,6 +1,6 @@
 // Touching and holding a task in a bot's task list (F-022, F-056, F-277, F-278, F-424): the
-// system's own sheet, headed by the task's whole title, with Rename, Mark as unread or read,
-// Archive and Delete as the desktop's menu decides them (packages/ui/src/task-menu.ts), and
+// system's own sheet, headed by the task's whole title, with Rename, Regenerate name, Mark as
+// unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
 // VoiceOver's custom actions for the same. Rename opens a sheet with the title in a field; the new
 // name shows at once, and goes back with the gateway's words if it is refused. Archiving a task
 // whose run is going asks first, as Delete always does, in the desktop's words; the bot's
@@ -15,16 +15,19 @@
 
 import {
   ACTIVE_RUN_MESSAGE,
+  createStore,
   gatewayStamp,
   sameStamp,
   type ArchivedList,
   type ArchivedTask,
   type Bot,
+  type ClawtrateClient,
   type ClawtrateState,
   type GatewayStamp,
+  type Store,
   type Task,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -87,6 +90,8 @@ import { Button, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
+/** Give the gateway time for its model calls, even if the connection drops after the press. */
+export const REGENERATE_NAME_WAIT_MS = 120_000;
 
 /** A line under the list: a refusal, or what an action did beyond its name, with Restore. */
 type Notice = {
@@ -99,6 +104,33 @@ type Notice = {
   /** What Try again does, when the line offers it. */
   retry?: () => void;
 };
+
+type NameRequest = {
+  sessionId: string;
+  botId: string;
+  at: GatewayStamp;
+  notice?: Pick<Notice, "text" | "tone">;
+};
+type NameRequests = ReadonlyMap<string, NameRequest>;
+
+// A list can close before an answer. Its result stays here until that list shows it.
+const namingByClient = new WeakMap<ClawtrateClient, Store<NameRequests>>();
+
+function taskNameRequests(client: ClawtrateClient): Store<NameRequests> {
+  const existing = namingByClient.get(client);
+  if (existing) return existing;
+  const created = createStore<NameRequests>(new Map());
+  namingByClient.set(client, created);
+  return created;
+}
+
+function matchesNameRequest(
+  request: NameRequest | undefined,
+  sessionId: Task["sessionId"],
+  at: GatewayStamp,
+): boolean {
+  return !!request && request.sessionId === sessionId && sameStamp(request.at, at);
+}
 
 /** What a row is given to be held: the long press and VoiceOver's actions, or nothing. */
 export type HeldRow = {
@@ -130,6 +162,7 @@ export function useTaskActions({
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
+  const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
   // The gateway this list was opened on: its sheets act there and nowhere else.
   const opened = useOpenedOn(state.connection);
   // The list shown came from that gateway, which is the one named now.
@@ -169,6 +202,8 @@ export function useTaskActions({
     held: HeldTask;
     at: GatewayStamp;
   } | null>(null);
+  const pendingNames = useMemo(() => taskNameRequests(client), [client]);
+  const nameRequests = useSyncExternalStore(pendingNames.subscribe, pendingNames.get);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Archived tasks this phone deleted or restored: gone from the group at once.
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
@@ -198,14 +233,33 @@ export function useTaskActions({
   }, [notice?.text, notice?.restore]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Said by VoiceOver, scrubbed. */
-  const say = (words: string) =>
-    AccessibilityInfo.announceForAccessibilityWithOptions(redact(words), { queue: true });
-  const tell = (next: Notice) => {
-    if (!mounted.current) return;
-    const text = redact(next.text);
-    setNotice({ ...next, text });
-    say(text);
-  };
+  const say = useCallback(
+    (words: string) =>
+      AccessibilityInfo.announceForAccessibilityWithOptions(redact(words), { queue: true }),
+    [redact],
+  );
+  const tell = useCallback(
+    (next: Notice) => {
+      if (!mounted.current) return;
+      const text = redact(next.text);
+      setNotice({ ...next, text });
+      say(text);
+    },
+    [redact, say],
+  );
+  useEffect(() => {
+    if (!mounted.current || notice || !stillOn(opened, client.store.get().connection)) return;
+    // Read the store at the point of claiming so two lists can never show the same result.
+    const current = pendingNames.get();
+    for (const [key, request] of current) {
+      if (!request.notice || request.botId !== bot.id || !sameStamp(request.at, opened)) continue;
+      const remaining = new Map(current);
+      remaining.delete(key);
+      pendingNames.set(remaining);
+      tell(request.notice);
+      break;
+    }
+  }, [bot.id, client, nameRequests, notice, opened, pendingNames, state.connection, tell]);
   /** Run an action; a refusal is said in the notice, scrubbed and cut as the composer's are. */
   const run = async (what: string, action: () => Promise<void>) => {
     try {
@@ -321,6 +375,58 @@ export function useTaskActions({
     void run(TASK_FAILED.mark(unread), async () => {
       await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
     });
+
+  const regenerate = async (held: HeldTask, at: GatewayStamp) => {
+    const { key, sessionId } = held;
+    if (!sessionId) return tell({ text: W.taskChanged, tone: "danger" });
+    const current = pendingNames.get().get(key);
+    if (!current?.notice && matchesNameRequest(current, sessionId, at)) return;
+    const connection = client.store.get().connection;
+    if (
+      connection.status !== "connected" ||
+      !connection.canWrite ||
+      !sameStamp(at, gatewayStamp(connection))
+    )
+      return tell({ text: W.connectionChanged, tone: "danger" });
+    const request = { sessionId, botId: bot.id, at };
+    pendingNames.update((all) => new Map(all).set(key, request));
+    setNotice(null);
+    say(W.regeneratingName);
+
+    let feedback: NameRequest["notice"];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), REGENERATE_NAME_WAIT_MS);
+    });
+    try {
+      const command = { type: "regenerateTaskName" as const, key, sessionId, stamp: at };
+      const outcome = await Promise.race([send(command), deadline]);
+      if (!outcome) feedback = { text: W.nameTimedOut, tone: "danger" };
+      else if (outcome.status === "unchanged") feedback = { text: W.nameUnchanged, tone: "info" };
+      else if (outcome.status === "failed")
+        feedback = { text: redact(outcome.reason), tone: "danger" };
+    } catch (failure) {
+      feedback = { text: refusalWords(failure, redact), tone: "danger" };
+    } finally {
+      clearTimeout(timer);
+    }
+    pendingNames.update((all) => {
+      if (all.get(key) !== request) return all;
+      const next = new Map(all);
+      if (feedback) next.set(key, { ...request, notice: feedback });
+      else next.delete(key);
+      return next;
+    });
+  };
+
+  const regenerating = (task: Task) => {
+    const request = nameRequests.get(task.key);
+    return (
+      !request?.notice &&
+      stillOn(opened, state.connection) &&
+      matchesNameRequest(request, task.sessionId, opened)
+    );
+  };
 
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
@@ -463,6 +569,8 @@ export function useTaskActions({
     switch (action) {
       case "rename":
         return setRenaming({ task, held, at });
+      case "regenerate":
+        return void regenerate(held, at);
       case "mark":
         return mark(task, !unread, at);
       case "archive":
@@ -474,11 +582,13 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes);
+    const actions = heldTaskActions(task, writes, liveWrite);
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
     const held = heldListed(task);
+    const working = regenerating(task);
+    const spokenActions = working ? actions.filter((action) => action !== "regenerate") : actions;
     return {
       delayLongPress: HOLD_MS,
       onPressIn: () => {
@@ -489,17 +599,17 @@ export function useTaskActions({
         if (heldAt.current !== scrolls.current) return;
         const why = notHere(at);
         if (why) return tell({ text: why, tone: "danger" });
-        showSheet(taskSheet(task, actions, unread), (index) => {
+        showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
           if (action) choose(action, held, unread, at);
         });
       },
-      accessibilityActions: actions.map((action) => ({
+      accessibilityActions: spokenActions.map((action) => ({
         name: action,
         label: redact(spokenTaskWords(action, task, unread)),
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
-        const action = actions.find((each) => each === nativeEvent.actionName);
+        const action = spokenActions.find((each) => each === nativeEvent.actionName);
         if (action) choose(action, held, unread, at);
       },
     };
@@ -523,6 +633,7 @@ export function useTaskActions({
     /** The title a row shows: a rename sent from here at once. */
     title: (task: Task) => shownTitle(task, renames),
     busy: (key: string) => busy.has(key),
+    regenerating,
     notice: notice && (
       <TaskNotice
         notice={notice}

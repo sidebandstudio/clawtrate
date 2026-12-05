@@ -28,4 +28,6 @@
       - term: Updates
       - definition: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.
       - button "Restart to Update"
+    - text: Download updates in the background
+    - switch "Download updates in the background"
     - status: Clawtrate 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.

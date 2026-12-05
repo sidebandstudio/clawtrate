@@ -50,6 +50,7 @@ function render(
       check: async () => {},
       restart: async () => {},
       download: async () => {},
+      setBackgroundDownload: async () => {},
     }),
   ).replaceAll("&#x27;", "'");
   return {
@@ -172,7 +173,7 @@ it("F-231: names the running and selected tracks and shows choices only with two
   const two = render({ kind: "nothing-newer" }, { selectedTrack: "nightly" });
   expect(two.html).toContain("Update track");
   expect(two.html).toContain("No newer Beta build was offered. Clawtrate 1.0.0 is still running.");
-  expect(two.html).toContain("Checks beta.example for a newer build, only when you choose to.");
+  expect(two.html).toContain("Checks beta.example for a newer build.");
   expect(
     render({ kind: "not-checked" }, { tracks: snapshot.tracks.slice(1), selectedTrack: "nightly" })
       .html,
@@ -714,4 +715,18 @@ it("F-561: the build's date and commit sit in Build details, for both forms, and
   ).html;
   expect(dateOnly).toContain("2026-12-01 10:00 UTC");
   expect(dateOnly).not.toContain("Commit");
+});
+
+it("F-231: offers background downloads only where Download itself is offered", () => {
+  const label = "Download updates in the background";
+  expect(render({ kind: "nothing-newer" }).html).toContain(label);
+  for (const reason of [
+    "build-not-signed",
+    "windows-install-pending-trial",
+    "no-installer-path",
+  ] as const)
+    expect(
+      render({ kind: "nothing-newer" }, { install: { kind: "unavailable-in-this-build", reason } })
+        .html,
+    ).not.toContain(label);
 });
