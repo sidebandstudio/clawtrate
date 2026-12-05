@@ -916,8 +916,6 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
         flexDirection: "row",
         alignItems: "center",
         gap: S["space-2"],
-        marginHorizontal: S["space-4"],
-        marginBottom: S["space-2"],
       }}
     >
       <View

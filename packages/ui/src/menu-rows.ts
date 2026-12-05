@@ -31,6 +31,50 @@ export function sentText(chips: readonly MenuRow[], words: string): string {
   return [...chips.map((chip) => chip.insert), words.trim()].filter(Boolean).join(" ");
 }
 
+/**
+ * The command a message begins with, whether chosen from "/" (a chip) or typed at the start of
+ * its first line: that line, the words after it, and what kind of command it is, from the "/"
+ * menu's rows when they are known (`unknown` otherwise; `/skill …` is always a skill).
+ */
+export function leadingCommand(
+  chips: readonly MenuRow[],
+  words: string,
+  rows: readonly MenuRow[] | null = null,
+): { line: string; rest: string; kind: MenuRow["kind"] | "unknown" } | null {
+  if (chips.length > 0)
+    return { line: chips.map((chip) => chip.insert).join(" "), rest: words, kind: chips[0]!.kind };
+  const typed = words.trimStart();
+  if (!/^\/\S/.test(typed)) return null;
+  const end = typed.indexOf("\n");
+  const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
+  const [first = "", second] = line.split(/\s+/);
+  const named = second === undefined ? first : `${first} ${second}`;
+  const row = rows?.find((each) => each.insert === first || each.insert === named);
+  return {
+    line,
+    rest: end < 0 ? "" : typed.slice(end + 1),
+    kind: first.toLowerCase() === "/skill" ? "skill" : (row?.kind ?? "unknown"),
+  };
+}
+
+/**
+ * Why this draft's tasks can't go, or null: behind one of the gateway's own commands, chosen from
+ * "/" or typed, which reads only its first line and would drop their links. A skill takes them.
+ */
+export function tasksRefusal(
+  chips: readonly MenuRow[],
+  tasks: number,
+  words = "",
+  rows: readonly MenuRow[] | null = null,
+): string | null {
+  return tasks > 0 && leadingCommand(chips, words, rows)?.kind === "command"
+    ? TASK_COMMAND_REFUSED
+    : null;
+}
+/** Why a gateway command can't go with tasks above the composer. */
+export const TASK_COMMAND_REFUSED =
+  "This command doesn't take tasks. Remove the command or the tasks to send it.";
+
 /** A menu the words before the caret open: its trigger, what follows it, and where it starts. */
 export type MenuAt = { trigger: "/" | "@"; query: string; start: number };
 

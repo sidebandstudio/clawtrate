@@ -6,6 +6,8 @@
 import {
   createBridgeSession,
   MAX_INSERT_CHARS,
+  taskLinkMarkdown,
+  THREAD_LINK_WORDS,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -16,6 +18,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   grantingGateway,
+  identifiedGateway,
   KEY,
   openTask,
   sentTexts,
@@ -27,6 +30,7 @@ import {
   until,
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
+import { TASK_COMMAND_REFUSED } from "../../../packages/ui/src/menu-rows.ts";
 import { AttachmentStore } from "@clawtrate/core";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -34,11 +38,13 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "../src/drafts.ts";
 import { PHONE_CLIENT } from "../src/client-options.ts";
+import { homeThreadList } from "../src/lists.ts";
 import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { ThreadLinksContext } from "../src/thread-links.ts";
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
@@ -233,7 +239,7 @@ async function draw(
   function Live({ task, newTask, state: shape }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
-    return newTask
+    const body = newTask
       ? createElement(NewTask, { state, bot: BOT, onBack: () => {}, onCreated: () => {} })
       : createElement(Chat, {
           state,
@@ -243,6 +249,11 @@ async function draw(
           onBack: () => {},
           onRead: () => {},
         });
+    return createElement(
+      ThreadLinksContext.Provider,
+      { value: { ...homeThreadList(state, null), open: () => {} } },
+      body,
+    );
   }
   const tree = (each: Screen) =>
     createElement(
@@ -301,6 +312,132 @@ const choose = (drawn: Drawn, label: string) =>
 const chip = (drawn: Drawn) => all(drawn, "token-chip")[0]?.props.accessibilityLabel ?? null;
 const menuReads = (drawn: Drawn) =>
   drawn.commands.filter((command) => command.type === "readComposerMenu");
+
+describe("F-649: task keys in the iPhone composer", () => {
+  const identity = "f".repeat(64);
+  const trip = { ...OTHER, key: "agent:otto:trip", title: "Travel plans" };
+  const backupRow = "Backups, Task, Otto";
+  const tripRow = "Travel plans, Task, Otto";
+
+  async function taskPicker() {
+    const gateway = identifiedGateway(identity);
+    const tasks = new Map(
+      [TASK, OTHER, trip].map((task) => [
+        task.key,
+        { key: task.key, label: task.title, agentId: task.botId, updatedAt: 10 },
+      ]),
+    );
+    const listed = () => ({ sessions: [...tasks.values()], hasMore: false });
+    gateway.handlers["agents.list"] = () => ({ agents: [{ id: BOT.id, name: BOT.name }] });
+    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: listed() });
+    gateway.handlers["sessions.list"] = listed;
+    gateway.handlers["sessions.describe"] = (params) => ({
+      session: tasks.get((params as { key: string }).key) ?? null,
+    });
+    lists(gateway);
+    const { client } = await openTask({ gateway });
+    const store = memoryStorage();
+    const drawn = await draw(client, {}, createDrafts(store, client.store));
+    await focus(drawn);
+    return {
+      drawn,
+      client,
+      gateway,
+      store,
+      key: draftKey(client.state.connection, KEY),
+      remove: (key: string) => {
+        tasks.delete(key);
+        gateway.emit("sessions.changed", { sessionKey: key, agentId: BOT.id, reason: "deleted" });
+      },
+    };
+  }
+
+  it("adds only listed keys, matches titles, and draws a lost key from the current list", async () => {
+    const { drawn, client, key, remove } = await taskPicker();
+    await typeAt(drawn, "@trip");
+    await flush();
+    expect(rows(drawn)).toEqual([]);
+    await typeAt(drawn, "See @Back");
+    await choose(drawn, backupRow);
+    expect(field(drawn).props.value).toBe("See ");
+    expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
+    expect(one(drawn, "composer-task-remove").props.accessibilityLabel).toBe(
+      "Remove task, Backups",
+    );
+    await typeAt(drawn, "See @Travel");
+    await flush();
+    const stale = all(drawn, "composer-menu-row").find(
+      (node) => node.props.accessibilityLabel === tripRow,
+    )!;
+    const pickStale = stale.props.onPress;
+    await act(async () => {
+      remove(trip.key);
+      await until(() => !client.linkTasks([trip.key]).length);
+      pickStale({ nativeEvent: {} });
+    });
+    expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
+    await act(async () => {
+      remove(OTHER.key);
+      await until(() => !client.linkTasks([OTHER.key]).length);
+    });
+    expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+    expect(
+      one(drawn, "composer-task-chip").findAll((node) => String(node.type) === "Avatar"),
+    ).toHaveLength(0);
+    await press(one(drawn, "composer-task-remove"));
+    expect(drawn.drafts.taskKeys(key)).toEqual([]);
+    client.stop();
+  });
+
+  it("keeps only the keys across launches and clears only the keys actually sent", async () => {
+    const { drawn, client, gateway, store, key, remove } = await taskPicker();
+    for (const [query, row] of [
+      ["@Travel", tripRow],
+      ["@Back", backupRow],
+    ] as const) {
+      await typeAt(drawn, query);
+      await flush();
+      await choose(drawn, row);
+    }
+    await typeAt(drawn, "Consult these");
+    await flush();
+    const restored = createDrafts(store);
+    await restored.ready;
+    expect(restored.get(key)).toBe("Consult these");
+    expect(restored.taskKeys(key)).toEqual([trip.key, OTHER.key]);
+    expect(JSON.stringify([...store.data.values()])).not.toContain(OTHER.title);
+    await act(async () => {
+      remove(trip.key);
+      await until(() => !client.linkTasks([trip.key]).length);
+    });
+    await press(one(drawn, "send"));
+    await flush();
+    expect(sentTexts(gateway)).toEqual([`Consult these\n\n${taskLinkMarkdown(OTHER, identity)}`]);
+    expect(drawn.drafts.taskKeys(key)).toEqual([trip.key]);
+    expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+    client.stop();
+  });
+
+  it("refuses a chosen or typed gateway command with tasks attached", async () => {
+    const { drawn, client, gateway, key } = await taskPicker();
+    await typeAt(drawn, "@Back");
+    await flush();
+    await choose(drawn, backupRow);
+    // Arguments close the slash menu, so Send must check the typed command with the gateway.
+    await typeAt(drawn, "/status details");
+    await press(one(drawn, "send"));
+    await flush();
+    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_COMMAND_REFUSED);
+    expect(sentTexts(gateway)).toEqual([]);
+    await typeAt(drawn, "/stat");
+    await flush();
+    await choose(drawn, SLASH_ROWS[2]!);
+    expect(textOf(one(drawn, "task-command-refusal"))).toBe(TASK_COMMAND_REFUSED);
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
+    client.stop();
+  });
+});
 
 describe('the "/" menu on iPhone (F-071)', () => {
   it("at the start of a task's message lists its skills and commands from core's read, tagged as on the desktop and filtered as typed; elsewhere, or with a chip, it doesn't open", async () => {
@@ -845,9 +982,11 @@ describe("the list and the chip, on the phone", () => {
     });
     const sheet = native.sheets.at(-1)!;
     await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));
-    let bar = one(drawn, "reply-bar").parent!;
-    while (!bar.props.onLayout) bar = bar.parent!;
-    await act(async () => bar.props.onLayout({ nativeEvent: { layout: { height: 200 } } }));
+    const measureAttachments = (height: number) =>
+      act(async () =>
+        one(drawn, "attached").props.onLayout({ nativeEvent: { layout: { height } } }),
+      );
+    await measureAttachments(200);
     expect(tallest()).toBe((844 - 336 - 200) / 2);
     // And a file, 100 points with its line.
     const draft = drawn.drafts.place(client.state.connection, TASK.key).key;
@@ -856,9 +995,7 @@ describe("the list and the chip, on the phone", () => {
         { uri: "file:///cache/a.txt", name: "a.txt", mimeType: "text/plain", bytes: 10 },
       ]);
     });
-    await act(async () =>
-      one(drawn, "attached").props.onLayout({ nativeEvent: { layout: { height: 100 } } }),
-    );
+    await measureAttachments(300);
     expect(tallest()).toBe((844 - 336 - 200 - 100) / 2);
     // The keyboard put away: the room comes back, to a quarter of the window.
     await act(async () =>

@@ -15,7 +15,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
+import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import { leadingCommand } from "../src/menu-rows.ts";
 import {
   addQuote,
   bindQuotes,

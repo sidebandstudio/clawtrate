@@ -6309,6 +6309,96 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-649: task picker: on iPhone, choose a task with @, remove it, then send it as a chip", async () => {
+    const conversation = await gatewayTask("pip", "Task links");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const destinations = [conversation.key];
+    onTestFinished(async () => {
+      await front.close();
+      await Promise.all(
+        destinations.map((key) =>
+          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
+        ),
+      );
+    });
+    const field = { id: "composer-field" };
+    const recipient = { id: `task-${lit(conversation.key)}` };
+    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
+      "gateway.identity.get",
+      {},
+    );
+    await pairWritingPhone(front.url);
+    await steps("open-task-link-composer", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor(recipient),
+      tap(recipient),
+      waitFor(field),
+    ]);
+    const cases = [
+      { posture: "folded", titles: ["Cedar", "Maple"] },
+      { posture: "upright", titles: ["Birch", "Alder"] },
+      { posture: "wide", titles: ["Aspen", "Willow"] },
+    ] as const;
+    try {
+      for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
+        if (canUnfold) await duoPosture(posture);
+        for (const [size, query] of [
+          ["default", titles[0]],
+          ["ax5", titles[1]],
+        ] as const) {
+          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+          const task = await gatewayTask("marlow", query);
+          destinations.push(task.key);
+          const row = { id: "composer-menu-row", text: lit(`${task.title}, Task, Marlow`) };
+          const remove = {
+            id: "composer-task-remove",
+            text: lit(`Remove task, ${task.title}`),
+          };
+          const sent = {
+            id: "thread-link-open",
+            text: lit(task.title),
+            childOf: { id: "turn-user" },
+          };
+          const words = "Use this task";
+          const chooseTask = [
+            typeInto(field.id, `${words} @${query}`),
+            waitFor(row, 60_000),
+            tap(row),
+            waitFor(remove),
+            see({ ...field, text: `${lit(words)} ?` }),
+          ];
+          const name = `task-picker-${posture}-${size}`;
+          await steps(`${name}-remove-and-add`, [
+            ...chooseTask,
+            tap(remove),
+            waitGone(remove),
+            ...chooseTask,
+          ]);
+          await shoot(`${name}-draft`);
+          await steps(`${name}-send`, [
+            tap({ id: "send" }),
+            waitGone(remove),
+            waitFor(sent, 90_000),
+            waitGone({ id: "outgoing" }, 90_000),
+          ]);
+          const expected = `${words}\n\n${taskLinkMarkdown(task, gatewayId)}`;
+          await until("the selected task went after the words", async () => {
+            const history = await gatewayCall<{
+              messages?: Array<{ role?: string; content: unknown }>;
+            }>("chat.history", { sessionKey: conversation.key, limit: 16 });
+            return history.messages?.some(
+              (message) => message.role === "user" && contentText(message.content) === expected,
+            );
+          });
+        }
+      }
+    } finally {
+      textSize("large");
+      if (canUnfold) await duoPosture("folded");
+    }
+  });
+
   it("F-070 F-071: on iPhone, paired with write, @ in a task's composer lists the bots and puts the chosen name where it was typed, and / at its start lists the gateway's commands, tagged, the chosen one a chip that stays with the draft", async () => {
     const { key } = await gatewayTask("marlow", "Menus check");
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
