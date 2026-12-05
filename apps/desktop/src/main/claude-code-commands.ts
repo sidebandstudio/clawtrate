@@ -65,8 +65,8 @@ type Kept = { change: ClaudeCodeChange; gatewayId: string; move: ClaudeCodeMove 
  */
 export class ClaudeCodeMoves {
   private readonly moves = new Map<string, Kept>();
-  /** Moves and Undos still going, by gateway: asking what stands waits for them. */
-  private readonly going = new Map<string, Set<Promise<unknown>>>();
+  /** Every move and Undo still going, settled or not: asking what stands waits for them. */
+  private going: Promise<void> = Promise.resolve();
   private readonly newId: () => string;
 
   constructor(newId: () => string = randomUUID) {
@@ -100,24 +100,17 @@ export class ClaudeCodeMoves {
     return [...latest.values()];
   }
 
-  /** Runs `work` as a move or Undo on that gateway: `settled` waits for it. */
-  async during<T>(gatewayId: string, work: () => Promise<T>): Promise<T> {
+  /** Runs `work` as a move or Undo: `settled` waits for it. */
+  during<T>(work: () => Promise<T>): Promise<T> {
     const going = work();
-    const settled = going.catch(() => {});
-    const all = this.going.get(gatewayId) ?? new Set();
-    this.going.set(gatewayId, all.add(settled));
-    try {
-      return await going;
-    } finally {
-      all.delete(settled);
-      if (all.size === 0 && this.going.get(gatewayId) === all) this.going.delete(gatewayId);
-    }
+    // Settled to nothing: what is waited for keeps no answer.
+    this.going = Promise.all([this.going, going.catch(() => {})]).then(() => {});
+    return going;
   }
 
-  /** Once no move or Undo on that gateway is going. */
-  async settled(gatewayId: string): Promise<void> {
-    for (let all = this.going.get(gatewayId); all?.size; all = this.going.get(gatewayId))
-      await Promise.all(all);
+  /** Once no move or Undo is going, one started meanwhile included. */
+  async settled(): Promise<void> {
+    for (let last; last !== this.going;) await (last = this.going);
   }
 }
 
@@ -170,13 +163,13 @@ export async function answerClaudeCodeCommand(
     here() && sameStamp(gatewayStamp(host.client.state.connection), command.stamp);
   if (command.type === "claudeCodeMoves") {
     if (gatewayId === null || !stillHere()) return [];
-    await host.moves.settled(gatewayId);
+    await host.moves.settled();
     return stillHere() ? host.moves.standing(gatewayId) : [];
   }
   if (gatewayId === null || !stillHere()) throw new Error(ELSEWHERE);
   if (command.type === "useClaudeCode") {
     const { botId, stamp } = command;
-    return host.moves.during(gatewayId, async () => {
+    return host.moves.during(async () => {
       const found = await host.check!().catch(() => null);
       if (!stillHere()) throw new Error(ELSEWHERE);
       if (found?.status !== "plan") throw new Error(NO_PLAN_NOW);
@@ -194,7 +187,7 @@ export async function answerClaudeCodeCommand(
   const kept = host.moves.get(command.id);
   if (!kept || kept.gatewayId !== gatewayId)
     throw new Error("This change wasn't made here, so there's nothing of it to put back.");
-  return host.moves.during(gatewayId, async () => {
+  return host.moves.during(async () => {
     const undone = await host.client.undoClaudeCode(kept.change, command.stamp);
     if (undone.restored) host.moves.forget(command.id);
     if (!stillHere()) throw new Error(ELSEWHERE);

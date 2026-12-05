@@ -788,7 +788,8 @@ export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
 /**
  * The moves the desktop host keeps for Undo (`ClaudeCodeMoves`), by the host's own id: each its
  * bot, the model ref and key it wrote, what was there before (at most
- * `MAX_CLAUDE_CODE_UNDO_CHARS` encoded) and the gateway it was made on.
+ * `MAX_CLAUDE_CODE_UNDO_CHARS` encoded), the gateway it was made on, and what the page is told of
+ * it (whether it applied, and the plan found).
  */
 const MODEL_KEY = `anthropic/${"m".repeat(128)}`;
 export const CLAUDE_CODE_MOVE_OWNERS: Record<string, Owner> = {
@@ -804,6 +805,7 @@ export const CLAUDE_CODE_MOVE_OWNERS: Record<string, Owner> = {
           before: null,
         },
         gatewayId: "g".repeat(ID),
+        move: { id: "0".repeat(36), botId: "b".repeat(64), applied: "unknown", plan: "enterprise" },
       }) +
       MAX_CLAUDE_CODE_UNDO_CHARS -
       jsonLength(null),

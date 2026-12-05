@@ -52,7 +52,7 @@ import type { ProgramRequest, ProgramResult } from "../src/setup/programs.ts";
 // here and never run, so a test can see that Claude Code's runner looks nothing up.
 const lookedUp = vi.hoisted(() => [] as number[]);
 vi.mock("../../../tools/dev-gateway/src/state-guard.ts", async (actual) => ({
-  ...(await actual<typeof import("../../../tools/dev-gateway/src/state-guard.ts")>()),
+  ...(await actual<Record<string, unknown>>()),
   processIdentity: (pid: number) => {
     lookedUp.push(pid);
     return { state: "unknown", reason: "not asked in this test" };
