@@ -46,6 +46,7 @@ import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
@@ -58,7 +59,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  useWindowDimensions: () => ({ scale: 3 }),
+  useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
@@ -89,6 +90,7 @@ const JOB = "Keeps my reading list.";
 
 afterEach(async () => {
   await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
+  dimensions.fontScale = 1;
 });
 
 describe("the account a new bot runs on", () => {
@@ -254,6 +256,14 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
+  it("F-035: at accessibility text sizes New bot leaves the picker clear of the keyboard", async () => {
+    const standard = await sheet("openai/model");
+    expect(standard.host("new-bot-name").props.autoFocus).toBe(true);
+    dimensions.fontScale = 3;
+    const large = await sheet("openai/model");
+    expect(large.host("new-bot-name").props.autoFocus).toBe(false);
+  });
+
   it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     const families = ["clawling", "shellfolk", "lantern"] as const;
