@@ -134,6 +134,8 @@ export type AccountParams = {
   claudelate: boolean;
   /** OpenAI also offers a sign-in the app's list doesn't hold, `openai/openai-passkey`. */
   passkey: boolean;
+  /** `nosignins=1`: the gateway offers no sign-in and takes no key. */
+  nosignins: boolean;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -229,6 +231,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     claude: params.get("claude"),
     claudelate: params.get("claudelate") === "1",
     passkey: params.get("passkey") === "1",
+    nosignins: params.get("nosignins") === "1",
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -339,6 +342,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   firstmsg: null,
   claude: null,
   claudelate: false,
+  nosignins: false,
   passkey: false,
   admin: null,
   bot: null,
@@ -854,6 +858,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
   if (params.catalog === "latepicker") return withLock({ ...own, models: [] }, params, now);
   if (params.catalog === "pickercut")
     return withLock({ ...own, modelsCut: [{ provider: "openai", total: 140 }] }, params, now);
+  if (params.nosignins) return withLock({ ...own, methods: [], keyProviders: [] }, params, now);
   return withLock(own, params, now);
 }
 

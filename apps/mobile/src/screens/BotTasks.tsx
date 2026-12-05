@@ -6,7 +6,7 @@
 // task offers its actions, and the bot's archived tasks are under the list,
 // where the connection writes (components/TaskActions.tsx).
 
-import type { Bot, ClawtrateState } from "@clawtrate/core";
+import { actionWords, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
@@ -192,11 +192,17 @@ export function BotTasks({
               <Txt
                 testID={`task-title-${redact(row.task.key)}`}
                 size={S["text-base"]}
+                weight="strong"
                 color={row.unread || row.state === "working" ? "text" : "text-muted"}
                 numberOfLines={stack ? undefined : 1}
               >
                 {redact(row.title)}
               </Txt>
+              {row.state === "waiting" && (
+                <Txt size={S["text-sm"]} color="warn">
+                  {actionWords.PHRASES.waitingForYou}
+                </Txt>
+              )}
               {stack && row.time !== "" && (
                 <Txt
                   testID={`task-time-${redact(row.task.key)}`}

@@ -241,7 +241,7 @@ export function Composer({
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
 }) {
-  const { client, send, redact, readOn, drafts, attached } = useRuntime();
+  const { client, send, redact, readOn, drafts, attached, sample } = useRuntime();
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
@@ -317,7 +317,7 @@ export function Composer({
   const hasContent =
     text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
-  const attaches = taskKey !== null && named(draftKey);
+  const attaches = !sample && taskKey !== null && named(draftKey);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const told = useRef<Map<string, string> | null>(null);
@@ -362,7 +362,12 @@ export function Composer({
       ? Math.min(selection.end, text.length)
       : null;
   const typed =
-    focused && !closed && caret !== null && named(draftKey) && sameStamp(opened, connection)
+    !sample &&
+    focused &&
+    !closed &&
+    caret !== null &&
+    named(draftKey) &&
+    sameStamp(opened, connection)
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
@@ -632,15 +637,18 @@ export function Composer({
             ...(replyTo ? { replyToId: replyTo } : {}),
           });
         });
-        held.sent(taskKey, messageId);
-        const said =
-          as.mode === "hold"
-            ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-            : as.mode === "queue"
-              ? O.queued
-              : first;
-        say(said);
-        told.current!.set(messageId, said);
+        if (sample) held.release();
+        else {
+          held.sent(taskKey, messageId);
+          const said =
+            as.mode === "hold"
+              ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
+              : as.mode === "queue"
+                ? O.queued
+                : first;
+          say(said);
+          told.current!.set(messageId, said);
+        }
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else {
         say(first);
@@ -794,7 +802,7 @@ export function Composer({
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
-  const items = taskKey !== null ? sendMenu(view, attach.count > 0) : [];
+  const items = !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {

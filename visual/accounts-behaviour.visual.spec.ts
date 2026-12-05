@@ -506,6 +506,41 @@ test("F-474: Connect an account is a grid of providers, each named, reached by k
   });
 });
 
+test("F-474: a plan a team or organisation may pay past its allowance for says so on its own sign-in screen, in one grey line; another plan's doesn't", async ({
+  page,
+}) => {
+  const TEAM_BILLED =
+    "If your plan belongs to a team or organisation, usage past its allowance may be billed to them.";
+  await openFixture(page, ADMIN, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  const line = newBot(page).getByTestId("team-billed");
+  const back = () => newBot(page).getByRole("button", { name: "Back to sign-in methods" }).click();
+  // GitHub Copilot's two ways, each on its own sign-in screen; Back goes to its ways.
+  await grid.getByRole("button", { name: /^GitHub Copilot/ }).click();
+  for (const way of ["github-copilot/github-copilot", "github-copilot/github-copilot-enterprise"]) {
+    await newBot(page).locator(`[data-method="${way}"]`).click();
+    await expect(line).toHaveText(TEAM_BILLED);
+    await expect(line).toHaveClass(/\bb-hint\b/);
+    await back();
+  }
+  // Its ways screen, before a way is chosen, has none.
+  await expect(line).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Back to providers" }).click();
+  // OpenCode Go's one way, which its tile starts at once.
+  await grid.getByRole("button", { name: /^OpenCode Go/ }).click();
+  await expect(line).toHaveText(TEAM_BILLED);
+  await back();
+  // Another plan's sign-in screen has no such line.
+  await grid.getByRole("button", { name: /^OpenAI/ }).click();
+  await newBot(page).locator('[data-method="openai/openai"]').click();
+  await expect(newBot(page).getByRole("heading", { level: 2 })).toContainText("Sign in");
+  await expect(line).toHaveCount(0);
+});
+
 test("F-474 #932: the shipped Claude tile offers only the key and saves no setup command history", async ({
   page,
 }) => {

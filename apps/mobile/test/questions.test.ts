@@ -349,9 +349,7 @@ describe("a folded card (F-113, F-302)", () => {
         settledLines(card({ status }), state ? { state, outcomeKnown: true } : undefined),
       );
     expect(note("dismissed")).toBe("Which route should I plan for Saturday? Dismissed.");
-    expect(note("expired")).toBe(
-      "Which route should I plan for Saturday? Expired without an answer.",
-    );
+    expect(note("expired")).toBe(`Which route should I plan for Saturday? ${CLOSED_UNKNOWN}.`);
     expect(note("cancelled")).toBe(
       "Which route should I plan for Saturday? Cancelled: you stopped the run.",
     );
@@ -556,7 +554,6 @@ describe("rows while a task waits for an answer (F-292)", () => {
     const row = homeModel(state([asking]), {}, 100).rows[0]!;
     expect(row).toMatchObject({
       preview: "Waiting for you: a question",
-      waiting: true,
       state: "waiting",
     });
     expect(row.spoken).toBe("Otto, waiting for you, 1 task");
@@ -566,10 +563,11 @@ describe("rows while a task waits for an answer (F-292)", () => {
 
   it("not while the connection is down, nor for an approval this phone shows no card for", () => {
     const offline = homeModel(state([asking], "disconnected"), {}, 100).rows[0]!;
-    expect([offline.waiting, offline.state]).toEqual([false, null]);
+    expect(offline.state).toBeNull();
+    expect(offline.preview).not.toMatch(/waiting for you/i);
     expect(taskRows([asking], {}, 100, false)[0]!.state).toBeNull();
     const approval = { ...asking, waitingFor: "approval" as const };
-    expect(homeModel(state([approval]), {}, 100).rows[0]!.waiting).toBe(false);
+    expect(homeModel(state([approval]), {}, 100).rows[0]!.preview).not.toMatch(/waiting for you/i);
   });
 });
 

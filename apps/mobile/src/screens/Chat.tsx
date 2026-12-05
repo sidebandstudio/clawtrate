@@ -123,7 +123,12 @@ import {
   type ActionCards,
   type Column,
 } from "../components/ActionCard.tsx";
-import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
+import {
+  AskedLine,
+  LateQuestionCard,
+  QuestionCard,
+  type FieldRow,
+} from "../components/QuestionCard.tsx";
 import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -890,6 +895,7 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   // A task opens at its start. The main conversation starts by following its latest message.
@@ -1123,7 +1129,12 @@ export function Chat({
     (task.status === "waiting" && task.waitingFor === "question") ||
       (transcript !== undefined && cardToShow(transcript) !== null),
   );
-  const shownCard = transcript ? cardToShow(transcript) : null;
+  const pendingCard = transcript ? cardToShow(transcript) : null;
+  const lateCard = shownRows.find(
+    (row) => row.kind === "late-question" && row.card.state === "open",
+  );
+  const shownCard =
+    pendingCard !== null ? `question:${pendingCard}` : lateCard ? rowKey(lateCard) : null;
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // A message opened from Search (search.md §9), or the card a Messaged card opened this chat at,
@@ -1143,7 +1154,10 @@ export function Chat({
     if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
   }, [ringRow]);
   const hasConversation =
-    items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
+    items > 0 ||
+    rows.some((row) =>
+      ["bot", "outgoing", "question", "late-question", "asked"].includes(row.kind),
+    );
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -1279,7 +1293,7 @@ export function Chat({
   }, [at, arrive]);
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
-    const key = shownCard === null ? null : `question:${shownCard}`;
+    const key = shownCard;
     if (!bringCard.current || key === null || !boxes.current.has(key) || extent.current.view === 0)
       return;
     bringCard.current = false;
@@ -1531,9 +1545,11 @@ export function Chat({
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
             row.kind === "question" ||
+            row.kind === "late-question" ||
             row.kind === "asked" ||
             row.kind === "turn-error" ||
             previous?.kind === "question" ||
+            previous?.kind === "late-question" ||
             previous?.kind === "asked" ||
             previous?.kind === "turn-error";
           return (
@@ -1560,6 +1576,17 @@ export function Chat({
                   opened={opened}
                   wait={wait}
                   run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                  onFieldFocus={fieldFocused}
+                />
+              ) : row.kind === "late-question" ? (
+                <LateQuestionCard
+                  card={row.card}
+                  sessionId={transcript?.sessionId ?? null}
+                  botName={bot.name}
+                  taskKey={task.key}
+                  connection={state.connection}
+                  opened={opened}
+                  wait={wait}
                   onFieldFocus={fieldFocused}
                 />
               ) : row.kind === "asked" ? (
@@ -2010,7 +2037,7 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {writes && (
+        {hasComposer && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -2041,7 +2068,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
-      {!writes && (
+      {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"
           style={{ flexGrow: 0, maxHeight: "35%" }}
