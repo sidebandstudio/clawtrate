@@ -40,7 +40,7 @@
     - menuitem "Move up"
     - menuitem "Move down"
     - separator
-    - menuitem "Copy conversation ID"
+    - menuitem "Copy link"
     - separator
     - menuitem "Hide from sidebar"
     - separator
