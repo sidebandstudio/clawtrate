@@ -47,6 +47,11 @@ import {
   loadT3Code,
   openClawAtLeast,
   T3_SERVER,
+  taskLinkMarkdown,
+  threadLinkHref,
+  threadLinkMarkdown,
+  THREAD_LINK_PREFIX,
+  THREAD_LINK_WORDS,
   type AvatarChoice,
 } from "@clawtrate/core";
 import {
@@ -7126,6 +7131,132 @@ describe("the iOS app", () => {
     } finally {
       await front?.close();
       await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-670 F-671: on iPhone, a copied task link appears in chat and opens the task", async () => {
+    const destination = await gatewayTask("marlow", "Backup schedule");
+    const conversation = await gatewayTask("pip", "Links in chat");
+    const removed = await gatewayTask("marlow", "Old router setup");
+    await gatewayCall("sessions.delete", { key: removed.key, deleteTranscript: true });
+    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
+      "gateway.identity.get",
+      {},
+    );
+    const expected = taskLinkMarkdown(destination, gatewayId)!;
+    const gone = threadLinkMarkdown({ gateway: gatewayId, key: removed.key }, removed.title)!;
+    const elsewhere = threadLinkMarkdown(
+      { gateway: "f".repeat(64), key: destination.key },
+      "Trip plan",
+    )!;
+    const reply = threadLinkMarkdown({ gateway: gatewayId, key: destination.key }, "Backups")!;
+    const openChip = { id: "thread-link-open", text: lit(destination.title) };
+    const sentChip = { ...openChip, childOf: { id: "turn-user" } };
+    const latest = { id: "jump-to-latest" };
+    const taskRow = { id: `task-${lit(destination.key)}` };
+    const here = { id: "task-line", text: lit(conversation.title) };
+    const goneChip = {
+      id: "thread-link-gone",
+      text: lit(`${removed.title}, ${THREAD_LINK_WORDS.gone}`),
+    };
+    const otherChip = {
+      id: "thread-link-elsewhere",
+      text: lit(`Trip plan, ${THREAD_LINK_WORDS.elsewhere}`),
+    };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    try {
+      await pairWritingPhone(front.url);
+      const bot = { id: "bot-marlow" };
+      const mainHref = threadLinkHref({
+        gateway: gatewayId,
+        key: botMainConversationKey("marlow", []),
+      });
+      setPasteboard("before copying the main task link", "Empty clipboard check");
+      await steps("thread-link-main-copy", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor(bot),
+        { longPressOn: bot },
+        waitFor("Copy link", 10_000),
+        tap("Copy link"),
+        waitGone("Copy link", 10_000),
+      ]);
+      await until("the bot's main task link is on the pasteboard", async () =>
+        pasteboard().endsWith(`(${mainHref})`),
+      );
+      await steps("thread-link-copy-menu", [
+        ...openBotTasks("marlow"),
+        waitFor(taskRow),
+        { longPressOn: taskRow },
+        waitFor("Copy link", 10_000),
+      ]);
+      await shoot("thread-link-task-sheet");
+      setPasteboard("before copying the task link", "Empty clipboard check");
+      await steps("thread-link-copy", [tap("Copy link"), waitGone("Copy link", 10_000)]);
+      await until("the task's link is on the pasteboard", async () => pasteboard() === expected);
+      const field = { id: "composer-field" };
+      const recipient = { id: `task-${lit(conversation.key)}` };
+      await steps("thread-link-send", [
+        ...backToBots(),
+        waitFor({ id: "bot-pip" }),
+        ...openBotTasks("pip"),
+        waitFor(recipient),
+        tap(recipient),
+        waitFor(field),
+        tap(field),
+        still,
+        {
+          repeat: {
+            times: 4,
+            while: { notVisible: "Paste" },
+            commands: [{ longPressOn: field }, still],
+          },
+        },
+        waitFor("Paste", 15_000),
+        tap("Paste"),
+        waitFor({ ...field, text: `.*${lit(THREAD_LINK_PREFIX)}.*` }, 15_000),
+        tap({ id: "send" }),
+        waitFor(openChip, 90_000),
+        waitGone({ id: "outgoing" }, 90_000),
+      ]);
+      await until("the copied link was saved as message text", async () => {
+        const history = await gatewayCall<{
+          messages?: Array<{ role?: string; content: unknown }>;
+        }>("chat.history", { sessionKey: conversation.key, limit: 10 });
+        return history.messages?.some(
+          (message) => message.role === "user" && contentText(message.content) === expected,
+        );
+      });
+      // Reopen from the list so the transcript is clear of the keyboard in either phone form.
+      await steps("thread-link-return-to-sent-message", [
+        tap({ id: "back" }),
+        waitFor(recipient),
+        tap(recipient),
+        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
+        waitFor(sentChip),
+      ]);
+      await shoot("thread-link-sent");
+      await inject(conversation.key, `${reply}\n\n${gone}\n\n${elsewhere}`);
+      await steps("thread-link-reply", [
+        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
+        waitFor(goneChip),
+        see(otherChip),
+        tap(goneChip),
+        tap(otherChip),
+        see(here),
+      ]);
+      await shoot("thread-link-reply");
+      await steps("thread-link-open", [
+        { runFlow: { when: { notVisible: sentChip }, commands: [scrollTo(sentChip, "UP")] } },
+        tap(sentChip),
+        waitFor({ id: "task-line", text: lit(destination.title) }),
+      ]);
+    } finally {
+      await front.close();
+      await Promise.all(
+        [destination, conversation].map(({ key }) =>
+          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
+        ),
+      );
     }
   });
 

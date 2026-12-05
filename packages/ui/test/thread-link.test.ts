@@ -12,7 +12,8 @@ import {
 } from "@clawtrate/core";
 import { Markdown } from "../src/Markdown.tsx";
 import { linkOffered } from "../src/task-menu.ts";
-import { listedThreads, ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
+import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
+import { listedThreads } from "../src/thread-links.ts";
 
 const GATEWAY = "0123456789abcdef".repeat(4);
 const KEY = "agent:pip:dashboard:5e1f0c2a-7b3d-4e8f-9a6b-1c2d3e4f5a6b";
