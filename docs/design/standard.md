@@ -14,7 +14,7 @@ The one list every screen is built and checked against, on the desktop and the i
 
 ## Buttons
 
-8. A button looks like a button at rest. Its fill shows against the surface it sits on. It is never words in the colour of the text around it.
+8. A button looks like a button at rest. Its fill shows against the surface it sits on. A button with no fill is allowed in three places: beside a filled or grey button in the same row; in a bar of controls; and on a screen centred as a whole, as a lesser choice under its main buttons. On a card it never stands alone, and never sits under or beside a sentence of its own colour.
 9. One filled button on a card or a screen: the one thing it asks for. The others are grey pills. A link stays a link.
 10. A row that opens a page ends in a chevron. An action is a word on a button.
 11. A button's wrapped label is centred.
