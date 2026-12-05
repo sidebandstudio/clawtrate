@@ -93,6 +93,20 @@ describe("F-589: the Update OpenClaw button", () => {
     expect(part({})).toContain("OpenClaw 2026.11.6 is out.");
   });
 
+  it("is the page's one filled button only when the app's own Restart or Download isn't (filledUpdate)", () => {
+    const button = (filled: boolean) =>
+      /<button[^>]*>Update OpenClaw to 2026\.11\.6<\/button>/.exec(
+        render(
+          createElement(UpdatesWithOpenClawView, {
+            state: { ...initialState, connection },
+            filled,
+          }),
+        ),
+      )?.[0];
+    expect(button(true)).toContain('data-variant="primary"');
+    expect(button(false)).not.toContain("data-variant");
+  });
+
   it("F-589: is not offered without a newer OpenClaw, on a host that only reads, or while not connected", () => {
     const none = { connection: { ...connection, openclawUpdate: null } };
     expect(part(none)).toBe("");

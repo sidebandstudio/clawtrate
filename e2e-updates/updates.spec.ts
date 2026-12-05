@@ -311,15 +311,18 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   const { page, server, filePath, body, manifest, resume, rendererRequests } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".updates-section dd").last();
+  const line = page.getByTestId("update-line");
   await expect(line).toHaveText("Not checked yet.");
-  await expect(page.getByText("Checks 127.0.0.1 for a newer build.")).toBeVisible();
+  // Where it checks is a standing fact in Build details, and what Check for Updates is described by.
+  await expect(page.getByRole("button", { name: "Check for Updates" })).toHaveAccessibleDescription(
+    "Checks 127.0.0.1 for a newer build.",
+  );
   await expect(page.getByText("Clawtrate 0.1.0", { exact: false }).first()).toBeVisible();
   await expect(page.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   expect(server.requests).toEqual([]);
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toHaveText("Clawtrate 1.1.0 is offered by the update source.");
+  await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual(["/stable"]);
   // F-554: what the update adds is asked for once, after the feed answered; this
   // server has none, so the pane lists nothing and the offer stands.
@@ -370,7 +373,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   rmSync(hold);
   // Windows reads the file back in PowerShell, which first compiles its C# helper.
   await expect(line).toHaveText(
-    "Clawtrate 1.1.0 is downloaded, and its size and checksum match the update source. Ready to install.",
+    "Clawtrate 1.1.0 is downloaded and checked. Ready to install.",
     longWait(checkWait),
   );
   await expect(page.getByRole("button", { name: "Restart to Update" })).toBeVisible();
@@ -404,7 +407,7 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   );
   server.route(filePath, (_req, res) => res.end(body));
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toHaveText("Clawtrate 1.1.0 is offered by the update source.");
+  await expect(line).toHaveText("Clawtrate 1.1.0 is available.");
   expect(feedRequests(server)).toEqual([
     "/stable",
     filePath,
@@ -506,9 +509,7 @@ for (const stage of ["check", "download"] as const) {
       writeFileSync(join(profile, "hold-choice"), "");
       if (stage === "download") writeFileSync(join(profile, "refuse-choice"), "");
       await nightly.click();
-      const pending = page
-        .locator(".b-hint")
-        .filter({ hasText: "Saving Beta as the update track…" });
+      const pending = page.getByText("Saving Beta as the update track…", { exact: true });
       await expect(pending).toBeVisible();
       await expect(stable).toBeChecked();
       await expect(check).toHaveCount(0);
@@ -593,7 +594,7 @@ test("F-231: a stale check or download reconciles the screen without contacting 
   const { page, profile, server, manifest } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   const check = page.getByRole("button", { name: "Check for Updates" });
   const download = page.getByRole("button", { name: "Download", exact: true });
   const hold = join(profile, "hold-events");
@@ -639,22 +640,23 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
     if (version.includes("-beta.")) {
       await expect(facts).toContainText(`Clawtrate ${version}`);
       await expect(facts).toContainText("This copy is a Beta build.");
-    } else await expect(facts).toHaveText(`VersionClawtrate Beta · ${version}`);
+    } else
+      await expect(page.getByTestId("update-version")).toHaveText(`Clawtrate Beta · ${version}`);
     return page;
   };
   const check = async (page: Page, offered: string) => {
     server.route("/nightly", json({ ...manifest, track: "nightly", version: offered }));
     await page.getByRole("button", { name: "Check for Updates" }).click();
   };
-  const line = (page: Page) => page.locator(".update-result dd");
+  const line = (page: Page) => page.getByTestId("update-line");
   resume();
   // Old to new: the installed dated beta takes 0.2.0 and downloads it.
   let page = await open("0.1.1-beta.20261124.2");
   await check(page, "0.2.0");
-  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.0 is offered by the update source.");
+  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.0 is available.");
   await page.getByRole("button", { name: "Download", exact: true }).click();
   await expect(line(page)).toHaveText(
-    "Clawtrate Beta · 0.2.0 is downloaded, and its size and checksum match the update source. Ready to install.",
+    "Clawtrate Beta · 0.2.0 is downloaded and checked. Ready to install.",
     longWait(checkWait),
   );
   expect(feedRequests(server)).toEqual(["/nightly", filePath]);
@@ -671,7 +673,7 @@ test("F-231 F-559 F-561: a dated beta updates to a three-numbered Beta build, wh
   await expect(line(page)).toContainText("No newer version was offered for this build");
   // New to new.
   await check(page, "0.2.1");
-  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.1 is offered by the update source.");
+  await expect(line(page)).toHaveText("Clawtrate Beta · 0.2.1 is available.");
   expect(feedRequests(server)).toEqual([
     "/nightly",
     filePath,
@@ -685,7 +687,7 @@ test("F-231: an older Check on the same track preserves the verified download", 
   const { page, profile, server, filePath, body, resume } = desktopApp;
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
-  const line = page.locator(".update-result dd");
+  const line = page.getByTestId("update-line");
   writeFileSync(join(profile, "hold-events"), "");
   const {
     snapshot: { state: offer },
@@ -705,7 +707,10 @@ test("F-231: an older Check on the same track preserves the verified download", 
   await expect(line).toHaveText("Not checked yet.");
   expect(feedRequests(server)).toEqual(["/stable", filePath]);
   await page.getByRole("button", { name: "Check for Updates" }).click();
-  await expect(line).toContainText("its size and checksum match the update source.");
+  // Ready to install where Restart is offered; otherwise the line keeps the size and checksum.
+  await expect(line).toContainText(
+    /downloaded and checked\. Ready to install\.|its size and checksum match the update source\./,
+  );
   await expect(page.getByRole("button", { name: /^(Check for Updates|Download)$/ })).toHaveCount(0);
   expect(
     await page.evaluate(() =>
@@ -736,7 +741,7 @@ if (process.platform !== "win32")
       await page.getByRole("button", { name: "Updates", exact: true }).click();
       chmodSync(profile, 0o770);
       await page.getByRole("button", { name: "Check for Updates" }).click();
-      const line = page.locator(".update-result dd");
+      const line = page.getByTestId("update-line");
       const notice = page
         .locator(".update-result")
         .getByText("Couldn't prepare update storage on this device.", { exact: true });
@@ -751,7 +756,7 @@ if (process.platform !== "win32")
       expect(server.requests).toEqual([]);
       chmodSync(profile, mode);
       await retry.click();
-      await expect(line).toContainText("is offered by the update source.");
+      await expect(line).toContainText("is available.");
       await expect(notice).toHaveCount(0);
       expect(feedRequests(server)).toEqual(["/stable"]);
     } finally {
@@ -1040,9 +1045,7 @@ test.describe("unsigned build", () => {
     await openUpdates(page);
     expect(server.requests).toEqual([]);
     await page.getByRole("button", { name: "Check for Updates" }).click();
-    await expect(page.locator(".update-result dd")).toHaveText(
-      "Clawtrate 1.1.0 is offered by the update source.",
-    );
+    await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
     await expect(page.locator(".b-note")).toContainText("This build can't install updates itself.");
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
@@ -1050,9 +1053,7 @@ test.describe("unsigned build", () => {
     await expect(check).toHaveAccessibleDescription("Checks 127.0.0.1 for a newer build.");
     await check.click();
     await expect.poll(() => feedRequests(server)).toEqual(["/stable", "/stable"]);
-    await expect(page.locator(".update-result dd")).toHaveText(
-      "Clawtrate 1.1.0 is offered by the update source.",
-    );
+    await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
   });
 });
 
@@ -1102,7 +1103,7 @@ test.describe("installer refusals", () => {
           )
           .toBe(reason),
       );
-      await expect(page.locator(".update-result dd")).toContainText(
+      await expect(page.getByTestId("update-line")).toContainText(
         reason === "artifact-changed"
           ? "Couldn't verify the saved update again."
           : "its size and checksum match",

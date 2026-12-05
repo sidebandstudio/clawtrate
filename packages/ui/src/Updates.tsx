@@ -1,6 +1,6 @@
 import type { DesktopUpdateSnapshot, UpdateInspectionFailure, UpdateTrack } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText, selectContents, type CopyResult } from "./clipboard.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import {
@@ -56,12 +56,32 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
   }
 }
 
+type UpdateAction = "Check for Updates" | "Try again" | "Download" | "Restart to Update";
+
+/** The app's own update action as the card shows it: none without a track to act on. */
+export function shownUpdateAction(
+  s: DesktopUpdateSnapshot | null,
+  pending: UpdateTrack | null,
+): UpdateAction | null {
+  if (!s) return null;
+  const { action } = updateRow(s, pending);
+  return action && s.selectedTrack ? action : null;
+}
+
+/**
+ * The page's one filled button (Settings, Updates): "Restart to Update", else "Download", else
+ * OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
+ */
+export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw" {
+  return appAction === "Restart to Update" || appAction === "Download" ? "app" : "openclaw";
+}
+
 function updateRow(
   s: DesktopUpdateSnapshot,
   pending: UpdateTrack | null,
 ): {
   line: string;
-  action?: "Check for Updates" | "Try again" | "Download" | "Restart to Update" | undefined;
+  action?: UpdateAction | undefined;
 } {
   const { state } = s;
   const source = sourceFor(s);
@@ -96,7 +116,7 @@ function updateRow(
     }
     case "offered":
       return {
-        line: `Clawtrate ${offered(state.version)} is offered by the update source.`,
+        line: `Clawtrate ${offered(state.version)} is available.`,
         action: downloadBlocked(s.install) ? "Check for Updates" : "Download",
       };
     case "downloading":
@@ -127,7 +147,7 @@ function updateRow(
         return { line: refusalLine(s.install.reason), action: "Check for Updates" };
       if (restartCapability(s))
         return {
-          line: `Clawtrate ${offered(state.version)} is downloaded, and its size and checksum match the update source. Ready to install.`,
+          line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
           action: "Restart to Update",
         };
       return {
@@ -256,29 +276,50 @@ function WhatsNew({
 }
 
 /** The running build's date and commit, for support (F-561), closed until opened. */
-function BuildDetails({ build }: { build: NonNullable<DesktopUpdateSnapshot["build"]> }) {
+/**
+ * Build details, one level down from the card's first row: the standing facts about this copy and
+ * where it looks for updates, and the build's date and commit for support. Shown whenever it has
+ * one of them.
+ */
+function BuildDetails({
+  build,
+  facts,
+}: {
+  build: DesktopUpdateSnapshot["build"];
+  facts: ReadonlyArray<{ id?: string; text: string }>;
+}) {
+  if (!build && facts.length === 0) return null;
   return (
     <details className="b-disclosure build-details" data-testid="build-details">
       <summary>
         <ChevronIcon />
         Build details
       </summary>
-      <dl className="facts">
-        {build.releaseDate && (
-          <div>
-            <dt>Built</dt>
-            <dd className="b-wrap-value">{build.releaseDate.slice(0, 16).replace("T", " ")} UTC</dd>
-          </div>
-        )}
-        {build.commit && (
-          <div>
-            <dt>Commit</dt>
-            <dd className="b-wrap-value">
-              <code>{build.commit}</code>
-            </dd>
-          </div>
-        )}
-      </dl>
+      {facts.map((fact) => (
+        <p key={fact.text} id={fact.id} className="build-fact">
+          {fact.text}
+        </p>
+      ))}
+      {build && (
+        <dl className="facts">
+          {build.releaseDate && (
+            <div>
+              <dt>Built</dt>
+              <dd className="b-wrap-value">
+                {build.releaseDate.slice(0, 16).replace("T", " ")} UTC
+              </dd>
+            </div>
+          )}
+          {build.commit && (
+            <div>
+              <dt>Commit</dt>
+              <dd className="b-wrap-value">
+                <code>{build.commit}</code>
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
     </details>
   );
 }
@@ -306,11 +347,9 @@ export function Updates({
   if (!s)
     return (
       <div className="updates-section">
-        {/* The line's and the install notice's places: the card, and the status row in it, stay
-            the same nodes when the settings are read, so focus on the row survives. */}
-        {null}
-        {null}
-        <div className="facts settings-card updates-card">
+        {/* The card, its status row and its last row are keyed: they stay the same nodes when the
+            settings are read, so focus on any of them survives. */}
+        <div key="card" className="facts settings-card updates-card">
           <div
             key="result"
             className="update-result settings-card-row"
@@ -333,7 +372,7 @@ export function Updates({
               </button>
             )}
           </div>
-          {last}
+          <Fragment key="last">{last}</Fragment>
         </div>
       </div>
     );
@@ -389,10 +428,48 @@ export function Updates({
       ? `The next check asks the ${names[s.selectedTrack]} source.`
       : null;
   const tracks = source && s.tracks.length === 2;
+  // The background-download switch; where it shows, "Downloads …" is its line, not the first row's.
+  const backgroundSwitch = !!source && !downloadBlocked(s.install);
+  const shownAction = action && s.selectedTrack ? action : null;
+  const filled = filledUpdate(shownAction) === "app";
+  const downloadsLine =
+    shownAction === "Download" && state.kind === "offered" && s.selectedTrack
+      ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
+      : null;
+  // Standing facts, one level down in Build details: what this copy is, where it looks, and that
+  // a ready download matched the source.
+  const runningTrackFact =
+    s.runningVersion &&
+    s.runningTrack &&
+    versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion
+      ? `This copy is a ${names[s.runningTrack]} build.`
+      : null;
+  // Where it checks, in the states that said so on the first row: never beside a Download, whose
+  // file comes from elsewhere, nor while a track is being chosen.
+  const sourceFact =
+    shownAction && shownAction !== "Restart to Update" && !downloadsLine
+      ? `Checks ${source} for a newer build.`
+      : null;
+  const checkedFact =
+    state.kind === "verified" && restartCapability(s)
+      ? "The download's size and checksum match the update source."
+      : null;
+  const facts = [
+    ...(runningTrackFact ? [{ text: runningTrackFact }] : []),
+    ...(sourceFact ? [{ id: "update-source-fact", text: sourceFact }] : []),
+    ...(checkedFact ? [{ text: checkedFact }] : []),
+  ];
+  // What the action button is described by: the Downloads line, or else where it checks.
+  const describedBy =
+    shownAction === "Restart to Update"
+      ? undefined
+      : downloadsLine
+        ? "update-source"
+        : sourceFact
+          ? "update-source-fact"
+          : undefined;
   return (
     <div className="updates-section">
-      {/* Under the card's label: the track and the switch both apply here, and often neither shows. */}
-      <p className="b-hint updates-applies">Applies on this device.</p>
       {installNotice && (
         <div className="b-note" data-tone="warn">
           <WarnIcon />
@@ -406,7 +483,7 @@ export function Updates({
           )}
         </div>
       )}
-      <div className="facts settings-card updates-card">
+      <div key="card" className="facts settings-card updates-card">
         {/* This build, where its updates stand, and the one thing to do about it. */}
         <div
           key="result"
@@ -422,12 +499,6 @@ export function Updates({
                 ? `Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)}`
                 : "Clawtrate"}
             </span>
-            {/* A label that names Beta already needs no line saying so. */}
-            {s.runningVersion &&
-              s.runningTrack &&
-              versionLabel(s.runningVersion, s.runningTrack) === s.runningVersion && (
-                <small>This copy is a {names[s.runningTrack]} build.</small>
-              )}
             <small className="update-status-line" data-testid="update-line">
               {line}
             </small>
@@ -443,23 +514,21 @@ export function Updates({
             {notice && !pending && <small>{notice}</small>}
             {attempt && <small>{attempt}</small>}
             {message && <small>{message}</small>}
-            {action && s.selectedTrack && action !== "Restart to Update" && (
+            {downloadsLine && !backgroundSwitch && (
               <small id="update-source" className="update-source">
-                {action === "Download" && state.kind === "offered"
-                  ? `Downloads Clawtrate ${versionLabel(state.version, s.selectedTrack)}, only when you choose to.`
-                  : `Checks ${source} for a newer build.`}
+                {downloadsLine}
               </small>
             )}
           </div>
-          {action && s.selectedTrack && (
+          {shownAction && (
             <button
               ref={focusResultOnRemoval}
               key={action}
               type="button"
               className="button"
               aria-disabled={working || undefined}
-              data-variant={action === "Restart to Update" ? "primary" : undefined}
-              aria-describedby={action === "Restart to Update" ? undefined : "update-source"}
+              data-variant={filled ? "primary" : undefined}
+              aria-describedby={describedBy}
               onClick={() => {
                 if (working) return;
                 if (capability) setConfirmId(capability.offerId);
@@ -516,12 +585,17 @@ export function Updates({
           </div>
         )}
         {/* Not where Download itself is withheld: nothing would install what it fetched. */}
-        {source && !downloadBlocked(s.install) && (
+        {backgroundSwitch && (
           <div className="settings-card-row background-download">
             <span className="settings-card-text">
               <span className="settings-card-title" id="background-download-label">
                 Download updates in the background
               </span>
+              {downloadsLine && (
+                <small id="update-source" className="update-source">
+                  {downloadsLine}
+                </small>
+              )}
             </span>
             <button
               type="button"
@@ -542,11 +616,11 @@ export function Updates({
             open={index === 0}
           />
         ))}
-        {s.build && <BuildDetails build={s.build} />}
+        <BuildDetails build={s.build} facts={facts} />
         {s.whatsNew?.running && (
           <WhatsNew title="What's new in this build" lines={s.whatsNew.running} />
         )}
-        {last}
+        <Fragment key="last">{last}</Fragment>
       </div>
       {confirm && state.kind === "verified" && (
         <Confirm

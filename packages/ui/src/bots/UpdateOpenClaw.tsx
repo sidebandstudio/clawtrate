@@ -83,7 +83,14 @@ function runHere(state: ClawtrateState): UpdateRunView | null {
  * the gateway where updating stands (reads only), as opening Settings › Gateway did before. Never
  * on each connect: `update.status` reads the gateway's state database.
  */
-export function UpdatesWithOpenClaw({ app }: { app: ReactNode }) {
+export function UpdatesWithOpenClaw({
+  app,
+  filled = true,
+}: {
+  app: ReactNode;
+  /** Whether the offer's button is the page's one filled button (`filledUpdate`). */
+  filled?: boolean;
+}) {
   const state = useClawtrateState();
   const send = useCommand();
   const { connection } = state;
@@ -91,7 +98,7 @@ export function UpdatesWithOpenClaw({ app }: { app: ReactNode }) {
   useEffect(() => {
     if (asks) void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [asks, send, connection.gatewayId, connection.connectedAt]);
-  return <UpdatesWithOpenClawView state={state} app={app} />;
+  return <UpdatesWithOpenClawView state={state} app={app} filled={filled} />;
 }
 
 /**
@@ -101,13 +108,15 @@ export function UpdatesWithOpenClaw({ app }: { app: ReactNode }) {
 export function UpdatesWithOpenClawView({
   state,
   app = null,
+  filled = true,
 }: {
   state: ClawtrateState;
   app?: ReactNode;
+  filled?: boolean;
 }) {
   // Where focus goes when the button it came from gives way to the run's line.
   const place = useRef<HTMLDivElement>(null);
-  const content = useUpdatePart(state, place);
+  const content = useUpdatePart(state, place, filled);
   if (content === null && app === null) return null;
   // A run's own line names its versions, and one on another gateway names none.
   const version = runHere(state)
@@ -150,7 +159,11 @@ export function UpdatesWithOpenClawView({
 }
 
 /** What the OpenClaw section shows for this state, or null when it shows nothing. */
-function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | null>): ReactNode {
+function useUpdatePart(
+  state: ClawtrateState,
+  place: RefObject<HTMLDivElement | null>,
+  filled: boolean,
+): ReactNode {
   const { info } = useBridge();
   const send = useCommand();
   const connection = state.connection;
@@ -250,12 +263,12 @@ function useUpdatePart(state: ClawtrateState, place: RefObject<HTMLDivElement | 
           </p>
         )}
       </div>
-      {/* The page's one filled button, when an update is ready. */}
+      {/* The page's one filled button, unless the app's own Restart or Download is (`filledUpdate`). */}
       {!info.readOnly && connected && (
         <button
           type="button"
           className="button"
-          data-variant="primary"
+          data-variant={filled ? "primary" : undefined}
           disabled={updating.starting}
           onClick={() => setConfirming(gatewayStamp(connection))}
         >

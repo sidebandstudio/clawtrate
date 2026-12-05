@@ -29,79 +29,108 @@ declare global {
   }
 }
 
+/** The fixture's update reading, held: its first read and command replies wait for the test. */
+const holdUpdateReads = () => {
+  Object.defineProperty(window, "clawtrateFixture", {
+    configurable: true,
+    set(bridge: { desktopUpdates: DesktopUpdates }) {
+      Object.defineProperty(window, "clawtrateFixture", { configurable: true, value: bridge });
+      const listeners = new Set<(s: DesktopUpdateSnapshot) => void>();
+      const first = Promise.withResolvers<DesktopUpdateSnapshot>();
+      const commands = new Map<string, (reply: DesktopUpdateReply) => void>();
+      const s: DesktopUpdateSnapshot = {
+        revision: 0,
+        runningVersion: "1.0.0",
+        runningTrack: "stable",
+        selectedTrack: "stable",
+        pendingTrack: null,
+        tracks: [
+          { track: "stable", source: "stable.example" },
+          { track: "nightly", source: "beta.example" },
+        ],
+        lastCheck: null,
+        preferenceIssue: null,
+        lastAttempt: null,
+        install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
+        state: { kind: "not-checked" },
+      };
+      const probe: Probe = {
+        active: 0,
+        readable: false,
+        commands: [],
+        mutations: 0,
+        emit: (
+          revision,
+          state,
+          pendingTrack = null,
+          selectedTrack = "stable",
+          preferenceIssue = null,
+        ) => {
+          for (const fn of listeners)
+            fn({ ...s, revision, state, pendingTrack, selectedTrack, preferenceIssue });
+        },
+        read: () => first.resolve({ ...s, revision: 3 }),
+        finish: (action, revision, state) => {
+          commands.get(action)!({ outcome: "accepted", snapshot: { ...s, revision, state } });
+          commands.delete(action);
+        },
+      };
+      window.updateProbe = probe;
+      function send(action: string) {
+        probe.commands.push(action);
+        return new Promise<DesktopUpdateReply>((resolve) => commands.set(action, resolve));
+      }
+      bridge.desktopUpdates = {
+        get: () => (probe.readable ? first.promise : Promise.reject(new Error("Read failed"))),
+        subscribe(fn) {
+          listeners.add(fn);
+          probe.active = listeners.size;
+          return () => {
+            listeners.delete(fn);
+            probe.active = listeners.size;
+          };
+        },
+        check: (track) => send("check " + track),
+        restart: (id) => send("restart " + id),
+        download: (id) => send("download " + id),
+        chooseTrack: (track) => send("choose " + track),
+        setBackgroundDownload: (on) => send("background " + on),
+      };
+    },
+  });
+};
+
+// The rows drawn both before and after the settings are read are the same nodes: focus on Credits
+// and licenses, the card's last row, stays there when the first read lands after a retry.
+test("F-231: Credits and licenses keeps focus when the settings finish loading after a retry", async ({
+  page,
+}) => {
+  await page.addInitScript(holdUpdateReads);
+  await openFixture(page, "scene=main", "light");
+  await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  const retry = page.getByRole("button", { name: "Retry reading settings" });
+  await page.keyboard.press("Tab");
+  await expect(retry).toBeFocused();
+  await page.evaluate(() => {
+    window.updateProbe.readable = true;
+  });
+  await page.keyboard.press("Enter");
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+  const credits = page.getByTestId("credits-open");
+  await page.keyboard.press("Tab");
+  await expect(credits).toBeFocused();
+  await page.evaluate(() => window.updateProbe.emit(1, { kind: "not-checked" }));
+  await expect(page.getByTestId("update-line")).toHaveText("Not checked yet.");
+  await expect(credits).toBeFocused();
+});
+
 // Hold the initial read and command replies independently of subscription events.
 test("F-231 F-030: Settings and the sidebar keep the latest revision across reopen", async ({
   page,
 }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "clawtrateFixture", {
-      configurable: true,
-      set(bridge: { desktopUpdates: DesktopUpdates }) {
-        Object.defineProperty(window, "clawtrateFixture", { configurable: true, value: bridge });
-        const listeners = new Set<(s: DesktopUpdateSnapshot) => void>();
-        const first = Promise.withResolvers<DesktopUpdateSnapshot>();
-        const commands = new Map<string, (reply: DesktopUpdateReply) => void>();
-        const s: DesktopUpdateSnapshot = {
-          revision: 0,
-          runningVersion: "1.0.0",
-          runningTrack: "stable",
-          selectedTrack: "stable",
-          pendingTrack: null,
-          tracks: [
-            { track: "stable", source: "stable.example" },
-            { track: "nightly", source: "beta.example" },
-          ],
-          lastCheck: null,
-          preferenceIssue: null,
-          lastAttempt: null,
-          install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
-          state: { kind: "not-checked" },
-        };
-        const probe: Probe = {
-          active: 0,
-          readable: false,
-          commands: [],
-          mutations: 0,
-          emit: (
-            revision,
-            state,
-            pendingTrack = null,
-            selectedTrack = "stable",
-            preferenceIssue = null,
-          ) => {
-            for (const fn of listeners)
-              fn({ ...s, revision, state, pendingTrack, selectedTrack, preferenceIssue });
-          },
-          read: () => first.resolve({ ...s, revision: 3 }),
-          finish: (action, revision, state) => {
-            commands.get(action)!({ outcome: "accepted", snapshot: { ...s, revision, state } });
-            commands.delete(action);
-          },
-        };
-        window.updateProbe = probe;
-        function send(action: string) {
-          probe.commands.push(action);
-          return new Promise<DesktopUpdateReply>((resolve) => commands.set(action, resolve));
-        }
-        bridge.desktopUpdates = {
-          get: () => (probe.readable ? first.promise : Promise.reject(new Error("Read failed"))),
-          subscribe(fn) {
-            listeners.add(fn);
-            probe.active = listeners.size;
-            return () => {
-              listeners.delete(fn);
-              probe.active = listeners.size;
-            };
-          },
-          check: (track) => send("check " + track),
-          restart: (id) => send("restart " + id),
-          download: (id) => send("download " + id),
-          chooseTrack: (track) => send("choose " + track),
-          setBackgroundDownload: (on) => send("background " + on),
-        };
-      },
-    });
-  });
+  await page.addInitScript(holdUpdateReads);
   await openFixture(page, "scene=main", "light");
   await expect.poll(() => page.evaluate(() => window.updateProbe.active)).toBe(1);
   await page.keyboard.press("ControlOrMeta+,");
@@ -133,9 +162,7 @@ test("F-231 F-030: Settings and the sidebar keep the latest revision across reop
     });
     window.updateProbe.read();
   });
-  await expect(page.getByTestId("update-line")).toHaveText(
-    "Clawtrate 2.0.0 is offered by the update source.",
-  );
+  await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 2.0.0 is available.");
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();

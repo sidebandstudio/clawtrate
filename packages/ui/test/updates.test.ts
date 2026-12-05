@@ -7,7 +7,7 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { filledUpdate, Updates, showUpdateFooter } from "../src/Updates.tsx";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
@@ -70,7 +70,7 @@ const cases: Array<[DesktopUpdateState, string, string[], boolean]> = [
   ],
   [
     { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "opaque" },
-    "Clawtrate 1.1.0 is offered by the update source.",
+    "Clawtrate 1.1.0 is available.",
     ["Download"],
     true,
   ],
@@ -270,7 +270,7 @@ it.each([restartFailures[0], restartFailures[1], restartFailures[2]])(
       },
     );
     expect(offer.actions).toEqual(["Check for Updates"]);
-    expect(offer.html).toContain("Clawtrate 1.1.0 is offered by the update source.");
+    expect(offer.html).toContain("Clawtrate 1.1.0 is available.");
     expect(offer.html).toContain(line);
     expect(offer.html).not.toContain("Downloads Clawtrate");
     expect(offer.footer).toBe(true);
@@ -593,13 +593,13 @@ it("F-561: a three-number Beta build shows Beta beside its number, and a dated o
     { kind: "not-checked" },
     { ...beta, runningVersion: "0.1.1-beta.20261124.2" },
   ).html;
-  expect(dated).toContain("Clawtrate 0.1.1-beta.20261124.2</span><small>");
+  expect(dated).toContain("Clawtrate 0.1.1-beta.20261124.2</span>");
   expect(dated).toContain("This copy is a Beta build.");
 });
 it("F-561: every line that names a Beta build's three-number version names Beta beside it", () => {
   const offer = { version: "0.2.4", releaseDate: "2026-12-01", offerId: "opaque" };
   for (const [state, line] of [
-    [{ kind: "offered", ...offer }, "Clawtrate Beta · 0.2.4 is offered by the update source."],
+    [{ kind: "offered", ...offer }, "Clawtrate Beta · 0.2.4 is available."],
     [
       { kind: "downloading", version: "0.2.4", received: 1, expected: 4 },
       "Downloading Clawtrate Beta · 0.2.4… 1 of 4 bytes",
@@ -628,12 +628,10 @@ it("F-561: every line that names a Beta build's three-number version names Beta 
   ).html;
   expect(lists).toContain("What's new in Beta · 0.2.4");
   // On Stable, and for a dated beta, the lines read as before.
-  expect(render({ kind: "offered", ...offer }).html).toContain(
-    "Clawtrate 0.2.4 is offered by the update source.",
-  );
+  expect(render({ kind: "offered", ...offer }).html).toContain("Clawtrate 0.2.4 is available.");
   expect(
     render({ kind: "offered", ...offer, version: "0.2.0-beta.20261201.1" }, beta).html,
-  ).toContain("Clawtrate 0.2.0-beta.20261201.1 is offered by the update source.");
+  ).toContain("Clawtrate 0.2.0-beta.20261201.1 is available.");
   const attempt = {
     kind: "target-running",
     from: "0.2.3",
@@ -709,7 +707,10 @@ it("F-561: the build's date and commit sit in Build details, for both forms, and
     expect(html).toContain("2026-12-01 10:00 UTC");
     expect(html).toContain(`<code>${build.commit}</code>`);
   }
-  expect(render({ kind: "not-checked" }, beta).html).not.toContain("Build details");
+  // Without them, Build details holds only the standing facts: no date, no commit.
+  const factsOnly = render({ kind: "not-checked" }, beta).html;
+  expect(factsOnly).not.toContain(" UTC");
+  expect(factsOnly).not.toContain("<code>");
   const dateOnly = render(
     { kind: "not-checked" },
     { ...beta, build: { ...build, commit: null } },
@@ -771,9 +772,110 @@ it("Settings › Updates as cards: one card, this build and its action first, Cr
     'id="last-row"',
   ].map(at);
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  // "Applies on this device." stays the first line, under the card's label, whatever shows.
-  expect(html.indexOf("Applies on this device.")).toBeLessThan(at('class="facts settings-card'));
+  // The card's label stands alone: no line under it.
+  expect(html).not.toContain("Applies on this device.");
   expect(html.slice(at('id="last-row"'))).toMatch(
     /^id="last-row">Credits and licenses<\/div><\/div>/,
   );
+});
+
+/** A download that can be installed now, for the offer "o". */
+const RESTART_READY = { kind: "restart-available", offerId: "o" } as const;
+
+/** The card's first row: from its start to the next row. */
+const firstRow = (html: string) => {
+  const start = html.indexOf('class="update-result');
+  const next = html.indexOf('class="settings-card-row', start + 1);
+  return html.slice(start, next === -1 ? undefined : next);
+};
+const greyLines = (row: string) => (row.match(/<small[ >]/g) ?? []).length;
+
+it("the first row carries one grey line, the state, in each state; the standing facts are in Build details", () => {
+  const ready = { kind: "verified", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
+  const states: DesktopUpdateState[] = [
+    { kind: "not-checked" },
+    { kind: "checking" },
+    { kind: "nothing-newer" },
+    { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
+    {
+      kind: "downloading",
+      version: "1.1.0",
+      releaseDate: "2026-10-01",
+      offerId: "o",
+      received: 1,
+      expected: 10,
+    },
+    ready as DesktopUpdateState,
+    { kind: "failed", stage: "check", reason: "network" } as DesktopUpdateState,
+  ];
+  for (const state of states) {
+    const { html } = render(state, {
+      install: RESTART_READY,
+    } as Partial<DesktopUpdateSnapshot>);
+    expect(greyLines(firstRow(html)), state.kind).toBe(1);
+    expect(firstRow(html), state.kind).not.toMatch(
+      /This copy is a|for a newer build|only when you choose/,
+    );
+  }
+  // A dated Beta build says so in Build details; where it checks, there too.
+  const dated = render(
+    { kind: "not-checked" },
+    { runningVersion: "0.1.1-beta.20261124.2", runningTrack: "nightly", selectedTrack: "nightly" },
+  ).html;
+  const details = dated.slice(dated.indexOf('data-testid="build-details"'));
+  expect(details).toContain("This copy is a Beta build.");
+  expect(details).toContain("Checks beta.example for a newer build.");
+  // Check for Updates is still described by where it checks.
+  expect(dated).toMatch(/aria-describedby="update-source-fact"[^>]*>Check for Updates</);
+});
+
+it("the two lines in plain words, and the size and checksum in Build details when a download is ready", () => {
+  const offer = { version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
+  expect(render({ kind: "offered", ...offer }).html).toContain("Clawtrate 1.1.0 is available.");
+  const ready = render(
+    { kind: "verified", ...offer } as DesktopUpdateState,
+    {
+      install: RESTART_READY,
+    } as Partial<DesktopUpdateSnapshot>,
+  ).html;
+  expect(firstRow(ready)).toContain("Clawtrate 1.1.0 is downloaded and checked. Ready to install.");
+  expect(ready.slice(ready.indexOf('data-testid="build-details"'))).toContain(
+    "The download's size and checksum match the update source.",
+  );
+});
+
+it("Downloads … is the background switch's line where the switch shows, and the first row's where it doesn't", () => {
+  const offer = {
+    kind: "offered",
+    version: "1.1.0",
+    releaseDate: "2026-10-01",
+    offerId: "o",
+  } as const;
+  const line = "Downloads Clawtrate 1.1.0, only when you choose to.";
+  const shown = render(offer, {
+    install: RESTART_READY,
+  } as Partial<DesktopUpdateSnapshot>).html;
+  const background = shown.slice(shown.indexOf("background-download"));
+  expect(background.slice(0, background.indexOf("</div>"))).toContain(line);
+  expect(firstRow(shown)).not.toContain(line);
+  // Download is described by it wherever it is.
+  expect(shown).toMatch(/aria-describedby="update-source"[^>]*>Download</);
+});
+
+it("one filled button on the page: Restart to Update, else Download, else Update OpenClaw", () => {
+  expect(filledUpdate("Restart to Update")).toBe("app");
+  expect(filledUpdate("Download")).toBe("app");
+  for (const quiet of ["Check for Updates", "Try again", null] as const)
+    expect(filledUpdate(quiet)).toBe("openclaw");
+  const offer = { version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
+  const filled = (html: string) =>
+    [...html.matchAll(/<button[^>]*data-variant="primary"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  const available = {
+    install: RESTART_READY,
+  } as Partial<DesktopUpdateSnapshot>;
+  expect(filled(render({ kind: "offered", ...offer }, available).html)).toEqual(["Download"]);
+  expect(
+    filled(render({ kind: "verified", ...offer } as DesktopUpdateState, available).html),
+  ).toEqual(["Restart to Update"]);
+  expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
 });

@@ -99,6 +99,15 @@
 }
 
 /* The build's date and commit (F-561), for support. */
+/* The standing facts, one level down: quiet lines above the build's date and commit. */
+.build-fact {
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .build-details > .facts {
   margin-block-start: 4px;
   padding: 0;
@@ -121,9 +130,6 @@
 .updates-card .settings-card-title {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-.updates-section > .updates-applies {
-  margin: -4px 2px 8px;
 }
 /* On a card too narrow for the update's lines beside its button, the button goes under them. */
 @container (max-width: 400px) {

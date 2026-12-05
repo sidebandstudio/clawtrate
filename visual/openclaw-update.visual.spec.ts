@@ -11,7 +11,16 @@
 // record; no real update was run.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -49,7 +58,6 @@ async function updatesPane(page: Page) {
   await dialog.getByRole("button", { name: /^Updates/ }).click();
   // On a phone the section list gives way to the page under the pointer: a picture must not show
   // whichever row the click left it over.
-  await page.mouse.move(0, 0);
   return dialog;
 }
 
@@ -84,12 +92,12 @@ for (const size of [WIDE, PHONE]) {
         const button = dialog.getByRole("button", { name: "Update OpenClaw to 2026.11.6" });
         await expect(button).toBeVisible();
         await settle(page);
-        await expect(page).toHaveScreenshot(`update-openclaw-offer-${theme}-${size.name}.png`);
+        await picture(page, `update-openclaw-offer-${theme}-${size.name}.png`);
         await button.click();
         const confirm = page.getByRole("alertdialog", { name: "Update OpenClaw?" });
         await expect(confirm.getByRole("button", { name: "Not now" })).toBeFocused();
         await settle(page);
-        await expect(page).toHaveScreenshot(`update-openclaw-confirm-${theme}-${size.name}.png`);
+        await picture(page, `update-openclaw-confirm-${theme}-${size.name}.png`);
       });
     });
   }
@@ -105,7 +113,7 @@ test.describe("update openclaw outcomes 1440 dark", () => {
         dialog.getByTestId(scene === "blocked" ? "update-blocked-settings" : "update-run-settings"),
       ).toBeVisible();
       await settle(page);
-      await expect(page).toHaveScreenshot(`update-openclaw-${scene}-dark-1440.png`);
+      await picture(page, `update-openclaw-${scene}-dark-1440.png`);
     });
   }
 });
@@ -377,7 +385,7 @@ for (const [size, theme] of [
       await dropConnection(page);
       await expect(page.getByTestId("status-strip")).toContainText("Updating OpenClaw");
       await settle(page);
-      await expect(page).toHaveScreenshot(`update-openclaw-strip-${theme}-${size.name}.png`);
+      await picture(page, `update-openclaw-strip-${theme}-${size.name}.png`);
     });
   });
 }
@@ -396,7 +404,7 @@ for (const [size, theme] of [
       await dropConnection(page, { outcome: "late" });
       await expect(page.getByTestId("status-strip")).toContainText("taking longer than usual");
       await settle(page);
-      await expect(page).toHaveScreenshot(`update-openclaw-strip-late-${theme}-${size.name}.png`);
+      await picture(page, `update-openclaw-strip-late-${theme}-${size.name}.png`);
     });
 
     test("F-591: the card's bar waits at the restart step while the gateway is away, and matches its baseline", async ({
@@ -410,7 +418,7 @@ for (const [size, theme] of [
         "Step 6 of 8, restarting: waiting for the gateway to come back",
       );
       await settle(page);
-      await expect(page).toHaveScreenshot(`update-openclaw-restarting-${theme}-${size.name}.png`);
+      await picture(page, `update-openclaw-restarting-${theme}-${size.name}.png`);
     });
 
     test("F-591: a bot's settings keep one line with a link to Settings › Updates, and match their baseline", async ({
@@ -421,7 +429,7 @@ for (const [size, theme] of [
       await expect(line).toContainText("2026.11.6 is out");
       await line.scrollIntoViewIfNeeded();
       await settle(page);
-      await expect(page).toHaveScreenshot(`update-openclaw-link-${theme}-${size.name}.png`);
+      await picture(page, `update-openclaw-link-${theme}-${size.name}.png`);
     });
   });
 }

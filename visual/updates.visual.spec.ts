@@ -1,5 +1,14 @@
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  settle,
+  showList,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const states = [
   "not-checked",
@@ -115,8 +124,6 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
               await page.getByRole("button", { name: "Updates", exact: true }).click();
             }
             await expect(page.locator(".updates-section")).toBeVisible();
-            // No row of the page under the pointer the click left behind.
-            await page.mouse.move(0, 0);
             if (state === "refused") {
               const stable = page.getByRole("radio", { name: "Stable" });
               await stable.focus();
@@ -139,7 +146,8 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
                 )
                 .evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth)),
             ).toBe(true);
-            await expect(page.getByRole("dialog")).toHaveScreenshot(
+            await picture(
+              page.getByRole("dialog"),
               `updates/${state}-${tracks}-${size.name}-${theme}.png`,
             );
           });
@@ -217,7 +225,6 @@ async function openBetaUpdates(page: Page, state: string, extra = "") {
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("button", { name: "Updates", exact: true }).click();
   await expect(page.locator(".updates-section")).toBeVisible();
-  await page.mouse.move(0, 0);
 }
 const sections = (page: Page) => page.getByTestId("whats-new");
 
@@ -276,18 +283,14 @@ for (const size of SIZES)
       await openBetaUpdates(page, "offered", "&track=nightly");
       await expect(sections(page)).toHaveCount(3);
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-offered-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-offered-${size.name}.png`);
     });
     test(`F-554: this build's list, opened, at ${size.name}`, async ({ page }) => {
       await openBetaUpdates(page, "nothing-newer", "&track=nightly");
       await sections(page).locator(":scope > summary").click();
       await expect(sections(page).getByRole("listitem").first()).toBeVisible();
       await settle(page);
-      await expect(page.getByRole("dialog")).toHaveScreenshot(
-        `updates/whats-new-running-${size.name}.png`,
-      );
+      await picture(page.getByRole("dialog"), `updates/whats-new-running-${size.name}.png`);
     });
   });
 
@@ -309,8 +312,6 @@ test.describe("what this build added, by keyboard", () => {
     await expect(sections(page)).toHaveAttribute("open", "");
     await expect(sections(page).getByRole("listitem").first()).toBeVisible();
     await settle(page);
-    await expect(page.getByRole("dialog")).toHaveScreenshot(
-      "updates/whats-new-keyboard-light-1440.png",
-    );
+    await picture(page.getByRole("dialog"), "updates/whats-new-keyboard-light-1440.png");
   });
 });

@@ -1,7 +1,16 @@
 // Settings -> Updates -> Credits and licenses: upstream credits and searchable
 // third-party license notices on desktop and phone, in dark and light themes.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -71,7 +80,7 @@ for (const size of [WIDE, PHONE]) {
 
       test("matches its baseline", async ({ page }) => {
         await openCredits(page, theme);
-        await expect(page).toHaveScreenshot(`credits-open-${theme}-${size.name}.png`);
+        await picture(page, `credits-open-${theme}-${size.name}.png`);
       });
     });
   }

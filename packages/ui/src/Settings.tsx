@@ -27,7 +27,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { Updates } from "./Updates.tsx";
+import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -1618,6 +1618,10 @@ export function Settings({
           foot: null,
           body: (
             <UpdatesWithOpenClaw
+              filled={
+                filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
+                "openclaw"
+              }
               app={
                 <Updates
                   waitingMessages={waitingMessages}
