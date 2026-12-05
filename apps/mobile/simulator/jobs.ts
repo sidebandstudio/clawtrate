@@ -35,6 +35,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
     "F-647:", // pairs with write and resends after a pre-run failure
+    "F-675:", // launches fresh and stays offline
   ],
   [
     "F-015 F-017 F-019 F-562:", // 7 (6 to 10), with the job's pairing
@@ -111,7 +112,14 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
 ];
 
-export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-622 F-668:", "F-666:", "F-667:"] as const;
+export const DUO_CHECKS = [
+  "F-622:",
+  "F-622 F-665:",
+  "F-622 F-668:",
+  "F-666:",
+  "F-667:",
+  "F-675:",
+] as const;
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
@@ -126,6 +134,7 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval

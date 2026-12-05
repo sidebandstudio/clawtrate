@@ -141,6 +141,7 @@ import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-acco
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
+import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -9616,6 +9617,111 @@ describe("the iOS app", () => {
     } finally {
       for (const each of [key, there.key])
         await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
+    const entry = { id: "try-sample-bots", text: "Try sample bots" };
+    const hint = lit("Made-up bots to look around with. No gateway needed.");
+    const sent = "Could you check the fan?";
+    const dismissKeyboard = {
+      swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
+    };
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const take = async (name: string) => {
+      if (!pictures) return;
+      await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(1200);
+            await shoot(`sample-${name}-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+    };
+    try {
+      if (canUnfold) await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      quit();
+      const connections = proxy.connections;
+      launch({ fresh: true, devGateway: gateway });
+      await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
+      await take("welcome");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
+        await shoot("sample-welcome-iphone-ax5", "dark");
+        textSize("large");
+      }
+      await steps("sample-home", [
+        tap(entry),
+        waitFor({ id: "home" }),
+        see(lit("Sample bots. Nothing here is real.")),
+        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "bot-otto" }),
+        see({ id: "bot-marlow" }),
+        see({ id: "bot-pip" }),
+        notSee({ id: "new-bot-open" }),
+      ]);
+      await take("home");
+      await steps("sample-send", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", sent),
+        // Dragging the transcript also closes the system's text editing menu.
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        dismissKeyboard,
+        still,
+        waitFor(lit(SAMPLE_REPLY)),
+        see(lit(sent)),
+      ]);
+      // Maestro can report the same text on both the bubble and its child.
+      // The chat started with one bot bubble and a send should add just one.
+      expect((await layout()).get("turn-bot")).toHaveLength(2);
+      await take("chat");
+      await steps("sample-settings", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        ...openSettings,
+        see({ id: "gateway-details-open", text: "Sample bots" }),
+        notSee({ id: "disconnect" }),
+        notSee({ id: "t3-code-row" }),
+      ]);
+      await take("settings");
+      await steps("sample-usage", [
+        tap({ id: "usage-open" }),
+        waitFor(lit("This gateway doesn't report usage.")),
+      ]);
+      launch({ devGateway: gateway });
+      await steps("sample-relaunch-and-leave", [
+        waitFor(entry),
+        notSee({ id: "home" }),
+        notSee({ id: "connect-gateways" }),
+        tap(entry),
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        notSee(lit(sent)),
+        notSee(lit(SAMPLE_REPLY)),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        tap({ id: "leave-sample-bots" }),
+        waitFor(entry),
+        notSee({ id: "connect-gateways" }),
+      ]);
+      expect(proxy.connections).toBe(connections);
+      expect(containerHits([sent])).toEqual([0]);
+    } finally {
+      textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }
   });
 });
