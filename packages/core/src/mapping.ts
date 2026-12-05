@@ -13,6 +13,7 @@ import {
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
 import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
+import { taskFastOf } from "./fast-mode.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
@@ -404,6 +405,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
         : { inheritedModel: modelRef }
       : {}),
     ...(str(row.thinkingLevel) ? { effort: str(row.thinkingLevel)! } : {}),
+    ...taskFastOf(row),
     ...(isOtherToolSession(row) ? { otherTool: true as const } : {}),
     ...(channel ? { channel } : {}),
     ...startedByOf(row),

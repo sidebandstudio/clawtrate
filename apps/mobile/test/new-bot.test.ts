@@ -1,5 +1,5 @@
 import {
-  AVATAR_COLOR_NAMES,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
@@ -31,6 +31,7 @@ import {
 } from "../../../packages/core/test/client-harness.ts";
 import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
+import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
   drawBotPicture,
@@ -45,6 +46,7 @@ import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
+const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     announceForAccessibilityWithOptions: vi.fn(),
@@ -57,7 +59,7 @@ vi.mock("react-native", () => ({
   Text: "Text",
   TextInput: "TextInput",
   View: "View",
-  useWindowDimensions: () => ({ scale: 3 }),
+  useWindowDimensions: () => dimensions,
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
@@ -88,6 +90,7 @@ const JOB = "Keeps my reading list.";
 
 afterEach(async () => {
   await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
+  dimensions.fontScale = 1;
 });
 
 describe("the account a new bot runs on", () => {
@@ -253,10 +256,18 @@ async function sheet(defaultModel: string, admin = true) {
 }
 
 describe("New bot on iPhone", () => {
-  it("F-035: each family offers its own parts and eight colours, and every choice reaches the live picture", async () => {
+  it("F-035: at accessibility text sizes New bot leaves the picker clear of the keyboard", async () => {
+    const standard = await sheet("openai/model");
+    expect(standard.host("new-bot-name").props.autoFocus).toBe(true);
+    dimensions.fontScale = 3;
+    const large = await sheet("openai/model");
+    expect(large.host("new-bot-name").props.autoFocus).toBe(false);
+  });
+
+  it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     const families = ["clawling", "shellfolk", "lantern"] as const;
-    expect(AVATAR_COLOR_NAMES).toHaveLength(8);
+    expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
     for (const family of families) {
       let expected = firstChoice(family, ui.picture().color);
       await ui.press(`creature-${family}`);
@@ -265,7 +276,7 @@ describe("New bot on iPhone", () => {
       const ids = [
         ...families,
         ...parts.flatMap(([part, values]) => values.map((value) => `${part}-${value}`)),
-        ...AVATAR_COLOR_NAMES,
+        ...AVATAR_ALL_COLOR_NAMES,
       ];
       expect(ui.creatureOptions().map((node) => node.props.testID)).toEqual(
         ids.map((id) => `creature-${id}`),
@@ -282,11 +293,12 @@ describe("New bot on iPhone", () => {
           expect(selected(values.map((v) => `${part}-${v}`))).toEqual([id]);
         }
       }
-      for (const color of AVATAR_COLOR_NAMES) {
+      for (const color of AVATAR_ALL_COLOR_NAMES) {
+        expect(ui.host(`creature-${color}`).props.accessibilityLabel).toBe(COLOR_WORDS[color]);
         await ui.press(`creature-${color}`);
         expected = { ...expected, color };
         expect(ui.picture()).toEqual(expected);
-        expect(selected(AVATAR_COLOR_NAMES)).toEqual([color]);
+        expect(selected(AVATAR_ALL_COLOR_NAMES)).toEqual([color]);
       }
     }
     expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("createBot");
@@ -527,7 +539,7 @@ describe("New bot on iPhone", () => {
     const capture = vi.fn(async () => creaturePng);
     expect(await drawBotPicture(null, capture)).toBeNull();
     expect(capture).not.toHaveBeenCalled();
-    const choice = firstChoice("shellfolk", "pink");
+    const choice = firstChoice("shellfolk", "black");
     expect(choiceFromPicture(await drawBotPicture(choice, capture))).toEqual(choice);
   });
 

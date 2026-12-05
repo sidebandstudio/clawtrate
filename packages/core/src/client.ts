@@ -10147,6 +10147,13 @@ export class ClawtrateClient {
     return this.accounts.setEffort(botId, shown, effort, this.sameConnection(stamp));
   }
 
+  /** The bot's fast mode switch (`fast-mode.ts`). With `stamp`, as for `changeBotAccount`. */
+  async setBotFastMode(botId: string, on: boolean, stamp?: GatewayStamp): Promise<void> {
+    if (stamp === undefined) return this.accounts.setFastMode(botId, on);
+    await this.requireSameGateway(stamp);
+    return this.accounts.setFastMode(botId, on, this.sameConnection(stamp));
+  }
+
   /**
    * "Allow <model>" (#799): the model the button names (`shown`) onto the model list that refuses
    * it, while the bot still runs on it. With `stamp`, as for `changeBotAccount`.
@@ -15313,6 +15320,9 @@ export class ClawtrateClient {
       merged.modelProvider = row.modelProvider;
       merged.modelOverrideSource = row.modelOverrideSource;
       merged.thinkingLevel = row.thinkingLevel;
+      merged.fastMode = row.fastMode;
+      merged.effectiveFastMode = row.effectiveFastMode;
+      merged.effectiveFastModeSource = row.effectiveFastModeSource;
     }
     if (isTaskSession(merged))
       this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));

@@ -4,7 +4,13 @@
 // row only), so the line and the record are this device's own, kept for the app's life, by the
 // gateway, connection target, task and session they belong to, each within its bound.
 
-import { type GatewayStamp, type TaskModelPatch, type TaskModelTarget } from "@clawtrate/core";
+import {
+  isFast,
+  type FastMode,
+  type GatewayStamp,
+  type TaskModelPatch,
+  type TaskModelTarget,
+} from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 import { levelWord } from "./bots/words.ts";
 
@@ -111,10 +117,13 @@ export function modelChangeWords(
   effort: string | null,
   /** A turn that was already waiting started before the change could be written. */
   overtaken = false,
+  /** The task's fast mode as the read after the change shows it. */
+  fast: FastMode | null = null,
 ): string {
   const next = overtaken
     ? " · a message already waiting ran first, so from the turn after it"
     : " · from the next turn";
+  if (patch.fastMode !== undefined) return `Fast mode ${isFast(fast) ? "on" : "off"}${next}`;
   if (patch.model === null) return `Back to ${botName}'s own model and effort${next}`;
   const effortWord = effort ? levelWord(effort) : `${botName}'s own`;
   if (patch.model !== undefined) {

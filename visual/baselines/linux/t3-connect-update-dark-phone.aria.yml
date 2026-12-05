@@ -4,8 +4,7 @@
     - button "Close settings"
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
-    - region "T3 Code":
-      - paragraph: OpenClaw needs an update for this
+    - region "T3 Code": T3 Code OpenClaw needs an update for this Needs an update
   - status
 - region "Conversation":
   - button "Back to bots"

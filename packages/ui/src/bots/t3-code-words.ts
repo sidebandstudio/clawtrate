@@ -69,7 +69,7 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "On for every bot until you approve",
+  approving: "Open to every bot only while you sign in",
   on: "On for every bot",
   connected: "Connected",
   expired: "Sign-in expired",

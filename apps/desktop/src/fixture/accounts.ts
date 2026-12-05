@@ -2101,6 +2101,16 @@ export function accountCommand(
       }));
       return Promise.resolve();
     }
+    case "setBotFastMode": {
+      // As the engine does, against a gateway default that is off: on writes it, off clears it.
+      put((a) => ({
+        ...a,
+        bindings: a.bindings.map((b) =>
+          b.botId === command.botId ? { ...b, fast: command.on ? true : null } : b,
+        ),
+      }));
+      return Promise.resolve();
+    }
     case "allowBotModel": {
       const refused = accounts().modelsRefused.find((each) => each.botId === command.botId);
       // As the engine does: only for the model the button named.

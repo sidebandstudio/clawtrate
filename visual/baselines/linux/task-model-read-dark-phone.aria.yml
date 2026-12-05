@@ -88,6 +88,8 @@
     - definition: scripted/dev-1
     - term: Effort
     - definition: Medium
+    - text: Fast mode
+    - switch "Fast mode" [disabled]
     - term: Last activity
     - definition: Today 5:36 PM
   - status
