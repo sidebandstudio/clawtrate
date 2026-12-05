@@ -133,6 +133,9 @@ const ON_ITS_WAY: ReadonlySet<OutgoingStatus> = new Set<OutgoingStatus>([
   "unknown",
 ]);
 
+/** Whether a message in the outbox is still on its way: it follows everything history holds. */
+export const onItsWay = (status: OutgoingStatus) => ON_ITS_WAY.has(status);
+
 /** The wait the gateway took for a call: its `timeoutSeconds`, clamped as the gateway clamps it. */
 function waitOf(args: RawRecord | null | undefined): number {
   const given = Number(args?.timeoutSeconds);
@@ -283,7 +286,7 @@ export function waitWords(ms: number): string {
 export function lateQuestionLine(card: LateQuestion, botName: string): string | null {
   const wait = waitWords(card.waitMs);
   if (card.state === "went-default")
-    return `No answer in ${wait}. ${botName} said it would go with ${card.questions[0]!.options[0]}.`;
+    return `No answer in ${wait}. ${botName} said it would go with "${card.questions[0]!.options[0]}".`;
   if (card.state === "carried-on")
     return `No answer in ${wait}, so ${botName} was free to carry on without one.`;
   return null;

@@ -328,10 +328,10 @@ describe("the desk's words", () => {
 
   it("default, unmarked, needs_ and closed", () => {
     expect(lateQuestionLine(late("default_keep", HOUR), "Otto")).toBe(
-      "No answer in an hour. Otto said it would go with A week.",
+      'No answer in an hour. Otto said it would go with "A week".',
     );
     expect(lateQuestionLine(late("default_keep", 900_000), "Otto")).toBe(
-      "No answer in 15 minutes. Otto said it would go with A week.",
+      'No answer in 15 minutes. Otto said it would go with "A week".',
     );
     expect(lateQuestionLine(late("keep", 40_000), "Otto")).toBe(
       "No answer in 40 seconds, so Otto was free to carry on without one.",
@@ -501,6 +501,27 @@ describe("the press, through the client", () => {
         idempotencyKey: id,
       }),
     ]);
+    client.stop();
+  });
+
+  it("a first press that failed: a second press sends it again once, with the same id", async () => {
+    const { client, gateway, stamp, at, sent, transcript } = await late();
+    const accept = gateway.handlers["chat.send"];
+    gateway.handlers["chat.send"] = () => {
+      throw new Error("The gateway refused the message.");
+    };
+    const id = await client.answerLateQuestion(KEY, at, { answers: [{ option: 1 }] }, stamp);
+    await until(() =>
+      transcript().outbox.some((each) => each.id === id && each.status === "failed"),
+    );
+    expect(sent()).toHaveLength(1);
+    gateway.handlers["chat.send"] = accept!;
+    expect(await client.answerLateQuestion(KEY, at, { answers: [{ option: 0 }] }, stamp)).toBe(id);
+    await until(() => sent().length === 2);
+    await sleep(30);
+    expect(sent().map((each) => each.idempotencyKey)).toEqual([id, id]);
+    // The message that goes is the first press's: the same id is the same message.
+    expect(sent()[1]).toMatchObject({ message: `About your question "${ROUTE}": Ridge trail` });
     client.stop();
   });
 

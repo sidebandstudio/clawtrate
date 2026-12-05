@@ -508,6 +508,7 @@ import {
 import {
   lateAnswerId,
   lateQuestionMessage,
+  onItsWay,
   questionKind,
   SKIP_ANSWER,
   selectLateQuestions,
@@ -9244,7 +9245,16 @@ export class ClawtrateClient {
       throw new Error("This chat has changed. Open it again.");
     // A press of this card already on its way, from here or anywhere: the same message, once.
     const id = lateAnswerId(at.sessionId, at.runId, at.toolCallId);
-    if (transcript.outbox.some((message) => message.id === id)) return id;
+    // The same press already in the outbox: on its way, nothing more; failed or not sent, it goes
+    // again through that message's own retry, under the same id; cancelled, the card says why.
+    const earlier = transcript.outbox.find((message) => message.id === id);
+    if (earlier) {
+      if (onItsWay(earlier.status) || earlier.status === "handled") return id;
+      if (earlier.status === "cancelled")
+        throw new Error("Your answer was cancelled. Write it in the conversation instead.");
+      this.retryMessage(key, id);
+      return id;
+    }
     if (transcript.items.some((item) => item.idempotencyKey === `${id}:user`))
       throw new Error("That question has an answer.");
     const card = selectLateQuestions(transcript).find(
