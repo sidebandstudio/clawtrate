@@ -2716,7 +2716,10 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       const [reader, owner] = MESSAGING_PAIR;
       // The other bot's thread, its key holding a space, with an answer in it.
       const thread = await h.session(owner, "linked thread");
-      await h.run("plain", thread, "#text");
+      const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+      const first = await h.run("plain", thread, "#text");
+      first.expectCalls([]);
+      first.expectEnd("final", answer);
       const link = threadLinkHref({ gateway: "0".repeat(64), key: thread });
       expect(link?.includes("linked%20thread"), `the link: ${link}`);
       const view = await h.run(
@@ -2724,16 +2727,23 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
         await h.session(reader, "read-thread"),
         `#read-thread [The linked one](${link})`,
       );
-      same(
-        view.data(view.tool("start", "sessions_history")[0]!).args,
-        { sessionKey: thread, limit: 3 },
-        "the read's arguments",
-      );
-      same(
-        view.finalText(),
-        "That thread's last answer: Here is a plain reply, streamed in small pieces with no reasoning first.",
-        "the reader's reply",
-      );
+      const args = { sessionKey: thread, limit: 3 };
+      view.expectCalls([
+        {
+          name: "sessions_history",
+          args,
+          isError: false,
+          content: (texts, where) => {
+            const read = rec(JSON.parse(texts[0] ?? "null"));
+            same(read.sessionKey, thread, `${where} session`);
+            expect(Array.isArray(read.messages), `${where} holds no messages: ${texts[0]}`);
+          },
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(rec(details).sessionKey, thread, `${where} details' session`),
+          title: `Session History session ${thread}, limit 3`,
+        },
+      ]);
+      view.expectEnd("final", `That thread's last answer: ${answer}`);
     },
   },
   {
