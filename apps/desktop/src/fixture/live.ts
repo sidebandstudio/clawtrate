@@ -1350,6 +1350,9 @@ export function liveScene(
  * queues; Stop goes through stopping to stopped. Returns undefined for a
  * command it does not handle.
  */
+/** What the fixture stands in for a credential the client holds, in a task's title. */
+export const FIXTURE_HELD = "held-credential";
+
 export function liveCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
@@ -1654,6 +1657,23 @@ export function liveCommand(
     case "setShowGatewayBot":
       set({ ...get(), showGatewayBot: command.on });
       return Promise.resolve();
+    case "linkTasks": {
+      // As the client builds them: tasks listed on this gateway, never one whose title carries the
+      // credential the fixture stands in for (FIXTURE_HELD).
+      const { connection, tasksByBot } = get();
+      const tasks = Object.values(tasksByBot).flat();
+      const gateway = connection.gatewayId;
+      return Promise.resolve(
+        gateway === null
+          ? []
+          : command.keys.flatMap((key) => {
+              const task = tasks.find((each) => each.key === key);
+              return task && !task.title.includes(FIXTURE_HELD)
+                ? [{ link: { gateway, key }, title: task.title }]
+                : [];
+            }),
+      );
+    }
     case "readComposerMenu":
       // As the gateway lists them for Otto's task: the library skills it has (the person's own and a
       // team skill), its skills and commands; or the bots and a routine.

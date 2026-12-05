@@ -24,13 +24,13 @@ export const GUIDES_FILE = "AGENTS.md";
  * another of the person's devices, and is left as it is, edited or not: so two builds never take
  * turns rewriting it.
  */
-export const GUIDES_VERSION = 6;
+export const GUIDES_VERSION = 7;
 /**
  * The first 16 hex digits of the SHA-256 of this version's text between the markers. A test
  * holds the text to it, so the text can't change without the version changing with it. Every
  * earlier version's section is in the tests (`guides-published.ts`), as released builds wrote it.
  */
-export const GUIDES_PINNED_SHA256 = "0052a7a6a780d85a";
+export const GUIDES_PINNED_SHA256 = "ed5d6c2125c0b050";
 /**
  * Where OpenClaw (2026.10.6 and 2026.11.10) starts cutting a long `AGENTS.md` out of a prompt
  * when its config sets no limit (`bootstrapMaxChars`): what Clawtrate uses when the config can't
@@ -508,19 +508,32 @@ export async function keepGuidesCurrent(
     try {
       const fits = (limit: number | null, file: string) =>
         limit !== null && !guidesWouldBeCut(file, limit);
+      // Left because the file would be too long with the section: said as a refused write is.
+      let tooLong = false;
       const result = await changeGuideFile(
         request,
         bots[0]!,
         (file) => {
           const next = withSection(file);
-          return next === file || !fits(limits(limitBots), next) ? null : next;
+          const limit = limits(limitBots);
+          tooLong = next !== file && limit !== null && !fits(limit, next);
+          return next === file || !fits(limit, next) ? null : next;
         },
         // The limit in force when the file is written, read again just before it: a config
         // change that lowered it while this pass read the files is seen, and the file is left.
-        async (wanted) => fits((await readGuidesLimits(request, visible()))(limitBots), wanted),
+        // A refusal found then is said as the first is; a limit not known stays unsaid.
+        async (wanted) => {
+          const limit = (await readGuidesLimits(request, visible()))(limitBots);
+          if (limit !== null && !fits(limit, wanted)) tooLong = true;
+          return fits(limit, wanted);
+        },
       );
       if (result.missing) missing.push(...bots);
       if (result.written) wrote = true;
+      else if (tooLong)
+        errors.push(
+          `${bots.join(", ")}: ${GUIDES_FILE} is too long to take Clawtrate's section, so it was left as it is.`,
+        );
     } catch (error) {
       errors.push(`${bots.join(", ")}: ${error instanceof Error ? error.message : String(error)}`);
     }

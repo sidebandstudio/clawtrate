@@ -25,6 +25,7 @@ import {
 } from "../src/guides.ts";
 import type { BotGuidesAnswer } from "../src/guides.ts";
 import { ADMIN_SCOPES, INTERACTIVE_SCOPES } from "../src/scopes.ts";
+import { THREAD_LINK_PREFIX } from "../src/thread-link.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import { agentEvent, grantingGateway, openTask as openNamedTask } from "./client-harness.ts";
 import { GatewayError, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
@@ -145,7 +146,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v6 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v7 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -157,10 +158,10 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_924);
+    expect(GUIDES_SIZE).toBe(5_150);
     // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
-    // past 4,900.
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_000);
+    // past 4,900, and version 7's on a linked task past 5,000.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_200);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -292,7 +293,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(6);
+    expect(GUIDES_VERSION).toBe(7);
   });
 });
 
@@ -618,7 +619,10 @@ describe("the gateway's length limit", () => {
     for (const content of [long, olderSection("## Old\n") + long])
       for (const bot of [undefined, "pip"]) {
         const files = fakeFiles({ pip: content });
-        await keepGuidesCurrent(files.request, bot);
+        // Logged, as a refused write is.
+        expect((await keepGuidesCurrent(files.request, bot)).errors).toEqual([
+          "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.",
+        ]);
         expect(files.sets).toEqual([]);
       }
     // A lowered limit counts: 8,000 characters fit 10,000 whole; with the section they wouldn't.
@@ -637,9 +641,13 @@ describe("the gateway's length limit", () => {
   it("reads the limit again just before writing, and leaves the file when it no longer fits", async () => {
     // 9,500 characters fit a limit of 10,000 whole; with the section they wouldn't.
     const long = `# Pip\n${"x".repeat(9_500)}\n`;
-    for (const [name, second, written] of [
-      ["lowered while the pass read the files", 10_000, 0],
-      ["unchanged", null, 1],
+    const said = "pip: AGENTS.md is too long to take Clawtrate's section, so it was left as it is.";
+    for (const [name, second, written, errors] of [
+      // Found by the second read, it is said as the first is.
+      ["lowered while the pass read the files", 10_000, 0, [said]],
+      ["unchanged", null, 1, []],
+      // A limit the second read can't establish leaves the file, and isn't said as a refusal.
+      ["not known at the second read", "unknown", 0, []],
     ] as const) {
       const files = fakeFiles({ pip: long });
       let reads = 0;
@@ -648,14 +656,17 @@ describe("the gateway's length limit", () => {
         reads += 1;
         const limit = reads === 1 ? null : second;
         return Promise.resolve({
-          config: limit === null ? {} : { agents: { defaults: { bootstrapMaxChars: limit } } },
+          config:
+            limit === null || limit === "unknown"
+              ? {}
+              : { agents: { defaults: { bootstrapMaxChars: limit } } },
           hash: "h",
-          valid: true,
-          configRevisionHash: "r1",
+          valid: limit !== "unknown",
+          configRevisionHash: limit === "unknown" ? null : "r1",
           appliedConfigHash: "r1",
         });
       };
-      await keepGuidesCurrent(request);
+      expect((await keepGuidesCurrent(request)).errors, name).toEqual(errors);
       expect(reads, name).toBe(2);
       expect(files.sets, name).toHaveLength(written);
     }
@@ -1497,7 +1508,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1548,7 +1559,19 @@ describe("the sections earlier builds wrote", () => {
       "**Drafts.** When you draft something for your person to send elsewhere, put one draft in a reply, as a block: a line `Draft post for <place>` (or `reply`, `email`, `message`; the place is optional), then for a reply `In reply to <name> (@handle)` and the text it answers as `> ` lines, for an email `To: ` and `Subject: ` lines, for a message a `To: ` line, then the exact text and a line `End draft`, with blank lines between. Keep your own words outside the block.\n\n";
     expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v5));
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    expect(inner(v6).replace(paragraph, "")).toBe(inner(v5));
+  });
+
+  it("version 7 adds only the paragraph on a task the person links, which reads its escapes", () => {
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    const paragraph =
+      "**Linked tasks.** In a `clawtrate://thread/<gateway>/<key>` link, `<key>` with its `%XX` escapes decoded (`%20` is a space) is a session key: read it with `sessions_history`. If that's refused or the session is gone, say so.\n\n";
+    expect(WHERE_GUIDE).toContain(paragraph);
+    // The link it names is the one Clawtrate writes.
+    expect(paragraph).toContain(THREAD_LINK_PREFIX);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v6));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

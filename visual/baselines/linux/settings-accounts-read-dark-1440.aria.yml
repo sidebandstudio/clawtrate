@@ -34,6 +34,7 @@
     - list:
       - listitem:
         - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic · pip Connected
+    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
     - region "Access":
       - text: Read-only. Connecting and changing accounts needs admin access.
       - button "Request admin access"

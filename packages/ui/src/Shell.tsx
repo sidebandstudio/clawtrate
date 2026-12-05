@@ -150,6 +150,7 @@ export function Shell({
   onOpenSettings,
   inert = false,
   routinesLinkRef,
+  botLinkRef,
 }: {
   state: ClawtrateState;
   info: HostInfo;
@@ -165,6 +166,8 @@ export function Shell({
   inert?: boolean;
   /** Set to what opens a bot's routines, for Settings, which is outside the shell. */
   routinesLinkRef?: RefObject<((botId: string) => void) | null>;
+  /** Set to what opens a bot's own conversation, for Settings, which is outside the shell. */
+  botLinkRef?: RefObject<((botId: string) => void) | null>;
 }) {
   const send = useCommand();
   const interactive = canWrite(state.connection, info);
@@ -893,6 +896,16 @@ export function Shell({
       routinesLinkRef.current = null;
     };
   });
+  useEffect(() => {
+    if (!botLinkRef) return;
+    botLinkRef.current = (botId) => {
+      setRoutines(null);
+      selection.selectBot(botId);
+    };
+    return () => {
+      botLinkRef.current = null;
+    };
+  });
   const closeRoutines = () => {
     setRoutines(null);
     if (onePane) setView("list");
@@ -1167,8 +1180,8 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
-  // A thread's link in a message opens it as its row does, from the list as the rail shows it:
-  // only the tasks of the bots the sidebar lists.
+  // A thread's link opens it as its row does, from the list as the rail shows it: only the
+  // tasks of the bots the sidebar lists, each with its bot's face.
   const tasksRead = state.discovery.tasksRead;
   const { selectTask, listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
@@ -1179,8 +1192,9 @@ export function Shell({
         selectTask(botId, key);
         openDetail();
       },
+      bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
     }),
-    [tasksRead, state.connection, listed, state.tasksByBot, selectTask, openDetail],
+    [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
   );
   const workLinks = useMemo<WorkLinks>(
     () => ({

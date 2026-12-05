@@ -2,6 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
+import type { ClaudeCodeChange } from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -594,6 +595,7 @@ import {
   type MenuRow,
 } from "./composer-menus.ts";
 import { listedBots } from "./gateway-bot.ts";
+import { threadLinkMarkdown, type LinkedThread } from "./thread-link.ts";
 import {
   CONTROL_EVENT,
   ComputerViews,
@@ -8560,6 +8562,23 @@ export class ClawtrateClient {
   }
 
   /**
+   * The links of tasks the sidebar lists on the connected gateway, for text that leaves the app (a
+   * message, a copy): each from its title now, in the order asked. A key it doesn't list, or whose
+   * title carries a credential this client holds, is left out, so it is neither added nor sent.
+   */
+  linkTasks(keys: readonly string[]): LinkedThread[] {
+    const gateway = this.state.connection.gatewayId;
+    if (this.state.connection.status !== "connected" || gateway === null) return [];
+    const tasks = listedBots(this.state).flatMap((bot) => this.state.tasksByBot[bot.id] ?? []);
+    return keys.flatMap((key) => {
+      const task = tasks.find((each) => each.key === key);
+      if (!task || this.scrub(task.title) !== task.title) return [];
+      const thread = { link: { gateway, key }, title: task.title };
+      return threadLinkMarkdown(thread.link, thread.title) === null ? [] : [thread];
+    });
+  }
+
+  /**
    * Attach one of the person's own library skills to a task that started without it
    * (`skills.library.activate` `attach`, `operator.write`); the task's next turn has it (F-071).
    * Resolves with the command that runs it, from the gateway's answer, which must list it, or
@@ -9977,6 +9996,37 @@ export class ClawtrateClient {
       effort,
       this.sameConnection(stamp),
     );
+  }
+
+  /**
+   * Connected now to a gateway whose every socket the host proved belongs to a process on this
+   * Mac: local connect's proof (`socketsProved`), the one this Mac's node uses. A gateway reached
+   * through a forwarded port never passes.
+   */
+  gatewayOnThisMac(): boolean {
+    const { status, gatewayUrl } = this.state.connection;
+    return status === "connected" && gatewayUrl !== null && this.socketsProved(gatewayUrl);
+  }
+
+  /**
+   * Point one bot at Claude Code (#1657), only to the gateway the page read (`stamp`). Answered only
+   * by the desktop host, which keeps the move for Undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+  }
+
+  /** Undo of `useClaudeCode`, on the same gateway, for the host's own record of the move. */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    stamp: GatewayStamp,
+  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoClaudeCode(change, this.sameConnection(stamp));
   }
 
   /** With `stamp`, as for `changeBotAccount`. */

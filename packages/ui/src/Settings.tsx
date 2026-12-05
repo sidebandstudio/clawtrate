@@ -1016,6 +1016,7 @@ export function Settings({
   updateReading,
   onClose,
   onOpenRoutines = null,
+  onOpenBot = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
@@ -1031,6 +1032,8 @@ export function Settings({
   onClose: () => void;
   /** Closes Settings and opens a bot's routines; null when the shell isn't shown. */
   onOpenRoutines?: ((botId: string) => void) | null;
+  /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
+  onOpenBot?: ((botId: string) => void) | null;
 }) {
   const send = useCommand();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -1216,6 +1219,7 @@ export function Settings({
     info,
     announce,
     toNav,
+    openBot: onOpenBot,
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
   const openClawPages = useOpenClawPages({
