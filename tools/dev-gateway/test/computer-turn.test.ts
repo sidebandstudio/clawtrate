@@ -5,6 +5,7 @@
 import type { Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { COMPUTER_TURN_PATH, resultCode, startFakeProvider } from "../src/fake-provider.ts";
+import { latestShot } from "../src/scenarios.ts";
 
 const SESSION = "agent:otto:computer-turn";
 const PROMPT = "#computer 700 400 860 480";
@@ -83,5 +84,36 @@ describe("the scripted model's account of a #computer turn", () => {
       "NODE_REQUIRED",
     );
     expect(resultCode("a picture of the screen")).toBe("answered");
+  });
+});
+
+// The words are OpenClaw 2026.10.6's own (computer-tool's screenshot result, and its answer for a
+// screen unchanged since the frame it last delivered in the session).
+describe("the scripted bot's screenshot", () => {
+  const FRAME = "11111111-1111-4111-8111-111111111111";
+  const shot = { name: "computer", text: `screenshot 1024x768 (screen 0, frameId ${FRAME})` };
+  const unchanged = {
+    name: "computer",
+    text: `screen unchanged since previous frame (frameId ${FRAME}); screenshot omitted — keep using this frameId for coordinates`,
+  };
+  const ctx = (results: { name: string; text: string }[], history = results) => ({
+    agentId: "otto",
+    sessionKey: SESSION,
+    results,
+    history,
+  });
+
+  it("is this turn's screenshot, its size and frame", () => {
+    expect(latestShot(ctx([shot]))).toEqual({ width: 1024, height: 768, frameId: FRAME });
+  });
+
+  it("is the frame an unchanged screen names, at its size earlier in the conversation", () => {
+    expect(latestShot(ctx([unchanged], [shot, unchanged]))).toEqual({
+      width: 1024,
+      height: 768,
+      frameId: FRAME,
+    });
+    // No earlier screenshot of that frame: no size to use.
+    expect(latestShot(ctx([unchanged]))).toBeUndefined();
   });
 });

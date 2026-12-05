@@ -76,18 +76,33 @@ export const SEND_KEYED_KEY =
 export const COMPUTER_TEXT = "typed by the bot";
 /** The `computer` tool's latest screenshot, from its result text: its size and frame id. */
 type Shot = { width: number; height: number; frameId: string };
-const latestShot = (ctx: PlanContext): Shot | undefined =>
-  [...ctx.results]
+const SHOT = /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/;
+/** OpenClaw's answer when the screen is as its previous frame was: no picture, no size. */
+const UNCHANGED = /screen unchanged since previous frame \(frameId ([0-9a-f-]{36})\)/;
+const shotIn = (text: string): Shot | undefined => {
+  const found = SHOT.exec(text);
+  return found
+    ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
+    : undefined;
+};
+/**
+ * This turn's latest screenshot. When OpenClaw answered that the screen is unchanged, it is the
+ * frame it names, whose size is that frame's screenshot earlier in the conversation, as a model
+ * would read it there.
+ */
+export const latestShot = (ctx: PlanContext): Shot | undefined => {
+  const latest = [...ctx.results]
     .reverse()
-    .map((r) => {
-      const found =
-        r.name === "computer" &&
-        /screenshot (\d+)x(\d+) \(screen \d+, frameId ([0-9a-f-]{36})\)/.exec(r.text);
-      return found
-        ? { width: Number(found[1]), height: Number(found[2]), frameId: found[3]! }
-        : undefined;
-    })
-    .find(Boolean);
+    .find(({ name, text }) => name === "computer" && (SHOT.test(text) || UNCHANGED.test(text)));
+  if (!latest) return undefined;
+  const shot = shotIn(latest.text);
+  if (shot) return shot;
+  const frameId = UNCHANGED.exec(latest.text)![1];
+  return [...(ctx.history ?? [])]
+    .reverse()
+    .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
+    .find((earlier) => earlier?.frameId === frameId);
+};
 /** An address outside loopback, in a documentation range nothing answers. */
 export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
 /** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
