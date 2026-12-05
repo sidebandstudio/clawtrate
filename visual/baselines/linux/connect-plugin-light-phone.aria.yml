@@ -75,19 +75,19 @@
     - button "Close"
   - list "Providers":
     - listitem:
-      - button "OpenAI Connected"
-    - listitem:
-      - button "Claude Connected · API key · Billed per token"
-    - listitem:
-      - button "GitHub Copilot Connected"
-    - listitem:
       - button "xAI Connected"
     - listitem:
-      - button "OpenRouter Billed per token"
+      - button "OpenAI Connected"
+    - listitem:
+      - button "GitHub Copilot Connected"
     - listitem:
       - button "MiniMax"
     - listitem:
       - button "OpenCode Go"
+    - listitem:
+      - button "Claude Connected · API key · Billed per token"
+    - listitem:
+      - button "OpenRouter"
     - listitem:
       - button "Nimbus Cloud"
   - group: Use an API key instead

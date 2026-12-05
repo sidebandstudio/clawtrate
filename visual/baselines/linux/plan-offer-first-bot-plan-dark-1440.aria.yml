@@ -22,30 +22,25 @@
   - banner:
     - heading "Connect an account" [level=2]
     - button "Close"
+  - region "Use an existing sign-in":
+    - list:
+      - listitem:
+        - text: Your Claude Max plan
+        - button "About What changes for the bot"
+        - text: Ready through Claude Code on this Mac.
+        - button "Use"
   - list "Providers":
-    - listitem:
-      - button "OpenAI"
-    - listitem:
-      - button "Claude API key · Billed per token"
-    - listitem:
-      - button "GitHub Copilot"
     - listitem:
       - button "xAI"
     - listitem:
-      - button "OpenRouter Billed per token"
+      - button "OpenAI"
+    - listitem:
+      - button "GitHub Copilot"
     - listitem:
       - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
   - button "Show more"
   - group: Use an API key instead
-  - region "Use an existing sign-in":
-    - heading "Use an existing sign-in" [level=4]
-    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
-    - paragraph: Claude Code on this Mac is signed in to your Claude plan (Max).
-    - list:
-      - listitem: It answers through Claude Code on this Mac, using your plan and its limits.
-      - listitem: Tools that need their own API key, such as making pictures, won't work for it.
-      - listitem: It answers only while this Mac is on and Claude Code stays signed in.
-      - listitem: Its routines run on your plan too.
-    - button "Use this sign-in"
   - status
 - status

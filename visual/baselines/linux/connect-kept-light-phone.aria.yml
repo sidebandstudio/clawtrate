@@ -77,17 +77,15 @@
   - paragraph: To give Viral an account of its own, create it with "Let the gateway choose", then connect from its settings.
   - list "Providers":
     - listitem:
-      - button "OpenAI Connected"
+      - button "xAI Connected"
     - listitem:
-      - button "Claude Connected · API key · Billed per token"
+      - button "OpenAI Connected"
     - listitem:
       - button "GitHub Copilot Connected"
     - listitem:
-      - button "xAI Connected"
-    - listitem:
-      - button "OpenRouter Billed per token"
-    - listitem:
       - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
   - button "Show more"
   - group: Use an API key instead
   - status

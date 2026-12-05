@@ -419,10 +419,11 @@ test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google a
     await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
     // In the gateway's order, before Show more: Google comes after GitHub Copilot, as listed.
     const names = await grid.getByRole("button").allTextContents();
-    if (ultra) expect(names.findIndex((each) => each.startsWith("Google"))).toBe(3);
-    else expect(names.some((each) => each.startsWith("Google"))).toBe(false);
+    // A provider the app has no mark for shows its initial before its name.
+    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(3);
+    else expect(names.some((each) => each.includes("Google"))).toBe(false);
     await newBot(page).getByRole("button", { name: "Show more" }).click();
-    if (!ultra) await expect(grid.getByRole("button", { name: /^Google/ })).toHaveCount(0);
+    if (!ultra) await expect(grid.getByRole("button", { name: /Google/ })).toHaveCount(0);
   }
 });
 

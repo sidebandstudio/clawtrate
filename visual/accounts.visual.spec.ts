@@ -170,7 +170,8 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await connectStep(page);
       await newBot(page).getByRole("button", { name: "Show more" }).click();
-      await expect(newBot(page).getByRole("button", { name: /^OpenCode Go/ })).toBeFocused();
+      // The first tile behind it, Claude's key, takes the focus.
+      await expect(newBot(page).getByRole("button", { name: /^Claude\b/ })).toBeFocused();
     },
   },
   {
