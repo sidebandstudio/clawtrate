@@ -1949,17 +1949,15 @@ describe("the iOS app", () => {
       tap({ id: `task-${lit(cut.key)}` }),
       waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
       notSee({ id: "draft-card" }),
-      tap({ id: "back" }),
-      waitFor({ id: `task-${lit(cut.key)}` }),
     ]);
-    // The complete draft is in the part the gateway keeps. The rest is a single code line
-    // so Show all and the draft marker can both be reached without scrolling a long reply.
+    // Keep the complete draft at the start, inside the portion the gateway keeps.
     await inject(
       cut.key,
-      `Draft post for X\n\nThis draft starts a cut reply.\n\nEnd draft\n\n\`\`\`\n${"x".repeat(MAX_TEXT_BLOCK_CHARS)}\n\`\`\``,
+      `Draft post for X\n\nThis draft starts a cut reply.\n\nEnd draft\n\n${LONG_MESSAGE}`,
     );
     await steps("draft-cut-stays-text", [
-      tap({ id: `task-${lit(cut.key)}` }),
+      waitFor({ id: "jump-to-latest" }, 120_000),
+      tap({ id: "jump-to-latest" }),
       waitFor({ id: "reply-ellipsis" }),
       notSee({ id: "draft-card" }),
       scrollTo({ text: "This draft starts a cut reply\\." }, "UP", TRANSCRIPT_SCROLL_MS),
