@@ -1,9 +1,10 @@
 // The browser's return from T3 Code's sign-in, caught on this computer for a gateway on another one
 // (src/main/t3-return.ts): the one request that is the attempt's return (its path and its state)
-// on the loopback port the gateway names, one line back to the browser, and nothing kept listening
+// on the loopback port the gateway names, one page back to the browser, and nothing kept listening
 // after it, Cancel or a port in use. Every port here is one the system picked.
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { T3_RETURN_PAGE } from "../src/main/t3-return-page.ts";
 import { catchT3Return, readT3Return } from "../src/main/t3-return.ts";
 
 const held: Server[] = [];
@@ -47,15 +48,33 @@ function answer(socket: Socket): Promise<string> {
 const returnTo = (port: number) => `http://127.0.0.1:${port}/oauth/mcp/callback`;
 const STATE = "attempt-state";
 
+describe("the page the browser lands on", () => {
+  it("says the sign-in came back and where to go next", () => {
+    expect(T3_RETURN_PAGE).toContain("<h1>Signed in to T3 Code</h1>");
+    expect(T3_RETURN_PAGE).toContain("You can close this tab and go back to Clawtrate.");
+  });
+
+  it("is one self-contained document: it loads nothing and runs no script", () => {
+    expect(T3_RETURN_PAGE).not.toMatch(
+      /https?:|\/\/|url\(|@import|<script|<link|<img|\son[a-z]+=/i,
+    );
+  });
+
+  it("shows the finished picture at once when motion is reduced, and follows light or dark", () => {
+    expect(T3_RETURN_PAGE).toContain("@media (prefers-reduced-motion:reduce)");
+    expect(T3_RETURN_PAGE).toContain("@media (prefers-color-scheme:light)");
+  });
+});
+
 describe("the browser's return for a gateway on another computer", () => {
-  it("takes one request on the gateway's own path, says one line, gives the whole address, and stops listening", async () => {
+  it("takes one request on the gateway's own path, answers with the page, gives the whole address, and stops listening", async () => {
     const port = await freePort();
     const caught = await catchT3Return(returnTo(port), STATE, new AbortController().signal);
     if (!("listening" in caught)) throw new Error("not listening");
     expect((await fetch(`http://127.0.0.1:${port}/other`)).status).toBe(404);
     const page = await fetch(`${returnTo(port)}?code=made-up&state=${STATE}`);
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain("You can close this tab and go back to Clawtrate.");
+    expect(await page.text()).toBe(T3_RETURN_PAGE);
     expect(await caught.returned).toBe(`${returnTo(port)}?code=made-up&state=${STATE}`);
     await expect(fetch(returnTo(port))).rejects.toThrow();
   });
