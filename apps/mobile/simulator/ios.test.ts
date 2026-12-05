@@ -1891,17 +1891,33 @@ describe("the iOS app", () => {
     if (await shoot()) {
       const sizes = ["large", "accessibility-extra-extra-extra-large"] as const;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : [null];
+      const latest = { id: "jump-to-latest" };
       try {
         for (const posture of postures) {
           if (posture) await duoPosture(posture);
           for (const size of sizes) {
             textSize(size);
             const name = `draft-${posture ?? "iphone-17"}-${size === "large" ? "default" : "ax5"}`;
-            await steps(`${name}-top`, [scrollTo(lead, "UP", TRANSCRIPT_SCROLL_MS), still]);
-            await shoot(name);
+            await steps(`${name}-actions`, [
+              { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
+              scrollTo(copy, "UP", TRANSCRIPT_SCROLL_MS),
+              still,
+            ]);
+            await shoot(size === "large" ? name : `${name}-actions`);
             if (size !== "large") {
-              await steps(`${name}-actions`, [scrollTo(copy, "DOWN", TRANSCRIPT_SCROLL_MS), still]);
-              await shoot(`${name}-actions`);
+              // At AX5 the whole card needs more than one viewport. Read back toward its start.
+              await steps(`${name}-top`, [
+                {
+                  scrollUntilVisible: {
+                    element: lead,
+                    direction: "UP",
+                    visibilityPercentage: 10,
+                    timeout: TRANSCRIPT_SCROLL_MS,
+                  },
+                },
+                still,
+              ]);
+              await shoot(name);
             }
           }
         }
