@@ -6340,9 +6340,25 @@ describe("the iOS app", () => {
       { posture: "upright", titles: ["Birch", "Alder"] },
       { posture: "wide", titles: ["Aspen", "Willow"] },
     ] as const;
+    const shootDraft = async (name: string) => {
+      if (!process.env.CLAWTRATE_IOS_SHOTS || !canUnfold) return shoot(name);
+      try {
+        for (const appearance of ["light", "dark"] as const) {
+          simctlOnce(["ui", env.device, "appearance", appearance]);
+          // The Duo can still have the old frame on screen after changing appearance.
+          await until(`the draft to draw in ${appearance}`, async () => {
+            const [red] = screen(390)(12, 36);
+            return red !== undefined && red < 128 === (appearance === "dark");
+          });
+          await shoot(name, appearance);
+        }
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    };
     try {
       for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
-        if (canUnfold) await duoPosture(posture);
+        if (canUnfold) await duoPosture("folded");
         for (const [size, query] of [
           ["default", titles[0]],
           ["ax5", titles[1]],
@@ -6403,11 +6419,36 @@ describe("the iOS app", () => {
               ...chooseTask,
             ]);
           }
-          await shoot(`${name}-draft`);
+          if (posture === "folded") {
+            await shootDraft(`${name}-draft`);
+          } else {
+            // Maestro sees the inner display's hierarchy, but its input still goes to the
+            // outer display. Carry the live draft onto the inner display for the layout check.
+            await duoPosture(posture);
+            try {
+              await until(`the ${posture} draft chip to sit above the field`, async () => {
+                const boxes = await layout();
+                const composer = boxes.get("composer")?.[0];
+                const chip = boxes
+                  .get(remove.id)
+                  ?.find(({ text }) => text === `Remove task, ${task.title}`);
+                return (
+                  boxes.has("conversation-list") &&
+                  composer &&
+                  chip &&
+                  chip.y2 <= composer.y1 &&
+                  chip.x1 >= composer.x1 &&
+                  chip.x2 <= composer.x2
+                );
+              });
+              await shootDraft(`${name}-draft`);
+            } finally {
+              await duoPosture("folded");
+            }
+          }
           await steps(`${name}-send`, [
             tap({ id: "send" }),
             waitGone(remove),
-            waitFor(sent, 90_000),
             waitGone({ id: "outgoing" }, 90_000),
           ]);
           const expected = `${words}\n\n${taskLinkMarkdown(task, gatewayId)}`;
@@ -6419,6 +6460,21 @@ describe("the iOS app", () => {
               (message) => message.role === "user" && contentText(message.content) === expected,
             );
           });
+          // At large text sizes the bot's reply can fill the visible transcript above the
+          // keyboard. Put the keyboard away and scroll back to the user's message if needed.
+          await steps(`${name}-sent-chip`, [
+            {
+              runFlow: {
+                when: { notVisible: sent },
+                commands: [
+                  { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
+                  still,
+                  { runFlow: { when: { notVisible: sent }, commands: [scrollTo(sent, "UP")] } },
+                ],
+              },
+            },
+            waitFor(sent, 90_000),
+          ]);
         }
       }
     } finally {
