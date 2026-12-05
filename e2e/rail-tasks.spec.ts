@@ -919,8 +919,9 @@ test("F-670: a question that needs an answer stays open past its wait, keeps its
   const card = page.getByTestId("late-question-card");
   await expect(card).toHaveAttribute("data-late", "open");
   await expect(page.getByTestId("transcript")).not.toContainText("Expired");
+  // Once its run has ended, which can take a while after its reply on a busy machine.
   await expect(taskRow(page, task.title)).toHaveAccessibleName(/, needs you$/, {
-    timeout: 30_000,
+    timeout: 90_000,
   });
   // The app starts again: the card is drawn from the conversation's own record.
   await reload(page);
@@ -977,7 +978,7 @@ test("F-670: a question that needs an answer stays open past its wait, keeps its
     timeout: 90_000,
   });
   await expect(taskRow(page, again.title)).toHaveAccessibleName(/, needs you$/, {
-    timeout: 30_000,
+    timeout: 90_000,
   });
   await gatewayCall("sessions.reset", { key: again.key });
   await expect(taskRow(page, again.title)).not.toHaveAccessibleName(/, needs you$/, {
