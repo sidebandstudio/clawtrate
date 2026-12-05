@@ -244,6 +244,98 @@ describe("where Claude Code's installers put it", () => {
       expect(trustedClaudeCode(home, target), target).toBe(false);
   });
 
+  it("F-644: Homebrew's claude-code@latest cask and npm's native binary, each by its exact shape, and none of their near misses", () => {
+    for (const prefix of ["/opt/homebrew", "/usr/local"]) {
+      for (const cask of ["claude-code", "claude-code@latest"])
+        expect(trustedClaudeCode(home, `${prefix}/Caskroom/${cask}/2.1.337/claude`), cask).toBe(
+          true,
+        );
+      for (const file of ["bin/claude.exe", "cli.js"])
+        expect(
+          trustedClaudeCode(home, `${prefix}/lib/node_modules/@anthropic-ai/claude-code/${file}`),
+          file,
+        ).toBe(true);
+    }
+    expect(
+      trustedClaudeCode(
+        home,
+        `${home}/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe`,
+      ),
+    ).toBe(true);
+    for (const target of [
+      // One folder off.
+      "/opt/homebrew/Caskroom/claude-code@latest/claude",
+      "/opt/homebrew/Caskroom/claude-code@latest/2.1.337/bin/claude",
+      "/opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/claude.exe",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/x/claude.exe",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/bin/claude.exe",
+      // Another name in the right folder, or a folder of another name.
+      "/opt/homebrew/Caskroom/claude-code@latest/2.1.337/claude2",
+      "/opt/homebrew/Caskroom/claude-code@beta/2.1.337/claude",
+      "/opt/homebrew/Caskroom/claude-code@latest-x/2.1.337/claude",
+      "/opt/homebrew/Caskroom/xclaude-code@latest/2.1.337/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe.old",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code-x/bin/claude.exe",
+      // A version that isn't a version.
+      "/opt/homebrew/Caskroom/claude-code@latest/latest/claude",
+      "/opt/homebrew/Caskroom/claude-code@latest/2.1/claude",
+      "/opt/homebrew/Caskroom/claude-code@latest/2.1.337a/claude",
+      // Outside the trusted places.
+      "/opt/other/Caskroom/claude-code@latest/2.1.337/claude",
+      "/opt/other/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      `${home}/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe`,
+      // `..` on the way.
+      "/opt/homebrew/Caskroom/claude-code@latest/../claude-code@latest/2.1.337/claude",
+      "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/../bin/claude.exe",
+      "relative/Caskroom/claude-code@latest/2.1.337/claude",
+    ])
+      expect(trustedClaudeCode(home, target), target).toBe(false);
+  });
+
+  it("F-644: npm's package, its native binary today and its script before, is found through npm's link and its resolved target is what is asked", async () => {
+    for (const inPackage of ["bin/claude.exe", "cli.js"]) {
+      const home = homeFor("claude-npm-");
+      const target = file(
+        join(home, ".npm-global/lib/node_modules/@anthropic-ai/claude-code", inPackage),
+        "#!/bin/sh\nexit 0\n",
+      );
+      mkdirSync(join(home, ".npm-global/bin"), { recursive: true });
+      // npm's own link, relative, as it writes it.
+      symlinkSync(
+        join("../lib/node_modules/@anthropic-ai/claude-code", inPackage),
+        join(home, ".npm-global/bin/claude"),
+      );
+      const { asked, run } = runner(home, {
+        [`${target} --version`]: ok("2.1.337 (Claude Code)"),
+        [`${target} auth status --json`]: ok(PLAN),
+      });
+      expect(await checkClaudeCode({ home, folder: FOLDER, run, runnable: runnableFile })).toEqual({
+        status: "plan",
+        version: "2.1.337",
+        plan: "pro",
+      });
+      expect(asked.map((each) => each.program)).toEqual([target, target]);
+    }
+  });
+
+  it("F-644: a link at npm's place that leaves npm's package is no install and is never run", async () => {
+    const home = homeFor("claude-npm-off-");
+    const off = file(
+      join(home, ".npm-global/lib/node_modules/other/bin/claude.exe"),
+      "#!/bin/sh\n",
+    );
+    mkdirSync(join(home, ".npm-global/bin"), { recursive: true });
+    symlinkSync(off, join(home, ".npm-global/bin/claude"));
+    const { asked, run } = runner(home, {});
+    expect(
+      (await checkClaudeCode({ home, folder: FOLDER, run, runnable: runnableFile })).status,
+    ).toBe("not-found");
+    expect(asked).toEqual([]);
+  });
+
   it("F-644: a place that links to a file of another name, outside the installers' layouts, is no install and is never run", async () => {
     const home = homeFor("claude-link-");
     const inert = file(join(home, "elsewhere/inert"), "#!/bin/sh\nexit 0\n");
