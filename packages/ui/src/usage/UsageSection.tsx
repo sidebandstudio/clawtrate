@@ -480,27 +480,9 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
               <dd data-testid="usage-all-cost">{costValue(r.figure.cost, r.figure.counting)}</dd>
             </div>
           </dl>
-          <ByBotBars bots={bots} r={r} when={when} left={left} />
         </div>
       )}
-    </>
-  );
-}
-
-/** By bot and By source, each a card of bars under its label. */
-function ByBotBars({
-  bots,
-  r,
-  when,
-  left,
-}: {
-  bots: readonly Bot[];
-  r: UsageReport;
-  when: string | null;
-  left: number;
-}) {
-  return (
-    <>
+      {/* Drawn while the report loads and when it fails too: its "i" says who isn't listed. */}
       <GroupHeading
         name="By bot"
         info={
@@ -512,6 +494,27 @@ function ByBotBars({
             : null
         }
       />
+      {r && (
+        <div aria-busy={report.status === "loading"}>
+          <ByBotBars bots={bots} r={r} when={when} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** By bot's bars, and By source's card of bars under its label. */
+function ByBotBars({
+  bots,
+  r,
+  when,
+}: {
+  bots: readonly Bot[];
+  r: UsageReport;
+  when: string | null;
+}) {
+  return (
+    <>
       <Bars
         when={when}
         testId="usage-bots"
