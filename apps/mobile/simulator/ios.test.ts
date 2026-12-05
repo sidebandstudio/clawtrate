@@ -1579,9 +1579,6 @@ describe("the iOS app", () => {
     const more = { id: "chat-more" };
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
-    const appearances = process.env.CLAWTRATE_IOS_SHOTS
-      ? (["light", "dark"] as const)
-      : (["light"] as const);
     try {
       await steps("chat-menu-start", [
         waitFor({ id: "home" }),
@@ -1593,7 +1590,7 @@ describe("the iOS app", () => {
         if (canUnfold) await duoPosture(posture);
         for (const size of ["default", "ax5"] as const) {
           textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
-          for (const appearance of appearances) {
+          for (const appearance of ["light", "dark"] as const) {
             simctlOnce(["ui", env.device, "appearance", appearance]);
             const name = `chat-menu-${duo ? posture : "iphone"}-${size}`;
             await steps(`${name}-${appearance}-open`, [
@@ -1603,13 +1600,14 @@ describe("the iOS app", () => {
               see("Task details"),
               notSee("Cancel"),
             ]);
-            await shoot(name, appearance);
+            const tookPicture = await shoot(name, appearance);
             await steps(`${name}-${appearance}-close`, [
               tap("Task details"),
               waitFor({ id: "task-info" }),
               tap({ id: "back", text: "Back to chat" }),
               waitFor(more),
             ]);
+            if (!tookPicture) break;
           }
         }
       }

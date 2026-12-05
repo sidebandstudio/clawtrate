@@ -151,6 +151,7 @@ private final class VerticalNavigationController: UINavigationController {
           view.onItemPress(["id": item.id, "choice": ["id": id, "offer": offer]])
         })
         button = UIBarButtonItem(image: image, menu: menu)
+        button.preferredMenuElementOrder = .fixed
       } else {
         let action = UIAction(title: item.title, image: image) {
           [weak self, weak view] _ in

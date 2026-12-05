@@ -86,6 +86,7 @@ final class ClawtrateMenuButtonView: ExpoView {
       for: .normal
     )
     button.showsMenuAsPrimaryAction = true
+    button.preferredMenuElementOrder = .fixed
     button.menu = ClawtrateMenu.make(offer: { [weak self] in
       guard let self, let window = self.window else { return nil }
       window.endEditing(true)
