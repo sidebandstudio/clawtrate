@@ -10,7 +10,7 @@
 // bot at Claude Code and its Undo. Whether the bot then answers is the person's to see, in its own
 // conversation, where any failure shows as every failure does.
 
-import { readCatalog, type CatalogModel } from "./accounts.ts";
+import { readCatalog, type CatalogModel, type MissingStep } from "./accounts.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 
 /** The provider whose models Claude Code runs. */
@@ -362,5 +362,65 @@ export type ClaudeCodeMove = {
   plan: ClaudePlanName | null;
 };
 
+/**
+ * A bot made on the plan (first-bot setup, New bot): the bot, what of its making did not land, and
+ * the move onto Claude Code, made only once the bot was made whole (null otherwise), or why a bot
+ * made whole wasn't moved after all (the plan gone, the page or the gateway left).
+ */
+export type ClaudeCodeMade = {
+  botId: string;
+  missing: MissingStep[];
+  move: ClaudeCodeMove | null;
+  notMoved: string | null;
+};
+
+/**
+ * What the desktop host hands the client for a write on the plan's route: `guard` is asked right
+ * before each request goes out (the page is the app's, the gateway still proven on this Mac, the
+ * connection the check ran on) and stops it with a throw; `ready` is awaited after the client's
+ * own reads, right before the first write, for the host to find the plan again.
+ */
+export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
+
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */
-export type ClaudeCodeUndo = { restored: boolean; kept: Array<"model" | "runtime"> };
+export type ClaudeCodeUndo = {
+  restored: boolean;
+  kept: Array<"model" | "runtime">;
+  /** After it, the bot still runs through Claude Code, by the config as it resolves. */
+  throughProgram: boolean;
+};
+
+/** A model setting's primary ref: a string, or `{primary}`. */
+const primaryOf = (model: unknown): string | null => {
+  if (typeof model === "string") return model;
+  const primary = asRecord(model)?.primary;
+  return typeof primary === "string" ? primary : null;
+};
+
+/**
+ * Whether the bot runs through Claude Code by the resolved settings of a `config.get` answer: its
+ * model (its own, else the gateway's default), then that model's runtime, taken from the most
+ * specific setting that names one: the bot's own entry for the exact model, the gateway's default
+ * for it, then each one's entry for every model of the provider (`anthropic/*`). A model ref with
+ * Claude Code's own selector runs through it whatever the entries say.
+ */
+export function routedThroughProgram(read: RawRecord | null, botId: string): boolean {
+  const config = asRecord(read?.config);
+  const defaults = asRecord(asRecord(config?.agents)?.defaults);
+  const entry = entryOf(config, botId);
+  const ref = primaryOf(entry?.model) ?? primaryOf(defaults?.model);
+  if (!ref) return false;
+  if (ref.endsWith(`@${CLAUDE_CODE_SELECTOR}`)) return true;
+  const key = ref.split("@")[0]!;
+  const provider = key.split("/")[0]!;
+  const runtimeIn = (models: unknown, name: string) => {
+    const id = asRecord(asRecord(asRecord(models)?.[name])?.agentRuntime)?.id;
+    return typeof id === "string" ? id : null;
+  };
+  const runtime =
+    runtimeIn(entry?.models, key) ??
+    runtimeIn(defaults?.models, key) ??
+    runtimeIn(entry?.models, `${provider}/*`) ??
+    runtimeIn(defaults?.models, `${provider}/*`);
+  return runtime === CLAUDE_CODE_RUNTIME;
+}

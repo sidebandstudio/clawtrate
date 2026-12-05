@@ -11,38 +11,25 @@ import {
   gatewayBotHidden,
   type AccountsState,
   type Bot,
-  type ClaudeCodeCheck,
   type ClaudeCodeMove,
   type ClaudeCodeUndo,
   type ConnectionState,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { Note, Select } from "./parts.tsx";
+import {
+  errorText,
+  MovedNote,
+  PlanLink as Link,
+  SETUP_PAGE,
+  SIGN_IN_PAGE,
+  useClaudeCodeCheck,
+  useStandingMoves,
+} from "./claude-plan-parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
-
-/** Anthropic's own pages for installing Claude Code and signing in to it. */
-const SETUP_PAGE = "https://code.claude.com/docs/en/setup";
-const SIGN_IN_PAGE = "https://code.claude.com/docs/en/authentication";
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-function Link({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      className="button"
-      data-variant="quiet"
-      data-size="sm"
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-    >
-      {children}
-    </a>
-  );
-}
 
 export function ClaudePlan({
   accounts,
@@ -60,51 +47,20 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  // Each answer with the ask it answers: Check again shows the look until its own answer comes.
-  const [answer, setAnswer] = useState<{ asked: number; check: ClaudeCodeCheck } | null>(null);
-  const [asked, setAsked] = useState(0);
-  const check = answer?.asked === asked ? answer.check : null;
+  const { check, again: checkAgain } = useClaudeCodeCheck();
   const [chosen, setChosen] = useState<string | null>(null);
   /** A move asked and not answered yet. */
   const [pointing, setPointing] = useState<Bot | null>(null);
   /** Why the last move wasn't made. */
   const [failure, setFailure] = useState<string | null>(null);
-  /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
-  const [standing, setStanding] = useState<readonly ClaudeCodeMove[]>([]);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<{ id: string; message: string } | null>(null);
   const [undone, setUndone] = useState<{ id: string; name: string; undo: ClaudeCodeUndo } | null>(
     null,
   );
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
-  const live = useRef(true);
-  useEffect(() => () => void (live.current = false), []);
-
-  useEffect(() => {
-    let current = true;
-    bridge.invoke({ type: "checkClaudeCode" }).then(
-      (check) => current && setAnswer({ asked, check }),
-      () =>
-        current && setAnswer({ asked, check: { status: "unknown", version: null, plan: null } }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, asked]);
-
-  /** Asks the host which moves stand, on the gateway the page was opened on. */
-  const ask = useCallback(async (): Promise<readonly ClaudeCodeMove[]> => {
-    let found: readonly ClaudeCodeMove[] = [];
-    try {
-      const stamp = await screenStamp(bridge, openedOn);
-      found = await bridge.invoke({ type: "claudeCodeMoves", stamp });
-    } catch {
-      // Not this gateway now: none stands here.
-    }
-    if (live.current) setStanding(found);
-    return found;
-  }, [bridge, openedOn]);
-  useEffect(() => void ask(), [ask]);
+  /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
+  const { standing, ask, live } = useStandingMoves(openedOn);
 
   const admin = connection.canAdmin;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
@@ -113,9 +69,9 @@ export function ClaudePlan({
   );
   const bot = pickable.find((each) => each.id === chosen) ?? pickable[0] ?? null;
   const nameOf = (botId: string) => bots.find((each) => each.id === botId)?.name ?? botId;
-  // The latest move standing, unless it is the one just undone (then that is said instead).
-  const latest = standing.at(-1) ?? null;
-  const shown = latest !== null && latest.id !== undone?.id ? latest : null;
+  // The latest move the host says stands: Undo is drawn from that alone, also after an Undo
+  // that didn't put it back.
+  const shown = standing.at(-1) ?? null;
 
   const use = async () => {
     if (!bot) return;
@@ -127,7 +83,7 @@ export function ClaudePlan({
       const stamp = await screenStamp(bridge, openedOn);
       await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
     } catch (error) {
-      if (live.current) setFailure(message(error));
+      if (live.current) setFailure(errorText(error));
     }
     const found = await ask();
     if (!live.current) return;
@@ -147,14 +103,14 @@ export function ClaudePlan({
       announce(W.undone(nameOf(move.botId), done));
     } catch (error) {
       // The host keeps the move it couldn't put back, and so Undo stays.
-      if (live.current) setUndoError({ id: move.id, message: message(error) });
+      if (live.current) setUndoError({ id: move.id, message: errorText(error) });
     }
     await ask();
     if (live.current) setUndoing(false);
   };
 
   const again = (
-    <button type="button" className="button" data-size="sm" onClick={() => setAsked((n) => n + 1)}>
+    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
@@ -217,49 +173,17 @@ export function ClaudePlan({
     }
   };
 
-  const moved = (move: ClaudeCodeMove): ReactNode => {
-    const name = nameOf(move.botId);
-    const confirmed = move.applied === "yes";
-    return (
-      <Note
-        tone={confirmed ? undefined : "warn"}
-        icon={confirmed ? <CheckIcon /> : undefined}
-        testId="claude-plan-done"
-      >
-        <p role="status">
-          {confirmed
-            ? W.setToRun(name, move.plan)
-            : move.applied === "no"
-              ? W.notApplied(name)
-              : W.unknownApplied(name)}
-        </p>
-        {confirmed && <p className="b-hint">{W.tryIt}</p>}
-        {undoError?.id === move.id && <p role="alert">{undoError.message}</p>}
-        <div className="b-actions">
-          {confirmed && onMessage && (
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              data-size="sm"
-              onClick={() => onMessage(move.botId)}
-            >
-              {W.message(name)}
-            </button>
-          )}
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            disabled={undoing}
-            onClick={() => void undo(move)}
-          >
-            {W.undo}
-          </button>
-        </div>
-      </Note>
-    );
-  };
+  const moved = (move: ClaudeCodeMove): ReactNode => (
+    <MovedNote
+      name={nameOf(move.botId)}
+      move={move}
+      said={undone?.id === move.id ? W.undone(undone.name, undone.undo) : null}
+      undoError={undoError?.id === move.id ? undoError.message : null}
+      undoing={undoing}
+      onUndo={() => void undo(move)}
+      onMessage={onMessage && (() => onMessage(move.botId))}
+    />
+  );
 
   const after = (): ReactNode => (
     <>
@@ -283,7 +207,7 @@ export function ClaudePlan({
           </div>
         </Note>
       )}
-      {undone && !pointing && (
+      {undone && !pointing && undone.id !== shown?.id && (
         <Note testId="claude-plan-done">
           <p role="status">{W.undone(undone.name, undone.undo)}</p>
         </Note>

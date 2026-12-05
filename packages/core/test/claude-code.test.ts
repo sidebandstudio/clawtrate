@@ -5,7 +5,7 @@
 // patch held to its base hash, and `models.list`.
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { describe, expect, it } from "vitest";
-import { AccountsEngine } from "../src/accounts-engine.ts";
+import { AccountsEngine, mayExistAlready } from "../src/accounts-engine.ts";
 import { initialAccountsState, type AccountsState } from "../src/accounts.ts";
 import { parseBridgeCommand } from "../src/bridge.ts";
 import {
@@ -19,10 +19,15 @@ import {
   readClaudeVersion,
   restoredAsBefore,
   routedAsWritten,
+  routedThroughProgram,
   sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeChange,
 } from "../src/claude-code.ts";
+
+import { gatewayStamp } from "../src/types.ts";
+import { accountsClient } from "./accounts-fake.ts";
+import { GatewayError } from "./fake-gateway.ts";
 
 type Raw = Record<string, unknown>;
 
@@ -395,7 +400,11 @@ describe("Undo", () => {
     const fake = gateway(OTTO_ON_KEY);
     const engine = engineOn(fake);
     const { change } = await engine.useClaudeCode("otto");
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(otto(fake)).toEqual(OTTO_ON_KEY.agents.entries.otto);
     expect(Object.hasOwn(otto(fake), "models")).toBe(false);
   });
@@ -418,7 +427,11 @@ describe("Undo", () => {
     const fake = gateway(before);
     const engine = engineOn(fake);
     const { change } = await engine.useClaudeCode("otto");
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(otto(fake)).toEqual(before.agents.entries.otto);
   });
 
@@ -437,7 +450,11 @@ describe("Undo", () => {
       expect(applied).toBe("yes");
       // The written model's `fallbacks: []` goes: taken away, replaced or removed from an object,
       // with its own path named, which is what the gateway takes.
-      expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+      expect(await engine.undoClaudeCode(change)).toEqual({
+        kept: [],
+        restored: true,
+        throughProgram: false,
+      });
       expect(otto(fake)).toEqual(before.agents.entries.otto);
     });
 
@@ -457,7 +474,11 @@ describe("Undo", () => {
       entry.model = { fallbacks: model.fallbacks, primary: model.primary };
       return config;
     });
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: [], restored: true });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: true,
+      throughProgram: false,
+    });
     expect(sameSetting(otto(fake).model, before.agents.entries.otto.model)).toBe(true);
   });
 
@@ -469,7 +490,11 @@ describe("Undo", () => {
       (((config.agents as Raw).entries as Raw).otto as Raw).model = { primary: "openai/gpt-5.5" };
       return config;
     });
-    expect(await engine.undoClaudeCode(change)).toEqual({ kept: ["model"], restored: false });
+    expect(await engine.undoClaudeCode(change)).toEqual({
+      kept: ["model"],
+      restored: false,
+      throughProgram: false,
+    });
     expect(otto(fake).model).toEqual({ primary: "openai/gpt-5.5" });
     // The runtime, still as written, goes, with the map the write added.
     expect(Object.hasOwn(otto(fake), "models")).toBe(false);
@@ -488,15 +513,65 @@ describe("Undo", () => {
     expect(await engine.undoClaudeCode(change)).toEqual({
       kept: ["model", "runtime"],
       restored: false,
+      // Both left as written, so the bot still runs through Claude Code.
+      throughProgram: true,
     });
     expect(fake.patches).toHaveLength(sent);
+  });
+
+  it("F-644: after Undo, a model the gateway's own default runs through Claude Code is said to still run through it", async () => {
+    // The bot's model, put back as it was, is one the gateway's defaults give the claude-cli runtime.
+    const routed = {
+      agents: {
+        defaults: {
+          models: { "anthropic/claude-sonnet-5-5": { agentRuntime: { id: "claude-cli" } } },
+        },
+        entries: { otto: { name: "Otto", model: { primary: "anthropic/claude-sonnet-5-5" } } },
+      },
+    };
+    const fake = gateway(routed);
+    const engine = engineOn(fake);
+    const { change } = await engine.useClaudeCode("otto");
+    expect(await engine.undoClaudeCode(change)).toMatchObject({
+      restored: true,
+      throughProgram: true,
+    });
+    // Its own entry, or a wildcard of the provider, is read the same way; another runtime is not.
+    const read = (config: Raw) => routedThroughProgram({ config }, "otto");
+    const otto = { model: "anthropic/claude-sonnet-5-5" };
+    expect(read({ agents: { entries: { otto } } })).toBe(false);
+    expect(
+      read({
+        agents: {
+          defaults: { models: { "anthropic/*": { agentRuntime: { id: "claude-cli" } } } },
+          entries: { otto },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      read({
+        agents: {
+          defaults: { models: { "anthropic/*": { agentRuntime: { id: "claude-cli" } } } },
+          entries: {
+            otto: {
+              ...otto,
+              models: { "anthropic/claude-sonnet-5-5": { agentRuntime: { id: "openclaw" } } },
+            },
+          },
+        },
+      }),
+    ).toBe(false);
   });
 
   it("F-644: an Undo whose apply can't be read back isn't said to be restored", async () => {
     const fake = gateway(OTTO_ON_KEY);
     const { change } = await engineOn(fake).useClaudeCode("otto");
     const later = gateway(fake.config(), undefined, { applies: false });
-    expect(await engineOn(later).undoClaudeCode(change)).toEqual({ kept: [], restored: false });
+    expect(await engineOn(later).undoClaudeCode(change)).toEqual({
+      kept: [],
+      restored: false,
+      throughProgram: false,
+    });
   });
 
   it("F-644: nothing is the write's any more: nothing is sent", () => {
@@ -531,5 +606,264 @@ describe("Undo", () => {
     expect(
       parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp, change: { botId: "pip" } }),
     ).not.toHaveProperty("change");
+  });
+});
+describe("a bot made on the plan", () => {
+  it("F-644: is made with a Claude model the gateway lists, as a bot with none of its own is moved", async () => {
+    const fake = gateway(OTTO_ON_KEY, [
+      { provider: "anthropic", id: "claude-opus-5-5" },
+      { provider: "anthropic", id: "claude-sonnet-5-5" },
+    ]);
+    expect(await engineOn(fake).claudeModelForNewBot()).toBe("claude-sonnet-5-5");
+    const none = gateway(OTTO_ON_KEY, [{ provider: "openai", id: "gpt-5.5" }]);
+    await expect(engineOn(none).claudeModelForNewBot()).rejects.toThrow(
+      "The gateway lists no Claude models for a bot.",
+    );
+  });
+
+  it("F-644: is asked for with its name, picture and job only, and nowhere but the desktop host", () => {
+    const stamp = { gatewayId: "gateway-a", target: 1 };
+    const parsed = parseBridgeCommand({
+      type: "createClaudeCodeBot",
+      name: "Juniper",
+      avatar: null,
+      job: "Plans trips",
+      stamp,
+      // An account, a provider or a model sent along is dropped: the host chooses the model.
+      account: "anthropic:work",
+      provider: "openai",
+      model: "gpt-5.5",
+    });
+    expect(parsed).toEqual({
+      type: "createClaudeCodeBot",
+      name: "Juniper",
+      avatar: null,
+      job: "Plans trips",
+      stamp,
+    });
+  });
+});
+
+describe("the writes of a bot made or moved on the plan", () => {
+  const SONNET = {
+    id: "claude-sonnet-5-5",
+    provider: "anthropic",
+    thinkingLevels: [],
+    available: true,
+  };
+  const ready = async () => {
+    const at = await accountsClient();
+    at.fake.fullCatalog.anthropic = [SONNET];
+    return { ...at, stamp: gatewayStamp(at.client.state.connection) };
+  };
+  const held = () => {
+    let release!: () => void;
+    const promise = new Promise<void>((done) => (release = () => done()));
+    return { promise, release };
+  };
+  const waitFor = async (check: () => boolean) => {
+    for (let tries = 0; !check(); tries++) {
+      if (tries > 200) throw new Error("never came");
+      await new Promise<void>((done) => setTimeout(() => done(), 5));
+    }
+  };
+
+  it("F-644: the host's guard is asked right before each write: gone during the catalog read, nothing goes out", async () => {
+    const { client, fake, stamp } = await ready();
+    let here = true;
+    const guard = () => {
+      if (!here) throw new Error("This works in Clawtrate for Mac, for a gateway on the same Mac.");
+    };
+    // Made on the plan: the catalog's answer held while the page goes.
+    const catalog = held();
+    fake.holdFull = catalog.promise;
+    const made = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { guard });
+    await waitFor(() => fake.gateway.calls("models.list").length > 0);
+    here = false;
+    catalog.release();
+    await expect(made).rejects.toThrow("for a gateway on the same Mac");
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    // Moved: the proof drops during the move's own catalog read; no config.patch goes.
+    here = true;
+    const again = held();
+    fake.holdFull = again.promise;
+    const reads = fake.gateway.calls("models.list").length;
+    const moved = client.useClaudeCode("otto", stamp, { guard });
+    await waitFor(() => fake.gateway.calls("models.list").length > reads);
+    here = false;
+    again.release();
+    await expect(moved).rejects.toThrow("for a gateway on the same Mac");
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: the host's last word on the plan comes after the client's catalog read and before its first write", async () => {
+    const { client, fake, stamp } = await ready();
+    const asked: number[] = [];
+    const reads = () => fake.gateway.calls("models.list").length;
+    const before = reads();
+    const ready_ = async () => {
+      asked.push(reads() - before);
+      throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+    };
+    await expect(
+      client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { ready: ready_ }),
+    ).rejects.toThrow("isn't signed in to a Claude plan now");
+    await expect(client.useClaudeCode("otto", stamp, { ready: ready_ })).rejects.toThrow(
+      "isn't signed in to a Claude plan now",
+    );
+    // Each asked once its own catalog read was in; a refusal there sends nothing.
+    expect(asked).toEqual([1, 2]);
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: the plan is asked after the move's config read, right before its config.patch: signed out during the read, nothing goes out", async () => {
+    const { client, fake, stamp } = await ready();
+    let signedIn = true;
+    const plan = async () => {
+      if (!signedIn)
+        throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+    };
+    const read = fake.gateway.handlers["config.get"]!;
+    const out = held();
+    fake.gateway.handlers["config.get"] = async (params) => {
+      await out.promise;
+      return read(params);
+    };
+    const reads = fake.gateway.calls("config.get").length;
+    const moved = client.useClaudeCode("otto", stamp, { ready: plan });
+    await waitFor(() => fake.gateway.calls("config.get").length > reads);
+    signedIn = false;
+    out.release();
+    await expect(moved).rejects.toThrow("isn't signed in to a Claude plan now");
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: the plan is asked after every wait of a creation, right before agents.create: signed out during it, no bot", async () => {
+    for (const wait of ["identity", "picker read", "refresh"] as const) {
+      const { client, fake, stamp } = await ready();
+      let signedIn = true;
+      const plan = async () => {
+        if (!signedIn)
+          throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+      };
+      const out = held();
+      let started: () => boolean;
+      if (wait === "identity") {
+        const asked = fake.gateway.calls("gateway.identity.get").length;
+        fake.identityReply = out.promise.then(() => ({ deviceId: "gateway-a" }));
+        // As right after a connect: the gateway's identity not read yet on this connection.
+        (client as unknown as { gatewayIdentity: unknown }).gatewayIdentity = null;
+        started = () => fake.gateway.calls("gateway.identity.get").length > asked;
+      } else if (wait === "picker read") {
+        fake.holdPicker = out.promise;
+        const picks = fake.gateway.calls("models.list").length;
+        void client.refreshAccounts().catch(() => {});
+        await waitFor(() => fake.gateway.calls("models.list").length > picks);
+        started = () => true;
+      } else {
+        fake.holdRefresh = out.promise;
+        void client.refreshModels("anthropic", stamp).catch(() => {});
+        started = () => true;
+      }
+      const made = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, {
+        ready: plan,
+      });
+      await waitFor(started);
+      // Held there, the plan goes.
+      await new Promise<void>((done) => setTimeout(() => done(), 20));
+      signedIn = false;
+      fake.identityReply = null;
+      out.release();
+      await expect(made, wait).rejects.toThrow("isn't signed in to a Claude plan now");
+      expect(fake.gateway.calls("agents.create"), wait).toEqual([]);
+      client.stop();
+    }
+  });
+
+  it("F-644: the guard stops the new bot's first task too, once the bot is made", async () => {
+    const { client, fake, stamp } = await ready();
+    let here = true;
+    const create = fake.gateway.handlers["agents.create"]!;
+    fake.gateway.handlers["agents.create"] = async (params) => {
+      const answer = await create(params);
+      here = false;
+      return answer;
+    };
+    const guard = () => {
+      if (!here) throw new Error("gone");
+    };
+    await client
+      .createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { guard })
+      .catch(() => null);
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    client.stop();
+  });
+
+  it("F-644: a creation in doubt is adopted only by its very draft, made the same way: never by the plan's offer of that name", async () => {
+    const { client, fake, accounts, stamp } = await ready();
+    const create = fake.gateway.handlers["agents.create"]!;
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    const pine = {
+      name: "Pine",
+      avatar: null,
+      account: "acme:work",
+      provider: "acme",
+      model: "dev-1",
+      effort: null,
+      job: "Waters the plants",
+    };
+    await expect(client.createBot(pine, stamp)).rejects.toThrow();
+    expect(accounts().creation).toMatchObject({ status: "failed", uncertain: true });
+    fake.gateway.handlers["agents.create"] = create;
+    const sent = fake.gateway.calls("agents.create").length;
+    // Pine through the plan, with another job: refused before anything goes out.
+    await expect(
+      client.createClaudeCodeBot({ name: "Pine", avatar: null, job: "Plans trips" }, stamp),
+    ).rejects.toThrow(mayExistAlready("Pine"));
+    expect(fake.gateway.calls("agents.create")).toHaveLength(sent);
+    // The same Create again, the very same draft, may look for its bot and make it.
+    expect((await client.createBot(pine, stamp)).botId).toBe("pine");
+    client.stop();
+    // On the plan, a press of that name with another draft is refused too.
+    const plan = await ready();
+    plan.fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "UNAVAILABLE", message: "gateway restarting" });
+    };
+    const fir = { name: "Fir", avatar: null, job: "Waters the plants" };
+    await expect(plan.client.createClaudeCodeBot(fir, plan.stamp)).rejects.toThrow();
+    const tried = plan.fake.gateway.calls("agents.create").length;
+    await expect(
+      plan.client.createClaudeCodeBot({ ...fir, job: "Plans trips" }, plan.stamp),
+    ).rejects.toThrow(mayExistAlready("Fir"));
+    expect(plan.fake.gateway.calls("agents.create")).toHaveLength(tried);
+    plan.client.stop();
+  });
+
+  it("F-644: two presses, or two windows, make one bot", async () => {
+    const { client, fake, stamp } = await ready();
+    const create = fake.gateway.handlers["agents.create"]!;
+    const out = held();
+    fake.gateway.handlers["agents.create"] = async (params) => {
+      await out.promise;
+      return create(params);
+    };
+    const first = client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp);
+    await waitFor(() => fake.gateway.calls("agents.create").length > 0);
+    // Each window's host asks the one client: the second press, from either, is refused.
+    await expect(client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp)).rejects.toThrow(
+      "A bot is already being created.",
+    );
+    out.release();
+    expect((await first).botId).toBe("pine");
+    expect(fake.gateway.calls("agents.create")).toHaveLength(1);
+    client.stop();
   });
 });
