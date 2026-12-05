@@ -31,11 +31,11 @@
         - button "Use"
   - list "Providers":
     - listitem:
-      - button "xAI"
-    - listitem:
       - button "OpenAI"
     - listitem:
       - button "GitHub Copilot"
+    - listitem:
+      - button "xAI"
     - listitem:
       - button "MiniMax"
     - listitem:

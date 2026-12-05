@@ -116,11 +116,11 @@
   - paragraph: To give Viral an account of its own, create it with "Let the gateway choose", then connect from its settings.
   - list "Providers":
     - listitem:
-      - button "xAI Connected"
-    - listitem:
       - button "OpenAI Connected"
     - listitem:
       - button "GitHub Copilot Connected"
+    - listitem:
+      - button "xAI Connected"
     - listitem:
       - button "MiniMax"
     - listitem:

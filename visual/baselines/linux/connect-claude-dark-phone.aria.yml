@@ -75,19 +75,19 @@
     - button "Close"
   - list "Providers":
     - listitem:
-      - button "xAI Connected"
-    - listitem:
       - button "OpenAI Connected"
     - listitem:
       - button "GitHub Copilot Connected"
+    - listitem:
+      - button "xAI Connected"
     - listitem:
       - button "MiniMax"
     - listitem:
       - button "OpenCode Go"
     - listitem:
-      - button "Claude Connected · API key · Billed per token"
+      - button "Claude Connected"
     - listitem:
-      - button "OpenRouter"
+      - button "OpenRouter Billed per token"
   - group:
     - text: Use an API key instead
     - paragraph: With an API key, the provider bills each request by the tokens it uses, apart from any subscription you have. Most people don't need one.
