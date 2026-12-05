@@ -22,6 +22,7 @@
         - paragraph: 1 task is working now, and will be stopped when the gateway restarts. Stopped work may not be picked up again.
         - button "Not now"
         - button "Update"
+    - button "Credits and licenses"
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto

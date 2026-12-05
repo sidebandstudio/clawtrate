@@ -21,3 +21,4 @@
       - button "Check for Updates"
       - paragraph: Checks stable.updates.example for a newer build.
     - status: The update source has no file for this system. This build can't install updates itself.
+    - button "Credits and licenses"

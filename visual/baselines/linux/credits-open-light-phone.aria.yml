@@ -2,7 +2,7 @@
 - dialog "Settings":
   - region "Credits and licenses":
     - button "Close settings"
-    - button "Back to Advanced"
+    - button "Back to Updates"
     - heading "Credits and licenses" [level=3]
     - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
     - region "Core upstream projects":
@@ -151,7 +151,6 @@
       - group: unified and 1 other MIT package MIT
       - group: unist-util-is 6.0.1 MIT
       - group: ws 8.23.0 MIT
-  - status
 - region "Conversation":
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
