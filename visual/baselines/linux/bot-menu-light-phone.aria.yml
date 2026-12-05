@@ -42,8 +42,6 @@
     - menuitem "Move up"
     - menuitem "Move down"
     - separator
-    - menuitem "Copy conversation ID"
-    - separator
     - menuitem "Hide from sidebar"
     - separator
     - menuitem "Duplicate…" [disabled]: Duplicate… Duplicating Juniper needs admin access.

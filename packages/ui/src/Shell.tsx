@@ -98,6 +98,7 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
+import { listedThreads, ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -1166,6 +1167,21 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
+  // A thread's link in a message opens it as its row does, from the list as the rail shows it:
+  // only the tasks of the bots the sidebar lists.
+  const tasksRead = state.discovery.tasksRead;
+  const { selectTask, listed } = selection;
+  const threadLinks = useMemo<ThreadLinks>(
+    () => ({
+      gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
+      tasks: listedThreads(listed, state.tasksByBot),
+      open: (botId, key) => {
+        selectTask(botId, key);
+        openDetail();
+      },
+    }),
+    [tasksRead, state.connection, listed, state.tasksByBot, selectTask, openDetail],
+  );
   const workLinks = useMemo<WorkLinks>(
     () => ({
       pathsOf: (callId) => {
@@ -1422,52 +1438,54 @@ export function Shell({
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
               <OpenTaskContext.Provider value={selection.selectTask}>
-                <WorkLinksContext.Provider value={workLinks}>
-                  <Conversation
-                    task={task}
-                    bot={bot}
-                    taskCount={selection.tasks.length}
-                    discovery={state.discovery}
-                    transcript={transcript}
-                    openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                    panelOpen={panelOpen}
-                    onTogglePanel={togglePanel}
-                    onOpenPanel={() => setPanel(true)}
-                    onBack={backToList}
-                    onReload={reload}
-                    strip={
-                      strip && (
-                        <StatusStrip
-                          strip={strip}
-                          retryAt={state.connection.retryAt}
-                          onRetry={() => void send({ type: "retry" })}
-                          onReload={reload}
-                        />
-                      )
-                    }
-                    refreshNote={refreshNoteShown(state, phase, transcript)}
-                    interactive={interactive}
-                    connection={state.connection}
-                    info={info}
-                    granted={granted}
-                    online={online}
-                    current={current}
-                    toggleRef={toggleRef}
-                    inert={drawerOpen || inert || wideShown}
-                    onShowComputer={showComputer}
-                    updatingWords={updating ? updatingStripWords(updating).text : null}
-                    onFirstBot={firstBotSetup ? openNewBot : null}
-                    firstConversation={
-                      firstConversation?.botId === bot?.id &&
-                      firstConversation?.target === firstTarget
-                    }
-                    setupAsk={
-                      setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
-                        ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
-                        : null
-                    }
-                  />
-                </WorkLinksContext.Provider>
+                <ThreadLinksContext.Provider value={threadLinks}>
+                  <WorkLinksContext.Provider value={workLinks}>
+                    <Conversation
+                      task={task}
+                      bot={bot}
+                      taskCount={selection.tasks.length}
+                      discovery={state.discovery}
+                      transcript={transcript}
+                      openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                      panelOpen={panelOpen}
+                      onTogglePanel={togglePanel}
+                      onOpenPanel={() => setPanel(true)}
+                      onBack={backToList}
+                      onReload={reload}
+                      strip={
+                        strip && (
+                          <StatusStrip
+                            strip={strip}
+                            retryAt={state.connection.retryAt}
+                            onRetry={() => void send({ type: "retry" })}
+                            onReload={reload}
+                          />
+                        )
+                      }
+                      refreshNote={refreshNoteShown(state, phase, transcript)}
+                      interactive={interactive}
+                      connection={state.connection}
+                      info={info}
+                      granted={granted}
+                      online={online}
+                      current={current}
+                      toggleRef={toggleRef}
+                      inert={drawerOpen || inert || wideShown}
+                      onShowComputer={showComputer}
+                      updatingWords={updating ? updatingStripWords(updating).text : null}
+                      onFirstBot={firstBotSetup ? openNewBot : null}
+                      firstConversation={
+                        firstConversation?.botId === bot?.id &&
+                        firstConversation?.target === firstTarget
+                      }
+                      setupAsk={
+                        setupAsk && task && bot?.id === setupAsk.botId && task.isMain === true
+                          ? { state: setupAsk.state, ask: () => askSetup(task.key, setupAsk) }
+                          : null
+                      }
+                    />
+                  </WorkLinksContext.Provider>
+                </ThreadLinksContext.Provider>
               </OpenTaskContext.Provider>
             </PanelBoundary>
           )}
