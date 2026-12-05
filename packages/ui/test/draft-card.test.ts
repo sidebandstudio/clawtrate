@@ -9,10 +9,12 @@ import {
   splitDrafts,
   type ClawtrateBridge,
   type Draft,
+  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { WithDrafts } from "../src/cards/DraftCard.tsx";
+import { RunReply } from "../src/LiveTurn.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { MessageProvider, MessageUnit } from "../src/Messages.tsx";
 
@@ -144,5 +146,26 @@ describe("the discard reaction's badge", () => {
     expect(badges("user", marked)).toContain('data-testid="reaction"');
     expect(badges("assistant", marked, { itemId: "i" })).toContain('data-testid="reaction"');
     expect(badges("assistant", "Nothing marked.")).toContain('data-testid="reaction"');
+  });
+});
+
+describe("a live reply", () => {
+  const reply = (cut?: Run["cut"]) =>
+    renderToStaticMarkup(
+      createElement(RunReply, {
+        run: {
+          state: "running",
+          text: "Here.\n\nDraft post\nShipped.\nEnd draft\n",
+          textComplete: true,
+          cut,
+        } as unknown as Run,
+      }),
+    );
+
+  it("draws its drafts as cards, but as text where the gateway cut it short, as its saved row is", () => {
+    expect(reply()).toContain('data-testid="draft-card"');
+    const cut = reply(["text"]);
+    expect(cut).not.toContain('data-testid="draft-card"');
+    expect(cut).toContain("End draft");
   });
 });
