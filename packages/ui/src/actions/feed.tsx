@@ -10,6 +10,7 @@
 
 import {
   actionWords,
+  drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
   callsOf,
@@ -59,6 +60,7 @@ import {
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
+import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
@@ -1040,9 +1042,22 @@ function GroupView({
                   : null
               }
             >
-              <Bubble title={ref.title}>
-                <CutMarkdown text={ref.text} cut={ref.cut} />
-              </Bubble>
+              {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+                // Its drafts are cards between bubbles of the bot's own words.
+                <WithDrafts
+                  text={ref.text}
+                  messageId={ref.messageId ?? null}
+                  bubble={(text, first) => (
+                    <Bubble title={first ? ref.title : undefined}>
+                      <Markdown text={text} />
+                    </Bubble>
+                  )}
+                />
+              ) : (
+                <Bubble title={ref.title}>
+                  <CutMarkdown text={ref.text} cut={ref.cut} />
+                </Bubble>
+              )}
               <CutNotice text={ref.text} cut={ref.cut} />
               {ref.pictures && <BubblePictures pictures={ref.pictures} />}
               {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}

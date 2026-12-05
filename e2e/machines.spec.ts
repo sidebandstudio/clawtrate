@@ -330,7 +330,9 @@ test("F-157: with device access alone, the gateway lists this device's own recor
     },
   );
   await approve();
-  // The new access reads Computer again, at its first level; the devices are one level down.
+  // The new access reads Computer again, back at its first level: open the devices only once the
+  // access is granted, so that reset can't undo the press.
+  await expect(settings.getByTestId("device-bar")).toHaveCount(0, { timeout: 30_000 });
   await settings.getByTestId("paired-devices").click({ timeout: 30_000 });
   const list = settings.getByTestId("device-list");
   await expect(list).toBeVisible({ timeout: 30_000 });

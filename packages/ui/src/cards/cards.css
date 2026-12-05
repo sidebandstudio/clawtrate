@@ -1397,3 +1397,206 @@
     box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ring) 30%, transparent);
   }
 }
+
+/* Drafts -------------------------------------------------------------------- */
+
+/* A draft for somewhere else, laid out as what it will be: its top line, what it answers or who
+   it goes to, "You", the text in an inset, and its foot. Everything in it is the bot's text. */
+.draft-card {
+  padding: 12px 14px;
+}
+
+.draft-card .draft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+button.draft-head {
+  cursor: pointer;
+}
+
+.draft-card .draft-head b,
+.draft-card .draft-who b,
+.draft-folded b {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+.draft-card .draft-where,
+.draft-folded-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.draft-card .draft-head .state {
+  margin-left: auto;
+  color: var(--text);
+}
+
+.draft-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.draft-card .draft-who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 12px 0 6px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.draft-card .draft-quote {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-md);
+  line-height: 1.45;
+  color: var(--text-muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.draft-card .draft-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 12px 0 0;
+  font-size: var(--text-md);
+}
+
+.draft-card .draft-fields dt {
+  color: var(--text-muted);
+}
+
+.draft-card .draft-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The draft itself: plain text, its own lines and spaces kept, isolated so nothing in it turns
+   the card's words round. */
+.draft-card .draft-text {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-pane);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.draft-card .draft-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
+.draft-card .draft-foot .spacer {
+  flex: 1;
+}
+
+.draft-card .draft-length {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.draft-card .draft-length[data-over] {
+  color: var(--danger);
+}
+
+.draft-card .raw-panel {
+  margin-top: 12px;
+}
+
+/* Discarded: one line that names it and opens it again. */
+.draft-folded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 640px;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 0 12px 0 14px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+.draft-folded b {
+  flex: none;
+  font-weight: var(--weight-medium);
+}
+
+.draft-folded:hover {
+  background: var(--bg-hover);
+}
+
+.draft-folded .draft-chevron {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.draft-folded + .msg,
+.msg + .draft-folded {
+  margin-top: 8px;
+}
+
+/* Folding and opening again: a short settle, nothing on the first drawing. */
+.draft-card[data-moved],
+.draft-folded[data-moved] {
+  animation: draft-settle var(--dur-quick) var(--ease-out) both;
+}
+
+@keyframes draft-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+[data-motion="reduce"] :is(.draft-card, .draft-folded)[data-moved] {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.draft-card, .draft-folded)[data-moved] {
+    animation: none;
+  }
+}

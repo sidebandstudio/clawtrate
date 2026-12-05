@@ -6,6 +6,8 @@
 // since the gateway keeps a reply only as a reference with no thread of its own.
 
 import {
+  DRAFT_DISCARD_EMOJI,
+  drawsDraftCard,
   MAX_OUTBOX,
   namesOutgoing,
   type OutgoingMessage,
@@ -79,6 +81,9 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
 }
 
 const useMessages = () => useContext(MessageContext);
+
+/** The task a message is drawn in, and what may be done there; null outside a transcript. */
+export const useMessageEnv = useMessages;
 
 /** The conversation's one polite live region, where a message is drawn in one; else null. */
 export const useConversationAnnounce = () => useContext(MessageContext)?.announce ?? null;
@@ -684,7 +689,11 @@ function Reactions({ message }: { message: MessageRef }) {
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
-  const list = env.transcript.reactions?.[messageId] ?? [];
+  // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
+  const card = drawsDraftCard(message);
+  const list = (env.transcript.reactions?.[messageId] ?? []).filter(
+    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
+  );
   if (list.length === 0) return null;
   return (
     <div
