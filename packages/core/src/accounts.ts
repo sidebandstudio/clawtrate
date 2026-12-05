@@ -13,6 +13,7 @@ import { MAX_CUT_PATHS } from "./bounds.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import type { FoundAccounts } from "./found-accounts.ts";
+import { modelFastOf, readFastMode, type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadStamp } from "./types.ts";
 
@@ -202,6 +203,8 @@ export type CatalogModel = {
   available: boolean;
   levels: string[];
   defaultLevel: string | null;
+  /** `supportsFastMode`: false where fast mode is confirmed to do nothing; absent for unknown. */
+  supportsFast?: boolean;
 };
 
 /**
@@ -425,6 +428,8 @@ export type BotBinding = {
   accountMissing: boolean;
   /** Its effort, `thinkingDefault`, when the bot sets one. */
   effort: string | null;
+  /** Its fast mode, `fastModeDefault`, when the bot sets one. */
+  fast?: FastMode | null;
   order: StoredOrder | null;
   evidence: LockEvidence;
   /** Clawtrate created the bot and the empty fallback list did not land. */
@@ -647,6 +652,8 @@ export type ModelDefaults = {
   fallbacks: string[] | null;
   /** `agents.defaults.thinkingDefault`. */
   thinking: string | null;
+  /** `agents.defaults.fastModeDefault`: the gateway's own fast mode default. */
+  fast?: FastMode | null;
   /** `gateway.reload.mode` is "off": every change restarts OpenClaw (section 7). */
   reloadOff: boolean;
   /** The list did not fit in a gateway frame's worth of retained state. */
@@ -1493,6 +1500,7 @@ function modelRows(answer: unknown): CatalogModel[] {
         : {}),
       levels,
       defaultLevel: str(model.thinkingDefault),
+      ...modelFastOf(model),
     });
   }
   return out;
@@ -1528,6 +1536,9 @@ export function readModelDefaults(root: unknown): ModelDefaults {
     fallbacks: backupsUnread ? null : fallbacks,
     ...(backupsUnread ? { backupsUnread } : {}),
     thinking: str(defaults.thinkingDefault),
+    ...(readFastMode(defaults.fastModeDefault) === null
+      ? {}
+      : { fast: readFastMode(defaults.fastModeDefault) }),
     reloadOff: asRecord(asRecord(config.gateway)?.reload)?.mode === "off",
   };
 }

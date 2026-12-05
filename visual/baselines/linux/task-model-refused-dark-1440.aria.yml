@@ -125,6 +125,8 @@
       - button "About this task's model"
     - 'button "Model: dev-1"': Model dev-1
     - 'button "Effort: Medium"': Effort Medium
+    - text: Fast mode
+    - switch "Fast mode"
     - alert: "Couldn't change the model: thinkingLevel \"high\" is not supported for scripted/dev-1 (use off|low|medium)"
     - term: Last activity
     - definition: Today 5:36 PM

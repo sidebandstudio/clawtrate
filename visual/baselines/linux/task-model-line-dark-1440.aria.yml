@@ -126,6 +126,8 @@
       - button "About this task's model"
     - 'button "Model: dev-1"': Model dev-1
     - 'button "Effort: High"': Effort High
+    - text: Fast mode
+    - switch "Fast mode"
     - term: Last activity
     - definition: Today 5:36 PM
   - status: Effort changed for this task
