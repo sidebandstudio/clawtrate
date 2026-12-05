@@ -445,6 +445,7 @@ function RowView({
   messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
 }) {
   const { c } = useTheme();
+  const { redact } = useRuntime();
   // Opened or closed in place, it holds the reader's place, as a card does.
   const toggled = (open: boolean) => onEventDisclosureChange?.(rowKey(row), open, null, true);
   const ringed = ring && <Ring {...ring} />;
@@ -566,7 +567,7 @@ function RowView({
         paddingVertical: 9,
         paddingHorizontal: 14,
       } as const;
-      const parts = draftParts({ role: "assistant", text, cut: row.cut });
+      const parts = draftParts({ role: "assistant", text, cut: row.cut }, redact);
       if (parts)
         return (
           <HeldMessage
