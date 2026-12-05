@@ -11,7 +11,7 @@ import {
 } from "@clawtrate/core";
 import { useState } from "react";
 
-/** One switch row: its name, the switch, and its line under it. */
+/** One switch row: its name and one grey line on the left, the switch on the right. */
 export function FastSwitch({
   id,
   on,
@@ -28,31 +28,29 @@ export function FastSwitch({
   onSwitch: (on: boolean) => void;
 }) {
   return (
-    <>
-      <div className="facts b-notify" data-testid={testId}>
-        <div>
-          <span className="b-notify-name" id={`${id}-label`}>
-            {FAST_MODE_LABEL}
-          </span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={on}
-            aria-labelledby={`${id}-label`}
-            aria-describedby={line ? `${id}-line` : undefined}
-            disabled={disabled}
-            data-testid={`${testId}-switch`}
-            onClick={() => onSwitch(!on)}
-          />
-        </div>
+    <div className="facts b-notify" data-testid={testId}>
+      <div>
+        <span className="b-fast-text">
+          <span id={`${id}-label`}>{FAST_MODE_LABEL}</span>
+          {line && (
+            <span className="b-fast-line" id={`${id}-line`} data-testid={`${testId}-line`}>
+              {line}
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          className="b-switch"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby={`${id}-label`}
+          aria-describedby={line ? `${id}-line` : undefined}
+          disabled={disabled}
+          data-testid={`${testId}-switch`}
+          onClick={() => onSwitch(!on)}
+        />
       </div>
-      {line && (
-        <p className="b-hint" id={`${id}-line`} data-testid={`${testId}-line`}>
-          {line}
-        </p>
-      )}
-    </>
+    </div>
   );
 }
 
