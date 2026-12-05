@@ -462,6 +462,35 @@ it("F-671: chips in both messages open through task selection and unavailable th
   }
 });
 
+it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
+  const { client, gateway } = await phone();
+  try {
+    const drawn = await draw(client);
+    const offer = one(drawn, "chat-more").props.menu.offer;
+    await act(async () => {
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        session: { key: KEY, agentId: "otto", sessionId: "replacement", updatedAt: 21 },
+      });
+      await until(
+        () =>
+          client.state.tasksByBot.otto?.find((task) => task.key === KEY)?.sessionId ===
+          "replacement",
+      );
+    });
+    const more = one(drawn, "chat-more");
+    const chooseDetails = (offer: number) =>
+      act(async () => more.props.onChoose({ nativeEvent: { id: "details", offer } }));
+    await chooseDetails(offer);
+    expect(native.alerts.at(-1)?.title).toContain("This task changed");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+    await chooseDetails(more.props.menu.offer);
+    expect(all(drawn, "task-info")).toHaveLength(1);
+  } finally {
+    client.stop();
+  }
+});
+
 it("F-059: Task details needs both context counts of its own and follows later runs", async () => {
   const { client, gateway } = await phone();
   try {
@@ -480,8 +509,10 @@ it("F-059: Task details needs both context counts of its own and follows later r
     }
     expect(all(drawn, "task-context")).toHaveLength(0);
     const openDetails = async () => {
-      await act(async () => one(drawn, "chat-more").props.onPress({ nativeEvent: {} }));
-      await choose(native.sheets.at(-1)!, "Task details");
+      const more = one(drawn, "chat-more");
+      await act(async () =>
+        more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+      );
     };
     await openDetails();
     expect(all(drawn, "task-context")).toHaveLength(0);

@@ -16,11 +16,12 @@ import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 /** Put text on the clipboard, and say whether it went there, as the desktop's copy does. */
-export async function copyAndSay(text: string, success: string = W.copied): Promise<void> {
+export async function copyAndSay(text: string, success: string = W.copied): Promise<boolean> {
   const copied = await Clipboard.setStringAsync(text).catch(() => false);
   AccessibilityInfo.announceForAccessibilityWithOptions(copied ? success : W.notCopied, {
     queue: true,
   });
+  return copied;
 }
 
 /** A task link goes to the clipboard only if it carries none of the credentials held here. */

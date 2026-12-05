@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import {
   MAX_SKILL_NAME_CHARS,
@@ -1503,7 +1504,7 @@ const signInMethod = object<SignInMethod>()({
   hint: NAME,
   kind: ENUM,
   flow: ENUM,
-  group: ENUM,
+  billing: ENUM,
 });
 const keyProvider = object<KeyProvider>()({ provider: ID, hasKey: FLAG, method: ID });
 const catalogModel = object<CatalogModel>()({
@@ -1611,6 +1612,7 @@ const botCreation = object<BotCreationState>()({
   missing: list(6, ENUM),
   uncertain: FLAG,
   pendingRemoval: ID,
+  onPlan: FLAG,
 });
 const accountWrite = object<AccountWrite>()({
   what: ENUM,
@@ -1924,6 +1926,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   routines: ROUTINES,
   retention: retentionAlarm,
   sidebar,
+  openQuestions: object<NonNullable<ClawtrateState["openQuestions"]>>()({
+    kept: ENUM,
+    open: list(MAX_OPEN_QUESTIONS, object<OpenQuestion>()({ key: ID, session: ID, since: NUMBER })),
+  }),
   computer: COMPUTER,
   setup,
   help: HELP,

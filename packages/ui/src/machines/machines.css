@@ -121,6 +121,30 @@ button.b-open.m-open {
   margin-top: 4px;
 }
 
+/* Computer's first level as cards: a row's name is its title, its state a dot and words at the
+   right, before the chevron. */
+.m-cards .settings-card button.b-open > span:first-child,
+.m-cards .m-row-name {
+  min-width: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.m-cards .settings-card button.b-open > .m-row-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+
+.m-row-main > .settings-card-state {
+  font-weight: var(--weight-regular);
+}
+
 /* The phone: values go under their labels, choices take the full width, rows are taller. */
 @media (max-width: 640px) {
   .m-facts > div {

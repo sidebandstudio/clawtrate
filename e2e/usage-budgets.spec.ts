@@ -446,11 +446,10 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
   await expect(
     settings.getByTestId("usage-bots").getByRole("listitem", { name: /: Unavailable$/ }),
   ).toHaveCount(0);
-  await expect(settings.getByTestId("usage-all-total")).toHaveText(
-    new RegExp(
-      `^${(await gatewayTotal(null, "week")).total.toLocaleString("en-US")} tokens · about \\$0\\.00$`,
-    ),
+  await expect(settings.getByTestId("usage-all-tokens")).toHaveText(
+    (await gatewayTotal(null, "week")).total.toLocaleString("en-US"),
   );
+  await expect(settings.getByTestId("usage-all-cost")).toHaveText("About $0.00");
   // By source, for every bot: the parts add up to the gateway's total, nothing charged twice.
   await expect(settings.getByTestId("usage-sources")).toBeVisible();
   const parts = await Promise.all(

@@ -1497,6 +1497,33 @@ export const SCENARIOS: Scenario[] = [
     steps: () => ask([QUESTION_ROUTE]),
   },
   {
+    name: "ask-needs",
+    phrase: "ask me what you need to know",
+    summary:
+      "One question that needs an answer (`id` `needs_route`), waiting 30 seconds. With no answer it says it is waiting and stops.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [{ ...QUESTION_ROUTE, id: "needs_route" }],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll wait for your answer before I plan the route.")],
+    ],
+  },
+  {
+    name: "late-answer",
+    phrase: "About your question",
+    summary: "A late answer to a question: says which answer it got.",
+    steps: () => [
+      (ctx) => {
+        const answer = /About your question "[^"\n]*": ([^\n]*)/.exec(ctx.prompt ?? "")?.[1];
+        return [say(answer ? `Got it: ${answer.trim()}. Planning that now.` : "Which answer?")];
+      },
+    ],
+  },
+  {
     name: "ask-many",
     phrase: "ask me several questions",
     summary: "Three questions in one card.",

@@ -2,7 +2,9 @@
 // check finds (`plan`, `pro`, `other`, `signed-out`, `not-found`, `unknown`, `unavailable`), and how
 // the move and its Undo go: `notapplied` (the gateway took the move and hasn't applied it), `unread`
 // (its apply couldn't be read back), `changed` (Undo finds the bot's model changed since),
-// `unconfirmed` (Undo sent, its apply not read back) and `undorefused` (Undo refused). The move and
+// `unconfirmed` (Undo sent, its apply not read back: the move still stands), `undorefused` (Undo
+// refused), `viadefault` (after Undo the gateway's own default still runs the bot's model through
+// Claude Code) and `moverefused` (the move refused: the plan gone right before it). The move and
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
 // which stand, the latest for each bot.
 
@@ -52,6 +54,10 @@ export function claudeCodeFixture(param: string | null) {
         here(state, command.stamp);
         if (!state.connection.canAdmin)
           throw new Error("Changing a bot's settings needs admin access.");
+        if (param === "moverefused")
+          throw new Error(
+            "Claude Code on this Mac isn't signed in to a Claude plan now, so the bot wasn't pointed at it. Check again.",
+          );
         const move: ClaudeCodeMove = {
           id: `move-${moves.length + 1}`,
           botId: command.botId,
@@ -69,10 +75,11 @@ export function claudeCodeFixture(param: string | null) {
         if (at < 0)
           throw new Error("This change wasn't made here, so there's nothing of it to put back.");
         if (param === "undorefused") throw new Error("The gateway refused the change.");
+        const throughProgram = param === "viadefault";
         const undo: ClaudeCodeUndo =
           param === "changed"
-            ? { kept: ["model"], restored: false }
-            : { kept: [], restored: param !== "unconfirmed" };
+            ? { kept: ["model"], restored: false, throughProgram }
+            : { kept: [], restored: param !== "unconfirmed", throughProgram };
         if (undo.restored) moves.splice(at, 1);
         return undo;
       }

@@ -578,8 +578,9 @@ async function hierarchy(
 /** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
 export async function layout(
   accessibleText?: string,
+  signal?: AbortSignal,
 ): Promise<Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>> {
-  const stdout = await hierarchy();
+  const stdout = await hierarchy(signal);
   const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
   const found = new Map<
     string,
@@ -3418,7 +3419,7 @@ export type Front = {
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
-  dropDesktopObservers(): number;
+  closeDesktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3597,9 +3598,10 @@ export async function serveFront(
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
     desktopObservers: () => desktop.size,
-    dropDesktopObservers: () => {
+    closeDesktopObservers: () => {
       const observers = [...desktop];
-      for (const phone of observers) phone.terminate();
+      // Give the simulator a WebSocket close event over the protected connection.
+      for (const phone of observers) phone.close(1011, "Desktop fixture stopped");
       return observers.length;
     },
     dropPhones: () => {
@@ -4122,31 +4124,23 @@ export async function deadPort(): Promise<number> {
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
  * changing the appearance only lets the screen redraw. Pass a drawn appearance
- * when the caller already checked the rendered pixels in that mode, or a callback
- * that waits for the screen to draw in each mode. Returns true when it takes a screenshot.
+ * when the caller already checked the rendered pixels in that mode. Without a name, only report
+ * whether screenshots were requested.
  */
-export async function shoot(
-  name: string,
-  drawn?: "light" | "dark" | ((appearance: "light" | "dark") => Promise<unknown>),
-) {
+export async function shoot(name?: string, drawn?: "light" | "dark") {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
+  if (name === undefined) return true;
   mkdirSync(dir, { recursive: true });
-  const mode = typeof drawn === "string" ? drawn : null;
-  try {
-    for (const appearance of mode ? [mode] : (["light", "dark"] as const)) {
-      if (!mode) {
-        simctl("ui", env.device, "appearance", appearance);
-        if (typeof drawn === "function") await drawn(appearance);
-        else await new Promise((resolve) => setTimeout(resolve, 1500));
-      }
-      screenshot(join(dir, `${name}-${appearance}.png`));
+  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
+    if (!drawn) {
+      simctl("ui", env.device, "appearance", appearance);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
-  } finally {
-    if (!mode) {
-      simctl("ui", env.device, "appearance", "light");
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
+    screenshot(join(dir, `${name}-${appearance}.png`));
   }
+  if (drawn) return true;
+  simctl("ui", env.device, "appearance", "light");
+  await new Promise((resolve) => setTimeout(resolve, 1000));
   return true;
 }

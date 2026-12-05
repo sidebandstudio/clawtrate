@@ -15,12 +15,10 @@
     - button "Back to accounts"
     - heading "Use an existing sign-in" [level=3]
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
-    - paragraph: Claude Code wasn't found on the Mac that runs this gateway.
-    - paragraph: Install it as Anthropic describes, sign in with your Claude account, then check again.
-    - link "Anthropic's setup instructions":
+    - paragraph: Claude Code wasn't found on this Mac.
+    - paragraph: To use your Claude plan, install Claude Code and sign in to it, then press Check again.
+    - link "Claude Code's setup page":
       - /url: https://code.claude.com/docs/en/setup
-    - link "Signing in to Claude Code":
-      - /url: https://code.claude.com/docs/en/authentication
     - button "Check again"
   - status
 - navigation "Bots":

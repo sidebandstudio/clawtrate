@@ -131,6 +131,23 @@
   color: var(--text-muted);
 }
 
+/* The person's Claude plan offered where they are stuck (#1657): one choice beside the others,
+   set apart by its own heading; its link's address said after it, in the hint's grey. */
+.b-plan-offer {
+  margin-top: var(--space-4);
+}
+/* Found first, above the providers: it opens the page, with room before what follows. */
+.b-plan-offer[data-placed="first"] {
+  margin: 0 0 var(--space-4);
+}
+.b-plan-offer > .b-hint {
+  margin: 0 2px var(--space-3);
+}
+.b-plan-offer .b-actions .b-hint {
+  align-self: center;
+  margin: 0;
+}
+
 /* A small grey word above a group, as in the rail and the Work pane. */
 .b-group {
   margin: 18px 2px 8px;
@@ -1004,6 +1021,11 @@ select.input {
 /* The secondary path: a disclosure, closed until it is chosen. */
 .b-disclosure {
   margin: 18px 0 0;
+}
+
+/* The key's field, scrolled into view or focused, keeps its focus ring clear of the sheet's edge. */
+.b-disclosure .input {
+  scroll-margin-block: 12px;
 }
 
 .b-disclosure > summary {

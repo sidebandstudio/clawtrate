@@ -152,6 +152,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/secret-box.ts:RECOVERY_BUTTONS": "static, two button labels",
   "packages/core/src/accounts-engine.ts:CERTAIN_REFUSALS": "static, seven error codes",
   "packages/core/src/accounts.ts:KIND_RECORDS": "static, the four kinds Clawtrate records",
+  "packages/core/src/accounts.ts:SIGN_IN_BILLING":
+    "static, the gateway's sign-ins known to be a plan or per token",
   "packages/core/src/machines.ts:NODE_APPROVALS_COMMANDS": "static, two command names",
   "packages/core/src/machines.ts:DEFAULTS_CHOICES":
     "static, the four choices of a machine's defaults",
@@ -212,6 +214,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",
+  "packages/core/src/late-questions.ts:ON_ITS_WAY":
+    "static, the outbox statuses still on their way",
+  "packages/core/src/types.ts:initialState.openQuestions.open":
+    "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.computer.control":
     "static, an empty list copied on write",
   "packages/core/src/computer.ts:initialComputerState.control":

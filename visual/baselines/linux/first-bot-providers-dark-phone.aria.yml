@@ -14,15 +14,13 @@
     - listitem:
       - button "OpenAI"
     - listitem:
-      - button "Claude API key · Billed per token"
-    - listitem:
       - button "GitHub Copilot"
     - listitem:
       - button "xAI"
     - listitem:
-      - button "OpenRouter Billed per token"
-    - listitem:
       - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
   - button "Show more"
   - group: Use an API key instead
   - status

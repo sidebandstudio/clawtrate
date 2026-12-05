@@ -377,7 +377,7 @@ describe("a bot conversation's bounds on iPhone", () => {
       expect(title.props.accessibilityLabel).toBe(LONG_BOT.name);
       expect(title.props.style({ pressed: false })).toMatchObject({ maxWidth: "100%" });
       const backBox = back.props.style({ pressed: false });
-      const moreBox = more.props.style({ pressed: false });
+      const moreBox = more.props.style;
       expect(row.props.style.paddingHorizontal).toBeGreaterThanOrEqual(
         backBox.left + backBox.width,
       );
@@ -389,7 +389,7 @@ describe("a bot conversation's bounds on iPhone", () => {
         maxFontSizeMultiplier: 2,
       });
       expect(more.props.accessibilityLabel).toBe("More chat actions");
-      expect(more.props.onPress).toBeTypeOf("function");
+      expect(more.props.onChoose).toBeTypeOf("function");
     } finally {
       await act(async () => renderer.unmount());
       client.stop();

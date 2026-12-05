@@ -122,8 +122,10 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" 
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("../src/system-sheet.ts", () => ({
   dismissSheet: () => {},
-  showSheet: (_owner: object, sheet: { options: string[] }, choose: (index: number) => void) =>
-    choose(sheet.options.indexOf("Task details")),
+  showSheet: () => {},
+}));
+vi.mock("../src/components/ChatMenuButton.tsx", () => ({
+  ChatMenuButton: (props: object) => createElement("View", { ...props, testID: "chat-more" }),
 }));
 vi.mock("../src/screens/TaskInfo.tsx", () => ({
   TaskInfo: ({ status }: { status: ReactNode }) =>
@@ -152,7 +154,12 @@ vi.mock("../src/gateway-read.ts", async () => ({
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
 vi.mock("../src/runtime.ts", () => ({
-  useRuntime: () => ({ send, redact, readOn: () => null }),
+  useRuntime: () => ({
+    send,
+    redact,
+    readOn: () => null,
+    client: { store: { get: () => withTask(connected(), transcript()) } },
+  }),
 }));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
@@ -496,7 +503,10 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
     const shown = withTask(connected(), unsubscribed());
     const listHeader = draw(() => Top({ state: shown, showStatus: statusPane(split) === "list" }));
     state.slots.length = 0;
-    press(byId(draw(chat(withTask(connected(), transcript()))), "chat-more"));
+    const more = byId(draw(chat(withTask(connected(), transcript()))), "chat-more");
+    (more?.props.onChoose as (event: unknown) => void)({
+      nativeEvent: { id: "details", offer: (more?.props.menu as { offer: number }).offer },
+    });
     state.phase = "dropped";
     const screen = draw(chat(shown));
     const isStrip = (element: Element) => element.type === "StatusStrip";

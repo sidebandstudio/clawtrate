@@ -15,6 +15,8 @@
 // the same bubble, with the excerpt the composer already shows.
 
 import {
+  DRAFT_DISCARD_EMOJI,
+  draftDiscarded,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
   sameStamp,
@@ -78,6 +80,7 @@ import {
   type PendingReaction,
   type ReplyTarget,
 } from "../presentation/message-actions.ts";
+import { reactionBadges } from "../presentation/draft-card.ts";
 import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
 import { ReplyThread } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
@@ -588,6 +591,14 @@ export function HeldMessage(
   return <HeldBubble {...props} env={env} messageId={messageId} />;
 }
 
+type DraftControls = {
+  discarded: boolean;
+  busy: boolean;
+  change?: ((remove: boolean) => void) | undefined;
+};
+
+export const DraftReaction = createContext<DraftControls | undefined>(undefined);
+
 type Held = {
   env: MessageEnv;
   messageId: string;
@@ -601,6 +612,7 @@ type Held = {
   testID: string;
   style: StyleProp<ViewStyle>;
   children: ReactNode;
+  hasDraft?: boolean;
 };
 
 function HeldBubble(props: Held) {
@@ -614,12 +626,14 @@ function HeldBubble(props: Held) {
     testID,
     style,
     children,
+    hasDraft = false,
   } = props;
   const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
   const [refused, setRefused] = useState<string | null>(null);
   const counter = useRef(0);
+  const writingDraft = useRef(false);
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
@@ -640,12 +654,18 @@ function HeldBubble(props: Held) {
   });
   const text = () => shownSource(bubbleText, redact);
 
-  const react = (emoji: string) => {
-    const remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine);
+  const react = (
+    emoji: string,
+    remove = shown.some((reaction) => reaction.emoji === emoji && reaction.mine),
+    done?: () => void,
+  ) => {
     const id = (counter.current += 1);
     setRefused(null);
     setPending((all) => [...all, { id, emoji, remove }]);
-    const settled = () => setPending((all) => all.filter((each) => each.id !== id));
+    const settled = () => {
+      done?.();
+      setPending((all) => all.filter((each) => each.id !== id));
+    };
     send({ type: "setReaction", key: env.taskKey, messageId, emoji, remove }).then(
       () => {
         settled();
@@ -668,6 +688,13 @@ function HeldBubble(props: Held) {
         act: () => live.current?.react(emoji),
       })),
     );
+  const changeDraft = (remove: boolean) => {
+    if (writingDraft.current || !env.writable()) return;
+    writingDraft.current = true;
+    react(DRAFT_DISCARD_EMOJI, remove, () => {
+      writingDraft.current = false;
+    });
+  };
   const act = (action: MessageAction) => {
     if (action === "reply") {
       const target = replyTarget(env.transcript, messageId, env.botName);
@@ -719,11 +746,25 @@ function HeldBubble(props: Held) {
         style={style}
       >
         <HeldText.Provider value={parts ? spoken : null}>
-          <HeldPress.Provider value={parts ? press : null}>{children}</HeldPress.Provider>
+          <HeldPress.Provider value={parts ? press : null}>
+            {hasDraft ? (
+              <DraftReaction.Provider
+                value={{
+                  discarded: draftDiscarded(listed),
+                  busy: pending.some(({ emoji }) => emoji === DRAFT_DISCARD_EMOJI),
+                  change: reacts ? changeDraft : undefined,
+                }}
+              >
+                {children}
+              </DraftReaction.Provider>
+            ) : (
+              children
+            )}
+          </HeldPress.Provider>
         </HeldText.Provider>
       </Pressable>
       <Reactions
-        shown={shown}
+        shown={reactionBadges(shown, hasDraft)}
         side={side}
         reacts={reacts}
         onPress={(emoji) => env.writable() && react(emoji)}

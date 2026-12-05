@@ -55,14 +55,19 @@ export const isClaudeCodeQuestion = (args: readonly string[]): boolean =>
 /** A version folder's or file's name, as the installers write it. */
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
 const PREFIXES = ["/opt/homebrew", "/usr/local"];
+/** Homebrew's two casks of Claude Code: the stable channel and `@latest`, each in its own folder. */
+const CASKS = ["claude-code", "claude-code@latest"];
+/** npm's package: its native binary since 2.1.113, its script before. */
+const NPM_TARGETS = ["bin/claude.exe", "cli.js"];
 
 /**
  * Whether `target`, a place on the list resolved through its links, is a Claude Code its own
  * installers put there: a file named `claude` at one of the places (`places`, resolved) itself; the
- * native installer's `~/.local/share/claude/versions/<version>`; Homebrew's cask,
- * `<prefix>/Caskroom/claude-code/<version>/claude`; or npm's global package,
- * `<prefix>/lib/node_modules/@anthropic-ai/claude-code/cli.js`, with Homebrew's prefixes or
- * `~/.npm-global`. `home` is resolved too.
+ * native installer's `~/.local/share/claude/versions/<version>`; Homebrew's casks,
+ * `<prefix>/Caskroom/claude-code/<version>/claude` and `<prefix>/Caskroom/claude-code@latest/
+ * <version>/claude`; or npm's global package, `<prefix>/lib/node_modules/@anthropic-ai/claude-code/`
+ * `bin/claude.exe` (2.1.113 on) or `cli.js` (before), with Homebrew's prefixes or `~/.npm-global`.
+ * `home` is resolved too.
  */
 export function trustedClaudeCode(
   home: string,
@@ -73,17 +78,18 @@ export function trustedClaudeCode(
   if (places.includes(target)) return basename(target) === "claude";
   const native = join(home, ".local/share/claude/versions");
   if (dirname(target) === native) return VERSION.test(basename(target));
-  for (const prefix of PREFIXES) {
-    const cask = join(prefix, "Caskroom/claude-code");
-    if (
-      dirname(dirname(target)) === cask &&
-      basename(target) === "claude" &&
-      VERSION.test(basename(dirname(target)))
-    )
-      return true;
-  }
-  return [...PREFIXES, join(home, ".npm-global")].some(
-    (prefix) => target === join(prefix, "lib/node_modules/@anthropic-ai/claude-code/cli.js"),
+  for (const prefix of PREFIXES)
+    for (const cask of CASKS)
+      if (
+        dirname(dirname(target)) === join(prefix, "Caskroom", cask) &&
+        basename(target) === "claude" &&
+        VERSION.test(basename(dirname(target)))
+      )
+        return true;
+  return [...PREFIXES, join(home, ".npm-global")].some((prefix) =>
+    NPM_TARGETS.some(
+      (file) => target === join(prefix, "lib/node_modules/@anthropic-ai/claude-code", file),
+    ),
   );
 }
 
