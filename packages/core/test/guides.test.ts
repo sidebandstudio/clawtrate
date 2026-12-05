@@ -146,7 +146,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v6 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v7 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -158,10 +158,10 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_682);
-    // Version 5's paragraph on making a bot took it past 4,100 (#1444), and version 6's on a
-    // linked task past 4,600.
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_700);
+    expect(GUIDES_SIZE).toBe(5_150);
+    // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
+    // past 4,900, and version 7's on a linked task past 5,000.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_200);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -293,7 +293,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(6);
+    expect(GUIDES_VERSION).toBe(7);
   });
 });
 
@@ -1508,7 +1508,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5, 6]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1553,15 +1553,25 @@ describe("the sections earlier builds wrote", () => {
     expect(inner(v5).replace(paragraph, "")).toBe(inner(v4));
   });
 
-  it("version 6 adds only the paragraph on a task the person links, which reads its escapes", () => {
+  it("version 6 adds only the paragraph on marking a draft, before the last line", () => {
     const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
+    const paragraph =
+      "**Drafts.** When you draft something for your person to send elsewhere, put one draft in a reply, as a block: a line `Draft post for <place>` (or `reply`, `email`, `message`; the place is optional), then for a reply `In reply to <name> (@handle)` and the text it answers as `> ` lines, for an email `To: ` and `Subject: ` lines, for a message a `To: ` line, then the exact text and a line `End draft`, with blank lines between. Keep your own words outside the block.\n\n";
+    expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
+    expect(inner(v6).replace(paragraph, "")).toBe(inner(v5));
+  });
+
+  it("version 7 adds only the paragraph on a task the person links, which reads its escapes", () => {
+    const v6 = PUBLISHED_SECTIONS.find((each) => each.version === 6)!.section;
     const paragraph =
       "**Linked tasks.** In a `clawtrate://thread/<gateway>/<key>` link, `<key>` with its `%XX` escapes decoded (`%20` is a space) is a session key: read it with `sessions_history`. If that's refused or the session is gone, say so.\n\n";
     expect(WHERE_GUIDE).toContain(paragraph);
     // The link it names is the one Clawtrate writes.
     expect(paragraph).toContain(THREAD_LINK_PREFIX);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v5));
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v6));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

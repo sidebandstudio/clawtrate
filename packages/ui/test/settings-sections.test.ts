@@ -135,6 +135,12 @@ describe("General's Check-ins row", () => {
     expect(checkInsCount({ ...read, jobs: [] }, bots)).toBe("None");
   });
 
+  it("has no value while a bot in the list is one the read didn't cover", () => {
+    const later = [...bots, { id: "juniper" }];
+    expect(checkInsCount(read, later)).toBeNull();
+    expect(checkInsCount({ ...read, jobs: [] }, later)).toBeNull();
+  });
+
   it("has no value before a read has landed, after one failed, or where check-ins are routines", () => {
     expect(checkInsCount(undefined, bots)).toBeNull();
     expect(

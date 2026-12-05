@@ -294,8 +294,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 const DESKTOP = `${COMPUTER}&computer=nopluginempty`;
 const DESKTOP_WORDS = [
   ["off", "Not set up"],
-  ["signin", "Sign in"],
-  ["password", "Sign in"],
+  ["signin", "Needs its login"],
+  ["password", "Needs its login"],
   ["live", "Awake"],
   ["working", "Working"],
   ["unreachable", "Can't reach it"],
