@@ -2,7 +2,8 @@
 // task the model its session row would report (its bot's, inherited) and an effort of its own,
 // and answers `listTaskModels` and `setTaskModel` as core does. `taskmodel=own`: no effort of the
 // task's own. `taskmodel=held`: a change never gets its answer, so the waiting state stays.
-// `taskmodel=refused`: the gateway refuses the change with its own words.
+// `taskmodel=refused`: the gateway refuses the change with its own words. Every task runs at
+// standard, as nothing set gives it, and its fast mode switch writes as core does.
 
 import type {
   BridgeCommand,
@@ -46,6 +47,7 @@ export function withTaskModels(state: ClawtrateState, mode: string): ClawtrateSt
           return {
             ...rest,
             inheritedModel: inherited,
+            fast: { mode: false, from: "none" as const },
             ...(mode === "own" ? {} : { effort: "medium" }),
           };
         }),
@@ -88,6 +90,10 @@ export function taskModelAnswer<C extends BridgeCommand>(
         } else if (patch.model !== undefined) next.modelOverride = patch.model;
         if (patch.thinkingLevel === null) delete next.effort;
         else if (patch.thinkingLevel !== undefined) next.effort = patch.thinkingLevel;
+        // Nothing set gives standard here, so clearing the task's own goes back to that.
+        if (patch.fastMode === null) next.fast = { mode: false, from: "none" };
+        else if (patch.fastMode !== undefined)
+          next.fast = { mode: patch.fastMode, from: "task", own: patch.fastMode };
         return next;
       }),
     },
