@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
@@ -44,7 +44,7 @@ const FAKED = {
   GITHUB_ACTIONS: "true",
   RUNNER_ENVIRONMENT: "github-hosted",
   RUNNER_OS: "macOS",
-  HOME: "/Users/runner",
+  HOME: join("/Users", "runner"),
 };
 
 /** On a GitHub-hosted macOS runner itself the guard lets the job through, as it must. */

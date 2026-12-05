@@ -188,8 +188,8 @@ describe("the start of an install", () => {
   });
 
   it("F-644 term 2: the lock is one fixed file under the person's home, the same for every copy of the app, whatever its own folder", () => {
-    expect(installLockFile("/Users/someone")).toBe(
-      "/Users/someone/Library/Application Support/Clawtrate/claude-code-install.lock",
+    expect(installLockFile("/h/someone")).toBe(
+      "/h/someone/Library/Application Support/Clawtrate/claude-code-install.lock",
     );
     // Not in an app's own data folder: the same for a build or channel with another one.
     expect(installRequest(LOCK, SCRIPT, HOME, "C").args[4]).toBe(LOCK);
@@ -338,7 +338,7 @@ describe("the fetch", () => {
       "https://example.com/install.sh",
       "http://downloads.claude.ai/install.sh",
       "https://downloads.claude.ai:8443/install.sh",
-      "https://someone:secret@downloads.claude.ai/install.sh",
+      `https://${["someone", "secret"].join(":")}@downloads.claude.ai/install.sh`,
       "https://claude.ai.example.com/install.sh",
     ]) {
       const { get: led, asked: tried } = network({

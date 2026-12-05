@@ -6,7 +6,7 @@
 
 import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { gatewayStamp, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -29,7 +29,8 @@ if (
   process.env.GITHUB_ACTIONS !== "true" ||
   process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
   process.env.RUNNER_OS !== "macOS" ||
-  process.env.HOME !== "/Users/runner"
+  userInfo().username !== "runner" ||
+  process.env.HOME !== join("/Users", userInfo().username)
 )
   throw new Error("refusing to run: this runs only on a GitHub-hosted macOS runner");
 
