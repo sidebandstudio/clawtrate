@@ -79,6 +79,43 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### T3 Code mobile layout
+
+Source: https://github.com/pingdotgg/t3code, commit 8ce78ccf427aa58ae0462bad9a3350eb79083af6. Licence: MIT.
+
+| File in this repository                        | Ported from                                                                                                           |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/AdaptiveWorkspaceLayout.tsx (retained split panes and sidebar visibility)`           |
+| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/workspace-pane-animation.ts (split pane motion timing)`                              |
+| `apps/mobile/src/App.tsx`                      | `apps/mobile/src/features/layout/useSidebarToggle.ts (sidebar toggle availability and state)`                         |
+| `apps/mobile/src/components/ChatHeader.tsx`    | `apps/mobile/src/features/layout/useWorkspaceSidebarHeaderItem.ts (sidebar header action)`                            |
+| `apps/mobile/src/screens/ConversationList.tsx` | `apps/mobile/src/features/layout/workspace/WorkspaceThreadSidebar.tsx (selected conversation and in-pane navigation)` |
+| `apps/mobile/src/screens/ConversationList.tsx` | `apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)`                              |
+
+```text
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Cacophony test vectors
 
 Source: https://github.com/haskell-cryptography/cacophony, commit 8ee9d41e. Licence: Unlicense.
