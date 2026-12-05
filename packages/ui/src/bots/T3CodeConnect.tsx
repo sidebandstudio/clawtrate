@@ -41,7 +41,7 @@ const T3_ROW_WORDS: Record<T3Shown, string> = {
   connected: "Connected",
   expired: "Sign-in expired",
   "not-completed": "Not finished",
-  unreachable: "Can't reach it",
+  unreachable: "Didn't start",
   "needs-update": "Needs an update",
   unapplied: "Not applied yet",
   theirs: "Added elsewhere",
@@ -343,7 +343,8 @@ export function T3CodeConnect({
         shown === "on" ||
         shown === "unapplied" ||
         shown === "needs-update" ||
-        shown === "not-completed") ? (
+        shown === "not-completed" ||
+        shown === "unreachable") ? (
       <small className="t3-line" data-waiting={shown === "approving" || undefined}>
         {T3_STATE_WORDS[shown]}
       </small>
