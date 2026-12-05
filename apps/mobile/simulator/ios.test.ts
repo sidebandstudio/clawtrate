@@ -7038,6 +7038,10 @@ describe("the iOS app", () => {
     const route = "Which route should I plan for Saturday?";
     const title = { id: "question-title", text: lit(route) };
     const option = { id: "question-option-A", text: lit("A, Lake loop") };
+    const latest = { id: "jump-to-latest" };
+    const toEnd: Step = {
+      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
+    };
     await steps("late-question-task-list", [
       waitFor({ id: "home" }, 120_000),
       ...openBotTasks("pip"),
@@ -7059,7 +7063,7 @@ describe("the iOS app", () => {
       notSee({ id: "question-folded" }),
     ]);
 
-    if (process.env.CLAWTRATE_IOS_SHOTS && canUnfold) {
+    if (canUnfold && (await shoot())) {
       try {
         for (const [size, setting] of [
           ["default", "large"],
@@ -7068,13 +7072,23 @@ describe("the iOS app", () => {
           textSize(setting);
           for (const posture of ["folded", "upright", "wide"] as const) {
             await duoPosture(posture);
+            // At AX5 the heading can be taller than the reading area. Bring an answer
+            // into view so the picture shows where the person can act.
+            const atLargestSize = size === "ax5";
             if (posture === "folded") {
-              await steps(
-                `late-question-${posture}-${size}`,
-                scrollToChat(title, "UP", LARGEST_TEXT_SCROLL_MS),
-              );
+              await steps(`late-question-${posture}-${size}`, [
+                toEnd,
+                ...scrollToChat(atLargestSize ? option : title, "UP", LARGEST_TEXT_SCROLL_MS),
+              ]);
             } else if (duoTouchTool) {
-              scrollDuoUntilVisible(route, "UP");
+              if (atLargestSize) {
+                // The display change preserves the row, whose height can change at AX5.
+                try {
+                  scrollDuoUntilVisible("A, Lake loop", "UP");
+                } catch {
+                  scrollDuoUntilVisible("A, Lake loop", "DOWN");
+                }
+              } else scrollDuoUntilVisible(route, "UP");
             } else {
               await steps(`late-question-${posture}-${size}`, [
                 waitFor({ id: "conversation-list" }),
@@ -7096,6 +7110,7 @@ describe("the iOS app", () => {
     const lateMessage = `About your question "${route}": Lake loop`;
     const folded = { id: "late-question-folded", text: lit(`Pip asked · ${route}`) };
     await answered("late-question-answer", needs.key, [
+      toEnd,
       ...scrollToChat(option, "UP", TRANSCRIPT_SCROLL_MS),
       tap(option),
       waitFor(folded, 120_000),

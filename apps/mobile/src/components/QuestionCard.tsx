@@ -64,7 +64,7 @@ import {
   settledSpoken,
   type AskedRow,
 } from "../presentation/questions.ts";
-import { questionKey, type QuestionAttempt } from "../question-drafts.ts";
+import { questionKey, type QuestionAttempt, type QuestionDrafts } from "../question-drafts.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
@@ -105,10 +105,10 @@ export function QuestionCard({
   // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
   const key = questionKey(drafts.place(props.connection, props.taskKey).key, card.id);
   const settled = card.status !== "pending";
-  // Settled, what was chosen, typed and pressed for it goes.
+  // An expired or unconfirmed question may still become a late card with this draft.
   useEffect(() => {
-    if (settled) questions.clear(key);
-  }, [settled, key, questions]);
+    if (settled && card.status !== "expired" && card.status !== "closed") questions.clear(key);
+  }, [settled, card.status, key, questions]);
   const name = redact(botName);
   if (settled) return <Folded card={card} run={run} />;
   const shown = redactCard(card, redact);
@@ -125,6 +125,29 @@ export function QuestionCard({
   );
 }
 
+function carryLateDraft(store: QuestionDrafts, place: string, key: string, card: LateQuestion) {
+  if (Object.keys(store.get(key).choices).length !== 0) return;
+  const from = card.gatewayIds
+    .map((id) => questionKey(place, id))
+    .find((id) => Object.keys(store.get(id).choices).length !== 0);
+  if (from === undefined) return;
+  const earlier = store.get(from).choices;
+  const choices = Object.fromEntries(
+    card.questions.flatMap((item, index) => {
+      const draft = draftOf(earlier, item.id);
+      // A late card accepts one option or typed text per question.
+      const picked =
+        draft.picked.length === 1 && draft.picked[0]! < item.options.length ? draft.picked : [];
+      return draft.own || picked.length
+        ? [[String(index), { own: draft.own, picked }] as const]
+        : [];
+    }),
+  );
+  // An attempt to resolve the live question can never become a message by itself.
+  store.update(key, (entry) => ({ ...entry, choices }));
+  store.clear(from);
+}
+
 export function LateQuestionCard({
   card,
   sessionId,
@@ -133,15 +156,15 @@ export function LateQuestionCard({
   ...props
 }: CardProps & { card: LateQuestion; sessionId: string | null }) {
   const { redact, drafts, questions } = useRuntime();
-  const key = questionKey(
-    drafts.place(props.connection, props.taskKey).key,
-    JSON.stringify([sessionId, card.id]),
-  );
+  const place = drafts.place(props.connection, props.taskKey).key;
+  const key = questionKey(place, JSON.stringify([sessionId, card.id]));
   const name = redact(botName);
   const settled = card.state === "closed";
   useEffect(() => {
-    if (settled) questions.clear(key);
-  }, [settled, key, questions]);
+    // An outgoing message folds the card while it sends. The bounded draft can still be used
+    // if that message never arrives and the card opens again.
+    if (!settled && sessionId !== null) carryLateDraft(questions, place, key, card);
+  }, [settled, sessionId, key, place, card, questions]);
   if (settled) {
     const { who, question } = lateQuestionAsked(card, name);
     return (

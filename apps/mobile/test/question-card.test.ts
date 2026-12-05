@@ -13,6 +13,7 @@ import {
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -533,6 +534,48 @@ describe("F-674: a question after the gateway's wait", () => {
     );
     expect(all(drawn, "question-option-A")).toHaveLength(0);
     expect(all(drawn, "question-own")).toHaveLength(0);
+  });
+
+  it("F-674: keeps a typed draft through expiry and while another message is on its way", async () => {
+    const { client, gateway } = await expired("needs");
+    const made = runtimeOf(client);
+    const place = made.runtime.drafts.place(client.state.connection, KEY).key;
+    const liveKey = questionKey(place, ASKED);
+    made.runtime.questions.update(liveKey, (entry) => ({
+      ...entry,
+      choices: { needs_route: { picked: [], own: "The coast instead" } },
+    }));
+    const drawn = await draw(client, { runtime: made });
+    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
+    expect(made.runtime.questions.get(liveKey).choices).toEqual({});
+
+    const note: OutgoingMessage = {
+      id: "another-message",
+      text: "What's the weather?",
+      mode: "new",
+      status: "sending",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: start,
+      attachments: [],
+      error: null,
+    };
+    const show = (status: OutgoingMessage["status"]) =>
+      act(async () => {
+        client.store.update((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [KEY]: { ...state.transcripts[KEY]!, outbox: [{ ...note, status }] },
+          },
+        }));
+      });
+    await show("sending");
+    expect(all(drawn, "late-question-folded")).toHaveLength(1);
+    await show("cancelled");
+    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
+    expect(gateway.calls("chat.send")).toEqual([]);
   });
 
   it("F-674: a default card names the option and still takes a typed answer", async () => {
