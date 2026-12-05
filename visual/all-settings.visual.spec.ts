@@ -8,12 +8,12 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fix
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&version=2026.11.12`;
 
-/** Settings, on OpenClaw, on its All OpenClaw settings tab. */
+/** Settings › Gateway › OpenClaw settings. */
 async function allSettings(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
   await expect(page.getByTestId("all-setting").first()).toBeVisible();
 }
 
@@ -207,18 +207,15 @@ test.describe("All OpenClaw settings in the fixture", () => {
     );
     // A text is only set: its words are never on the page.
     await expect(page.getByTestId("all-messages-ackReaction-value")).toHaveText("Set");
-    await expect(page.getByText("Changed in Models")).toBeVisible();
+    await expect(page.getByText("Changed in Default model")).toBeVisible();
   });
 
-  test("the gateway's settings are read only once their tab is chosen", async ({ page }) => {
+  test("the gateway's settings are read only once their page is opened", async ({ page }) => {
     await openFixture(page, ADMIN);
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-    await expect(settings.getByRole("tab", { name: "Models" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await expect(settings.getByRole("button", { name: "OpenClaw settings" })).toBeVisible();
     await page.waitForTimeout(500);
     const searches = () =>
       page.evaluate(
@@ -228,7 +225,7 @@ test.describe("All OpenClaw settings in the fixture", () => {
           ).clawtrateFixture.sent.filter((each) => each.type === "searchGatewaySettings").length,
       );
     expect(await searches()).toBe(0);
-    await settings.getByRole("tab", { name: "All OpenClaw settings" }).click();
+    await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
     await expect.poll(searches).toBe(1);
   });
 

@@ -1,4 +1,4 @@
-// Settings -> Advanced -> Credits and licenses: shows upstream credits and full
+// Settings -> Updates -> Credits and licenses: shows upstream credits and full
 // third-party license notices. Lazy-loads the generated credits module so it stays
 // out of the initial interface bundle.
 

@@ -63,6 +63,7 @@ import {
   repairOutcome,
   type HelpRead,
   type SetupState,
+  initialComputerState,
 } from "@clawtrate/core";
 import {
   CARD_SCENES,
@@ -1148,6 +1149,7 @@ export function createFixtureBridge(
   const computerParams = options.computer ?? {
     mode: null,
     desktop: null,
+    thisMac: null,
     firstWatch: false,
     takeRace: false,
     readOnly: false,
@@ -1217,6 +1219,16 @@ export function createFixtureBridge(
   };
   const computer =
     computerParams.mode !== null ? computerFixture(computerParams, now, () => state, set) : null;
+  // This Mac's state (`&thismac=`) in any scene, first-run setup's too: the computer fixture
+  // writes it itself where it runs.
+  if (computer === null && computerParams.thisMac)
+    state = {
+      ...state,
+      computer: {
+        ...(state.computer ?? initialComputerState),
+        thisMac: { status: computerParams.thisMac, bot: null },
+      },
+    };
   // A scene's later steps are timed from when the interface first listens, after it has drawn
   // the first state: timed from here, a slow machine could draw its first frame after them,
   // and never show the state the scene starts from.
@@ -1775,7 +1787,13 @@ export function createFixtureBridge(
         // The gateway's answer to the attempt is a delayed answer a test can hold.
         if (name === "offline-down") {
           await new Promise<void>((resolve) => deferred(resolve, 300));
-          set(withConnection(state, { retryAt: Date.now() + 4000, error: UNREACHABLE }));
+          set(
+            withConnection(state, {
+              status: "reconnecting",
+              retryAt: Date.now() + 4000,
+              error: UNREACHABLE,
+            }),
+          );
           return;
         }
         await new Promise<void>((resolve) => deferred(resolve, 300));

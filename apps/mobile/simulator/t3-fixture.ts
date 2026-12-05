@@ -5,10 +5,21 @@ import type { protectedCertificate } from "./harness.ts";
 /** Serve the same stand-in as the dev gateway, over HTTPS on the Mac's network address. */
 export async function serveT3Approval(tls: ReturnType<typeof protectedCertificate>) {
   const t3 = createT3CodeHttp();
+  let approvalPages = 0;
   const server = createServer(tls.server, (request, response) => {
     if (request.socket.remoteAddress !== tls.address) {
       response.writeHead(403).end();
       return;
+    }
+    const path = request.url?.split("?", 1)[0];
+    if (request.method === "GET" && path === "/stand-in/approval-pages") {
+      response.writeHead(200, { "content-type": "application/json" }).end(String(approvalPages));
+      return;
+    }
+    if (request.method === "GET" && path === "/connect-agent") {
+      response.once("finish", () => {
+        if (response.statusCode === 200) approvalPages += 1;
+      });
     }
     t3.handle(request, response).catch(() => {
       if (!response.headersSent) response.writeHead(400);

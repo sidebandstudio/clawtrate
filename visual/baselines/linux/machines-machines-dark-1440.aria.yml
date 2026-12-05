@@ -3,91 +3,21 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Machines":
+    - paragraph: Clawtrate 0.1.0
+  - region "Computer":
     - button "Close settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
     - heading "Machines" [level=4]
-    - term: The gateway's machine
-    - definition: Connected · No matching stored host setting
-    - term: media-box
-    - definition:
-      - text: Connected · Node ID stored in the settings of Otto
-      - button "Rename"
-      - button "Remove media-box…"
-    - term: studio-mac
-    - definition:
-      - text: Not connected · Last seen Sat, Nov 14 5:40 PM (connect) · No matching stored node ID
-      - button "Rename"
-      - button "Remove studio-mac…"
-    - region "The gateway's machine's approvals file":
-      - heading "The gateway's machine's approvals file" [level=4]
-      - paragraph: File defaults
-      - radiogroup "File defaults":
-        - radio "Ask every time"
-        - radio "Ask for commands not on the allowlist"
-        - radio "Allow every command"
-        - radio "Never allow"
-      - paragraph: "Not set in this file. The gateway reports the defaults it resolved: Allow every command."
-      - paragraph: Entries
-      - term: main
-      - definition: No entry of its own
-      - term: Juniper
-      - definition: No entry of its own
-      - term: Marlow
-      - definition: No entry of its own
-      - term: Otto
-      - definition: No entry of its own
-      - term: Pip
-      - definition: No entry of its own
-      - term: Quartermaster of the Family Calendar and Errands
-      - definition: No entry of its own
-      - paragraph: The file's settings, as stored. Set on the gateway
-    - region "media-box's approvals file":
-      - heading "media-box's approvals file" [level=4]
-      - paragraph: File defaults
-      - radiogroup "File defaults":
-        - radio "Ask every time"
-        - radio "Ask for commands not on the allowlist" [checked]
-        - radio "Allow every command"
-        - radio "Never allow"
-      - paragraph: Entries
-      - term: main
-      - definition: No entry of its own
-      - term: Juniper
-      - definition: No entry of its own
-      - term: Marlow
-      - definition: No entry of its own
-      - term: Otto
-      - definition: No entry of its own
-      - term: Pip
-      - definition: No entry of its own
-      - term: Quartermaster of the Family Calendar and Errands
-      - definition: No entry of its own
-      - paragraph: "Other file entries: 1."
-      - paragraph: The file's settings, as stored. Set on the gateway
-    - region "studio-mac's approvals file":
-      - heading "studio-mac's approvals file" [level=4]
-      - paragraph: studio-mac isn't connected, so its file can't be read now.
-    - heading "Paired devices" [level=4]
-    - term: This device
-    - definition:
-      - text: Clawtrate on this Mac · Connected
-      - button "Rename"
-    - term: Clawtrate on iPhone
-    - definition:
-      - text: Last seen Today 4:57 PM (connect)
-      - button "Rename"
-      - button "Remove"
-    - paragraph: As the gateway reported them at 5:40 PM.
+    - button "The gateway's machine Connected"
+    - button "media-box Connected"
+    - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
+    - button "Paired devices 2"
   - status
 - navigation "Bots":
   - button "Routines"

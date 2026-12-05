@@ -33,6 +33,9 @@
 //                     (the fixture takes any but "wrong"), on and watched (a `computer`
 //                     call running, for working), unreachable, this device without admin, or this
 //                     app on the gateway's own computer. The picture is the scripted desktop's.
+//   &thismac=off|settingup|needsscreen|needsaccessibility|failed|needsadmin|awake|working
+//                     this Mac for the bot (`this-mac.ts`): the row on the gateway's own computer,
+//                     in that state; working is Juniper's. The row's press shows its few words.
 //   &takerace=grant   a grant that arrives after the take was cancelled
 //   &access=read      a read-only connection
 //
@@ -41,6 +44,8 @@
 
 import {
   ComputerViews,
+  initialComputerState,
+  noThisMac,
   RawTable,
   browserUse,
   finishRun,
@@ -54,6 +59,7 @@ import {
   type QuestionCard,
   type Run,
   type Step,
+  type ThisMacStatus,
   type Transcript,
   type WebSocketLike,
 } from "@clawtrate/core";
@@ -130,9 +136,21 @@ export const DESKTOP_STATES = [
 ] as const;
 export type DesktopMode = (typeof DESKTOP_STATES)[number];
 
+export const THIS_MAC_STATES = {
+  off: "off",
+  settingup: "setting-up",
+  needsscreen: "needs-screen",
+  needsaccessibility: "needs-accessibility",
+  failed: "failed",
+  needsadmin: "needs-admin",
+  awake: "awake",
+  working: "working",
+} as const;
+
 export type ComputerParams = {
   mode: ComputerMode | null;
   desktop: DesktopMode | null;
+  thisMac: ThisMacStatus | null;
   firstWatch: boolean;
   takeRace: boolean;
   readOnly: boolean;
@@ -147,6 +165,7 @@ export function computerParams(params: URLSearchParams): ComputerParams {
     desktop: (DESKTOP_STATES as readonly string[]).includes(params.get("desktop") ?? "")
       ? (params.get("desktop") as DesktopMode)
       : null,
+    thisMac: THIS_MAC_STATES[params.get("thismac") as keyof typeof THIS_MAC_STATES] ?? null,
     firstWatch: params.get("firstwatch") === "1",
     takeRace: params.get("takerace") === "grant",
     readOnly: params.get("access") === "read",
@@ -548,6 +567,7 @@ export function computerFixture(
         desktop: null,
         control: [],
         panes: {},
+        thisMac: noThisMac,
       },
     // The native scenes: admin already held, or not, whatever the connection's tier says.
     canAdmin: () =>
@@ -647,6 +667,15 @@ export function computerFixture(
     },
     log: () => {},
   });
+  // This Mac for the bot (`&thismac=`): the row's state, as this-mac.ts would have written it.
+  if (params.thisMac)
+    set({
+      ...get(),
+      computer: {
+        ...(get().computer ?? initialComputerState),
+        thisMac: { status: params.thisMac, bot: params.thisMac === "working" ? "Juniper" : null },
+      },
+    });
 
   const event = (state: string, gen: string, reason?: string) =>
     engine.controlEvent({

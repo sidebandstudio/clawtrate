@@ -1,4 +1,4 @@
-// Settings -> Advanced -> Credits and licenses: upstream credits and searchable
+// Settings -> Updates -> Credits and licenses: upstream credits and searchable
 // third-party license notices on desktop and phone, in dark and light themes.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -10,7 +10,7 @@ async function openCredits(page: Page, theme: "light" | "dark") {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+  await settings.getByRole("button", { name: "Updates", exact: true }).click();
   await settings.getByTestId("credits-open").click();
   await expect(
     settings.getByRole("heading", { name: "Credits and licenses", level: 3 }),
@@ -23,7 +23,7 @@ async function openCredits(page: Page, theme: "light" | "dark") {
 test.describe("credits and licenses behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("opens from Settings -> Advanced, filters shipped notices, and returns to Advanced", async ({
+  test("opens from Settings -> Updates, filters shipped notices, and returns to Updates", async ({
     page,
   }) => {
     const settings = await openCredits(page, "dark");
@@ -58,8 +58,8 @@ test.describe("credits and licenses behaviour", () => {
       'No notices match "zzzz-not-a-package".',
     );
 
-    await settings.getByTestId("credits-back").click();
-    await expect(settings.getByRole("heading", { name: "Advanced", level: 3 })).toBeVisible();
+    await settings.getByRole("button", { name: "Back to Updates" }).click();
+    await expect(settings.getByRole("heading", { name: "Updates", level: 3 })).toBeVisible();
     await expect(settings.getByTestId("credits-open")).toBeFocused();
   });
 });

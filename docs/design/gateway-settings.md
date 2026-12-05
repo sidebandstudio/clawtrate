@@ -16,7 +16,7 @@ It builds on, and doesn't redesign:
 
 ### What a person sees
 
-Settings gains **one row, OpenClaw**, after Accounts (section 3). It opens on its first part, Models; the other parts join it as they are built, as tabs inside the section, never as rows of Settings' list:
+OpenClaw's settings are pages of Settings' six sections (section 3): **Models** behind Accounts' first row, "Default model", and **All OpenClaw settings** behind the Gateway's row "OpenClaw settings". The parts below join as they are built, as pages, never as sections of Settings' list:
 
 | Part                      | What it is for                                                                                                  | Picture                                                                                                                                           |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -171,9 +171,9 @@ Read everything above that is `operator.read`: the redacted config, the schema, 
 | -------------------------------------------------------------------------------------------- | ------------------------------------- | --------------------- |
 | `agents.entries.<bot>`, `agents.entries.<bot>.model`, `agents.entries.<bot>.thinkingDefault` | `accounts-engine.ts`, `bot-names.ts`  | the bot's settings    |
 | `auth.*`                                                                                     | `accounts-engine.ts`                  | Accounts              |
-| `agents.defaults.model`, `agents.defaults.thinkingDefault`                                   | `accounts-engine.ts`, extended (§4.1) | Models                |
+| `agents.defaults.model`, `agents.defaults.thinkingDefault`                                   | `accounts-engine.ts`, extended (§4.1) | Default model         |
 | `agents.entries.<bot>.heartbeat`                                                             | `check-ins.ts`                        | Check-ins             |
-| `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Machines              |
+| `agents.entries.<bot>.tools.exec`                                                            | `machines.ts`                         | Computer              |
 | `plugins.entries.clawtrate-*`                                                                | that plugin's own method              | Plugins               |
 | `plugins.entries.codex.config.computerUse.enabled`                                           | `client.ts`, the Computer Use card    | the Computer Use card |
 | `channels.*`, `bindings`, `commands.ownerAllowFrom`                                          | `gateway-settings.ts`, Chat apps      | Chat apps             |
@@ -183,12 +183,12 @@ All OpenClaw settings shows an owned path read-only, with its value and a link t
 
 ## 3. Where it lives in Settings
 
-**Decided (replaces this section's first version, which added four rows).** Settings' list gains **one row, "OpenClaw"**, after Accounts: Gateway, Accounts, **OpenClaw**, Conversation, Usage, Machines, Check-ins, Updates, Advanced. Its search line in `SETTINGS_SECTIONS` is "The default model, and OpenClaw's own settings", so search finds it by "OpenClaw" and by "model".
+**Decided (replaces the one "OpenClaw" row of this section's second version).** Settings has six sections, in this order: Accounts, General, Computer, Usage, Gateway, Updates. OpenClaw's settings are pages one level down in two of them, each with a way back:
 
-- **Why one row.** It is what the owner asked for: one place in Settings where OpenClaw's settings are changed. It keeps the list at nine rows instead of eleven. And every row added to the list changes every picture that shows Settings (about 290 when Models was built), so one row costs that once instead of four times.
-- **Why "OpenClaw".** It names whose settings these are, and it can't be mistaken for the rows beside it: "Gateway" is this device's connection to it, and "Updates" is its version.
-- **Its parts**, in this order: Models, Chat apps, Plugins, All OpenClaw settings. The section's heading is "OpenClaw". With one part it opens straight on that part, with no tabs and nothing marked "coming soon". From the second part on, a tab list at the top of the section names each part (`role="tablist"`, each part a `tab` with its `tabpanel`; arrows, Home and End move between them; it wraps at phone width).
-- **Adding a part** touches `packages/ui/src/bots/OpenClawSection.tsx` (one entry in its parts list and one hook call) and the part's own file. Settings' list, its search line and every existing picture of the list stay as they are; the section's own pictures gain the tabs.
+- **Models** opens from Accounts' first row, **Default model**: the model is what a bot runs on, beside the accounts it runs with.
+- **All OpenClaw settings** opens from the Gateway's row **OpenClaw settings**, under the heading "OpenClaw settings": they are the gateway's own.
+- **Chat apps** and **Plugins**, when they are built, are pages too, each behind a row of the section it belongs to. A part is never a section of Settings' list.
+- Changes that restart OpenClaw wait in the foot of both pages, whichever page they were made on, for one **Save and restart** (section 7). The pages are `useOpenClawPages` in `packages/ui/src/bots/OpenClawSection.tsx`.
 
 Search in All OpenClaw settings is its own field. The app's search palette (`search.md`) finds the sections, not individual settings; finding a setting by its label from the palette is left for later (section 12).
 
@@ -579,7 +579,7 @@ No ids are held for this design; they are proposed here and numbered by the pull
 
 | area     | platform | behavior                                                                                                                                                          | target                                                 | gateway dependency                                      |
 | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------- |
-| Settings | both     | Settings › OpenClaw › Models changes the default model, its backups and thinking for every bot, shows the account behind each, with Put back.                     | same                                                   | `config.patch`, `models.list`                           |
+| Settings | both     | Settings › Accounts › Default model changes the default model, its backups and thinking for every bot, shows the account behind each, with Put back.              | same                                                   | `config.patch`, `models.list`                           |
 | Settings | both     | A change that restarts OpenClaw says so first, several share one restart, and Clawtrate comes back and confirms it applied.                                       | better: running tasks' fate said by version            | `config.patch`, `config.get` revisions                  |
 | Settings | both     | Settings › OpenClaw › All OpenClaw settings finds and changes any setting with its own control; secrets are write-only; a bad value is refused before it is sent. | better: no file, no key unless asked                   | `config.schema`, `config.schema.lookup`                 |
 | Settings | desktop  | Settings › OpenClaw › Chat apps connects a chat app inside Clawtrate and makes the person its only sender.                                                        | better: no outside instructions                        | `wizard.start {flow: "channels"}`, `channels.pairing.*` |

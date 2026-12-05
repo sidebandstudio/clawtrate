@@ -213,8 +213,48 @@
   color: var(--danger);
 }
 
+/* This Mac's row (ThisMacRow.tsx): the few words before set-up, and a note while one is needed. */
+.desktop-row[data-status="this-mac-awake"] .desktop-word,
+.desktop-row[data-status="this-mac-working"] .desktop-word {
+  color: var(--accent);
+}
+
+.this-mac-ask {
+  position: relative;
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  animation: desktop-word-in var(--dur-base) var(--ease-out);
+}
+
+.this-mac-ask p,
+.this-mac-note {
+  position: relative;
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* "Needs full control": the app's own offer (FullControl.tsx), on a line of its own. */
+.desktop-row > .settings-full {
+  position: relative;
+  grid-column: 1 / -1;
+}
+
+.desktop-row > .settings-full .consent {
+  margin-top: 0;
+}
+
+.this-mac-ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .desktop-word {
+  .desktop-word,
+  .this-mac-ask {
     animation: none;
   }
 

@@ -1,4 +1,4 @@
-// T3 Code in Settings › Gateway (docs/design/bots.md section 16): one press connects it. Connect
+// T3 Code, a page of Settings › Gateway (docs/design/bots.md section 16): one press connects it. Connect
 // saves T3 Code's address on the gateway, switches its server on for every bot of the gateway while
 // the person approves in their browser, and switches it off again at the first of: the sign-in
 // proved, Cancel, the bound (`T3_WINDOW_MS`). The engine runs that window (`t3-sign-in.ts`); this
@@ -19,9 +19,46 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
-import { T3_ADDRESS_WORDS, T3_STATE_WORDS, t3Refusal, t3Shown } from "./t3-code-words.ts";
+import {
+  T3_ADDRESS_WORDS,
+  T3_STATE_WORDS,
+  t3Refusal,
+  t3Shown,
+  type T3Shown,
+} from "./t3-code-words.ts";
 import { AdminBar } from "./parts.tsx";
 import { OpenOpenClawUpdates, useUpdateLinkLine } from "./UpdateOpenClaw.tsx";
+
+/** The Gateway row's value: the state in a word or two; the page says it whole. */
+const T3_ROW_WORDS: Record<T3Shown, string> = {
+  "not-connected": "Not connected",
+  approving: "Waiting for you",
+  on: "On",
+  connected: "Connected",
+  expired: "Sign-in expired",
+  "not-completed": "Not finished",
+  unreachable: "Can't reach it",
+  "needs-update": "Needs an update",
+  unapplied: "Not applied yet",
+  theirs: "Added elsewhere",
+};
+
+/**
+ * T3 Code's state for the Gateway's row, read from the gateway while the Gateway is shown; null
+ * while not connected, where the row isn't offered.
+ */
+export function useT3CodeWord(connection: ConnectionState, shown: boolean): string | null {
+  const bridge = useBridge();
+  const { view, readFailed, waiting, ended } = useClawtrateState().t3Code ?? initialT3Code;
+  const now = useNow(view?.signedInAt != null);
+  const connected = connection.status === "connected";
+  useEffect(() => {
+    if (shown && connected) bridge.invoke({ type: "readT3Code" }).catch(() => {});
+  }, [shown, connected, bridge, connection.gatewayUrl, connection.connectedAt, connection.target]);
+  if (!connected) return null;
+  if (readFailed) return "Couldn't read";
+  return view ? T3_ROW_WORDS[t3Shown(view, now, waiting, ended)] : "Reading…";
+}
 
 export function T3CodeConnect({
   connection,
@@ -58,12 +95,21 @@ export function T3CodeConnect({
   // A sign-in's 30 days are counted on a running clock.
   const now = useNow(view?.signedInAt != null);
 
+  // The page's own read while it is out: a press made before it lands waits for it.
+  const reading = useRef<Promise<ShownStamp | null> | null>(null);
   const read = useCallback(() => {
     const stamp = shownStamp(bridge.getState().connection);
-    bridge.invoke({ type: "readT3Code" }).then(
-      () => mounted.current && setReadOn(stamp),
-      () => {},
+    const out: Promise<ShownStamp | null> = bridge.invoke({ type: "readT3Code" }).then(
+      () => {
+        if (mounted.current) setReadOn(stamp);
+        return stamp;
+      },
+      () => null,
     );
+    reading.current = out;
+    void out.then(() => {
+      if (reading.current === out) reading.current = null;
+    });
   }, [bridge]);
   useEffect(() => {
     if (connected) read();
@@ -99,13 +145,16 @@ export function T3CodeConnect({
   /** A press: only on the connection the part was read on, and only to that gateway. */
   const pressStamp = async () => {
     setProblem(null);
+    // Pressed before the page's own read landed (opened from the Gateway's row): the button
+    // shows it working until the read is in, then the press goes on.
+    const on = readOn ?? (reading.current ? await reading.current : null);
     const current = shownStamp(bridge.getState().connection);
-    if (!readOn || !sameShown(readOn, current)) {
+    if (!on || !sameShown(on, current)) {
       setProblem(CONNECTION_CHANGED);
       read();
       return null;
     }
-    return screenStamp(bridge, readOn);
+    return screenStamp(bridge, on);
   };
 
   /** One press, its refusal said in a person's words; what is shown comes from the engine. */
@@ -176,10 +225,7 @@ export function T3CodeConnect({
   const actions = !readFailed;
 
   return (
-    <section className="t3-connect" aria-labelledby="t3-connect-title" data-testid="t3-connect">
-      <h4 className="b-group" id="t3-connect-title">
-        T3 Code
-      </h4>
+    <section className="t3-connect" aria-labelledby="b-section-title" data-testid="t3-connect">
       <p className="t3-connect-state" data-testid="t3-state" data-state={shown ?? undefined}>
         <span key={readFailed ? "failed" : (shown ?? "reading")} className="t3-connect-words">
           {readFailed ? "Couldn't read" : shown ? T3_STATE_WORDS[shown] : "Reading…"}

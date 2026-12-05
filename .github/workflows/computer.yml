@@ -15,6 +15,7 @@ on:
       - "e2e-packaged/computer/**"
       - "apps/desktop/packaging/mac/computer.swift"
       - "packages/core/src/computer-node.ts"
+      - "packages/core/src/this-mac.ts"
       - "packages/core/src/node/computer-hands.ts"
       - "tools/dev-gateway/src/cli.ts"
       - "tools/dev-gateway/src/scenarios.ts"
@@ -26,6 +27,7 @@ on:
       - "e2e-packaged/computer/**"
       - "apps/desktop/packaging/mac/computer.swift"
       - "packages/core/src/computer-node.ts"
+      - "packages/core/src/this-mac.ts"
       - "packages/core/src/node/computer-hands.ts"
       - "tools/dev-gateway/src/cli.ts"
       - "tools/dev-gateway/src/scenarios.ts"
@@ -65,9 +67,16 @@ jobs:
       # The gateway version the project tests against, which the development gateway runs.
       - run: npm install --global openclaw@2026.10.6
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
-      - name: Build the native helper and the test window
+      # The shipping build serves only the signed app, so the proof drives a build of its own: the
+      # proof flag makes the helper serve a parent with the app's identifier alone, and the launcher,
+      # signed ad hoc with that identifier, starts it as the app does. Both live only in this job's
+      # temporary folder; packaging builds the helper with fixed arguments that never set the flag.
+      - name: Build the native helper, its proof build, the launcher and the test window
         run: |
           xcrun swiftc -O -warnings-as-errors apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputer"
+          xcrun swiftc -O -warnings-as-errors -D CLAWTRATE_COMPUTER_PROOF apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputerProof"
+          xcrun clang -Wall -Werror -O2 e2e-packaged/computer/launcher.c -o "$RUNNER_TEMP/launcher"
+          codesign --force --sign - --identifier dev.clawtrate.desktop "$RUNNER_TEMP/launcher"
           xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
       - name: Open the test window
         if: runner.environment == 'github-hosted'
@@ -81,7 +90,8 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: >-
           node e2e-packaged/computer/check.ts --instance computer
-          --hands "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
+          --hands "$RUNNER_TEMP/launcher" --helper "$RUNNER_TEMP/ClawtrateComputerProof"
+          --shipping "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
           --own-pid "$TEST_WINDOW_PID"
           | tee "$RUNNER_TEMP/computer-check.txt"
       - name: A picture of the runner's desktop afterwards

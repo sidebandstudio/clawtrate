@@ -1,0 +1,19 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Send a message to start" [level=1]
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- dialog "Where Juniper works":
+  - heading "Where Juniper works" [level=2]
+  - radiogroup "Where Juniper works":
+    - listitem:
+      - radio "This Mac" [checked]
+  - paragraph: Juniper will see your screen and use your mouse and keyboard, on your own Mac.
+  - button "Skip"
+  - button "Set up"
+- status

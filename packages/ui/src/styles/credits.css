@@ -1,41 +1,4 @@
-/* Settings, Advanced -> Credits and licenses: upstream credits and full shipped notices. */
-
-.credits-entry-row {
-  margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
-}
-
-.credits-open-button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  text-align: left;
-  cursor: pointer;
-}
-
-.credits-open-button:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong);
-}
-
-.credits-open-button .icon {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--text-faint);
-}
+/* Settings, Updates -> Credits and licenses: upstream credits and full shipped notices. */
 
 .credits-pane {
   display: grid;

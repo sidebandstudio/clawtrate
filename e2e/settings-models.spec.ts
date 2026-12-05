@@ -138,7 +138,8 @@ test("F-569: the default model changes, is read back as written, and Put back re
   test.setTimeout(120_000);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  await settings.getByRole("button", { name: /^Default model/ }).click();
   const choice = settings.getByRole("combobox", { name: /Default model/ });
   await expect(choice).toBeEnabled({ timeout: 30_000 });
   await choice.selectOption(CHOSEN);
@@ -190,7 +191,8 @@ test("F-569: a backup added to a string default keeps its primary, and removal k
   await expect(page.getByTestId("bot").first()).toBeVisible({ timeout: 30_000 });
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  await settings.getByRole("button", { name: /^Default model/ }).click();
   const add = settings.getByRole("combobox", { name: "Add a backup model" });
   await expect(add).toBeEnabled({ timeout: 30_000 });
   await add.selectOption(backup);

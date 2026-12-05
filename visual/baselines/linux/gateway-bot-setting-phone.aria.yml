@@ -1,25 +1,18 @@
 - status
 - dialog "Settings":
-  - region "Advanced":
+  - region "Other chats":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Advanced" [level=3]
-    - text: Show commands
-    - button "About Show commands"
-    - switch "Show commands"
-    - text: Show thinking
-    - button "About Show thinking"
-    - switch "Show thinking"
-    - text: Show external channel chats
-    - button "About Show external channel chats"
-    - switch "Show external channel chats"
-    - text: Show sessions from other tools
-    - button "About Show sessions from other tools"
-    - switch "Show sessions from other tools"
-    - text: Show the gateway's own bot
-    - button "About Show the gateway's own bot"
-    - switch "Show the gateway's own bot"
-    - button "Credits and licenses"
+    - button "Back to General"
+    - heading "Other chats" [level=3]
+    - text: Chats from channels
+    - button "About Chats from channels"
+    - switch "Chats from channels"
+    - text: Sessions other tools started
+    - button "About Sessions other tools started"
+    - switch "Sessions other tools started"
+    - text: The gateway's own bot
+    - button "About The gateway's own bot"
+    - switch "The gateway's own bot"
   - status
 - region "Conversation":
   - button "Back to bots"
