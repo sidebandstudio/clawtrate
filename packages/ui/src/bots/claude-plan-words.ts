@@ -71,9 +71,6 @@ export const CLAUDE_PLAN_WORDS = {
   offerSignInLink: "Signing in to Claude Code",
   /** Said beside each link: where it goes, and that it leaves Clawtrate. */
   offerWhere: "code.claude.com, opens in your browser",
-  making: (name: string) => `Making ${name} and pointing it at Claude Code…`,
-  notWhole: (name: string) =>
-    `${name} was made, but not finished, so it wasn't pointed at Claude Code. Finish it first.`,
   /**
    * Undo of a bot made on the plan: it never ran any other way, so it isn't "as before". It is
    * off Claude Code, with no account that can answer yet; nothing of it is removed.
