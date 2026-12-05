@@ -112,19 +112,21 @@
     - button "Back to sign-in methods"
     - heading "Sign in to ChatGPT in the browser" [level=2]
     - button "Close"
+  - text: OpenAI Open a page, then paste a code back here
   - list:
     - listitem:
-      - paragraph: Open OpenAI's sign-in page and sign in.
-      - link "Open OpenAI's page":
+      - paragraph: Open OpenAI's sign-in page
+      - link "Open browser":
         - /url: https://sign-in.example/authorize?state=fixture
+      - button "Copy the sign-in link"
+      - button "Cancel"
     - listitem:
+      - paragraph: Code from the OpenAI page
       - paragraph: The page then shows a code, or your browser lands on an address that does not open. Copy the code, or that whole address, and paste it here.
-      - text: Code or address
-      - textbox "Code or address":
-        - /placeholder: Paste here
+      - textbox "Code from the OpenAI page":
+        - /placeholder: Paste the code
   - paragraph: It goes straight to your gateway, which finishes the sign-in. Clawtrate does not keep it.
   - contentinfo:
     - button "Continue"
-    - button "Cancel"
   - status
 - status

@@ -112,6 +112,7 @@
     - button "Back to sign-in methods"
     - heading "Sign in to GitHub Copilot Enterprise" [level=2]
     - button "Close"
+  - text: GitHub Copilot Your company's GitHub address, then a code
   - paragraph: Enter your company's GitHub address. The gateway then shows a code to enter there.
   - text: GitHub Enterprise address
   - textbox "GitHub Enterprise address":

@@ -74,11 +74,14 @@
     - heading "Sign in to xAI" [level=2]
     - button "Close"
   - paragraph: Clawtrate couldn't tell whether the gateway cancelled the sign-in (The gateway did not answer the cancel within 60 seconds.). It is reading the gateway's accounts again. Cancel again, or wait for the sign-in to end.
+  - text: xAI Open a page and enter a code
   - list:
     - listitem:
-      - paragraph: Open xAI's sign-in page.
-      - link "Open xAI's page":
+      - paragraph: Open xAI's sign-in page
+      - link "Open browser":
         - /url: https://sign-in.example/device
+      - button "Copy the sign-in link"
+      - button "Cancel"
       - paragraph: sign-in.example
     - listitem:
       - paragraph: Enter this code there, and approve.
@@ -87,7 +90,5 @@
         - button "Copy code"
   - status: Waiting for xAI. The code works for 15 minutes.
   - paragraph: Keep this open until it finishes. Closing Clawtrate or losing the connection to the gateway ends the sign-in.
-  - contentinfo:
-    - button "Cancel"
   - status
 - status

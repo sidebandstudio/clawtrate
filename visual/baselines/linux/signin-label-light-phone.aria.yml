@@ -74,7 +74,7 @@
     - heading "Connect an account" [level=2]
     - button "Close"
   - heading "Connected to OpenAI" [level=3]
-  - paragraph: Your gateway keeps the sign-in.
+  - text: OpenAI openai:second Your gateway keeps the sign-in. Connected
   - status: "Every bot can use it: the gateway shows it to other bots as shared."
   - text: Label
   - textbox "Label":
