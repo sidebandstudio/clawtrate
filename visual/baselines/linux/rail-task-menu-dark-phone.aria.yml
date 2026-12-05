@@ -86,7 +86,7 @@
     - menuitem "Rename"
     - menuitem "Pin"
     - menuitem "Mark as unread"
-    - menuitem "Copy conversation ID"
+    - menuitem "Copy link"
     - separator
     - menuitem "Archive": Archive Ends anything running in this task.
     - menuitem "Delete…"

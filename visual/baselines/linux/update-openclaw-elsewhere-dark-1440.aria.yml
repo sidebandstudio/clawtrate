@@ -25,6 +25,7 @@
       - paragraph: Clawtrate is connected to another gateway now, so it can't say how the update went.
       - button "Dismiss"
       - status: Clawtrate is connected to another gateway now, so it can't say how the update went.
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

@@ -12,3 +12,4 @@
       - term: Updates
       - definition: "This copy can't check for updates: no update source is set up for it."
     - status: "This copy can't check for updates: no update source is set up for it."
+    - button "Credits and licenses"

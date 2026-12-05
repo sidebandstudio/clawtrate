@@ -1166,7 +1166,7 @@ test("a read-only connection offers none of the task actions on a real gateway",
   const first = second.getByRole("list", { name: "Pip's tasks" }).getByTestId("task").first();
   await first.focus();
   await second.keyboard.press("Shift+F10");
-  await expect(second.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy conversation ID"]);
+  await expect(second.getByRole("menu").getByRole("menuitem")).toHaveText(["Copy link"]);
   await second.keyboard.press("Escape");
   await second.keyboard.press("F2");
   await expect(second.getByTestId("task-rename")).toHaveCount(0);

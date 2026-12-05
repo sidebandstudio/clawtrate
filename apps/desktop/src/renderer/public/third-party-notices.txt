@@ -34,7 +34,7 @@ SOFTWARE.
 ================================================================================
 T3 Code (ported code)
 https://github.com/pingdotgg/t3code
-Includes: packages/relay-protocol/src/register-proof.ts (packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)), packages/core/src/task-names.ts (ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.))
+Includes: packages/relay-protocol/src/register-proof.ts (packages/shared/src/dpop.ts, infra/relay/src/auth/DpopProofs.ts (commit 18d1c4db)), packages/core/src/task-names.ts (ThreadTitleRegenerationService.ts, threadTitleContext.ts (Copyright 2025 T3 Tools Inc.)), packages/core/src/thread-link.ts (packages/shared/src/threadLinks.ts (a thread's title as a link's text, commit e82da03f))
 
 MIT License
 

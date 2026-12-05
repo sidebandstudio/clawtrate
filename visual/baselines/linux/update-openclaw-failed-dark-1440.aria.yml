@@ -26,6 +26,7 @@
       - paragraph: Dismiss this, and Update is offered again.
       - button "Dismiss"
       - status: The update failed. The gateway couldn't start the updater.
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

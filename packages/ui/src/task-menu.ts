@@ -18,11 +18,22 @@ export function neighbour(tasks: Task[], key: string): string | null {
   return tasks[index + 1]?.key ?? tasks[index - 1]?.key ?? null;
 }
 
+/**
+ * Whether a bot's menu offers Copy link for its conversation: only once the gateway lists it. A new
+ * bot's main conversation is a stand-in until then, and its link would open nothing.
+ */
+export function linkOffered(
+  task: Pick<Task, "key"> | null,
+  listed: readonly Pick<Task, "key">[],
+): task is Task {
+  return task !== null && listed.some((each) => each.key === task.key);
+}
+
 export type TaskMenuItem = "rename" | "pin" | "mark" | "copy" | "archive" | "delete";
 
 /**
  * A listed task's menu, in order: Rename, Pin and Mark as unread or read where the connection
- * writes; Copy conversation ID always; Archive and Delete where it writes, but never for a bot's
+ * writes; Copy link always; Archive and Delete where it writes, but never for a bot's
  * main task, which the gateway neither archives nor deletes (F-424).
  */
 export function taskMenuItems(task: Pick<Task, "isMain">, writes: boolean): TaskMenuItem[] {
@@ -48,7 +59,8 @@ export const TASK_MENU_WORDS = {
   unpin: "Unpin",
   markRead: "Mark as read",
   markUnread: "Mark as unread",
-  copyId: "Copy conversation ID",
+  /** Copies the task's link with its title (`taskLinkMarkdown`). */
+  copyLink: "Copy link",
   archive: "Archive",
   stopAndArchive: "Stop and archive…",
   /** The gateway's archive ends whatever runs in the task, also a run started just now. */

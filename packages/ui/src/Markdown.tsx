@@ -1,9 +1,11 @@
 import { Component, lazy, memo, Suspense, useEffect, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
+import { parseThreadLink } from "@clawtrate/core";
 import remarkGfm from "remark-gfm";
 import { ReplyCodeBlock } from "./work/CodeBlock.tsx";
 import { formOfSelection, plainOfSelection } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
+import { ThreadLinkChip } from "./ThreadLink.tsx";
 
 // A diagram's reader, loaded only when a document has one (F-639).
 const MermaidBlock = lazy(() => import("./work/mermaid/MermaidBlock.tsx"));
@@ -62,12 +64,17 @@ const textOf = (node: Node): string =>
   node.type === "text" ? (node.value ?? "") : (node.children ?? []).map(textOf).join("");
 
 const components: Components = {
-  // Links leave the app; hosts open them in the system browser.
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer noopener">
-      {children}
-    </a>
-  ),
+  // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
+  // in the system browser.
+  a: ({ href, children, node }) => {
+    const link = href ? parseThreadLink(href) : null;
+    if (link) return <ThreadLinkChip link={link} title={node ? textOf(node as Node) : ""} />;
+    return (
+      <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+      </a>
+    );
+  },
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
   table: ({ children }) => (
@@ -161,6 +168,9 @@ function useCleanCopy() {
   }, []);
 }
 
+/** A thread's link as written; any other address as react-markdown's own rule leaves it. */
+const keepThreadLinks = (url: string) => (parseThreadLink(url) ? url : defaultUrlTransform(url));
+
 /** Model output rendered as GitHub-flavored markdown. Raw HTML is not rendered. */
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
   useCleanCopy();
@@ -170,6 +180,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[numberDiagrams]}
         components={components}
+        urlTransform={keepThreadLinks}
         skipHtml
       >
         {text}
