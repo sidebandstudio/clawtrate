@@ -64,6 +64,20 @@ describe("scenario selection", () => {
     expect(selectScenarios("#slow 0")[0]!.arg).toBe(1);
   });
 
+  it.each([
+    ["#ask-text", 600],
+    ["#ask-text 2700", 2700],
+  ])("keeps the typed-answer question from %s pending for %d seconds", (directive, seconds) => {
+    const [round] = scenarioRounds(selectScenarios(directive));
+    expect(resolveRound(round!, ctx(), "seed")).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "ask_user",
+        arguments: expect.objectContaining({ timeoutSeconds: seconds }),
+      }),
+    );
+  });
+
   it("selects the seeded examples by their phrases", () => {
     for (const example of SCENARIO_EXAMPLES) {
       expect(selectScenarios(example.prompt)).toHaveLength(1);

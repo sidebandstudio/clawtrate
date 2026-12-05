@@ -110,8 +110,12 @@ export const FIELD_LINES = 6;
 /** The most of the window's height the field takes, so the conversation keeps room. */
 export const FIELD_SHARE = 0.3;
 
-/** The field's tallest: six lines, at most 30% of the window, never less than one line. */
-export function fieldMaxHeight(fontScale: number, windowHeight: number): number {
+/** The field scrolls after its visible lines, or after taking 30% of the window. */
+export function fieldMaxHeight(
+  fontScale: number,
+  windowHeight: number,
+  lines = FIELD_LINES,
+): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
-  return Math.max(line, Math.min(line * FIELD_LINES, windowHeight * FIELD_SHARE));
+  return Math.max(line, Math.min(line * lines, windowHeight * FIELD_SHARE));
 }

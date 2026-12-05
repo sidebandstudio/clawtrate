@@ -111,6 +111,26 @@
           "repoPath": "apps/mobile/src/screens/ConversationList.tsx",
           "upstream": "apps/mobile/src/features/threads/thread-list-v2-items.tsx (memoized conversation rows)",
           "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/modules/clawtrate-layout/ios/ClawtrateChatBackdrop.swift",
+          "upstream": "apps/mobile/modules/t3-native-controls/ios/T3FrostedCutoutView.swift (masked UIKit blur)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatBackdrop.tsx",
+          "upstream": "apps/mobile/src/components/ui/FrostedCutout.tsx (noninteractive native backdrop wrapper)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/components/ChatBackdrop.tsx",
+          "upstream": "apps/mobile/src/components/ui/GlassBackdrop.tsx (appearance-aware blur)",
+          "shipsIn": ["mobile"]
+        },
+        {
+          "repoPath": "apps/mobile/src/screens/Chat.tsx",
+          "upstream": "apps/mobile/src/native/glass-header-options.ts (transparent header above scrolling content)",
+          "shipsIn": ["mobile"]
         }
       ]
     },

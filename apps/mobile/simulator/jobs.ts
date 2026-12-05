@@ -106,7 +106,7 @@ export const JOBS: readonly (readonly string[])[] = [
   ],
 ];
 
-export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-666:", "F-667:"] as const;
+export const DUO_CHECKS = ["F-622:", "F-622 F-665:", "F-622 F-668:", "F-666:", "F-667:"] as const;
 
 export function duoPattern(): string {
   return `^${escape(SUITE)} > (?:${DUO_CHECKS.map(escape).join("|")})`;
@@ -125,6 +125,7 @@ export const OWN_START: readonly string[] = [
   "F-662:", // pairs with write to check activity and a pending question
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
+  "F-668:", // pairs with write to open a pending typed-answer question
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",
