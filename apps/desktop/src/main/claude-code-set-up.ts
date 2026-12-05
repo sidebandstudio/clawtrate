@@ -1,20 +1,23 @@
 // Set up installs Claude Code on this Mac (#1657), answered on the desktop host. The page sends only
-// its stamp. One attempt for the whole app, reserved before any wait. The installer is fetched
-// first; then, in one turn of the queue every look at Claude Code takes (`ClaudeCodeLooks`), the
-// existing check must find no Claude Code, the page, the gateway's proof and the stamp must still
-// hold, and with no wait after that the start record is written and `lockf` starts the attempt's
-// script under the lock every copy of the app shares (`setup/claude-code-install.ts`).
+// its stamp. One attempt for the whole app, reserved before any wait. The lock must be usable (its
+// folder and file this person's own and writable by no one else); the installer is fetched and
+// written whole; then, in one turn of the queue every look at Claude Code takes
+// (`ClaudeCodeLooks`), the page, the gateway's proof and the stamp must hold before the look and
+// again after it, the existing check must find no Claude Code, and with no wait after that the
+// start record shared by every copy of the app is reserved for this attempt and `lockf` starts the
+// attempt's script under the lock every copy shares (`setup/claude-code-install.ts`).
 //
 // The install is the one thing allowed to outlive its card: nothing here ends it, not the page
 // going, nor the gateway, nor quit, nor any time. What the card says comes from what the app saw:
-// - Its start ended normally (an exit code, zero or not): the attempt's script and record go, and
-//   Try again is offered, once the check finds no Claude Code and the new start takes the lock.
-// - `lockf` couldn't take the lock (75): another copy's install holds it; this attempt's script
-//   never ran and goes; the card shows installing for ten minutes from the press.
-// - Its end not normal (a signal, or 70), or never seen by this run (a start record left by an
-//   earlier run): it fails closed. The record stays, no start is offered again, and the card says
-//   the install didn't finish, with Check again and Claude Code's own page; for ten minutes from
-//   the record's start it says installing, as the app can't tell.
+// - Its start ended normally (an exit code other than 70 and 75): the attempt's script and its
+//   own record go, and Try again is offered, once the check finds no Claude Code, the shared
+//   record is free and the new start takes the lock.
+// - An end the app can't tell apart from `lockf`'s own (70, 75), a signal, or no code: it fails
+//   closed. The record and the script stay; the card says installing for ten minutes from the
+//   record's start, as the app can't tell, then that the install didn't finish, with Check again
+//   and Claude Code's own page, never Try again.
+// - A start record no run of this app saw end, whoever's, readable or not: the same.
+// - `lockf` couldn't be started at all (`ENOENT`, `EACCES`): no usable lock, today's words.
 // The record goes when the check finds Claude Code. Ten minutes alone permits nothing.
 
 import {
@@ -31,8 +34,9 @@ import {
   LOCK_BUSY,
   NOT_NORMAL,
   type ClaudeCodeInstallChild,
-  type ClaudeCodeInstallRequest,
   type InstallEnd,
+  type PreparedAttempt,
+  type Reservation,
 } from "../setup/claude-code-install.ts";
 import { ELSEWHERE, type ClaudeCodeClient } from "./claude-code-commands.ts";
 import type { ClaudeCodeLooks } from "./claude-code-sign-in.ts";
@@ -50,10 +54,20 @@ export const isClaudeCodeSetUpCommand = (
 /** How long the card says installing for a start it can't see the end of. */
 export const SET_UP_HOLD_MS = 10 * 60_000;
 
-/** The app's own record of a start: the start time and nothing else. */
+/** Why `lockf` couldn't be started at all: the lock tool isn't usable here. */
+const UNUSABLE_START = ["ENOENT", "EACCES"];
+
+/**
+ * The record of a start, shared by every copy of the app: the start time and nothing else,
+ * reserved exclusively, and removed by an attempt only while it is still its own.
+ */
 export type StartRecord = {
   read(): { at: number } | "malformed" | null;
-  write(at: number): void;
+  /** Reserved for this attempt, or null when a record is already there. */
+  reserve(at: number): Reservation | null;
+  /** Removed only while it is still `mine`. */
+  release(mine: Reservation): void;
+  /** Removed, whoever's it is: the check found Claude Code. */
   remove(): void;
 };
 
@@ -62,31 +76,40 @@ export type ClaudeCodeSetUpHost = {
   find: (() => Promise<ClaudeCodeFound>) | null;
   looks: ClaudeCodeLooks;
   client: Pick<ClaudeCodeClient, "state" | "gatewayOnThisMac">;
-  /** Whether `/usr/bin/lockf` is there and may be run: without the lock, nothing starts. */
+  /** Whether the lock may be used here: without it, nothing starts. */
   lockUsable: () => Promise<boolean>;
   /** Anthropic's installer, fetched: its bytes. */
   fetch: () => Promise<Uint8Array>;
-  /** A new attempt's own folder holding `script`: the script's path. */
-  prepare: (script: Uint8Array) => Promise<string>;
-  /** The start of that script under the lock. */
-  request: (script: string) => ClaudeCodeInstallRequest;
-  /** Starts it, or throws before anything starts. */
-  start: (request: ClaudeCodeInstallRequest) => ClaudeCodeInstallChild;
+  /** The installer: it prepares an attempt and starts only one it prepared, once. */
+  installer: {
+    prepare(bytes: Uint8Array): Promise<PreparedAttempt>;
+    /** Starts it, or throws before anything starts. */
+    start(attempt: PreparedAttempt): ClaudeCodeInstallChild;
+    /** Its folder, removed by the run that saw that attempt end. */
+    remove(attempt: PreparedAttempt): void;
+  };
   record: StartRecord;
-  /** An attempt's folder, removed by the run that saw that attempt end. */
-  removeAttempt: (script: string) => void;
   now?: () => number;
 };
 
-type Attempt = { script: string | null; child: ClaudeCodeInstallChild | null; startedAt: number };
+type Attempt = {
+  prepared: PreparedAttempt | null;
+  child: ClaudeCodeInstallChild | null;
+  /** The start record this attempt reserved. */
+  reservation: Reservation | null;
+};
 
 /** The one install this app may have going, across every window, and what it saw end. */
 export class ClaudeCodeSetUps {
   private attempt: Attempt | null = null;
-  /** The last attempt this run saw end, and whether normally. */
-  private seen: { normal: boolean; cause: ClaudeCodeSetUpCause | null } | null = null;
-  /** When a press found the lock held by another copy's install. */
-  private busySince: number | null = null;
+  /**
+   * The last attempt this run saw end: normally, with a cause or none; or closed (an end the app
+   * can't tell apart, or a signal), which nothing but the check finding Claude Code reopens.
+   */
+  private seen: { normal: true; cause: ClaudeCodeSetUpCause | null } | { normal: false } | null =
+    null;
+  /** `lockf` couldn't be started at all: no usable lock for the rest of this run. */
+  private unusable = false;
 
   /**
    * Set up, for the page `caller` says is still the app's own, on the gateway `stamp` names,
@@ -106,8 +129,7 @@ export class ClaudeCodeSetUps {
       return Promise.reject(new Error(ELSEWHERE));
     // One for the whole app: a press while one is reserved or running starts nothing.
     if (this.attempt) return Promise.resolve({ started: false });
-    const now = host.now ?? Date.now;
-    const attempt: Attempt = { script: null, child: null, startedAt: now() };
+    const attempt: Attempt = { prepared: null, child: null, reservation: null };
     this.attempt = attempt;
     return this.run(attempt, host, here);
   }
@@ -119,14 +141,14 @@ export class ClaudeCodeSetUps {
   ): Promise<{ started: boolean }> {
     const now = host.now ?? Date.now;
     const release = () => {
+      if (attempt.prepared && !attempt.child) host.installer.remove(attempt.prepared);
       if (this.attempt === attempt) this.attempt = null;
       return { started: false };
     };
     try {
-      // No lock, no install.
-      if (!(await host.lockUsable())) return release();
-      // Fail closed: an attempt on record, or one this run saw end not normally.
-      if (host.record.read() !== null || (this.seen && !this.seen.normal)) return release();
+      // No lock, no install; and closed is closed.
+      if (this.unusable || !(await host.lockUsable())) return release();
+      if (this.seen?.normal === false || host.record.read() !== null) return release();
       let bytes: Uint8Array;
       try {
         bytes = await host.fetch();
@@ -134,42 +156,41 @@ export class ClaudeCodeSetUps {
         this.seen = { normal: true, cause: { kind: "network" } };
         return release();
       }
-      let script: string;
       try {
-        script = await host.prepare(bytes);
+        attempt.prepared = await host.installer.prepare(bytes);
       } catch (error) {
         // No room for it on this Mac: said, and Try again stays (nothing started).
         if ((error as NodeJS.ErrnoException).code === "ENOSPC")
           this.seen = { normal: true, cause: { kind: "room" } };
         return release();
       }
-      attempt.script = script;
+      const prepared = attempt.prepared;
       const find = host.find!;
       const child = await host.looks.run(async () => {
+        // Before the look (which runs Claude Code's probes): still this page and gateway, proved,
+        // and no start on record.
+        if (!here() || host.record.read() !== null) return null;
         const found = await find().catch(() => null);
         // Right before the start, with no wait after it: still this page and gateway, proved, a
-        // fresh look that finds no Claude Code, and no attempt on record.
-        if (!here() || found?.check.status !== "not-found" || host.record.read() !== null)
-          return null;
-        host.record.write(now());
+        // fresh look that finds no Claude Code, and the shared record reserved for this attempt.
+        if (!here() || found?.check.status !== "not-found") return null;
+        const mine = host.record.reserve(now());
+        if (!mine) return null;
+        attempt.reservation = mine;
         try {
-          return host.start(host.request(script));
+          return host.installer.start(prepared);
         } catch (error) {
-          host.record.remove();
+          host.record.release(mine);
+          attempt.reservation = null;
           throw error;
         }
       });
-      if (!child) {
-        host.removeAttempt(script);
-        return release();
-      }
+      if (!child) return release();
       attempt.child = child;
       this.seen = null;
-      this.busySince = null;
       void child.exited.then((end) => this.ended(attempt, end, host));
       return { started: true };
     } catch {
-      if (attempt.script && !attempt.child) host.removeAttempt(attempt.script);
       return release();
     }
   }
@@ -177,24 +198,28 @@ export class ClaudeCodeSetUps {
   /** What this run saw of an attempt's end, and what goes with it. */
   private ended(attempt: Attempt, end: InstallEnd, host: ClaudeCodeSetUpHost): void {
     if (this.attempt === attempt) this.attempt = null;
-    const script = attempt.script!;
+    const prepared = attempt.prepared!;
+    const release = () => attempt.reservation && host.record.release(attempt.reservation);
     if (!end.started) {
-      // Nothing ran.
-      host.removeAttempt(script);
-      host.record.remove();
-      this.seen = { normal: true, cause: { kind: "refused" } };
-    } else if (end.signal !== null || end.code === null || end.code === NOT_NORMAL) {
-      // Not a normal end: its writer may still run. The record and the script stay; it fails closed.
-      this.seen = { normal: false, cause: null };
-    } else if (end.code === LOCK_BUSY) {
-      // Another copy's install holds the lock: this attempt's script never ran.
-      host.removeAttempt(script);
-      host.record.remove();
-      this.busySince = attempt.startedAt;
+      // Nothing ran: its folder and its own record go.
+      host.installer.remove(prepared);
+      release();
+      if (UNUSABLE_START.includes(end.error ?? "")) this.unusable = true;
+      else this.seen = { normal: true, cause: { kind: "refused" } };
+    } else if (
+      end.signal !== null ||
+      end.code === null ||
+      end.code === NOT_NORMAL ||
+      end.code === LOCK_BUSY
+    ) {
+      // An end the app can't tell from `lockf`'s own, or not normal: its writer may still run.
+      // The record and the script stay; it fails closed.
+      this.seen = { normal: false };
     } else {
-      host.removeAttempt(script);
-      host.record.remove();
-      this.seen = { normal: true, cause: end.code === 0 ? null : { kind: "other" } };
+      host.installer.remove(prepared);
+      release();
+      // An end with an error says no more than the card's title: no cause line.
+      this.seen = { normal: true, cause: null };
     }
   }
 
@@ -203,8 +228,8 @@ export class ClaudeCodeSetUps {
    * install still running stays as it is, and so does the lock.
    */
   found(record: StartRecord): void {
-    record.remove();
     this.seen = null;
+    record.remove();
   }
 
   /** What the card shows, for the page `caller` says is still the app's own. */
@@ -213,20 +238,35 @@ export class ClaudeCodeSetUps {
     if (!CLAUDE_CODE_SET_UP || host.find === null || !host.client.gatewayOnThisMac() || !caller())
       return { phase: "none", available: false };
     if (this.attempt) return { phase: "installing" };
-    if (this.seen && !this.seen.normal) return { phase: "unfinished", retry: false, cause: null };
     const record = host.record.read();
-    if (record !== null) {
-      const at = record === "malformed" ? null : record.at;
+    // A start on record, or an end this run saw and can't tell: installing while the record is
+    // young, then didn't finish, and never Try again.
+    if (record !== null || this.seen?.normal === false) {
+      const at = record === null || record === "malformed" ? null : record.at;
       return at !== null && at <= now && now - at < SET_UP_HOLD_MS
         ? { phase: "installing" }
         : { phase: "unfinished", retry: false, cause: null };
     }
-    if (this.busySince !== null && now - this.busySince < SET_UP_HOLD_MS)
-      return { phase: "installing" };
     if (this.seen) return { phase: "unfinished", retry: true, cause: this.seen.cause };
-    return { phase: "none", available: await host.lockUsable() };
+    return { phase: "none", available: !this.unusable && (await host.lockUsable()) };
   }
 }
+
+/**
+ * The finder's answer, after which the start record goes when it found Claude Code. A cleanup that
+ * fails never changes what the look found.
+ */
+export const afterLook =
+  (setUps: ClaudeCodeSetUps, record: StartRecord) =>
+  (found: ClaudeCodeFound): ClaudeCodeFound => {
+    if (["plan", "other", "signed-out"].includes(found.check.status))
+      try {
+        setUps.found(record);
+      } catch {
+        // Left as it is: the look's answer stands.
+      }
+    return found;
+  };
 
 /** Set up and its state, for the page `caller` says is still the app's own. */
 export function answerClaudeCodeSetUp(

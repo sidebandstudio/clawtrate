@@ -7,11 +7,22 @@
 import { parseBridgeCommand, type ClaudeCodeCheck, type ConnectionState } from "@clawtrate/core";
 import { spawn as nodeSpawn, type ChildProcess, type spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  afterLook,
   answerClaudeCodeSetUp,
   ClaudeCodeSetUps,
   SET_UP_HOLD_MS,
@@ -24,18 +35,21 @@ import type { ClaudeCodeFound } from "../src/setup/claude-code.ts";
 import {
   BASH,
   claudeCodeInstallCheck,
-  claudeCodeInstallStarter,
+  claudeCodeInstaller,
   fetchInstaller,
   INSTALLER_MAX_BYTES,
   installLockFile,
   installRequest,
   LOCKF,
+  lockUsable,
   prepareAttempt,
+  sharedStartRecord,
   startRecord,
   type ClaudeCodeInstallChild,
   type ClaudeCodeInstallRequest,
   type InstallEnd,
   type InstallerGet,
+  type PreparedAttempt,
 } from "../src/setup/claude-code-install.ts";
 
 const HOME = "/var/empty/someone";
@@ -76,13 +90,29 @@ function fakeInstall(): FakeInstall {
   };
 }
 
-/** A record kept in memory, as the app's own file would be. */
+/** A record kept in memory, as the shared file would be: reserved by one attempt at a time. */
 function memoryRecord(): StartRecord & { value: { at: number } | "malformed" | null } {
+  let holder: object | null = null;
   const record = {
     value: null as { at: number } | "malformed" | null,
     read: () => record.value,
-    write: (at: number) => void (record.value = { at }),
-    remove: () => void (record.value = null),
+    reserve: (at: number) => {
+      if (record.value !== null) return null;
+      record.value = { at };
+      const mine = { dev: 0, ino: Math.random() };
+      holder = mine;
+      return mine;
+    },
+    release: (mine: object) => {
+      if (holder === mine) {
+        record.value = null;
+        holder = null;
+      }
+    },
+    remove: () => {
+      record.value = null;
+      holder = null;
+    },
   };
   return record;
 }
@@ -99,7 +129,7 @@ function setUpHost(options: { answers?: ClaudeCodeFound[]; lock?: boolean } = {}
   };
   const at = { proved: true, time: 1_000_000, fetches: 0, looks: 0 };
   const events: string[] = [];
-  const started: ClaudeCodeInstallRequest[] = [];
+  const started: PreparedAttempt[] = [];
   const installs: FakeInstall[] = [];
   const removed: string[] = [];
   const record = memoryRecord();
@@ -122,24 +152,26 @@ function setUpHost(options: { answers?: ClaudeCodeFound[]; lock?: boolean } = {}
       events.push("fetch");
       return new TextEncoder().encode("#!/bin/bash\necho a stand-in\n");
     },
-    prepare: async () => `${ROOT}/attempt-Fake0${++attempts}/install.sh`,
-    request: (script) => installRequest(LOCK, script, HOME, "en_US.UTF-8"),
-    start: (request) => {
-      events.push(`start with the record ${record.value === null ? "absent" : "written"}`);
-      started.push(request);
-      const install = fakeInstall();
-      installs.push(install);
-      return install;
+    installer: {
+      prepare: async () => ({ script: `${ROOT}/attempt-Fake0${++attempts}/install.sh` }),
+      start: (attempt) => {
+        events.push(`start with the record ${record.value === null ? "absent" : "written"}`);
+        started.push(attempt);
+        const install = fakeInstall();
+        installs.push(install);
+        return install;
+      },
+      remove: (attempt) => void removed.push(attempt.script),
     },
     record: {
       read: () => record.read(),
-      write: (time) => {
+      reserve: (time) => {
         events.push("record");
-        record.write(time);
+        return record.reserve(time);
       },
+      release: (mine) => record.release(mine),
       remove: () => record.remove(),
     },
-    removeAttempt: (script) => void removed.push(script),
     now: () => at.time,
   };
   return { host, state, at, events, started, installs, removed, record };
@@ -169,15 +201,24 @@ describe("the start of an install", () => {
     return { fake, calls, children };
   }
 
-  it("F-644 term 2, 8: it is exactly lockf -k -s -t 0 with the shared lock, then bash and this attempt's script, every stream ignored, in the app's own group, no shell", () => {
+  it("F-644 term 2, 8: it is exactly lockf -k -s -t 0 with the shared lock, then bash and this attempt's script, every stream ignored, in the app's own group, no shell", async () => {
     const { fake, calls } = spy();
-    claudeCodeInstallStarter(LOCK, ROOT, fake)(installRequest(LOCK, SCRIPT, HOME, "en_US.UTF-8"));
+    const root = tempDir("set-up-root-");
+    const installer = claudeCodeInstaller({
+      lockFile: LOCK,
+      root,
+      home: HOME,
+      lang: "en_US.UTF-8",
+      spawn: fake,
+    });
+    const attempt = await installer.prepare(new TextEncoder().encode("#!/bin/bash\n"));
+    installer.start(attempt);
     expect(calls).toEqual([
       {
         command: "/usr/bin/lockf",
-        args: ["-k", "-s", "-t", "0", LOCK, "/bin/bash", SCRIPT],
+        args: ["-k", "-s", "-t", "0", LOCK, "/bin/bash", attempt.script],
         options: {
-          cwd: `${ROOT}/attempt-AbC123`,
+          cwd: join(attempt.script, ".."),
           env: { HOME, LANG: "en_US.UTF-8", PATH: "/usr/bin:/bin:/usr/sbin:/sbin" },
           stdio: ["ignore", "ignore", "ignore"],
           detached: false,
@@ -196,8 +237,7 @@ describe("the start of an install", () => {
   });
 
   it("F-644 term 9: each near miss is refused before anything starts", () => {
-    const { fake, calls } = spy();
-    const start = claudeCodeInstallStarter(LOCK, ROOT, fake);
+    const start = claudeCodeInstallCheck(LOCK, ROOT);
     const good = installRequest(LOCK, SCRIPT, HOME, "en_US.UTF-8");
     const misses: Array<[string, ClaudeCodeInstallRequest]> = [
       [
@@ -241,17 +281,54 @@ describe("the start of an install", () => {
           }
         })(),
       }).toEqual({ name, threw: true });
-    expect(calls).toEqual([]);
     expect(() => claudeCodeInstallCheck(LOCK, ROOT)(good)).not.toThrow();
   });
 
-  it("F-644 term 1: nothing ends an install: it has no way to, and the code that starts it signals nothing", () => {
+  it("F-644 term 8, 9: the installer starts only an attempt it prepared itself, once, with a command and environment of its own", async () => {
+    const { fake, calls } = spy();
+    const root = tempDir("set-up-root-");
+    const make = () =>
+      claudeCodeInstaller({ lockFile: LOCK, root, home: HOME, lang: "C", spawn: fake });
+    const installer = make();
+    const mine = await installer.prepare(new TextEncoder().encode("#!/bin/bash\n"));
+    const theirs = await make().prepare(new TextEncoder().encode("#!/bin/bash\n"));
+    for (const substituted of [
+      theirs,
+      { script: mine.script },
+      { ...mine, script: theirs.script },
+    ] as PreparedAttempt[])
+      expect(() => installer.start(substituted)).toThrow(/didn't prepare/);
+    // A changed PATH in the app's own environment changes nothing of the install's.
+    const path = process.env.PATH;
+    process.env.PATH = `/tmp/elsewhere:${path}`;
+    try {
+      installer.start(mine);
+    } finally {
+      process.env.PATH = path;
+    }
+    // Once: the same attempt never starts twice.
+    expect(() => installer.start(mine)).toThrow(/didn't prepare/);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args.at(-1)).toBe(mine.script);
+    expect(calls[0]!.options.env).toEqual({
+      HOME,
+      LANG: "C",
+      PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    });
+  });
+
+  it("F-644 term 1: nothing ends an install: it has no way to, and the code that starts it signals nothing", async () => {
     const { fake, children } = spy();
-    const install = claudeCodeInstallStarter(
-      LOCK,
-      ROOT,
-      fake,
-    )(installRequest(LOCK, SCRIPT, HOME, "C"));
+    const installer = claudeCodeInstaller({
+      lockFile: LOCK,
+      root: tempDir("set-up-root-"),
+      home: HOME,
+      lang: "C",
+      spawn: fake,
+    });
+    const install = installer.start(
+      await installer.prepare(new TextEncoder().encode("#!/bin/bash\n")),
+    );
     expect(Object.keys(install).sort()).toEqual(["exited", "running"]);
     // An error once it runs (a signal that couldn't be sent) is not its end.
     children[0]!.emit("error", new Error("EPERM"));
@@ -407,7 +484,7 @@ describe("the fetch", () => {
     const folder = tempDir("set-up-record-");
     const record = startRecord(folder);
     expect(record.read()).toBeNull();
-    record.write(1_700_000_000_000);
+    expect(record.reserve(1_700_000_000_000)).not.toBeNull();
     expect(readFileSync(join(folder, "claude-code-install-started"), "utf8")).toBe(
       "2023-11-14T22:13:20.000Z",
     );
@@ -425,15 +502,7 @@ describe("Set up on the desktop host", () => {
     const setUps = new ClaudeCodeSetUps();
     expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
     expect(made.events).toEqual(["fetch", "look", "record", "start with the record written"]);
-    expect(made.started[0]!.args).toEqual([
-      "-k",
-      "-s",
-      "-t",
-      "0",
-      LOCK,
-      BASH,
-      `${ROOT}/attempt-Fake01/install.sh`,
-    ]);
+    expect(made.started[0]!.script).toBe(`${ROOT}/attempt-Fake01/install.sh`);
     expect(await setUps.state(made.host, page)).toEqual({ phase: "installing" });
   });
 
@@ -520,7 +589,7 @@ describe("Set up on the desktop host", () => {
 
   it("F-644: no room on this Mac for the attempt starts nothing and is said; Try again is offered", async () => {
     const made = setUpHost();
-    made.host.prepare = async () => {
+    made.host.installer.prepare = async () => {
       throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
     };
     const setUps = new ClaudeCodeSetUps();
@@ -554,24 +623,23 @@ describe("Set up on the desktop host", () => {
     // Seen to end normally: its script and record go, and Try again is offered, with its cause.
     expect(made.removed).toEqual([`${ROOT}/attempt-Fake01/install.sh`]);
     expect(made.record.value).toBeNull();
+    // An end with an error: no cause line, which would say the title again.
     expect(await setUps.state(made.host, page)).toEqual({
       phase: "unfinished",
       retry: true,
-      cause: { kind: "other" },
+      cause: null,
     });
     expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
     expect(made.started).toHaveLength(2);
-    // Its start couldn't take the lock: another copy's install holds it, and nothing of this ran.
-    made.installs[1]!.end(normal(75));
-    await settle();
-    expect(made.removed).toHaveLength(2);
-    expect(await setUps.state(made.host, page)).toEqual({ phase: "installing" });
   });
 
   it("F-644 term 5: an end that wasn't normal fails closed: its record and script stay, no start is offered, and Try again never is", async () => {
+    // A signal, no code, and the two exits the installer and `lockf` can both give (70, 75):
+    // the app can't tell, so it never says another copy is installing, nor offers Try again.
     for (const end of [
       { code: null, signal: "SIGKILL", started: true },
       { code: 70, signal: null, started: true },
+      { code: 75, signal: null, started: true },
     ]) {
       const made = setUpHost();
       const setUps = new ClaudeCodeSetUps();
@@ -580,6 +648,9 @@ describe("Set up on the desktop host", () => {
       await settle();
       expect(made.removed).toEqual([]);
       expect(made.record.value).not.toBeNull();
+      // Installing while its record is young, as the app can't tell; then didn't finish.
+      expect(await setUps.state(made.host, page)).toEqual({ phase: "installing" });
+      made.at.time += SET_UP_HOLD_MS;
       expect(await setUps.state(made.host, page)).toEqual({
         phase: "unfinished",
         retry: false,
@@ -639,7 +710,7 @@ describe("Set up on the desktop host", () => {
 
   it("F-644: a start the check refuses starts nothing and leaves no record", async () => {
     const made = setUpHost();
-    made.host.start = () => {
+    made.host.installer.start = () => {
       throw new Error("refusing a command Set up doesn't start");
     };
     const setUps = new ClaudeCodeSetUps();
@@ -659,5 +730,144 @@ describe("Set up on the desktop host", () => {
     expect(
       await answerClaudeCodeSetUp({ type: "claudeCodeSetUp" }, setUps, made.host, page),
     ).toEqual({ phase: "none", available: false });
+  });
+});
+
+describe("the shared record, the lock's folder and the installer's file", () => {
+  it("F-644 term 5: one record for every copy: reserved by one attempt only, unreadable counts as there, and only its owner removes it", () => {
+    const folder = tempDir("set-up-shared-");
+    const lock = join(folder, "claude-code-install.lock");
+    // Two copies of the app, each its own data folder: the record is beside the lock, one file.
+    const a = sharedStartRecord(lock);
+    const b = sharedStartRecord(lock);
+    const mine = a.reserve(1_000)!;
+    expect(mine).not.toBeNull();
+    expect(b.reserve(2_000)).toBeNull();
+    expect(b.read()).toEqual({ at: 1_000 });
+    // An older attempt never clears a newer reservation.
+    a.remove();
+    const newer = b.reserve(3_000)!;
+    a.release(mine);
+    expect(b.read()).toEqual({ at: 3_000 });
+    b.release(newer);
+    expect(b.read()).toBeNull();
+    // Only "no such file" is absent: a record that can't be read is a record.
+    mkdirSync(join(folder, "claude-code-install-started"));
+    expect(a.read()).toBe("malformed");
+    expect(a.reserve(4_000)).toBeNull();
+  });
+
+  it("F-644 term 5: a copy with another data folder and the same home starts nothing while the first's record stands", async () => {
+    const shared = memoryRecord();
+    const first = setUpHost();
+    first.host.record = shared;
+    const setUps = new ClaudeCodeSetUps();
+    expect(await setUps.setUp(STAMP, first.host, page)).toEqual({ started: true });
+    // Its supervisor lost: the writer may still run, and the record stays.
+    first.installs[0]!.end({ code: null, signal: "SIGKILL", started: true });
+    await settle();
+    const other = setUpHost();
+    other.host.record = shared;
+    const otherSetUps = new ClaudeCodeSetUps();
+    expect(await otherSetUps.setUp(STAMP, other.host, page)).toEqual({ started: false });
+    expect(other.started).toEqual([]);
+    expect(other.at.fetches).toBe(0);
+    expect(await otherSetUps.state(other.host, page)).toEqual({ phase: "installing" });
+  });
+
+  it("F-644 term 8: the page gone while the attempt was prepared: no look (no probe of Claude Code) and no start", async () => {
+    const made = setUpHost();
+    const held = deferred();
+    let shown = true;
+    const prepare = made.host.installer.prepare;
+    made.host.installer.prepare = async (bytes) => {
+      await held.promise;
+      return prepare(bytes);
+    };
+    const pressed = new ClaudeCodeSetUps().setUp(STAMP, made.host, () => shown);
+    await settle();
+    shown = false;
+    held.resolve();
+    expect(await pressed).toEqual({ started: false });
+    expect(made.at.looks).toBe(0);
+    expect(made.started).toEqual([]);
+    expect(made.removed).toHaveLength(1);
+  });
+
+  it("F-644 term 7: every byte written before a script is handed on; a short write is finished, one that takes nothing fails and leaves no folder", async () => {
+    const root = tempDir("set-up-write-");
+    const script = new TextEncoder().encode("#!/bin/bash\n:\n");
+    // A writer that takes 3 bytes at a time: the whole file is still written.
+    const short = (fd: number, bytes: Uint8Array, offset: number, length: number) =>
+      writeSync(fd, bytes, offset, Math.min(3, length));
+    const path = await prepareAttempt(root, script, short);
+    expect(readFileSync(path)).toEqual(Buffer.from(script));
+    // One that takes nothing: nothing is handed on, and its folder goes.
+    let calls = 0;
+    const none = (fd: number, bytes: Uint8Array, offset: number, length: number) =>
+      ++calls === 1 ? writeSync(fd, bytes, offset, 3) : (void length, 0);
+    await expect(prepareAttempt(root, script, none)).rejects.toThrow(/written whole/);
+    expect(readdirSync(root)).toEqual([path.split("/").at(-2)]);
+    // Through the host: an attempt that couldn't be written whole never reaches the start.
+    const made = setUpHost();
+    made.host.installer.prepare = () =>
+      prepareAttempt(root, script, none).then((s) => ({ script: s }));
+    expect(await new ClaudeCodeSetUps().setUp(STAMP, made.host, page)).toEqual({ started: false });
+    expect(made.started).toEqual([]);
+  });
+
+  it("F-644 term 6: the lock's folder and file must be this person's, not links, and writable by no one else", async () => {
+    const root = tempDir("set-up-lockdir-");
+    // Absent: made 0700 and 0600, and usable.
+    const fresh = join(root, "fresh", "claude-code-install.lock");
+    expect(await lockUsable(fresh)).toBe(true);
+    expect(statSync(join(root, "fresh")).mode & 0o777).toBe(0o700);
+    expect(statSync(fresh).mode & 0o777).toBe(0o600);
+    // A folder others may write to.
+    const open = join(root, "open");
+    mkdirSync(open);
+    chmodSync(open, 0o777);
+    expect(await lockUsable(join(open, "claude-code-install.lock"))).toBe(false);
+    // A folder that is a link.
+    symlinkSync(join(root, "fresh"), join(root, "linked"));
+    expect(await lockUsable(join(root, "linked", "claude-code-install.lock"))).toBe(false);
+    // A lock file that is a link, or writable by others.
+    const folder = join(root, "kept");
+    mkdirSync(folder, { mode: 0o700 });
+    symlinkSync(fresh, join(folder, "claude-code-install.lock"));
+    expect(await lockUsable(join(folder, "claude-code-install.lock"))).toBe(false);
+    const other = join(root, "other");
+    mkdirSync(other, { mode: 0o700 });
+    writeFileSync(join(other, "claude-code-install.lock"), "");
+    chmodSync(join(other, "claude-code-install.lock"), 0o666);
+    expect(await lockUsable(join(other, "claude-code-install.lock"))).toBe(false);
+  });
+
+  it("F-644 term 6: lockf that can't be started (ENOENT, EACCES) shows today's words, never Try again", async () => {
+    for (const error of ["ENOENT", "EACCES"]) {
+      const made = setUpHost();
+      const setUps = new ClaudeCodeSetUps();
+      await setUps.setUp(STAMP, made.host, page);
+      made.installs[0]!.end({ code: null, signal: null, started: false, error });
+      await settle();
+      expect(await setUps.state(made.host, page)).toEqual({ phase: "none", available: false });
+      expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: false });
+      expect(made.started).toHaveLength(1);
+      expect(made.record.value).toBeNull();
+    }
+  });
+
+  it("F-644: a cleanup of the record that fails never changes what the look found", () => {
+    const setUps = new ClaudeCodeSetUps();
+    const record = memoryRecord();
+    record.remove = () => {
+      throw Object.assign(new Error("is a directory"), { code: "EISDIR" });
+    };
+    const seen = found("signed-out");
+    expect(afterLook(setUps, record)(seen)).toBe(seen);
+    // A real record with a folder where its file would be: the same.
+    const folder = tempDir("set-up-clean-");
+    mkdirSync(join(folder, "claude-code-install-started"));
+    expect(afterLook(setUps, startRecord(folder))(seen)).toBe(seen);
   });
 });

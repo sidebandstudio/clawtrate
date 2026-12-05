@@ -50,7 +50,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { STATE_FILE } from "@clawtrate/core/node";
 import { applyUnreadBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
@@ -75,19 +75,17 @@ import {
   isClaudeCodeCommand,
 } from "./claude-code-commands.ts";
 import {
+  afterLook,
   answerClaudeCodeSetUp,
   ClaudeCodeSetUps,
   isClaudeCodeSetUpCommand,
 } from "./claude-code-set-up.ts";
 import {
-  claudeCodeInstallStarter,
+  claudeCodeInstaller,
   fetchInstaller,
   installLockFile,
-  installRequest,
   lockUsable,
-  prepareAttempt,
-  removeAttempt,
-  startRecord,
+  sharedStartRecord,
 } from "../setup/claude-code-install.ts";
 import {
   answerClaudeCodeSignIn,
@@ -433,12 +431,10 @@ const claudeFind = LOCAL_CONNECT
         run: claudePrograms.run,
         runnable: runnableFile,
         lang: process.env.LANG,
-      }).then((found) => {
-        // Found by any look: Set up's start record goes (#1657). No lock is let go by it.
-        if (["plan", "other", "signed-out"].includes(found.check.status))
-          claudeSetUps.found(claudeInstallRecord);
-        return found;
       })
+        // Found by any look: Set up's start record goes (#1657), and a failed cleanup changes
+        // nothing of what the look found. No lock is let go by it.
+        .then(afterLook(claudeSetUps, claudeInstallRecord))
   : null;
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
@@ -450,12 +446,20 @@ const claudeSignIns = new ClaudeCodeSignIns();
 const startClaudeSignIn = claudeCodeSignInStarter(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
 /**
  * Set up installs Claude Code (#1657): one install for the whole app, its attempts' folders in the
- * app's own data, its start record beside them, under the lock every copy of the app shares.
+ * app's own data, under the lock every copy of the app shares, with its start record beside it.
  */
 const claudeSetUps = new ClaudeCodeSetUps();
 const CLAUDE_CODE_INSTALLS = join(app.getPath("userData"), "claude-code-install");
-const claudeInstallRecord = startRecord(app.getPath("userData"));
 const claudeInstallLock = installLockFile(LOCAL_CONNECT?.home ?? "");
+/** The start record beside that lock: one for every copy, whatever its own data folder. */
+const claudeInstallRecord = sharedStartRecord(claudeInstallLock);
+/** Prepares an attempt and starts only that one, with its own command and environment. */
+const claudeInstaller = claudeCodeInstaller({
+  lockFile: claudeInstallLock,
+  root: CLAUDE_CODE_INSTALLS,
+  home: LOCAL_CONNECT?.home ?? "",
+  lang: process.env.LANG ?? "en_US.UTF-8",
+});
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -938,22 +942,10 @@ async function main(): Promise<void> {
           find: claudeFind,
           looks: claudeLooks,
           client,
-          lockUsable,
+          lockUsable: () => lockUsable(claudeInstallLock),
           fetch: () => fetchInstaller(),
-          prepare: async (script) => {
-            await mkdir(dirname(claudeInstallLock), { recursive: true, mode: 0o700 });
-            return prepareAttempt(CLAUDE_CODE_INSTALLS, script);
-          },
-          request: (script) =>
-            installRequest(
-              claudeInstallLock,
-              script,
-              LOCAL_CONNECT?.home ?? "",
-              process.env.LANG ?? "en_US.UTF-8",
-            ),
-          start: claudeCodeInstallStarter(claudeInstallLock, CLAUDE_CODE_INSTALLS),
+          installer: claudeInstaller,
           record: claudeInstallRecord,
-          removeAttempt,
         },
         stillAppPage(event),
       );

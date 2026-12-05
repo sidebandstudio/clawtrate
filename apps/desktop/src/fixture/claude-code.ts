@@ -61,7 +61,7 @@ export function claudeCodeFixture(param: string | null) {
     if (ended === "found") {
       status = "signed-out";
       setUp = { phase: "none", available: true };
-    } else setUp = { phase: "unfinished", retry: true, cause: { kind: "other" } };
+    } else setUp = { phase: "unfinished", retry: true, cause: null };
   };
   let plan: ClaudeCodeMove["plan"] = status !== "plan" ? null : param === "pro" ? "pro" : "max";
   /** The sign-in waiting, and how many the host was asked to start. */

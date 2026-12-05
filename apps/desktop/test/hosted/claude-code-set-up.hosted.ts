@@ -13,14 +13,11 @@ import { describe, expect, it } from "vitest";
 import { ClaudeCodeSetUps, type ClaudeCodeSetUpHost } from "../../src/main/claude-code-set-up.ts";
 import { ClaudeCodeLooks } from "../../src/main/claude-code-sign-in.ts";
 import {
-  claudeCodeInstallStarter,
+  claudeCodeInstaller,
   fetchInstaller,
   installLockFile,
-  installRequest,
   lockUsable,
-  prepareAttempt,
-  removeAttempt,
-  startRecord,
+  sharedStartRecord,
 } from "../../src/setup/claude-code-install.ts";
 import { claudeCodeQuestions, findClaudeCode, runnableFile } from "../../src/setup/claude-code.ts";
 
@@ -29,6 +26,7 @@ if (
   process.env.GITHUB_ACTIONS !== "true" ||
   process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
   process.env.RUNNER_OS !== "macOS" ||
+  process.platform !== "darwin" ||
   userInfo().username !== "runner" ||
   process.env.HOME !== join("/Users", userInfo().username)
 )
@@ -50,7 +48,10 @@ const writer = (body: string) =>
     `#!/bin/bash\nmkdir -p "$HOME/writers"\nmktemp "$HOME/writers/w.XXXXXX" >/dev/null\n${body}\n`,
   );
 
-/** One run of the app on a clean home, its own data folder and its own record of starts. */
+/**
+ * One run of the app on a clean home, with its own data folder; the start record is beside the
+ * lock, shared by every copy, as `index.ts` has it.
+ */
 function app(home: string, data: string, script: Uint8Array | null) {
   const children: ChildProcess[] = [];
   const scripts: string[] = [];
@@ -64,6 +65,14 @@ function app(home: string, data: string, script: Uint8Array | null) {
   const installs = join(data, "claude-code-install");
   const folder = join(data, "claude-code-check");
   const questions = claudeCodeQuestions(folder, home);
+  // As `index.ts` makes it: its own command and environment, from the attempt it prepared.
+  const installer = claudeCodeInstaller({
+    lockFile: lock,
+    root: installs,
+    home,
+    lang: "en_US.UTF-8",
+    spawn,
+  });
   const host: ClaudeCodeSetUpHost = {
     find: script
       ? async () => ({ check: NOT_FOUND, signIn: null })
@@ -77,18 +86,18 @@ function app(home: string, data: string, script: Uint8Array | null) {
           }),
     looks: new ClaudeCodeLooks(),
     client: { state: { connection: CONNECTION }, gatewayOnThisMac: () => true },
-    lockUsable,
+    lockUsable: () => lockUsable(lock),
     fetch: script ? async () => script : () => fetchInstaller(),
-    prepare: async (bytes) => {
-      mkdirSync(join(lock, ".."), { recursive: true, mode: 0o700 });
-      const made = await prepareAttempt(installs, bytes);
-      scripts.push(made);
-      return made;
+    installer: {
+      prepare: async (bytes) => {
+        const made = await installer.prepare(bytes);
+        scripts.push(made.script);
+        return made;
+      },
+      start: (made) => installer.start(made),
+      remove: (made) => installer.remove(made),
     },
-    request: (made) => installRequest(lock, made, home, "en_US.UTF-8"),
-    start: claudeCodeInstallStarter(lock, installs, spawn),
-    record: startRecord(data),
-    removeAttempt,
+    record: sharedStartRecord(lock),
   };
   return { host, children, scripts, setUps: new ClaudeCodeSetUps() };
 }
@@ -117,8 +126,10 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     // The app quits and opens again: a new run, the same record, the writer still going.
     for (const record of ["as left", "expired", "malformed", "removed"] as const) {
       const again = app(home, data, writer("exit 0"));
-      if (record === "expired") again.host.record.write(Date.now() - 60 * 60_000);
-      if (record === "malformed") writeFileSync(join(data, "claude-code-install-started"), "x");
+      const recordFile = join(installLockFile(home), "..", "claude-code-install-started");
+      if (record === "expired")
+        writeFileSync(recordFile, new Date(Date.now() - 60 * 60_000).toISOString());
+      if (record === "malformed") writeFileSync(recordFile, "x");
       if (record === "removed") again.host.record.remove();
       await again.setUps.setUp(STAMP, again.host, page);
       // Removed, the start goes as far as the lock, which the first writer's start holds.
@@ -137,7 +148,7 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     expect(await run.setUps.state(run.host, page)).toEqual({
       phase: "unfinished",
       retry: true,
-      cause: { kind: "other" },
+      cause: null,
     });
     expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
     await Promise.all(run.children.map(ended));
@@ -152,13 +163,14 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     // `lockf` ended by its own handle; the writer it started goes on.
     run.children[0]!.kill("SIGKILL");
     await ended(run.children[0]!);
-    expect(await run.setUps.state(run.host, page)).toEqual({
-      phase: "unfinished",
-      retry: false,
-      cause: null,
-    });
+    // Closed: installing while its record is young, as the app can't tell, and no second start.
+    expect(await run.setUps.state(run.host, page)).toEqual({ phase: "installing" });
     expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: false });
     expect(run.children).toHaveLength(1);
+    // Another copy of the app, its own data folder, the same home: the shared record stops it.
+    const other = app(home, fresh().data, writer("sleep 20\nexit 0"));
+    expect(await other.setUps.setUp(STAMP, other.host, page)).toEqual({ started: false });
+    expect(other.children).toHaveLength(0);
     expect(writers(home)).toBe(1);
   }, 120_000);
 

@@ -19,10 +19,12 @@ import { spawn as nodeSpawn } from "node:child_process";
 import {
   constants,
   closeSync,
+  fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   rmSync,
-  writeFileSync,
+  statSync,
   writeSync,
 } from "node:fs";
 import { access, mkdir, mkdtemp } from "node:fs/promises";
@@ -166,17 +168,41 @@ export const httpsGet: InstallerGet = (url, signal) =>
     request.end();
   });
 
-/** A new 0700 folder of the app's own in `root`, holding the installer, created by this attempt. */
-export async function prepareAttempt(root: string, script: Uint8Array): Promise<string> {
+/** How a descriptor is written: `writeSync`'s own shape, so a test can give a short write. */
+export type WriteSome = (fd: number, bytes: Uint8Array, offset: number, length: number) => number;
+
+/** Every byte of `bytes` written to `fd`, or a throw: a write that takes none is a failure. */
+function writeAll(fd: number, bytes: Uint8Array, write: WriteSome): void {
+  for (let at = 0; at < bytes.length;) {
+    const wrote = write(fd, bytes, at, bytes.length - at);
+    if (!(wrote > 0)) throw new Error("the installer couldn't be written whole");
+    at += wrote;
+  }
+}
+
+/**
+ * A new 0700 folder of the app's own in `root`, holding the installer, created by this attempt and
+ * written whole; on any failure the folder goes and nothing is returned.
+ */
+export async function prepareAttempt(
+  root: string,
+  script: Uint8Array,
+  write: WriteSome = writeSync,
+): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const folder = await mkdtemp(join(root, "attempt-"));
   const path = join(folder, SCRIPT);
-  // `wx`: created here, never one that was there.
-  const fd = openSync(path, "wx", 0o600);
   try {
-    writeSync(fd, script);
-  } finally {
-    closeSync(fd);
+    // `wx`: created here, never one that was there.
+    const fd = openSync(path, "wx", 0o600);
+    try {
+      writeAll(fd, script, write);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
   }
   return path;
 }
@@ -185,10 +211,16 @@ export async function prepareAttempt(root: string, script: Uint8Array): Promise<
 export const removeAttempt = (script: string): void =>
   rmSync(dirname(script), { recursive: true, force: true });
 
+/** A reservation of the start record: the very file this attempt created. */
+export type Reservation = { readonly dev: number; readonly ino: number };
+
 /**
- * The start record, in the app's own folder: the start time and nothing else. Written right before
- * the start; removed only when this run saw that start end normally, or when the check finds
- * Claude Code. `malformed`: there, and not a time.
+ * The start record, one for every copy of the app: in `folder`, beside the shared lock. It holds
+ * the start time and nothing else. Reserved exclusively (`wx`): while one is there, no other
+ * attempt of any copy can reserve it. Only "no such file" reads as absent; anything else that
+ * can't be read is `malformed`, which fails closed. An attempt removes it only while it is still
+ * the file that attempt created (`release`); the check finding Claude Code removes whatever is
+ * there (`remove`).
  */
 export const startRecord = (folder: string) => {
   const path = join(folder, "claude-code-install-started");
@@ -197,16 +229,39 @@ export const startRecord = (folder: string) => {
       let text: string;
       try {
         text = readFileSync(path, "utf8");
-      } catch {
-        return null;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "malformed";
       }
       const at = Date.parse(text.trim());
       return /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(text.trim()) && Number.isFinite(at)
         ? { at }
         : "malformed";
     },
-    write(at: number): void {
-      writeFileSync(path, new Date(at).toISOString(), { mode: 0o600 });
+    /** Created here with `at`, or null when a record is already there. */
+    reserve(at: number, write: WriteSome = writeSync): Reservation | null {
+      let fd: number;
+      try {
+        fd = openSync(path, "wx", 0o600);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
+        throw error;
+      }
+      try {
+        writeAll(fd, new TextEncoder().encode(new Date(at).toISOString()), write);
+        const { dev, ino } = fstatSync(fd);
+        return { dev, ino };
+      } finally {
+        closeSync(fd);
+      }
+    },
+    /** Removed only while it is still `mine`: an older attempt never clears a newer one. */
+    release(mine: Reservation): void {
+      try {
+        const { dev, ino } = statSync(path);
+        if (dev === mine.dev && ino === mine.ino) rmSync(path);
+      } catch {
+        // Gone already, or unreadable: left as it is, which fails closed.
+      }
     },
     remove(): void {
       rmSync(path, { force: true });
@@ -214,12 +269,41 @@ export const startRecord = (folder: string) => {
   };
 };
 
-/** Whether `/usr/bin/lockf` is there and may be run: without it, no install ever starts. */
-export async function lockUsable(): Promise<boolean> {
+/** The start record beside the shared lock: the same for every copy of the app. */
+export const sharedStartRecord = (lockFile: string) => startRecord(dirname(lockFile));
+
+/** A path that is this person's own, not a link, and not writable by group or others. */
+function ownedPrivately(path: string, kind: "directory" | "file"): boolean {
+  const at = lstatSync(path);
+  const uid = process.getuid?.();
+  return (
+    !at.isSymbolicLink() &&
+    (kind === "directory" ? at.isDirectory() : at.isFile()) &&
+    uid !== undefined &&
+    at.uid === uid &&
+    (at.mode & 0o022) === 0
+  );
+}
+
+/**
+ * Whether Set up may start at all: `/usr/bin/lockf` and `/bin/bash` there and runnable, and the
+ * shared lock's folder and file this person's own, not links, and writable by no one else. The
+ * folder is made 0700 and the file 0600 when they are absent. Anything else: no usable lock,
+ * which keeps today's words and never starts an install.
+ */
+export async function lockUsable(lockFile: string): Promise<boolean> {
   try {
     await access(LOCKF, constants.X_OK);
     await access(BASH, constants.X_OK);
-    return true;
+    const folder = dirname(lockFile);
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (!ownedPrivately(folder, "directory")) return false;
+    try {
+      closeSync(openSync(lockFile, "wx", 0o600));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return false;
+    }
+    return ownedPrivately(lockFile, "file");
   } catch {
     return false;
   }
@@ -282,46 +366,86 @@ export const claudeCodeInstallCheck =
       throw new Error("refusing a program outside its attempt's own folder");
   };
 
-/** How an install's start ended, as its own handle said: an exit code, or a signal. */
-export type InstallEnd = { code: number | null; signal: string | null; started: boolean };
+/**
+ * How an install's start ended, as its own handle said: an exit code, or a signal; or, when it
+ * never started, the system's code for why (`ENOENT`, `EACCES`, …).
+ */
+export type InstallEnd = {
+  code: number | null;
+  signal: string | null;
+  started: boolean;
+  error?: string;
+};
 
 /** An install started: its end, and nothing to end it with. */
 export type ClaudeCodeInstallChild = { readonly exited: Promise<InstallEnd>; running(): boolean };
 
+/** One attempt this installer prepared: started at most once, removed by the run that saw it end. */
+export type PreparedAttempt = { readonly script: string };
+
 /**
- * Starts an install as `claudeCodeInstallCheck` allows it, as a plain child of the app: no shell,
- * in the app's own process group, all three streams ignored. It is never signalled: the install
- * is the one thing allowed to outlive its card, its page and the app.
+ * Set up's installer: it prepares an attempt (the installer, written whole, in a new folder of the
+ * app's own) and starts only an attempt it prepared itself, once. The command and the environment
+ * are its own: `lockf` with the shared lock, `/bin/bash` and that attempt's script, in that
+ * attempt's folder, with the person's home, the language and the fixed `PATH`. Nothing a caller
+ * passes can change the program, an argument, the script or a variable. It starts the program as
+ * a plain child of the app: no shell, in the app's own process group, all three streams ignored,
+ * never signalled: the install is the one thing allowed to outlive its card, its page and the app.
  */
-export const claudeCodeInstallStarter = (
-  lockFile: string,
-  root: string,
-  spawn: typeof nodeSpawn = nodeSpawn,
-): ((request: ClaudeCodeInstallRequest) => ClaudeCodeInstallChild) => {
+export function claudeCodeInstaller(options: {
+  lockFile: string;
+  root: string;
+  home: string;
+  lang: string;
+  spawn?: typeof nodeSpawn;
+  write?: WriteSome;
+}) {
+  const { lockFile, root, home, lang } = options;
+  const spawn = options.spawn ?? nodeSpawn;
   const check = claudeCodeInstallCheck(lockFile, root);
-  return (request) => {
-    check(request);
-    const child = spawn(request.program, [...request.args], {
-      cwd: request.cwd,
-      env: { ...request.env },
-      stdio: ["ignore", "ignore", "ignore"],
-      detached: false,
-      shell: false,
-    });
-    let done = false;
-    const exited = new Promise<InstallEnd>((resolve) => {
-      child.once("exit", (code, signal) => {
-        done = true;
-        resolve({ code, signal, started: true });
+  /** The attempts this installer prepared and hasn't started. */
+  const prepared = new WeakSet<PreparedAttempt>();
+  return {
+    async prepare(bytes: Uint8Array): Promise<PreparedAttempt> {
+      const attempt: PreparedAttempt = Object.freeze({
+        script: await prepareAttempt(root, bytes, options.write),
       });
-      // Only one that never started ends by an error.
-      child.on("error", () => {
-        if (child.pid === undefined) {
+      prepared.add(attempt);
+      return attempt;
+    },
+    start(attempt: PreparedAttempt): ClaudeCodeInstallChild {
+      if (!prepared.has(attempt)) throw new Error("refusing an attempt this installer didn't prepare");
+      prepared.delete(attempt);
+      const request = installRequest(lockFile, attempt.script, home, lang);
+      check(request);
+      const child = spawn(request.program, [...request.args], {
+        cwd: request.cwd,
+        env: { ...request.env },
+        stdio: ["ignore", "ignore", "ignore"],
+        detached: false,
+        shell: false,
+      });
+      let done = false;
+      const exited = new Promise<InstallEnd>((resolve) => {
+        child.once("exit", (code, signal) => {
           done = true;
-          resolve({ code: null, signal: null, started: false });
-        }
+          resolve({ code, signal, started: true });
+        });
+        // Only one that never started ends by an error: why, as the system said.
+        child.on("error", (error: NodeJS.ErrnoException) => {
+          if (child.pid === undefined) {
+            done = true;
+            resolve({ code: null, signal: null, started: false, error: error.code ?? "" });
+          }
+        });
       });
-    });
-    return { exited, running: () => !done };
+      return { exited, running: () => !done };
+    },
+    remove(attempt: PreparedAttempt): void {
+      prepared.delete(attempt);
+      removeAttempt(attempt.script);
+    },
   };
-};
+}
+
+export type ClaudeCodeInstaller = ReturnType<typeof claudeCodeInstaller>;

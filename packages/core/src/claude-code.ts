@@ -397,12 +397,12 @@ export const CLAUDE_CODE_SET_UP = true;
 
 /**
  * Why an install the app saw end left no Claude Code, as far as the app can know it, shown in plain
- * words: its own download of the installer failed (`network`); there was no room for it on this
- * Mac (`room`); the system refused to start it (`refused`); the installer stopped with an error
- * (`other`).
+ * words, only when it says more than "didn't finish installing": its own download of the
+ * installer failed (`network`); there was no room for it on this Mac (`room`); the system refused
+ * to start it (`refused`). An installer that ran and ended with an error has no cause.
  */
 export type ClaudeCodeSetUpCause = {
-  kind: "network" | "room" | "refused" | "other";
+  kind: "network" | "room" | "refused";
 };
 
 /**

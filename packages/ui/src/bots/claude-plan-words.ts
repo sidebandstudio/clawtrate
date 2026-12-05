@@ -93,9 +93,7 @@ export const CLAUDE_PLAN_WORDS = {
       ? "The installer couldn't be downloaded. Check this Mac's internet connection."
       : cause.kind === "room"
         ? "This Mac doesn't have enough free space for the install."
-        : cause.kind === "refused"
-          ? "This Mac didn't allow the installer to start."
-          : "The installer stopped before it finished.",
+        : "This Mac didn't allow the installer to start.",
   /** Claude's tile among the plans, where the host can look; it opens the card (rule 11). */
   tileName: "Your Claude plan",
   backToProviders: "Back to providers",
