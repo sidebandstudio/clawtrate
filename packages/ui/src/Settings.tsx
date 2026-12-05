@@ -289,7 +289,7 @@ function SwitchRow({
         {line ? (
           <span className="b-row-main">
             {name}
-            <small id={`${id}-line`}>{line}</small>
+            <small>{line}</small>
           </span>
         ) : (
           name
@@ -300,7 +300,7 @@ function SwitchRow({
           role="switch"
           aria-checked={on}
           aria-labelledby={`${id}-label`}
-          aria-describedby={line ? `${id}-line ${id}-note` : `${id}-note`}
+          aria-describedby={`${id}-note`}
           data-testid={testId}
           onClick={onToggle}
         />

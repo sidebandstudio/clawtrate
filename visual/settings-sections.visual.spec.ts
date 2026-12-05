@@ -278,7 +278,7 @@ test.describe("settings sections, how they move and where they open", () => {
   });
 
   // General as cards: three labels in order, no filled button, every control inside a card, and
-  // each row where it belongs. One press of a switch is one write of what was pressed.
+  // each row where it belongs; a press still turns a switch, and Other chats still opens its page.
   test("General is cards under their labels, with no filled button, and Other chats under Bots", async ({
     page,
   }) => {
@@ -304,8 +304,8 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
-    await expect(thinking).toHaveAccessibleDescription(
-      /^A bot's reasoning, when its model shares it\./,
+    await expect(conversation.locator(".b-row", { has: thinking }).locator("small")).toHaveText(
+      "A bot's reasoning, when its model shares it.",
     );
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
