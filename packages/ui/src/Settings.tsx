@@ -1236,14 +1236,14 @@ export function Settings({
   });
   // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
   // it goes back to General, where the row is gone too.
-  const voiceGone = section === "general" && page === "voice" && botVoice.page === null;
-  useEffect(() => {
-    if (!voiceGone) return;
+  const [wentBack, setWentBack] = useState(0);
+  if (section === "general" && page === "voice" && botVoice.page === null) {
     setPageState(null);
-    requestAnimationFrame(() =>
-      dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus(),
-    );
-  }, [voiceGone]);
+    setWentBack((n) => n + 1);
+  }
+  useEffect(() => {
+    if (wentBack > 0) dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  }, [wentBack]);
   const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
