@@ -938,8 +938,12 @@ test("F-670: a question that needs an answer stays open past its wait, keeps its
   const other = window2.getByTestId("late-question-card");
   await expect(other).toHaveAttribute("data-late", "open", { timeout: 30_000 });
   // Both press, one after the other before either has seen the other's message: one message.
+  // Whichever lands first closes the card in both windows, so the other press may find no option.
   await Promise.all([
-    card.getByRole("radio", { name: /Lake loop/ }).click(),
+    card
+      .getByRole("radio", { name: /Lake loop/ })
+      .click({ timeout: 10_000 })
+      .catch(() => {}),
     other
       .getByRole("radio", { name: /Ridge trail/ })
       .click({ timeout: 10_000 })
