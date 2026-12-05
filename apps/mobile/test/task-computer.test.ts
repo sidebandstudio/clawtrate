@@ -89,6 +89,7 @@ async function mount(desktop: DesktopPane) {
       connection: {
         ...initialState.connection,
         ...stamp,
+        gatewayName: "Studio",
         status: "connected",
         connectedAt: 1,
       },
@@ -133,6 +134,7 @@ async function mount(desktop: DesktopPane) {
     update,
     picture,
     item: (id: string) => drawn!.root.findByProps({ testID: id }),
+    shown: (id: string) => drawn!.root.findAllByProps({ testID: id }).length > 0,
   };
 }
 
@@ -144,7 +146,67 @@ const connecting = {
   control: false,
 } as const;
 const live = { ...connecting, status: "live", n: 1 } as const;
+const accountSignIn = { ...connecting, status: "sign-in", asks: "account" } as const;
 const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+it("F-660: the row explains setup before enabling screen viewing", async () => {
+  const view = await mount({ ...connecting, status: "off" });
+  expect(view.item("phone-computer-state").props.children).toBe("Not set up");
+  expect(view.item("phone-computer-line").props.children).toBe(
+    "Press to show this computer's screen here. Turns on screen viewing on the gateway.",
+  );
+  expect(view.send).not.toHaveBeenCalledWith({ type: "desktopSetUp" });
+  await act(() => view.item("phone-computer-open").props.onPress());
+  expect(view.send).toHaveBeenLastCalledWith({ type: "desktopSetUp" });
+  await view.update({ ...connecting, status: "setting-up" });
+  expect(view.item("phone-computer-state").props.children).toBe("Setting up");
+});
+
+it("F-660: the account card explains the login and labels both fields", async () => {
+  const view = await mount(accountSignIn);
+  expect(view.item("phone-computer-state").props.children).toBe("Needs its login");
+  expect(view.item("phone-computer-line").props.children).toBe(
+    "Shows this computer's screen while your bots work.",
+  );
+  expect(view.item("phone-computer-sign-in-why").props.children).toBe(
+    "Studio asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.",
+  );
+  expect(view.item("phone-computer-name-label").props.children).toBe("Account name on Studio");
+  expect(view.item("phone-computer-name").props).toMatchObject({
+    accessibilityLabel: "Account name on Studio",
+    placeholder: "the short name you log in with",
+  });
+  expect(view.item("phone-computer-password-label").props.children).toBe("Password");
+  expect(view.item("phone-computer-password").props.accessibilityLabel).toBe("Password");
+});
+
+it("F-660: the password card explains where the password stays and shows a refusal below it", async () => {
+  const pane = { ...accountSignIn, asks: "password" } as const;
+  const view = await mount(pane);
+  expect(view.item("phone-computer-sign-in-why").props.children).toBe(
+    "Studio asks for its screen-sharing password before it shares its screen. It stays on this device.",
+  );
+  expect(view.shown("phone-computer-name")).toBe(false);
+  expect(view.item("phone-computer-password-label").props.children).toBe("Password");
+  await view.update({ ...pane, refused: true });
+  expect(view.item("phone-computer-refused").props.children).toBe(
+    "That account name or password didn't work.",
+  );
+});
+
+it("F-660: Not now leaves the login closed until the row is pressed", async () => {
+  const view = await mount(accountSignIn);
+  view.send.mockClear();
+  expect(view.item("phone-computer-not-now").props.label).toBe("Not now");
+  await act(() => view.item("phone-computer-not-now").props.onPress());
+  await view.update({ ...accountSignIn });
+  expect(view.item("phone-computer-state").props.children).toBe("Not signed in");
+  expect(view.shown("phone-computer-password")).toBe(false);
+  await act(() => view.item("phone-computer-open").props.onPress());
+  expect(view.item("phone-computer-state").props.children).toBe("Needs its login");
+  expect(view.shown("phone-computer-password")).toBe(true);
+  expect(view.send).not.toHaveBeenCalled();
+});
 
 it("F-660: a silent observer has its own first-frame deadline and can be retried", async () => {
   vi.useFakeTimers();
