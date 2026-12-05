@@ -7,6 +7,7 @@ export type BarItem = {
   label?: string;
   hint?: string;
   group: "leading" | "pinned" | "trailing";
+  quiet?: boolean;
   enabled: boolean;
 };
 
@@ -25,6 +26,13 @@ export function barAction(
 
 export function barBack(title: string, press: () => void, id = "back"): BarAction {
   return barAction(id, "chevron.backward", title, "leading", press);
+}
+
+export function chatBarActions(back: string, onBack: () => void, onMore: () => void): BarAction[] {
+  return [
+    { ...barBack(back, onBack), quiet: true },
+    { ...barAction("chat-more", "ellipsis", "More chat actions", "leading", onMore), quiet: true },
+  ];
 }
 
 export const TASK_INFO_HINT = "Opens task info";

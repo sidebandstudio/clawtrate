@@ -27,6 +27,13 @@ export const FolderIcon = (props: IconProps) => <Line d={ICON_PATHS.folder} {...
 export const ArrowUpIcon = (props: IconProps) => <Line d={ICON_PATHS.arrowUp} {...props} />;
 export const SortIcon = (props: IconProps) => <Line d="M3 4.5h10M3 8h7M3 11.5h4" {...props} />;
 export const SidebarIcon = (props: IconProps) => <Line d="M2 3h12v10H2zM6 3v10" {...props} />;
+export const MoreIcon = ({ color, size = 16 }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 16 16">
+    {[3, 8, 13].map((x) => (
+      <Circle key={x} cx={x} cy={8} r={1} fill={color} />
+    ))}
+  </Svg>
+);
 export const HandleIcon = (props: IconProps) => <Line d="M2 4.5h12M2 8h12M2 11.5h12" {...props} />;
 export const PlusIcon = (props: IconProps) => <Line d={ICON_PATHS.plus} {...props} />;
 export const LinkIcon = (props: IconProps) => <Line d={ICON_PATHS.link} {...props} />;

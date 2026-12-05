@@ -23,6 +23,7 @@ struct ClawtrateBarItem: Record {
   @Field var label: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
+  @Field var quiet: Bool = false
   @Field var enabled: Bool = true
 }
 
@@ -125,7 +126,10 @@ private final class VerticalNavigationController: UINavigationController {
     var pinned: [UIBarButtonItem] = []
     var trailing: [UIBarButtonItem] = []
     for item in view.items {
-      let action = UIAction(title: item.title, image: UIImage(systemName: item.symbol)) {
+      let image = item.quiet
+        ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
+        : UIImage(systemName: item.symbol)
+      let action = UIAction(title: item.title, image: image) {
         [weak self, weak view] _ in
         guard let view, self?.source === view else { return }
         view.onItemPress(["id": item.id])
@@ -136,6 +140,7 @@ private final class VerticalNavigationController: UINavigationController {
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred
+      button.hidesSharedBackground = item.quiet
       switch item.group {
       case "leading": leading.append(button)
       case "pinned": pinned.append(button)
