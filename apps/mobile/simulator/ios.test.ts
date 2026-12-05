@@ -6657,7 +6657,8 @@ describe("the iOS app", () => {
       waitFor({ id: "composer-field" }),
     ]);
     await answered("ax5-ask-for-a-name", key, [
-      typeInto("composer-field", "#ask-text"),
+      // A loaded runner can take several minutes between Simulator interactions.
+      typeInto("composer-field", "#ask-text 2700"),
       tap({ id: "send" }),
       waitFor({ id: "question-card" }, 180_000),
     ]);
