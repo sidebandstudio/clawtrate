@@ -179,22 +179,29 @@ function fileName(name: string): string {
 function FileRow({
   name: rawName,
   detail,
+  time,
+  status,
   folder = false,
   onPress,
 }: {
   name: string;
   detail: string;
+  time?: string;
+  status?: string;
   folder?: boolean;
   onPress: () => void;
 }) {
   const { c } = useTheme();
   const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
+  const timeLine = time ? `${detail ? " · " : ""}${time}` : "";
+  const statusLine = status ? `${detail || time ? " · " : ""}${status}` : "";
+  const metadata = `${detail}${timeLine}${statusLine}`;
   return (
     <Pressable
       testID={folder ? "task-folder-row" : "task-file-row"}
       accessibilityRole="button"
-      accessibilityLabel={[name, detail].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, metadata].filter(Boolean).join(", ")}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...target,
@@ -210,8 +217,18 @@ function FileRow({
         <Icon color={c["text-muted"]} />
       </View>
       <View style={{ flex: 1 }}>
-        <Txt weight="medium">{name}</Txt>
-        {detail !== "" && <Txt color="text-muted">{detail}</Txt>}
+        <Txt weight={time ? "strong" : "medium"}>{name}</Txt>
+        {metadata !== "" && (
+          <Txt color="text-muted">
+            {detail}
+            {timeLine !== "" && (
+              <Txt size={S["text-xs"]} color="text-faint">
+                {timeLine}
+              </Txt>
+            )}
+            {statusLine}
+          </Txt>
+        )}
       </View>
     </Pressable>
   );
@@ -363,18 +380,13 @@ function Folder({
         sortFiles(page.entries, sort).map((entry) => {
           const directory = entry.kind === "directory";
           const mark = marks.get(entry.path);
-          const detail = [
-            directory ? "Folder" : formatSize(entry.size),
-            entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-            mark ? markWords[mark] : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
           return (
             <FileRow
               key={entry.path}
               name={redact(entry.name)}
-              detail={detail}
+              detail={directory ? "Folder" : formatSize(entry.size)}
+              time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+              status={mark ? markWords[mark] : ""}
               folder={directory}
               onPress={() =>
                 directory
@@ -867,10 +879,10 @@ export function TaskInfo({
                     const detail = [
                       redact(folderOf(entry.workspacePath ?? entry.path)),
                       formatSize(entry.size),
-                      entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-                      mark ? markWords[mark] : "",
-                      entry.missing ? "Missing" : "",
                     ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const status = [mark ? markWords[mark] : "", entry.missing ? "Missing" : ""]
                       .filter(Boolean)
                       .join(" · ");
                     return (
@@ -878,6 +890,8 @@ export function TaskInfo({
                         key={entry.path}
                         name={redact(entry.name)}
                         detail={detail}
+                        time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+                        status={status}
                         onPress={() => setFile({ ...entry, source: "task" })}
                       />
                     );

@@ -192,6 +192,7 @@ export function BotTasks({
               <Txt
                 testID={`task-title-${redact(row.task.key)}`}
                 size={S["text-base"]}
+                weight="strong"
                 color={row.unread || row.state === "working" ? "text" : "text-muted"}
                 numberOfLines={stack ? undefined : 1}
               >
