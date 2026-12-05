@@ -75,7 +75,7 @@ function words(sign: SignInState): string {
         hint: null,
         kind: "device-code",
         flow: "code" as const,
-        group: "subscription" as const,
+        plan: false,
       },
     ],
   };
