@@ -18,6 +18,7 @@ import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { T3CodeState } from "./t3-sign-in.ts";
@@ -289,6 +290,8 @@ export type Task = {
   modelOverride?: string;
   /** The model the gateway lists for a chat that inherits its model. */
   inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with

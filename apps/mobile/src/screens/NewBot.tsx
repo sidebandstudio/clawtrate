@@ -13,6 +13,7 @@ import {
   Pressable,
   ScrollView,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -53,7 +54,7 @@ import {
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, useTheme } from "../theme/index.ts";
+import { FONTS, stacked, useTheme } from "../theme/index.ts";
 
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
@@ -97,6 +98,7 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
+  const largeText = stacked(useWindowDimensions().fontScale);
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
@@ -433,7 +435,8 @@ function NewBot({
                 <TextInput
                   testID="new-bot-name"
                   accessibilityLabel="Name"
-                  autoFocus={draft.name.length === 0}
+                  // At accessibility text sizes the keyboard can cover the picker's scroll area.
+                  autoFocus={draft.name.length === 0 && !largeText}
                   placeholder="Name"
                   placeholderTextColor={c["text-faint"]}
                   keyboardAppearance={scheme}

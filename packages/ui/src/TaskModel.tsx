@@ -5,7 +5,9 @@
 // values are facts and nothing is offered. A bot's own model and effort stay in its settings.
 
 import {
+  isFast,
   parseModelRef,
+  taskFastWords,
   type Bot,
   type CatalogModel,
   type ClawtrateBridge,
@@ -23,7 +25,8 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { Select } from "./bots/parts.tsx";
-import { levelWord } from "./bots/words.ts";
+import { FastSwitch } from "./bots/FastModeSwitch.tsx";
+import { levelWord, modelsOf } from "./bots/words.ts";
 import { modelChangeWords, nextMade, rememberModelChange } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
 
@@ -118,6 +121,7 @@ export function shows(
   if (patch.model !== undefined && (row.modelOverride ?? null) !== patch.model) return false;
   if (patch.thinkingLevel !== undefined && (row.effort ?? null) !== patch.thinkingLevel)
     return false;
+  if (patch.fastMode !== undefined && (row.fast?.own ?? null) !== patch.fastMode) return false;
   return true;
 }
 
@@ -186,7 +190,7 @@ export function TaskModel({
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
-  const { discovery } = useClawtrateState();
+  const { discovery, accounts } = useClawtrateState();
   const ref = taskModelRef(task);
   // The models read for this task on this connection, by the key they were read under: an answer
   // under another key is not this one's, and reads as loading.
@@ -273,11 +277,16 @@ export function TaskModel({
           receipt.previousEffort,
           now.effort ?? null,
           overtaken,
+          now.fast?.mode ?? null,
         ),
       });
       setStatus({ kind: "idle" });
       announce(
-        patch.model !== undefined ? "Model changed for this task" : "Effort changed for this task",
+        patch.model !== undefined
+          ? "Model changed for this task"
+          : patch.fastMode !== undefined
+            ? `Fast mode ${isFast(now.fast?.mode) ? "on" : "off"} for this task`
+            : "Effort changed for this task",
       );
     } catch (error) {
       // The gateway couldn't say whether a turn runs: the change waits for the next list read.
@@ -300,6 +309,34 @@ export function TaskModel({
   }, [listRead]);
 
   if (!ref) return null;
+  // The task's fast mode, as its row says, and where from: the bot's own default or the
+  // gateway's is told apart only from a config this device read (its bots' settings).
+  const binding = accounts.bindings.find((each) => each.botId === task.botId);
+  const fastLine = task.fast
+    ? taskFastWords(
+        task.fast,
+        bot.name,
+        binding ? (binding.fast != null ? "bot" : "gateway") : null,
+      )
+    : null;
+  const fastSwitch = (modelRow: CatalogModel | undefined, offered: boolean) => {
+    // No switch where the gateway reports no fast mode, or confirms it does nothing for the model.
+    if (!task.fast || modelRow?.supportsFast === false) return null;
+    const fast = task.fast;
+    const going = status.kind === "saving" ? status.patch.fastMode : undefined;
+    // While a press goes, what was chosen.
+    const on = typeof going === "boolean" ? going : isFast(fast.mode);
+    return (
+      <FastSwitch
+        id="task-fast"
+        testId="task-fast-mode"
+        on={on}
+        line={fastLine}
+        disabled={!offered || busy || read === null}
+        onSwitch={(next) => void save({ fastMode: next })}
+      />
+    );
+  };
   const effortWord = task.effort ? levelWord(task.effort) : `${bot.name}'s own`;
   const own = task.modelOverride === undefined && task.effort === undefined;
   const info = (
@@ -329,6 +366,11 @@ export function TaskModel({
             <dd>{effortWord}</dd>
           </div>
         </dl>
+        {/* No model list is read here: the gateway's picker says whether the model takes it. */}
+        {fastSwitch(
+          modelsOf(accounts, ref.provider).find((m) => m.id === ref.model),
+          false,
+        )}
       </>
     );
 
@@ -393,6 +435,7 @@ export function TaskModel({
           }}
         />
       </div>
+      {fastSwitch(row, models.status === "ready")}
       {status.kind === "saving" && (
         <p className="b-hint" data-testid="task-model-line">
           {status.unread

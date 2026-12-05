@@ -27,6 +27,7 @@
       - text: Step 6 of 8, restarting
       - paragraph: Check that the gateway's machine is on and that OpenClaw is running there. If it was started by hand, start it again the way you normally start it. Clawtrate keeps trying to reconnect.
       - status: The gateway hasn't come back since the update restarted it.
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

@@ -23,3 +23,4 @@
       - button "Try again"
       - paragraph: Checks stable.updates.example for a newer build.
     - status: Couldn't check for updates. This build can't install updates itself.
+    - button "Credits and licenses"

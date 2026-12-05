@@ -13,6 +13,7 @@ on:
     paths:
       - ".github/workflows/first-run.yml"
       - "e2e-packaged/first-run/**"
+      - "e2e-packaged/computer/**"
       - "e2e-packaged/desktop-driver.ts"
       - "test/first-run.test.ts"
       - "apps/desktop/packaging/**"
@@ -39,12 +40,16 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/core/src/client.ts"
+      - "packages/core/src/this-mac.ts"
+      - "packages/core/src/computer-node.ts"
+      - "packages/ui/src/work/ThisMacRow.tsx"
   # The pull request list, plus the lockfile.
   push:
     branches: [main]
     paths:
       - ".github/workflows/first-run.yml"
       - "e2e-packaged/first-run/**"
+      - "e2e-packaged/computer/**"
       - "e2e-packaged/desktop-driver.ts"
       - "test/first-run.test.ts"
       - "apps/desktop/packaging/**"
@@ -69,6 +74,9 @@ on:
       - "packages/ui/src/Settings.tsx"
       - "packages/ui/src/Conversation.tsx"
       - "packages/core/src/client.ts"
+      - "packages/core/src/this-mac.ts"
+      - "packages/core/src/computer-node.ts"
+      - "packages/ui/src/work/ThisMacRow.tsx"
       - "pnpm-lock.yaml"
   workflow_dispatch:
     inputs:
@@ -204,3 +212,95 @@ jobs:
       - name: Restore Apple developer tools
         if: always()
         run: bash e2e-packaged/first-run/without-developer-tools.sh restore
+
+  # The same walk, then the packaged app gives its first bot this Mac (e2e-packaged/first-run/
+  # this-mac.ts): the node pairs with the gateway the app set up, a scripted bot's click and typing
+  # land in a test window, and the real pill, its Stop, the helper's end and quitting are shown. A
+  # job of its own: the walk alone uses most of first-run's time. A build from source only: its
+  # helper is the proof build, which serves this ad-hoc app's identifier; a shipped build's helper
+  # serves only the signed app (apps/desktop/packaging/mac/computer.swift).
+  # Both ways in, each from a new first run: through first run's offer of this Mac, and through
+  # the Computer row's press once the offer was skipped.
+  this-mac:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [offer, row]
+    steps:
+      # Nothing here posts input or takes a picture on anything but a throwaway GitHub-hosted runner.
+      - name: Refuse anything but a GitHub-hosted runner
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$GITHUB_ACTIONS" = true ]
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Record what is tested
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          echo "FIRST_RUN_TESTED_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ ]]
+            echo "FIRST_RUN_PULL_REQUEST_HEAD=$HEAD_SHA" >> "$GITHUB_ENV"
+          fi
+      - name: Build the app from source, with the helper's proof build and the test window
+        run: |
+          pnpm package:mac
+          app="$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app"
+          helper_source=$(node e2e-packaged/first-run/add-local-gateway-helper.ts "$app")
+          xcrun swiftc -O -warnings-as-errors -D CLAWTRATE_COMPUTER_PROOF apps/desktop/packaging/mac/computer.swift -o "$app/Contents/Helpers/ClawtrateComputer"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
+          echo "APP=$app" >> "$GITHUB_ENV"
+          echo "FIRST_RUN_HELPER_SOURCE=$helper_source" >> "$GITHUB_ENV"
+      - name: Make a disposable keychain the default
+        run: |
+          path="$RUNNER_TEMP/first-run.keychain-db"
+          password="$(openssl rand -hex 24)"
+          existing=$(security list-keychains -d user)
+          security create-keychain -p "$password" "$path"
+          security set-keychain-settings -lut 3600 "$path"
+          security unlock-keychain -p "$password" "$path"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$path" $(tr -d '"' <<< "$existing")
+          security default-keychain -d user -s "$path"
+      - name: Build the connection label reader
+        run: swiftc e2e-packaged/first-run/connection-label.swift -o "$RUNNER_TEMP/first-run-connection-label"
+      - name: Open the test window on the right half
+        if: runner.environment == 'github-hosted'
+        run: |
+          "$RUNNER_TEMP/test-window" "$RUNNER_TEMP/window.log" 620 300 940 560 > /dev/null 2>&1 &
+          echo "TEST_WINDOW_PID=$!" >> "$GITHUB_ENV"
+          echo "TEST_WINDOW_LOG=$RUNNER_TEMP/window.log" >> "$GITHUB_ENV"
+          for _ in $(seq 1 50); do grep -q ready "$RUNNER_TEMP/window.log" 2> /dev/null && break; sleep 0.2; done
+          grep -q ready "$RUNNER_TEMP/window.log"
+      - name: Move Apple developer tools aside
+        run: bash e2e-packaged/first-run/without-developer-tools.sh
+      - name: Drive the packaged app, then give its bot this Mac
+        if: runner.environment == 'github-hosted'
+        env:
+          FIRST_RUN_THIS_MAC: "1"
+          FIRST_RUN_THIS_MAC_WAY: ${{ matrix.way }}
+        run: >-
+          node e2e-packaged/first-run/check.ts "$APP"
+          "$RUNNER_TEMP/first-run" "$RUNNER_TEMP/first-run-private"
+      - name: Upload the result
+        if: always() && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaged-this-mac-${{ matrix.way }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/first-run/result.json
+            ${{ runner.temp }}/first-run/this-mac.json
+            ${{ runner.temp }}/first-run/this-mac-*.png

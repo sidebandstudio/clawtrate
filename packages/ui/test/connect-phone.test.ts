@@ -143,9 +143,10 @@ const buttons = (html: string) =>
 
 describe("F-506: the row", () => {
   it("shows on a host that makes codes, for a connected device with admin", () => {
-    expect(buttons(render(createElement(ConnectPhoneButton)))).toEqual([
-      expect.stringMatching(/^<span>Connect a phone<\/span><svg/),
-    ]);
+    // The Phone card's row: its name on the left, the page's one filled button, Show code.
+    const html = render(createElement(ConnectPhoneButton));
+    expect(html).toContain("Connect a phone");
+    expect(buttons(html)).toEqual(["Show code"]);
   });
 
   it("isn't offered without admin, unconnected, on a read-only host or a host without codes", () => {
