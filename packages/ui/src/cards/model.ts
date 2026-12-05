@@ -462,39 +462,13 @@ export function answeredRows(item: QuestionItem, answers: string[] | undefined):
   });
 }
 
-/**
- * A question's wait as a person says it: "40 seconds", "1 minute", "15 minutes", "1 hour". Null
- * without a wait the gateway gave.
- */
-export function waitWords(ms: number | null): string | null {
-  if (ms === null || !Number.isFinite(ms) || ms <= 0) return null;
-  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return count(Math.max(seconds, 1), "second");
-  if (seconds < 3600) return count(Math.round(seconds / 60), "minute");
-  return count(Math.round(seconds / 3600), "hour");
-}
-
-/**
- * What a settled question says under each title. An expired one says how long it waited, from
- * the gateway's own created and expiry times, and that the bot went on: with `botName`; without
- * one (a caller that has no name yet) it keeps its older words.
- */
-export function questionNote(
-  card: QuestionCard,
-  run: Pick<Run, "state"> | undefined,
-  botName?: string,
-): string {
+/** What a settled question says under each title. */
+export function questionNote(card: QuestionCard, run: Pick<Run, "state"> | undefined): string {
   switch (card.status) {
     case "dismissed":
       return "Dismissed";
-    case "expired": {
-      if (botName === undefined) return "Expired without an answer";
-      const wait = waitWords(
-        card.createdAt !== null && card.expiresAt !== null ? card.expiresAt - card.createdAt : null,
-      );
-      return `No answer in ${wait ?? "time"}, so ${botName} carried on without one.`;
-    }
+    case "expired":
+      return "Expired without an answer";
     case "cancelled":
       return "Cancelled: you stopped the run";
     case "closed":

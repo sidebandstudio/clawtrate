@@ -30,7 +30,7 @@ export const GUIDES_VERSION = 6;
  * holds the text to it, so the text can't change without the version changing with it. Every
  * earlier version's section is in the tests (`guides-published.ts`), as released builds wrote it.
  */
-export const GUIDES_PINNED_SHA256 = "297cabfdee1affab";
+export const GUIDES_PINNED_SHA256 = "4e7d00b1824189cb";
 /**
  * Where OpenClaw (2026.10.6 and 2026.11.10) starts cutting a long `AGENTS.md` out of a prompt
  * when its config sets no limit (`bootstrapMaxChars`): what Clawtrate uses when the config can't

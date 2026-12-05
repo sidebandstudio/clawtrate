@@ -503,6 +503,21 @@ import {
   type SidebarPrefs,
   type SidebarState,
 } from "./sidebar.ts";
+import { askUserQuestionId } from "./action-feed.ts";
+import {
+  lateAnswerText,
+  lateSkipText,
+  questionKind,
+  selectLateQuestions,
+} from "./late-questions.ts";
+import {
+  addOpenQuestion,
+  OPEN_QUESTIONS_PREF_KEY,
+  openQuestionOf,
+  parseOpenQuestions,
+  reconcileOpenQuestions,
+  type OpenQuestion,
+} from "./open-questions.ts";
 import {
   CANT_CHANGE_HERE,
   fitsControl,
@@ -2136,6 +2151,9 @@ export class ClawtrateClient {
   >();
   /** Bumped each time a task is opened afresh, so a read from an earlier opening is dropped. */
   private readonly incarnations = new Map<string, number>();
+  /** `needs_` questions seen asked, by the gateway's id, with their task's key (bounded). */
+  private readonly needsQuestions = new Map<string, string>();
+  private openQuestionsWatched = false;
   private nextIncarnation = 0;
   private readonly afterRunning = new Set<string>();
   private readonly afterAgain = new Set<string>();
@@ -9160,6 +9178,148 @@ export class ClawtrateClient {
     );
   }
 
+  // Questions past the gateway's wait (`late-questions.ts`, `open-questions.ts`) -------------
+
+  /**
+   * Answer, or skip, a question whose wait is over: one ordinary message in the conversation, in
+   * fixed words naming the question as the bot wrote it (scrubbed of held credentials) and the
+   * answer: a shown option by its place, typed text, or the skip. Returns the message id.
+   */
+  answerLateQuestion(
+    key: string,
+    stepId: string,
+    questionIndex: number,
+    choice: { option: number } | { text: string } | "skip",
+  ): string {
+    const card = selectLateQuestions(
+      this.state.transcripts[key] ?? { runs: [], items: [], outbox: [] },
+    ).find((each) => each.stepId === stepId);
+    const item = card?.questions[questionIndex];
+    if (!card || !item) throw new Error("That question is no longer here.");
+    if (card.answers[questionIndex] !== null) throw new Error("That question has an answer.");
+    const question = this.scrub(item.question);
+    let text: string;
+    if (choice === "skip") text = lateSkipText(question);
+    else if ("option" in choice) {
+      const label = item.options[choice.option];
+      if (label === undefined) throw new Error("The card shows no such option.");
+      text = lateAnswerText(question, this.scrub(label));
+    } else {
+      const own = choice.text.trim();
+      if (!own) throw new Error("Choose or type an answer.");
+      text = lateAnswerText(question, own);
+    }
+    return this.sendMessage(key, text);
+  }
+
+  /** Remembers which questions asked are `needs_`, so their expiry can be told (bounded). */
+  private noteNeedsQuestion(record: RawRecord): void {
+    const id = record.id;
+    const key = record.sessionKey;
+    const first = asRecord((Array.isArray(record.questions) ? record.questions : [])[0]);
+    if (typeof id !== "string" || typeof key !== "string") return;
+    if (questionKind(typeof first?.questionId === "string" ? first.questionId : null) !== "needs")
+      return;
+    this.needsQuestions.set(id, key);
+    while (this.needsQuestions.size > 64)
+      this.needsQuestions.delete(this.needsQuestions.keys().next().value as string);
+  }
+
+  /** The hint as the gateway keeps it for this person, or on this device without a profile. */
+  private async loadOpenQuestions(generation: number): Promise<void> {
+    this.watchOpenQuestions();
+    try {
+      const answer = asRecord(
+        await this.request("users.prefs.get", { keys: [OPEN_QUESTIONS_PREF_KEY] }),
+      );
+      if (generation !== this.generation) return;
+      const kept = answer?.status === "ok" ? "gateway" : "device";
+      const raw =
+        kept === "gateway"
+          ? asRecord(answer?.entries)?.[OPEN_QUESTIONS_PREF_KEY]
+          : JSON.parse((await this.host.storage.get(OPEN_QUESTIONS_PREF_KEY)) ?? "null");
+      this.setOpenQuestions(kept, parseOpenQuestions(raw));
+    } catch (error) {
+      this.logFailure("warn", "users.prefs.get", error);
+    }
+  }
+
+  private setOpenQuestions(kept: "gateway" | "device", open: OpenQuestion[]): void {
+    const before = this.keptKeys();
+    this.store.update((state) => ({ ...state, openQuestions: { kept, open } }));
+    this.publishTasks(before);
+  }
+
+  /** One change to the hint, under a compare-and-set against what the gateway holds. */
+  private async changeOpenQuestions(
+    change: (open: OpenQuestion[]) => OpenQuestion[] | null,
+  ): Promise<void> {
+    const kept = this.state.openQuestions?.kept ?? null;
+    if (kept === null || this.options.readOnly || !this.holds(WRITE_SCOPE)) return;
+    try {
+      if (kept === "device") {
+        const next = change(this.state.openQuestions?.open ?? []);
+        if (next === null) return;
+        await this.host.storage.set(OPEN_QUESTIONS_PREF_KEY, JSON.stringify({ open: next }));
+        this.setOpenQuestions("device", next);
+        return;
+      }
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const read = asRecord(
+          await this.request("users.prefs.get", { keys: [OPEN_QUESTIONS_PREF_KEY] }),
+        );
+        if (read?.status !== "ok") return;
+        const entries = asRecord(read.entries) ?? {};
+        const raw = Object.hasOwn(entries, OPEN_QUESTIONS_PREF_KEY)
+          ? entries[OPEN_QUESTIONS_PREF_KEY]
+          : null;
+        const next = change(parseOpenQuestions(raw));
+        if (next === null) return this.setOpenQuestions("gateway", parseOpenQuestions(raw));
+        const result = asRecord(
+          await this.request("users.prefs.set", {
+            entries: { [OPEN_QUESTIONS_PREF_KEY]: { open: next } },
+            expectedEntries: { [OPEN_QUESTIONS_PREF_KEY]: raw },
+          }),
+        );
+        if (result?.status === "ok") return this.setOpenQuestions("gateway", next);
+        if (result?.status !== "conflict") return;
+      }
+    } catch (error) {
+      this.logFailure("warn", "users.prefs.set", error);
+    }
+  }
+
+  /**
+   * Keeps the hint in step with each open conversation's own record, whenever that record changes:
+   * the one reconciliation that adds and removes entries, apart from any press.
+   */
+  private watchOpenQuestions(): void {
+    if (this.openQuestionsWatched) return;
+    this.openQuestionsWatched = true;
+    const seen = new Map<string, unknown>();
+    this.store.subscribe((state) => {
+      if (state.openQuestions?.kept == null) return;
+      for (const [key, transcript] of Object.entries(state.transcripts)) {
+        if (seen.get(key) === transcript) continue;
+        seen.set(key, transcript);
+        const all: string[] = [];
+        const open: string[] = [];
+        for (const run of transcript.runs)
+          for (const step of run.steps)
+            if (step.toolName === "ask_user" && step.toolCallId)
+              all.push(askUserQuestionId(run.id, step.toolCallId));
+        for (const card of selectLateQuestions(transcript))
+          if (card.state === "open" && card.toolCallId)
+            open.push(askUserQuestionId(card.runId, card.toolCallId));
+        const now = this.now();
+        if (reconcileOpenQuestions(state.openQuestions.open, key, open, all, now) !== null)
+          void this.changeOpenQuestions((hint) =>
+            reconcileOpenQuestions(hint, key, open, all, now),
+          );
+      }
+    });
+  }
+
   /**
    * Refuse at once, before anything is marked, an answer whose card was shown on another gateway
    * or target than the one connected now, or one asked for while not connected: the card of the
@@ -14763,6 +14923,7 @@ export class ClawtrateClient {
       if (this.tracked(key)) void this.loadTranscript(key, true, resync);
     }
     void this.loadSidebar(generation);
+    void this.loadOpenQuestions(generation);
     void this.botNames.loadRecord();
     void this.loadWaitingQuestions(generation);
     void this.loadWaitingApprovals(generation);
@@ -15115,7 +15276,12 @@ export class ClawtrateClient {
         if (task.status !== "running") this.waiting.settle(task.key, task.updatedAt);
         // A run the row says started after a failure: the failure is no longer the latest (#664).
         this.waiting.settleFailure(task.key, numberOr(this.rows.get(task.key)?.startedAt));
-        const waiting = this.waiting.waitingFor(task.key);
+        const open = openQuestionOf(this.state.openQuestions?.open ?? [], task.key);
+        const waiting =
+          this.waiting.waitingFor(task.key) ??
+          (open && task.status !== "running"
+            ? { kind: "question" as const, since: open.since }
+            : null);
         if (waiting) {
           tasks[index] = {
             ...task,
@@ -16108,6 +16274,8 @@ export class ClawtrateClient {
         const keys = asRecord(event.payload)?.keys;
         if (Array.isArray(keys) && keys.includes(SIDEBAR_PREF_KEY))
           void this.loadSidebar(this.generation);
+        if (Array.isArray(keys) && keys.includes(OPEN_QUESTIONS_PREF_KEY))
+          void this.loadOpenQuestions(this.generation);
         if (Array.isArray(keys) && keys.includes(NAME_RECORD_KEY))
           void this.botNames.onPrefsChanged(keys);
         if (!this.options.usageOnDemand) this.usage.onPrefsChanged(keys);
@@ -16115,6 +16283,7 @@ export class ClawtrateClient {
       }
       case "question.requested": {
         const record = asRecord(event.payload);
+        if (record) this.noteNeedsQuestion(record);
         if (record) {
           const before = this.keptKeys();
           if (this.waiting.onQuestionRequested(record, this.now())) this.waitingChanged(before);
@@ -16185,6 +16354,12 @@ export class ClawtrateClient {
         if (!payload || typeof id !== "string") return;
         // Read from the runs as they were, told once the transcript records the closure.
         const closed = this.questionClosures(id, payload.status);
+        // A `needs_` question that ran out unanswered: its task waits for the person.
+        const needs = this.needsQuestions.get(id);
+        if (needs !== undefined && payload.status === "expired")
+          void this.changeOpenQuestions((open) =>
+            addOpenQuestion(open, { key: needs, id, since: this.now() }),
+          );
         const before = this.keptKeys();
         if (this.waiting.onQuestionResolved(id)) this.publishTasks(before);
         for (const [key, activity] of [...this.foreign.entries()]) {

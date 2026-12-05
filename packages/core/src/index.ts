@@ -20,6 +20,8 @@ export * from "./approvals.ts";
 export * from "./approval-refusals.ts";
 export * from "./cards.ts";
 export * from "./started-task-card.ts";
+export * from "./late-questions.ts";
+export * from "./open-questions.ts";
 export * from "./actions.ts";
 export * from "./action-feed.ts";
 export * as actionWords from "./action-words.ts";

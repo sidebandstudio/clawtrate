@@ -4,7 +4,12 @@
 // together, and the words, are in question-draft.ts, which the iPhone's card shares. An answer
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
-import type { QuestionCard as Question, QuestionItem } from "@clawtrate/core";
+import {
+  questionKind,
+  SKIP_ANSWER,
+  type QuestionCard as Question,
+  type QuestionItem,
+} from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useCardEnv } from "./context.tsx";
 import { answeredRows, LETTERS, questionName, questionNote } from "./model.ts";
@@ -136,7 +141,7 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
             ) : (
               <div className="answer">
                 <span />
-                <span>{questionNote(card, run, name)}</span>
+                <span>{questionNote(card, run)}</span>
               </div>
             )}
           </div>
@@ -228,7 +233,17 @@ function PendingQuestion({
       answers: answersOf(items, next),
     });
 
-  const dismiss = () => press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
+  // A question that needs an answer is skipped in words, so a skip always reads the same and the
+  // bot is released at once; any other is dismissed as before.
+  const dismiss = () =>
+    questionKind(items[0]?.id) === "needs"
+      ? press({
+          type: "answerQuestion",
+          key: env.taskKey,
+          questionId: card.id,
+          answers: Object.fromEntries(items.map((item) => [item.id, [SKIP_ANSWER]])),
+        })
+      : press({ type: "dismissQuestion", key: env.taskKey, questionId: card.id });
   const failure = failureWords(refused, card.error);
 
   const choose = (item: QuestionItem, index: number) => {
