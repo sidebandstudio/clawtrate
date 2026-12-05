@@ -663,11 +663,12 @@
   min-width: 100%;
 }
 
-/* A chunk of rows far from the view isn't laid out or drawn, and keeps the size it last had:
-   a chunk is taller than the view, so the one being read never flips in and out of being drawn. */
+/* A chunk of rows far from the view isn't laid out or drawn, and keeps the height it last had:
+   a chunk is taller than the view, so the one being read never flips in and out of being drawn.
+   Only its height is assumed: unwrapped, a chunk not drawn adds no width to the sideways scroll. */
 .compare-chunk {
   content-visibility: auto;
-  contain-intrinsic-size: auto 2000px;
+  contain-intrinsic-block-size: auto 2000px;
 }
 
 /* A folded stretch's words stay in view too, as the numbers do. */
