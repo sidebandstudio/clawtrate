@@ -428,18 +428,32 @@ export function previewOf(text: string): Preview {
   return { text: (cut ? text.slice(0, end) : text).replace(/\r\n?/g, "\n"), cut };
 }
 
+/** Whitespace, or a line's start or end (`undefined`), as CommonMark's flanking rules read it. */
+const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
+const isPunct = (char: string | undefined) => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+
 /**
- * How deep a Markdown text nests at its deepest line: the quotation and list markers at a line's
- * start, one level each, and its indent before the first of them, a level for every two columns. Counted only
- * up to just past `MAX_MARKDOWN_NESTING`, so a line of thousands of markers costs no more.
+ * How deep a Markdown text nests at its deepest point: the quotation and list markers at a line's
+ * start, one level each, and its indent before the first of them, a level for every two columns;
+ * and on top of them, the emphasis and strikethrough delimiters (`*`, `_`, `~`) open in the
+ * paragraph so far, one level each, read with CommonMark's flanking rules, outside code. Counted
+ * only up to just past `MAX_MARKDOWN_NESTING`, so a line of thousands of markers or delimiters
+ * costs no more.
  */
 export function nestingOf(text: string): number {
   let deepest = 0;
+  // Delimiters open in the paragraph, by character. A paragraph ends at a blank line, a fence, a
+  // heading or a list item; lazy lines are ignored, which can only count fewer than there are.
+  const open = { "*": 0, _: 0, "~": 0 };
+  const endParagraph = () => void (open["*"] = open._ = open["~"] = 0);
+  // The run that opened the fenced block the line is in, or "".
+  let fence = "";
   let at = 0;
   const ends = /\r\n|\r|\n/g;
-  while (at <= text.length && deepest <= MAX_MARKDOWN_NESTING) {
+  while (at <= text.length) {
     let columns = 0;
     let markers = 0;
+    let listed = false;
     let index = at;
     for (;;) {
       const char = text[index];
@@ -450,20 +464,82 @@ export function nestingOf(text: string): number {
       else if (
         (char === "-" || char === "*" || char === "+") &&
         /[ \t]/.test(text[index + 1] ?? "")
-      )
+      ) {
         markers += 1;
-      else if (char !== undefined && char >= "0" && char <= "9") {
+        listed = true;
+      } else if (char !== undefined && char >= "0" && char <= "9") {
         const number = /^\d{1,9}[.)][ \t]/.exec(text.slice(index, index + 12));
         if (!number) break;
         markers += 1;
+        listed = true;
         index += number[0].length - 2;
       } else break;
-      if (markers + Math.floor(columns / 2) > MAX_MARKDOWN_NESTING) break;
+      if (markers + Math.floor(columns / 2) > MAX_MARKDOWN_NESTING) return MAX_MARKDOWN_NESTING + 1;
       index += 1;
     }
-    deepest = Math.max(deepest, markers + Math.floor(columns / 2));
+    const block = markers + Math.floor(columns / 2);
+    deepest = Math.max(deepest, block);
     ends.lastIndex = at;
     const end = ends.exec(text);
+    const line = text.slice(index, end ? end.index : text.length);
+    const run = /^(`{3,}|~{3,})/.exec(line)?.[0] ?? "";
+    if (fence) {
+      if (run.startsWith(fence) && line.slice(run.length).trim() === "") fence = "";
+    } else if (line === "" || (run && !(run[0] === "`" && line.includes("`", run.length)))) {
+      endParagraph();
+      fence = run;
+    } else {
+      const heading = /^#{1,6}([ \t]|$)/.test(line);
+      if (heading || listed) endParagraph();
+      // Code spans' lengths with no closing run later in the line, so each is looked for once.
+      const unclosed = new Set<number>();
+      for (let i = 0; i < line.length;) {
+        const char = line[i]!;
+        if (char === "\\") {
+          i += 2;
+          continue;
+        }
+        if (char !== "`" && char !== "*" && char !== "_" && char !== "~") {
+          i += 1;
+          continue;
+        }
+        let after = i + 1;
+        while (line[after] === char) after += 1;
+        const length = after - i;
+        if (char === "`") {
+          if (!unclosed.has(length)) {
+            const closing = new RegExp(`(?<!\`)\`{${length}}(?!\`)`, "g");
+            closing.lastIndex = after;
+            const found = closing.exec(line);
+            if (found) {
+              i = found.index + length;
+              continue;
+            }
+            unclosed.add(length);
+          }
+          i = after;
+          continue;
+        }
+        const before = line[i - 1];
+        const next = line[after];
+        const left = !isSpace(next) && (!isPunct(next) || isSpace(before) || isPunct(before));
+        const right = !isSpace(before) && (!isPunct(before) || isSpace(next) || isPunct(next));
+        // An underscore inside a word neither opens nor closes; GFM strikes with one or two tildes.
+        const opens =
+          char === "_"
+            ? left && (!right || isPunct(before))
+            : left && (char !== "~" || length <= 2);
+        const closes =
+          char === "_" ? right && (!left || isPunct(next)) : right && (char !== "~" || length <= 2);
+        const shut = closes ? Math.min(open[char], length) : 0;
+        open[char] += (opens ? length - shut : 0) - shut;
+        const depth = block + open["*"] + open._ + open["~"];
+        if (depth > MAX_MARKDOWN_NESTING) return MAX_MARKDOWN_NESTING + 1;
+        deepest = Math.max(deepest, depth);
+        i = after;
+      }
+      if (heading) endParagraph();
+    }
     if (end === null) break;
     at = end.index + end[0].length;
   }
