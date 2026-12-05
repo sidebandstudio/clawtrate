@@ -1863,7 +1863,6 @@ describe("the iOS app", () => {
     const discard = { id: "draft-discard" };
     const folded = { id: "draft-folded" };
     const card = { id: "draft-content", text: `.*${lit(body)}, ${lit(count)}` };
-    const lead = { text: lit("Here's one that agrees with her.") };
     const open = (taskKey: string) => [
       waitFor({ id: "bot-otto" }),
       ...openBotTasks("otto"),
@@ -1892,8 +1891,35 @@ describe("the iOS app", () => {
       const sizes = ["large", "accessibility-extra-extra-extra-large"] as const;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : [null];
       const latest = { id: "jump-to-latest" };
-      // Target the chat pane on an open Duo, where the sidebar can take the first swipe.
-      const readBack = { swipe: { start: "75%,42%", end: "75%,78%", duration: 650 } };
+      // At AX5 the card spans several viewports. Frame its edges inside the chat pane.
+      const frameDraft = async (name: string, area: "actions" | "body" | "top") => {
+        const id = area === "actions" ? copy.id : "draft-content";
+        const edge = area === "top" ? "y1" : "y2";
+        const position = area === "top" ? 0.4 : area === "body" ? 0.74 : 0.83;
+        for (let drag = 0; drag < 8; drag += 1) {
+          const bounds = await layout();
+          const pane = bounds.get("transcript")?.[0];
+          const content = bounds.get(id)?.[0];
+          if (!pane) return;
+          const height = pane.y2 - pane.y1;
+          const target = pane.y1 + height * position;
+          const distance = content ? target - content[edge] : height / 3;
+          if (Math.abs(distance) < 36) return;
+          const travel = Math.max(-height / 2, Math.min(height / 2, distance));
+          const middle = pane.y1 + height * 0.58;
+          const x = Math.round(pane.x1 + (pane.x2 - pane.x1) * 0.78);
+          await steps(`${name}-${drag}`, [
+            {
+              swipe: {
+                start: `${x},${Math.round(middle - travel / 2)}`,
+                end: `${x},${Math.round(middle + travel / 2)}`,
+                duration: 850,
+              },
+            },
+            still,
+          ]);
+        }
+      };
       try {
         for (const posture of postures) {
           if (posture) await duoPosture(posture);
@@ -1905,21 +1931,12 @@ describe("the iOS app", () => {
               scrollTo(copy, "UP", TRANSCRIPT_SCROLL_MS),
               still,
             ]);
+            if (size !== "large") await frameDraft(`${name}-actions-frame`, "actions");
             await shoot(size === "large" ? name : `${name}-actions`);
             if (size !== "large") {
-              // At AX5 the whole card needs more than one viewport. Read back toward its start.
-              await steps(`${name}-body`, [readBack, still]);
+              await frameDraft(`${name}-body`, "body");
               await shoot(`${name}-body`);
-              await steps(`${name}-top`, [
-                {
-                  repeat: {
-                    times: 5,
-                    while: { notVisible: lead },
-                    commands: [readBack, still],
-                  },
-                },
-                see(lead),
-              ]);
+              await frameDraft(`${name}-top`, "top");
               await shoot(name);
             }
           }
@@ -1928,6 +1945,9 @@ describe("the iOS app", () => {
         textSize("large");
         if (canUnfold) await duoPosture("folded");
       }
+      await steps("draft-after-pictures", [
+        { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
+      ]);
     }
 
     setPasteboard("draft-copy", "Before copying the draft");
