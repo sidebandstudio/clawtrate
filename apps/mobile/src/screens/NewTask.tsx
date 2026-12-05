@@ -22,7 +22,7 @@ import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
-import { BackButton, PROTECTED_BAND, Top } from "../components/Top.tsx";
+import { BackButton, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { COMPOSER_WORDS, newTaskBody, refusalWords, sendWait } from "../presentation/composer.ts";
@@ -67,13 +67,19 @@ export function NewTask({
       style={{ flex: 1, backgroundColor: c.bg }}
     >
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
+        {vertical && <VerticalBar actions={[barBack(back, onBack)]} />}
+        <Top
+          vertical={vertical}
+          state={state}
+          bot={bot}
+          left={!vertical && <BackButton label={back} onPress={onBack} />}
+        />
         <ScrollView
           testID="new-task"
           // A drag puts the keyboard away; a tap on a creation's button acts at once.
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: PROTECTED_BAND,
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
             gap: S["space-4"],
@@ -130,15 +136,6 @@ export function NewTask({
             </View>
           )}
         </ScrollView>
-        {vertical && <VerticalBar actions={[barBack(back, onBack)]} />}
-        <Top
-          overlay
-          vertical={vertical}
-          state={state}
-          taskKey={null}
-          bot={bot}
-          left={!vertical && <BackButton label={back} onPress={onBack} />}
-        />
       </View>
       <KeyboardAvoidingView behavior="padding">
         {writes ? (

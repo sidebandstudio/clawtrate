@@ -640,6 +640,7 @@ export function TaskInfo({
   task,
   bot,
   transcript,
+  status,
   onClose,
   left,
   onPreviewChat,
@@ -649,6 +650,7 @@ export function TaskInfo({
   task?: Task;
   bot: Bot;
   transcript: Transcript | undefined;
+  status?: ReactNode;
   onClose: () => void;
   left: number;
   onPreviewChat: ((reveal: BackReveal | null) => void) | undefined;
@@ -906,6 +908,7 @@ export function TaskInfo({
             <BackButton label={redact(backLabel)} onPress={goBack} />
           </View>
         )}
+        {!preview && status}
         {computerSignIn ? (
           <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
             {content}
@@ -952,6 +955,7 @@ export function TaskInfo({
                 <BackButton label="Back to task info" onPress={goBack} />
               </View>
             )}
+            {status}
             <ScrollView
               testID="task-model-page"
               keyboardShouldPersistTaps="handled"

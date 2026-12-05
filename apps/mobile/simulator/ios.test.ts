@@ -1593,6 +1593,77 @@ describe("the iOS app", () => {
     ]);
   });
 
+  const chatStatus = async () => {
+    const { key } = await gatewayTask("otto", "Workspace check");
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await gatewayCall("chat.send", {
+      sessionKey: key,
+      message: "Show your work",
+      idempotencyKey: key,
+    });
+    await steps("chat-status-connected", [
+      ...openBotTasks("otto"),
+      waitFor({ id: "bot-tasks-otto" }),
+      waitFor({ id: `task-${lit(key)}` }),
+      tap({ id: `task-${lit(key)}` }),
+      waitFor({ id: "run-line", text: "Worked.* · 2 actions.*" }, 120_000),
+      waitFor(lit("I listed my workspace and read my instructions. Both steps are shown above.")),
+      notSee({ id: "status-strip" }),
+      notSee({ id: "shortened-note" }),
+      notSee({ id: "reply-ellipsis" }),
+      notSee({ id: "reply-show-all" }),
+    ]);
+    await shoot("chat-whole-reply");
+    await proxy.cut();
+    try {
+      await steps("chat-status-dropped", [waitFor({ id: "status-strip" })]);
+      const at = await layout();
+      const strips = at.get("status-strip") ?? [];
+      expect(strips).toHaveLength(1);
+      expect(strips[0]!.y2).toBeLessThanOrEqual(at.get("transcript")![0]!.y1);
+    } finally {
+      await proxy.restore();
+    }
+    await steps("chat-status-restored", [
+      waitGone({ id: "status-strip" }, 120_000),
+      see({ id: "turn-bot" }),
+      notSee({ id: "reply-ellipsis" }),
+    ]);
+    await steps("task-info-connected", [
+      ...chatAction("Task details"),
+      waitFor({ id: "task-info" }),
+      notSee({ id: "status-strip" }),
+    ]);
+    await proxy.cut();
+    try {
+      await steps("task-info-disconnected", [waitFor({ id: "status-strip" })]);
+      const at = await layout();
+      const strips = at.get("status-strip") ?? [];
+      expect(strips).toHaveLength(1);
+      const info = at.get("task-info")![0]!;
+      expect(strips[0]!.x1).toBeGreaterThanOrEqual(info.x1);
+      expect(strips[0]!.x2).toBeLessThanOrEqual(info.x2);
+      expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
+      await shoot("task-info-disconnected");
+    } finally {
+      await proxy.restore();
+    }
+    await steps("task-info-restored", [
+      waitGone({ id: "status-strip" }, 120_000),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor({ id: "chat-more" }),
+      tap({ id: "back" }),
+      waitFor({ id: "bot-tasks-otto" }),
+      ...backToBots(),
+      waitFor({ id: "home" }),
+    ]);
+  };
+
+  it("F-665: iPhone chat and Task info keep connection notices in view", chatStatus);
+  if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", chatStatus);
+  }
+
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";
     const tail = "Here is the rest of the message.";
@@ -1745,15 +1816,14 @@ describe("the iOS app", () => {
     expect(at.get("read-only")).toHaveLength(1);
     expect(at.get("read-only")![0]!.y1).toBeGreaterThanOrEqual(view.y2 - 1);
 
-    // The status strip comes over the transcript under the header band, and moves nothing.
-    const line = at.get("task-line")![0]!;
+    // The status strip stays above the scroll view with the task's title below it.
     await proxy.cut();
-    await steps("strip-over", [waitFor({ id: "status-strip" }, 60_000)]);
+    await steps("strip-visible", [waitFor({ id: "status-strip" }, 60_000)]);
     const cut = await layout();
-    const strip = cut.get("status-strip")![0]!;
-    expect(cut.get("task-line")![0]!.y1).toBe(line.y1);
-    expect(strip.y1).toBeGreaterThanOrEqual(view.y1);
-    expect(strip.y2).toBeLessThanOrEqual(line.y1 + 2);
+    const strips = cut.get("status-strip") ?? [];
+    expect(strips).toHaveLength(1);
+    expect(strips[0]!.y2).toBeLessThanOrEqual(cut.get("transcript")![0]!.y1);
+    expect(cut.get("task-line")![0]!.y1).toBeGreaterThanOrEqual(strips[0]!.y2);
     await shoot("transcript-strip");
     await proxy.restore();
     // The app reconnects on its own; nothing is tapped that reconnecting takes away.
@@ -3568,9 +3638,7 @@ describe("the iOS app", () => {
     const sockets = upgrades().length;
     const tapped = Date.now();
     const bound = 60_000;
-    // Then it settles: the strip goes and the dot stays connected. The strip goes only once the
-    // app has caught up and shown Synced for four seconds without a drop, but those states can
-    // pass between two of Maestro's looks, so they aren't asserted on their own. Reconnect opened
+    // Then it settles: the strip goes and the dot stays connected. Reconnect opened
     // one socket that got the gateway's hello, and no other since, so nothing dropped and
     // reconnected. On a slow hosted runner the app can give up on several connects the gateway
     // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
