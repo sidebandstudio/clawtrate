@@ -38,6 +38,9 @@ const exactly = (left: string, right: string) =>
 /** Text in order with letter case ignored and the digits inside it in number order. */
 const collator = new Intl.Collator("en", { numeric: true, sensitivity: "accent" });
 
+/** A cell's line ends as `\n`, as it is drawn: `a\r\nb` sorts as `a\nb` does (#1514). */
+const asDrawn = (cell: string) => cell.replace(/\r\n?/g, "\n");
+
 /**
  * `rows` in `sort`'s order: as numbers when the column's every filled cell in `all` (every row
  * shown, filtered or not) is one, otherwise as text. Empty cells go last whichever way, and rows
@@ -56,7 +59,7 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
     const order = numbers
       ? Number(left.trim()) - Number(right.trim()) || exactly(left.trim(), right.trim())
-      : collator.compare(left, right);
+      : collator.compare(asDrawn(left), asDrawn(right));
     return order * way;
   });
 }

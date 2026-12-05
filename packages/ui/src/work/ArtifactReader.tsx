@@ -175,7 +175,7 @@ export type ArtifactPhase =
        * shown as its source, never rendered or laid out.
        */
       sourceOnly: boolean;
-      /** A table file's rows, read from the preview's text; null for any other body. */
+      /** A table file's rows, read from the preview's part, `\r\n` kept; null for other bodies. */
       table: Table | null;
       /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
       layout: Preview | null;
@@ -215,9 +215,12 @@ export function contentPhase(
   let body = bodyOf(file.name, type, data);
   const text = TEXT_BODIES.has(body) ? textOf(data) : null;
   const preview = text === null ? null : previewOf(text);
-  // Read from the preview's text alone: what was cut before is never parsed.
+  // Read from the preview's part alone: what was cut before is never parsed. Its `\r\n` are kept,
+  // so a quoted cell copies with the line ends the file gave it (#1514).
   const table =
-    body === "table" && preview ? tableOf(preview.text, delimiterOf(file.name, type)) : null;
+    body === "table" && text !== null
+      ? tableOf(previewOf(text, "kept").text, delimiterOf(file.name, type))
+      : null;
   // An empty table has nothing to draw: its text shows.
   if (table?.rows.length === 0) body = "code";
   const json = body === "json" && preview ? formatJson(preview) : null;
