@@ -7831,20 +7831,20 @@ describe("the iOS app", () => {
       ];
       const signIn = { pressKey: "Enter" };
       const shootSignIn = async (screen: string) => {
-        if (!process.env.CLAWTRATE_IOS_SHOTS) return;
-        const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
-        const captureSizes = async (suffix: string) => {
-          await shoot(`computer-${screen}${suffix}-default`);
+        const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
+        if (!(await shoot(`computer-${screen}${first}-default`))) return;
+        const captureAx5 = async (suffix: string) => {
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
           textSize("large");
         };
         try {
-          await captureSizes(duo ? "-folded" : "");
+          await captureAx5(first);
           if (canUnfold) {
             for (const posture of ["upright", "wide"] as const) {
               await duoPosture(posture);
-              await captureSizes(`-${posture}`);
+              await shoot(`computer-${screen}-${posture}-default`);
+              await captureAx5(`-${posture}`);
             }
           }
         } finally {
