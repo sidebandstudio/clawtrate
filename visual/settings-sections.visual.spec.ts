@@ -377,7 +377,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "dark");
     const settings = await open(page);
     const body = settings.locator(".b-section-body");
-    await expect(body.getByRole("button", { name: /^OpenAI · Work/ })).toBeVisible();
+    await expect(body.getByRole("button", { name: /^OpenAI · work,/ })).toBeVisible();
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
     await expect(body.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
   });
