@@ -1084,6 +1084,77 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
       );
     });
 
+    // The Dock brings the conversation back while a bot uses this Mac: with the main window
+    // closed and the pill up, Clawtrate activated as the Dock does it (LaunchServices, the bundle
+    // this very process is) opens its main window again, and the bot's use goes on.
+    await step("the Dock brings the window back during a held drag", async () => {
+      const from = windowLog(d.testWindowLog).length;
+      const mainWindow = async () => largest((await frames()).app);
+      await held("the Dock", async () => {
+        await toFront();
+        // The front app read and Command-W sent in one script: nothing can come between.
+        const closed = await act("closing the main window", async () => {
+          const { stdout } = await run("/usr/bin/osascript", [
+            "-l",
+            "JavaScript",
+            "-e",
+            `ObjC.import("AppKit"); const front = $.NSWorkspace.sharedWorkspace.frontmostApplication; if (front.isNil() || front.processIdentifier !== ${Math.trunc(d.appPid)}) "not in front"; else { Application("System Events").keystroke("w", { using: "command down" }); "sent" }`,
+          ]);
+          return stdout.trim();
+        });
+        need("Command-W went to Clawtrate in front", closed === "sent", "Clawtrate in front");
+        need(
+          "the main window is closed while the pill is up",
+          await until(async () => (await mainWindow()) === null && (await pillOf()) !== null, 10),
+          "the main window closed",
+        );
+        const bundle = await registeredBundle(d.appPid).catch(() => null);
+        need(
+          "Clawtrate is running as its own bundle",
+          bundle !== null && realpathSync(bundle) === realpathSync(d.appPath),
+          "Clawtrate as its own bundle",
+        );
+        await act("activating Clawtrate as the Dock does", () => run("/usr/bin/open", [d.appPath]));
+        need(
+          "the Dock brings the main window back while the pill is up",
+          await until(async () => (await mainWindow()) !== null, 20),
+          "the main window back",
+        );
+        need(
+          "and the bot's use goes on",
+          (await pillOf()) !== null &&
+            !windowLog(d.testWindowLog, from).some((e) => e.kind === "up"),
+          "the use going on",
+        );
+        need(
+          "the reopened window shows the conversation, its composer there",
+          await until(async () => composerIn(await d.read()), 20),
+          "the conversation back",
+        );
+        // Back where "place the windows" put it, so the later steps' points stay off it.
+        const { app } = geometry!;
+        await act("placing the main window again", () =>
+          run("/usr/bin/osascript", [
+            "-e",
+            `tell application "System Events" to tell (first process whose unix id is ${d.appPid})
+              repeat with candidate in windows
+                if (item 1 of (size of candidate as list)) > 400 then
+                  set position of candidate to {${Math.round(app!.X)}, ${Math.round(app!.Y)}}
+                  set size of candidate to {${Math.round(app!.Width)}, ${Math.round(app!.Height)}}
+                end if
+              end repeat
+            end tell`,
+          ]),
+        );
+        const placed = await frames();
+        need(
+          "the main window is back where it was, apart from the test window",
+          placed.test !== null && !placed.app.some((box) => overlaps(box, placed.test!)),
+          "the main window apart from the test window",
+        );
+      });
+    });
+
     // The helper ended during a held drag takes the pill down, and the button is let go.
     await step("the helper ends during a held drag", async () => {
       await held("the helper ends", async () => {
