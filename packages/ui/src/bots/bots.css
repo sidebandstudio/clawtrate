@@ -929,6 +929,140 @@ button.b-choice:hover {
   color: var(--text-muted);
 }
 
+/* Connecting, in one card (the product desk's pattern): the provider's mark and name, the steps in
+   order with their numbers, a finished step a teal check, and a key as one quiet row at the foot.
+   Done, the card is one row with the account and its state. */
+.b-connect-card {
+  padding: 0 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.b-connect-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.b-connect-head:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.b-connect-name {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.b-connect-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.b-connect-name > small {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.b-connect-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.b-connect-body > * {
+  margin: 0;
+}
+
+.b-card-steps > li {
+  padding-bottom: 14px;
+}
+
+.b-card-steps > li:last-child {
+  padding-bottom: 0;
+}
+
+.b-card-steps > li > p:first-child {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.b-card-steps > li[data-done]::before {
+  content: "✓";
+  background: var(--accent-line);
+  color: var(--bg);
+}
+
+.b-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.b-connect-actions > .spacer {
+  flex: 1;
+}
+
+.b-connect-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.b-connect-key .link-button {
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+/* The card's waiting line: the bot's creature at work, and words a light crosses. */
+.b-connect-wait .presence {
+  --size: 22px;
+}
+
+.b-connect-phrase {
+  background: linear-gradient(
+      100deg,
+      var(--text-muted) 0 40%,
+      var(--text) 50%,
+      var(--text-muted) 60% 100%
+    )
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer var(--loop-shimmer) linear infinite;
+}
+
+[data-motion="reduce"] .b-connect-phrase {
+  animation: none;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .b-connect-phrase {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
 /* new: how a stage ended. The Work pane's empty mark with a state in it. */
 .b-result {
   display: grid;
