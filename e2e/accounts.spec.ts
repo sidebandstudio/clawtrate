@@ -896,7 +896,8 @@ test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
   // A key alone is billed per token: Claude's tile waits behind Show more, after the plans.
   await expect(tiles.filter({ hasText: /^Claude/ })).toHaveCount(0);
   await settings.getByRole("button", { name: "Show more" }).click();
-  const claude = tiles.filter({ hasText: /^Claude.*API key.*Billed per token/s });
+  // One grey line: connected, or else billed per token.
+  const claude = tiles.filter({ hasText: /^Claude\s*(Connected|Billed per token)$/ });
   await expect(claude).toHaveCount(1);
   await claude.click();
   await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);

@@ -417,10 +417,10 @@ test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google a
     await page.getByRole("button", { name: "Connect another account" }).click();
     const grid = newBot(page).getByRole("list", { name: "Providers" });
     await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
-    // In the gateway's order, before Show more: Google comes after GitHub Copilot, as listed.
+    // In the app's list's order, before Show more: Google comes second, after OpenAI.
     const names = await grid.getByRole("button").allTextContents();
     // A provider the app has no mark for shows its initial before its name.
-    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(3);
+    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(1);
     else expect(names.some((each) => each.includes("Google"))).toBe(false);
     await newBot(page).getByRole("button", { name: "Show more" }).click();
     if (!ultra) await expect(grid.getByRole("button", { name: /Google/ })).toHaveCount(0);
@@ -459,18 +459,18 @@ test("F-474: Connect an account is a grid of providers, each named, reached by k
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   const grid = newBot(page).getByRole("list", { name: "Providers" });
-  // The plans' tiles first, in the gateway's order, each named by its provider; one the gateway
-  // has an account of says so.
+  // The plans' tiles first, in the app's list's order, each named by its provider; one the gateway
+  // has an account of says so, and nothing else.
   const plans = [
-    /^xAI\s*Connected$/,
     /^OpenAI\s*Connected$/,
     /^GitHub Copilot\s*Connected$/,
+    /^xAI\s*Connected$/,
     /^MiniMax$/,
     /^OpenCode Go$/,
   ];
   await expect(grid.getByRole("button")).toHaveText(plans);
-  await grid.getByRole("button", { name: /^xAI\b/ }).focus();
-  for (const next of [/^OpenAI/, /^GitHub Copilot/, /^MiniMax/, /^OpenCode Go/]) {
+  await grid.getByRole("button", { name: /^OpenAI\b/ }).focus();
+  for (const next of [/^GitHub Copilot/, /^xAI\b/, /^MiniMax/, /^OpenCode Go/]) {
     await page.keyboard.press("Tab");
     await expect(newBot(page).getByRole("button", { name: next })).toBeFocused();
   }
@@ -482,8 +482,8 @@ test("F-474: Connect an account is a grid of providers, each named, reached by k
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
   await expect(grid.getByRole("button")).toHaveText([
     ...plans,
-    /^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/,
-    /^OpenRouter$/,
+    /^Claude\s*Connected$/,
+    /^OpenRouter\s*Billed per token$/,
   ]);
   await expect(grid.getByRole("button", { name: /^Claude/ })).toBeFocused();
   // A provider with several methods shows them in the same dialog, the usual one first; nothing
@@ -516,7 +516,7 @@ test("F-474 #932: the shipped Claude tile offers only the key and saves no setup
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   const claude = await claudeTile(page);
-  await expect(claude).toHaveText(/^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/);
+  await expect(claude).toHaveText(/^Claude\s*Connected$/);
   const dormant = await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture;
     const value = "made-up-plan-input-for-the-disabled-path";
