@@ -698,6 +698,28 @@ describe("the writes of a bot made or moved on the plan", () => {
     client.stop();
   });
 
+  it("F-644: the host's last word on the plan comes after the client's catalog read and before its first write", async () => {
+    const { client, fake, stamp } = await ready();
+    const asked: number[] = [];
+    const reads = () => fake.gateway.calls("models.list").length;
+    const before = reads();
+    const ready_ = async () => {
+      asked.push(reads() - before);
+      throw new Error("Claude Code on this Mac isn't signed in to a Claude plan now.");
+    };
+    await expect(
+      client.createClaudeCodeBot({ name: "Pine", avatar: null }, stamp, { ready: ready_ }),
+    ).rejects.toThrow("isn't signed in to a Claude plan now");
+    await expect(client.useClaudeCode("otto", stamp, { ready: ready_ })).rejects.toThrow(
+      "isn't signed in to a Claude plan now",
+    );
+    // Each asked once its own catalog read was in; a refusal there sends nothing.
+    expect(asked).toEqual([1, 2]);
+    expect(fake.gateway.calls("agents.create")).toEqual([]);
+    expect(fake.gateway.calls("config.patch")).toEqual([]);
+    client.stop();
+  });
+
   it("F-644: the guard stops the new bot's first task too, once the bot is made", async () => {
     const { client, fake, stamp } = await ready();
     let here = true;
