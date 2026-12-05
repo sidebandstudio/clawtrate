@@ -1,6 +1,11 @@
 import {
   activeRun,
+  fastModeFailure,
+  isFast,
+  offersFastMode,
   parseModelRef,
+  taskFastAnnouncement,
+  taskFastLine,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
@@ -11,6 +16,14 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, TextInput, View } from "react-native";
 import { levelWord, providerName } from "../../../../packages/ui/src/bots/words.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import {
+  liveRead,
+  modelChangeWords,
+  rowAfter,
+  UNCONFIRMED,
+} from "../../../../packages/ui/src/task-model.ts";
+import { FastModeRow } from "../components/FastModeRow.tsx";
 import { Button, Choice, Txt } from "../components/ui.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import {
@@ -51,13 +64,16 @@ export function TaskModel({
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
-  const [saving, setSaving] = useState<string | null>(null);
+  const [saving, setSaving] = useState<{ status: string; patch: TaskModelPatch } | null>(null);
   const [failure, setFailure] = useState<{ patch: TaskModelPatch; reason: string } | null>(null);
   const pressing = useRef(false);
   const shown = useRef(false);
 
   const here = () =>
     taskModelHere(client.store.get(), { key, botId, sessionId }, opened, connectedAt);
+  const bindingKey =
+    task.fast?.from === "defaults" ? JSON.stringify([opened, connectedAt, botId]) : null;
+  const [binding] = useKeyedRead(bindingKey, () => client.readProfileSettings(botId, opened));
 
   useEffect(() => {
     shown.current = true;
@@ -81,9 +97,14 @@ export function TaskModel({
     };
   }, [attempt, botId, client, connectedAt, key, opened, redactExcerpt, send, sessionId]);
 
-  const choose = (patch: TaskModelPatch) => {
+  const choose = async (patch: TaskModelPatch) => {
     if (pressing.current || !here()) return;
+    const state = client.store.get();
+    const read = liveRead(state.discovery.tasksRead, state.connection);
+    const fast = patch.fastMode !== undefined;
+    if (fast && (!read || sessionId === null)) return;
     if (
+      !fast &&
       (patch.model === undefined || patch.model === (task.modelOverride ?? null)) &&
       (patch.thinkingLevel === undefined || patch.thinkingLevel === (task.effort ?? null))
     ) {
@@ -91,39 +112,70 @@ export function TaskModel({
       return;
     }
     const target = { key, botId, sessionId };
-    const transcript = client.store.get().transcripts[key];
+    const transcript = state.transcripts[key];
     const waits = waiting || !!(transcript && activeRun(transcript));
+    const before = new Set(transcript?.runs.map((run) => run.id));
     const status = waits ? "From the next turn" : "Saving…";
     pressing.current = true;
     setFailure(null);
-    setSaving(status);
+    setSaving({ status, patch });
     AccessibilityInfo.announceForAccessibilityWithOptions(status, { queue: true });
-    void send({ type: "setTaskModel", task: target, stamp: opened, patch })
-      .then(
-        (receipt) => {
-          rememberModelChange(runtime, target, opened, receipt);
-          if (!shown.current || !here()) return;
-          if (patch.model !== undefined)
-            AccessibilityInfo.announceForAccessibilityWithOptions("Model saved", { queue: true });
-          else
-            AccessibilityInfo.announceForAccessibilityWithOptions("Effort saved", { queue: true });
-          onSaved();
-        },
-        (error: unknown) => {
-          if (!shown.current || !here()) return;
-          const reason = refusalWords(error, redactExcerpt);
-          setFailure({ patch, reason });
-          AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
-        },
-      )
-      .finally(() => {
-        pressing.current = false;
-        if (shown.current) setSaving(null);
+    try {
+      const receipt = await send({
+        type: "setTaskModel",
+        task: target,
+        stamp: opened,
+        patch,
+        ...(fast && read ? { connectedAt: read.connectedAt } : {}),
       });
+      if (fast && read) {
+        const confirmed = await rowAfter(
+          { getState: client.store.get, subscribe: client.store.subscribe },
+          target,
+          receipt.patch,
+          read,
+        );
+        if (!confirmed) throw new Error(UNCONFIRMED);
+        const after = client.store.get().transcripts[key]?.runs ?? [];
+        const text = modelChangeWords(
+          receipt.patch,
+          bot.name,
+          receipt.previousEffort,
+          confirmed.effort ?? null,
+          waits && after.some((run) => !before.has(run.id)),
+          confirmed.fast?.mode ?? null,
+        );
+        rememberModelChange(runtime, target, opened, receipt, text);
+        if (shown.current && here())
+          AccessibilityInfo.announceForAccessibilityWithOptions(
+            taskFastAnnouncement(confirmed.fast?.mode),
+            { queue: true },
+          );
+      } else {
+        rememberModelChange(runtime, target, opened, receipt);
+        if (!shown.current || !here()) return;
+        AccessibilityInfo.announceForAccessibilityWithOptions(
+          patch.model !== undefined ? "Model saved" : "Effort saved",
+          { queue: true },
+        );
+        onSaved();
+      }
+    } catch (error) {
+      if (!shown.current || !here()) return;
+      const reason = refusalWords(error, redactExcerpt);
+      setFailure({ patch, reason });
+      if (!fast) AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
+    } finally {
+      pressing.current = false;
+      if (shown.current) setSaving(null);
+    }
   };
 
   if (catalog === null) return <Txt color="text-muted">Loading models…</Txt>;
-  if (catalog.status === "unsupported" || failure?.reason === TOO_OLD)
+  if (
+    catalog.status === "unsupported" ||
+    (failure?.patch.fastMode === undefined && failure?.reason === TOO_OLD)
+  )
     return <Txt color="text-muted">{TOO_OLD}</Txt>;
   if (catalog.status === "error")
     return (
@@ -146,20 +198,23 @@ export function TaskModel({
   );
   const groups = modelGroups(catalog.models, query, redact);
   const disabled = saving !== null;
+  const liveFastRow = liveRead(client.store.get().discovery.tasksRead, connection);
+  const fastFailure =
+    failure?.patch.fastMode !== undefined ? fastModeFailure(failure.reason) : undefined;
   return (
     <>
-      {saving && (
+      {saving && saving.patch.fastMode === undefined && (
         <Txt testID="task-model-saving" color="text-muted">
-          {saving}
+          {saving.status}
         </Txt>
       )}
-      {failure && (
+      {failure && !fastFailure && (
         <>
           <Txt accessibilityRole="alert">{failure.reason}</Txt>
           <Button
             style={{ minHeight: TOUCH.taskRow }}
             label="Try again"
-            onPress={() => choose(failure.patch)}
+            onPress={() => void choose(failure.patch)}
           />
         </>
       )}
@@ -210,7 +265,7 @@ export function TaskModel({
                 disabled={disabled || !model.available}
                 unavailable={!model.available}
                 testID="task-model-choice"
-                onPress={() => choose(chosenModelPatch(model, task.effort))}
+                onPress={() => void choose(chosenModelPatch(model, task.effort))}
               />
             ))}
           </View>
@@ -232,19 +287,33 @@ export function TaskModel({
               selected={task.effort === level}
               disabled={disabled}
               testID="task-effort-choice"
-              onPress={() => choose({ thinkingLevel: level })}
+              onPress={() => void choose({ thinkingLevel: level })}
             />
           ))}
         </View>
       ) : (
         <Txt color="text-muted">{levelWord(null)}</Txt>
       )}
+      {task.fast && offersFastMode(current) && (
+        <FastModeRow
+          id="task-fast-mode"
+          on={saving?.patch.fastMode ?? isFast(task.fast.mode)}
+          line={taskFastLine(
+            task.fast,
+            redact(bot.name),
+            binding.status === "ready" ? binding.value : null,
+          )}
+          disabled={disabled || sessionId === null || liveFastRow === null}
+          failure={fastFailure}
+          onSwitch={(on) => void choose({ fastMode: on })}
+        />
+      )}
       <Button
         testID="task-model-inherit"
         label={OWN_MODEL}
         style={{ minHeight: TOUCH.taskRow }}
         disabled={disabled || (!task.modelOverride && !task.effort)}
-        onPress={() => choose({ model: null, thinkingLevel: null })}
+        onPress={() => void choose({ model: null, thinkingLevel: null })}
       />
     </>
   );

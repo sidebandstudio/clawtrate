@@ -5,6 +5,7 @@
 import {
   botFastWords,
   FAST_MODE_LABEL,
+  fastModeFailure,
   isFast,
   type BotBinding,
   type FastMode,
@@ -88,9 +89,7 @@ export function BotFastMode({
           () => setGoing(null),
           (failure: unknown) => {
             setGoing(null);
-            setError(
-              `Couldn't change fast mode: ${failure instanceof Error ? failure.message : String(failure)}`,
-            );
+            setError(fastModeFailure(failure instanceof Error ? failure.message : String(failure)));
           },
         );
       }}
