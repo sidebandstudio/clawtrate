@@ -28,17 +28,6 @@ export type ThreadLinks = {
 
 export const ThreadLinksContext = createContext<ThreadLinks | null>(null);
 
-/**
- * The tasks a link may open: those of the bots the sidebar lists (`selection.listed`), so a link
- * opens nothing the list doesn't show. A thread of a bot left out reads as gone.
- */
-export function listedThreads(
-  listed: readonly Pick<Bot, "id">[],
-  tasksByBot: Readonly<Record<string, readonly Task[]>>,
-): Task[] {
-  return listed.flatMap((bot) => (Object.hasOwn(tasksByBot, bot.id) ? tasksByBot[bot.id]! : []));
-}
-
 /** A link's chip as the list holds it now; with no shell, as the link was written. */
 export function useThreadChip(link: ThreadLink, title: string): ThreadChip {
   const links = useContext(ThreadLinksContext);

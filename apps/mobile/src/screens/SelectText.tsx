@@ -4,6 +4,7 @@
 // it waits for the whole read and offers a retry if only the start is available. Under Reduce Motion, and
 // until it is known to be off, the sheet fades in rather than sliding.
 
+import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
@@ -20,6 +21,20 @@ export async function copyAndSay(text: string, success: string = W.copied): Prom
   AccessibilityInfo.announceForAccessibilityWithOptions(copied ? success : W.notCopied, {
     queue: true,
   });
+}
+
+/** A task link goes to the clipboard only if it carries none of the credentials held here. */
+export async function copyTaskLink(
+  task: Pick<Task, "key" | "title">,
+  gatewayId: string | null,
+  redact: (text: string) => string,
+): Promise<void> {
+  const link = taskLinkMarkdown(task, gatewayId);
+  if (link && redact(task.key) === task.key && redact(link) === link) {
+    await copyAndSay(link, "Copied link");
+  } else {
+    AccessibilityInfo.announceForAccessibilityWithOptions(W.notCopied, { queue: true });
+  }
 }
 
 /** Whether Reduce Motion is on; null until iOS has said. */

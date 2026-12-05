@@ -8,7 +8,12 @@
 // or the person's own network says so beside it too. Pure, so the unit tests
 // cover it.
 
-import { loopbackHost } from "@clawtrate/core";
+import {
+  loopbackHost,
+  parseThreadLink,
+  THREAD_LINK_PREFIX,
+  type ThreadLink,
+} from "@clawtrate/core";
 import type { Nodes, PhrasingContent, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -21,6 +26,7 @@ export type Inline =
   | { t: "em"; children: Inline[] }
   | { t: "del"; children: Inline[] }
   | { t: "code"; text: string }
+  | { t: "thread"; link: ThreadLink; title: string }
   | {
       t: "link";
       url: string;
@@ -187,9 +193,11 @@ export function inlineText(nodes: Inline[]): string {
     .map((node) =>
       node.t === "text" || node.t === "code"
         ? node.text
-        : node.t === "break"
-          ? " "
-          : inlineText(node.children),
+        : node.t === "thread"
+          ? node.title
+          : node.t === "break"
+            ? " "
+            : inlineText(node.children),
     )
     .join("");
 }
@@ -205,6 +213,13 @@ function textOf(node: Nodes): string {
  * carry none, so no direction the bot set in them runs on into the host shown beside them.
  */
 const DIRECTION_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+
+type ThreadInline = Extract<Inline, { t: "thread" }>;
+
+function threadInline(node: Extract<Nodes, { type: "link" }>): ThreadInline | null {
+  const link = parseThreadLink(node.url);
+  return link && { t: "thread", link, title: textOf(node).replace(DIRECTION_CONTROLS, "") };
+}
 
 function withoutDirectionControls(nodes: Inline[]): Inline[] {
   return nodes.map((node): Inline => {
@@ -277,6 +292,8 @@ function inlines(nodes: PhrasingContent[]): Inline[] {
       case "break":
         return [{ t: "break" }];
       case "link": {
+        const thread = threadInline(node);
+        if (thread) return [thread];
         const url = openableUrl(node.url);
         if (!url) return inlines(node.children);
         const children = withoutDirectionControls(inlines(node.children));
@@ -339,8 +356,35 @@ function blocks(nodes: RootContent[]): Block[] {
 }
 
 export function parseMarkdown(text: string): Block[] {
-  const tree = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  return blocks(tree.children);
+  return blocks(markdownTree(text).children);
+}
+
+function markdownTree(text: string) {
+  return fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+}
+
+/** In sent text, replace thread links alone. All surrounding words keep their original spelling. */
+export function sentThreadLinks(text: string): Inline[] | null {
+  if (!text.includes(THREAD_LINK_PREFIX)) return null;
+  const result: Inline[] = [];
+  let end = 0;
+  const visit = (node: Nodes) => {
+    if (node.type === "link" && node.position) {
+      const thread = threadInline(node);
+      if (thread) {
+        const start = node.position.start.offset!;
+        if (start > end) result.push({ t: "text", text: text.slice(end, start) });
+        result.push(thread);
+        end = node.position.end.offset!;
+        return;
+      }
+    }
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(markdownTree(text));
+  if (result.length === 0) return null;
+  if (end < text.length) result.push({ t: "text", text: text.slice(end) });
+  return result;
 }
 
 /** A table column's width bounds, in points: a narrow column still reads, a wide one wraps. */

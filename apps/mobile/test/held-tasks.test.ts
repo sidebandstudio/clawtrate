@@ -13,6 +13,7 @@ import {
   AttachmentStore,
   createBridgeSession,
   gatewayStamp,
+  taskLinkMarkdown,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -66,6 +67,7 @@ type Asked = {
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
+  copied: [] as string[],
   sheets: [] as Sheet[],
   /** Times the app put an open sheet away. */
   dismissed: 0,
@@ -129,6 +131,12 @@ vi.mock("react-native", async () => {
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    native.copied.push(text);
+    return true;
+  },
+}));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
@@ -158,6 +166,7 @@ const MAIN = "agent:otto:main";
 beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
+  native.copied = [];
   native.sheets = [];
   native.appState = "active";
   native.dismissed = 0;
@@ -457,15 +466,24 @@ describe("touching and holding a task on iPhone", () => {
     expect(sheet?.options).toEqual({
       title: "Disk space",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Regenerate name", "Mark as unread", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 5,
-      destructiveButtonIndex: 4,
+      options: [
+        "Rename",
+        "Regenerate name",
+        "Mark as unread",
+        "Copy link",
+        "Archive",
+        "Delete…",
+        "Cancel",
+      ],
+      cancelButtonIndex: 6,
+      destructiveButtonIndex: 5,
       userInterfaceStyle: "dark",
     });
     expect(row(drawn, DASHBOARD).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
       { name: "regenerate", label: "Regenerate name" },
       { name: "mark", label: "Mark as unread" },
+      { name: "copy", label: "Copy link" },
       { name: "archive", label: "Archive: ends anything running in this task." },
       { name: "delete", label: "Delete…" },
     ]);
@@ -482,21 +500,35 @@ describe("touching and holding a task on iPhone", () => {
     client.stop();
   });
 
-  it("on a connection that only reads, a hold opens nothing, VoiceOver has no actions, and there is no Archived group", async () => {
-    const { client } = await phone([DASHBOARD_ROW], { read: true });
+  it("F-670: read access copies a listed task's Markdown link from its sheet", async () => {
+    const value = "a".repeat(64);
+    const { client } = await phone([{ ...DASHBOARD_ROW, label: "Disk [check] | `logs`" }], {
+      read: true,
+      id: { value },
+    });
     const drawn = await draw(client);
-    expect(await hold(drawn, DASHBOARD)).toBeUndefined();
-    expect(row(drawn, DASHBOARD).props.accessibilityActions).toBeUndefined();
+    const sheet = (await hold(drawn, DASHBOARD))!;
+    expect(sheet.options.options).toEqual(["Copy link", "Cancel"]);
+    expect(row(drawn, DASHBOARD).props.accessibilityActions).toEqual([
+      { name: "copy", label: "Copy link" },
+    ]);
+    await choose(sheet, "Copy link");
+    await settle(() => native.announced.includes("Copied link"));
+    expect(native.copied).toEqual([taskLinkMarkdown(client.state.tasksByBot.otto![0]!, value)]);
+    expect(native.announced).toContain("Copied link");
+    expect(drawn.commands).toEqual([]);
     expect(all(drawn, "archived-group")).toHaveLength(0);
     client.stop();
   });
 
-  it("F-424: the bot's own row beside its tasks has no task actions", async () => {
+  it("F-424 F-670: the bot's own row offers only Copy link when listed", async () => {
     const { client } = await phone([{ key: MAIN, sessionId: "s-main", updatedAt: 5 }]);
     const drawn = await draw(client, { split: true });
     expect(row(drawn, MAIN).props.accessibilityLabel).toBe("Otto");
-    expect(row(drawn, MAIN).props.accessibilityActions).toBeUndefined();
-    expect(row(drawn, MAIN).props.onLongPress).toBeUndefined();
+    expect((await hold(drawn, MAIN))?.options.options).toEqual(["Copy link", "Cancel"]);
+    expect(row(drawn, MAIN).props.accessibilityActions).toEqual([
+      { name: "copy", label: "Copy link" },
+    ]);
     client.stop();
   });
 
@@ -1543,7 +1575,7 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     ]);
     const drawn = await draw(client);
     expect(one(drawn, `task-title-${DISK}`).props.numberOfLines).toBeUndefined();
-    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(4);
+    expect(row(drawn, DISK).props.accessibilityActions).toHaveLength(5);
     await choose((await hold(drawn, DISK))!, "Rename");
     expect(one(drawn, "rename-header").props.style).toMatchObject({
       flexDirection: "row",

@@ -102,6 +102,8 @@ import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { GatewayEvent } from "../components/GatewayEvent.tsx";
 import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
+import { sentThreadLinks } from "../markdown.ts";
+import { ThreadLinksContext } from "../thread-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -466,6 +468,7 @@ function RowView({
             messageId={row.messageId}
             text={row.text}
             side="user"
+            parts={sentThreadLinks(row.text) !== null}
             testID="turn-user"
             style={{
               alignSelf: "flex-end",
@@ -540,10 +543,10 @@ function RowView({
     }
     case "outgoing":
       return (
-        <>
+        <ThreadLinksContext.Provider value={null}>
           <OutboxQuote env={actions} messageId={row.id} />
           <MessageOut row={row} taskKey={taskKey} onScreen={onScreen} shelf={shelf} />
-        </>
+        </ThreadLinksContext.Provider>
       );
     case "ending":
       return <StopNote row={row} />;

@@ -1,3 +1,4 @@
+import { threadLinkMarkdown } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { createSecrets } from "../src/host/secrets.ts";
 import {
@@ -10,6 +11,7 @@ import {
   linkPlace,
   openableUrl,
   parseMarkdown,
+  sentThreadLinks,
   type Inline,
 } from "../src/markdown.ts";
 
@@ -26,6 +28,18 @@ function links(markdown: string): Extract<Inline, { t: "link" }>[] {
 }
 
 describe("the bot's markdown on iOS", () => {
+  it("F-669: a copied link survives Markdown and the person's other formatting stays literal", () => {
+    const link = { gateway: "a".repeat(64), key: "agent:otto:café and tea" };
+    const written = threadLinkMarkdown(link, "A [long] `title` | here")!;
+    const chip = { t: "thread", link, title: "A long title here" };
+    expect(parseMarkdown(written)).toEqual([{ t: "p", children: [chip] }]);
+    const rest = " **later** [Web](https://example.com) agent:otto:main";
+    expect(sentThreadLinks(`${written}${rest}`)).toEqual([chip, { t: "text", text: rest }]);
+    expect(sentThreadLinks(`\`${written}\``)).toBeNull();
+    expect(sentThreadLinks("[old](clawtrate://thread/agent:otto:main)")).toBeNull();
+    expect(sentThreadLinks("agent:otto:main")).toBeNull();
+  });
+
   it("reads paragraphs, emphasis, strong, inline code and links", () => {
     expect(
       parseMarkdown(

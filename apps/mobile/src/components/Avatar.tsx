@@ -32,6 +32,7 @@ export function Avatar({
   state = "idle",
   animate = true,
   native = false,
+  creatureOnly = false,
 }: {
   bot: Bot;
   size: number;
@@ -40,6 +41,7 @@ export function Avatar({
   /** False holds the creature still, as with Reduce Motion on. */
   animate?: boolean;
   native?: boolean;
+  creatureOnly?: boolean;
 }) {
   const { c } = useTheme();
   const { id, avatarUrl } = bot;
@@ -60,7 +62,7 @@ export function Avatar({
   return (
     <View style={{ width: size, height: size }}>
       <View testID={state === "working" ? "avatar-working" : undefined}>
-        {avatar.kind === "image" ? (
+        {avatar.kind === "image" && !creatureOnly ? (
           <PictureOr key={avatar.url} url={avatar.url} size={size}>
             {creature}
           </PictureOr>
