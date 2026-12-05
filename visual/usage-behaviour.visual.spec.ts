@@ -472,7 +472,9 @@ for (const [name, size] of [
     await expect(limit.locator(".c-limit-big")).toHaveText("62%");
     const big = parseFloat(await px(".c-limit-big", "font-size"));
     expect(big).toBeGreaterThan(parseFloat(await px(".c-limit-which", "font-size")));
-    expect(await px(".c-limit-share", "font-size")).toBe(await px(".c-limit-reset", "font-size"));
+    // "used" beside it in the row's quieter size, the reset in the grey line's.
+    expect(parseFloat(await px(".c-limit-share", "font-size"))).toBeLessThan(big);
+    expect(await px(".c-limit-reset", "font-size")).toBe("13px");
     const bar = await limit.getByRole("meter").boundingBox();
     expect(bar!.height).toBe(6);
     const shareBox = (await limit.locator(".c-limit-share").boundingBox())!;

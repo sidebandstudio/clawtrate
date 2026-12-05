@@ -141,7 +141,7 @@
   color: var(--text-muted);
 }
 
-.c-tile dd {
+.b-settings .c-tile dd {
   margin: 4px 0 0;
   font-size: var(--text-title-sm);
   font-weight: var(--weight-strong);
