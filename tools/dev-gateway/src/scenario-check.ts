@@ -43,6 +43,7 @@ import {
   type PlanContext,
 } from "./scenarios.ts";
 import { MESSAGING_PAIR, SHELL_BOT } from "./seed-data.ts";
+import { threadLinkHref } from "../../../packages/core/src/thread-link.ts";
 import {
   IMAGE_PROMPT,
   SAME_CALL_REPLY_SECONDS,
@@ -2706,6 +2707,33 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       recipient.expectEnd("final", scriptedFinalText("#slow 15"));
       lateRun.expectCalls([]);
       lateRun.expectEnd("final", "Marlow's reply arrived. It is shown above.");
+    },
+  },
+  {
+    name: "a thread's link: the bot reads the thread its last part names, a space in the key",
+    covers: ["#read-thread"],
+    run: async (h) => {
+      const [reader, owner] = MESSAGING_PAIR;
+      // The other bot's thread, its key holding a space, with an answer in it.
+      const thread = await h.session(owner, "linked thread");
+      await h.run("plain", thread, "#text");
+      const link = threadLinkHref({ gateway: "0".repeat(64), key: thread });
+      expect(link?.includes("linked%20thread"), `the link: ${link}`);
+      const view = await h.run(
+        "plain",
+        await h.session(reader, "read-thread"),
+        `#read-thread [The linked one](${link})`,
+      );
+      same(
+        view.data(view.tool("start", "sessions_history")[0]!).args,
+        { sessionKey: thread, limit: 3 },
+        "the read's arguments",
+      );
+      same(
+        view.finalText(),
+        "That thread's last answer: Here is a plain reply, streamed in small pieces with no reasoning first.",
+        "the reader's reply",
+      );
     },
   },
   {

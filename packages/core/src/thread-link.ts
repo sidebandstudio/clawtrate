@@ -85,6 +85,35 @@ export function threadLinkMarkdown(link: ThreadLink, title: string): string | nu
   return href === null ? null : `[${linkLabel(title) || UNTITLED_THREAD}](${href})`;
 }
 
+/**
+ * A thread's link written as `threadLinkMarkdown` writes it, and nothing else, read back: its link
+ * and its title. Null for any other text.
+ */
+export function parseThreadLinkMarkdown(text: string): { link: ThreadLink; title: string } | null {
+  const found = /^\[([^[\]\\\r\n]*)\]\(([^()\s]+)\)$/.exec(text);
+  const link = found ? parseThreadLink(found[2]!) : null;
+  if (!found || !link) return null;
+  const title = found[1]!;
+  return threadLinkMarkdown(link, title) === text ? { link, title } : null;
+}
+
+/** A thread a message is about, as the composer holds it until it is sent. */
+export type LinkedThread = { link: ThreadLink; title: string };
+
+/**
+ * A message's words with the threads it links after them, each as its Markdown link: after, so a
+ * command the words start with stays first. A thread whose link can't be written is left out.
+ */
+export function withThreadLinks(words: string, threads: readonly LinkedThread[]): string {
+  const links = threads.flatMap(({ link, title }) => threadLinkMarkdown(link, title) ?? []);
+  if (links.length === 0) return words;
+  const said = words.trimEnd();
+  return said ? `${said}\n\n${links.join(" ")}` : links.join(" ");
+}
+
+/** The drag data a thread's row carries: its Markdown link, which `parseThreadLinkMarkdown` reads. */
+export const THREAD_DRAG_TYPE = "application/x-clawtrate-thread";
+
 /** A listed task's link as text, on the gateway of that identity; null while it has none. */
 export function taskLinkMarkdown(
   task: Pick<Task, "key" | "title">,

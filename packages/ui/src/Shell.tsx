@@ -1161,7 +1161,7 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
-  // A thread's link in a message opens it as its row does, from the list as the rail shows it.
+  // A thread's link opens it as its row does, from the list as the rail shows it, with its bot's face.
   const tasksRead = state.discovery.tasksRead;
   const { selectTask } = selection;
   const threadLinks = useMemo<ThreadLinks>(
@@ -1172,8 +1172,9 @@ export function Shell({
         selectTask(botId, key);
         openDetail();
       },
+      bot: (botId) => state.bots.find((each) => each.id === botId) ?? null,
     }),
-    [tasksRead, state.connection, state.tasksByBot, selectTask, openDetail],
+    [tasksRead, state.connection, state.tasksByBot, state.bots, selectTask, openDetail],
   );
   const workLinks = useMemo<WorkLinks>(
     () => ({

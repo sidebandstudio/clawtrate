@@ -16,6 +16,7 @@ import {
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
   taskLinkMarkdown,
+  THREAD_DRAG_TYPE,
   tasksUnderBot,
 } from "@clawtrate/core";
 import {
@@ -320,6 +321,7 @@ function TaskRows({
   cap,
   now,
   onScreenKey,
+  linkOf,
 }: {
   bot: Bot;
   tasks: Task[];
@@ -348,6 +350,8 @@ function TaskRows({
   now: number;
   /** The task whose conversation is on screen: none while Routines covers it. */
   onScreenKey: string | null;
+  /** A task's link as text, carried by its row's drag onto a composer; null while it has none. */
+  linkOf: (task: Task) => string | null;
 }) {
   const currentKey = selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(bot.id);
@@ -428,6 +432,16 @@ function TaskRows({
               }
               onClick={() => onOpenTask(bot.id, task.key)}
               onDoubleClick={actions ? () => actions.onRename(task) : undefined}
+              // Dragged onto a composer, the row links its thread there.
+              draggable={linkOf(task) !== null}
+              onDragStart={(event) => {
+                const link = linkOf(task);
+                if (link === null) return event.preventDefault();
+                event.dataTransfer.setData(THREAD_DRAG_TYPE, link);
+                event.dataTransfer.setData("text/plain", link);
+                event.dataTransfer.effectAllowed = "copyLink";
+                onTip(null);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 onTip(null);
@@ -930,8 +944,9 @@ export function Rail({
    */
   const listedOn = (): ShownStamp => discovery.tasksRead ?? shownStamp(connection);
   /** A task's link with its title, on the gateway its row was read from. */
+  const linkOf = (task: Task) => taskLinkMarkdown(task, listedOn().gatewayId);
   const copyLink = (task: Task) => {
-    const text = taskLinkMarkdown(task, listedOn().gatewayId);
+    const text = linkOf(task);
     void (text === null ? Promise.resolve("failed") : copyText(text)).then((result) =>
       setAnnouncement(
         result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
@@ -2279,6 +2294,7 @@ export function Rail({
             cap={onePane ? TASK_CAP_ONE_PANE : TASK_CAP}
             now={now}
             onScreenKey={onScreenKey}
+            linkOf={linkOf}
           />
         )}
       </li>
@@ -2493,6 +2509,7 @@ export function Rail({
                     cap={onePane ? TASK_CAP_ONE_PANE : TASK_CAP}
                     now={now}
                     onScreenKey={onScreenKey}
+                    linkOf={linkOf}
                   />
                 </li>
               )}

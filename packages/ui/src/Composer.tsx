@@ -1,6 +1,12 @@
 import {
   isStopNow,
   jsonTextLength,
+  parseThreadLinkMarkdown,
+  THREAD_DRAG_TYPE,
+  threadChip,
+  threadMentionRows,
+  withThreadLinks,
+  type LinkedThread,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
@@ -16,6 +22,7 @@ import {
 } from "@clawtrate/core";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -63,6 +70,7 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -317,6 +325,36 @@ export function Composer({
   // The mode chosen from the menu lasts for the run it was chosen in.
   const [chosen, setChosen] = useState<{ run: string; mode: "steer" | "queue" } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The threads the message links, each one dragged onto the field or chosen from "@": sent after
+  // the words as their links, with their titles now.
+  const [threads, setThreads] = useState<LinkedThread[]>([]);
+  const threadLinks = useContext(ThreadLinksContext);
+  const threadNow = (thread: LinkedThread) =>
+    threadChip(thread.link, thread.title, threadLinks?.gatewayId ?? null, threadLinks?.tasks ?? []);
+  const linking = useCallback(
+    (list: readonly LinkedThread[], words: string) =>
+      withThreadLinks(
+        words,
+        list.map(({ link, title }) => ({
+          link,
+          title: threadChip(link, title, threadLinks?.gatewayId ?? null, threadLinks?.tasks ?? [])
+            .title,
+        })),
+      ),
+    [threadLinks],
+  );
+  /** A thread's link, from a row's drag or an "@" row: its chip, once. Null when it isn't one. */
+  const addThread = (markdown: string): LinkedThread | null => {
+    const thread = parseThreadLinkMarkdown(markdown);
+    if (!thread) return null;
+    const same = (other: LinkedThread) =>
+      other.link.gateway === thread.link.gateway && other.link.key === thread.link.key;
+    setThreads((current) => (current.some(same) ? current : [...current, thread]));
+    focusRef.current?.focus();
+    return thread;
+  };
+  // A thread's row held over the field.
+  const [threadOver, setThreadOver] = useState(false);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
 
@@ -335,7 +373,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: composedText(tokens, quotes, text),
+      text: composedText(tokens, quotes, linking(threads, text)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -349,7 +387,7 @@ export function Composer({
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
-  const quotesRefused = quotesRefusal(tokens, quotes, text, slashRows);
+  const quotesRefused = quotesRefusal(tokens, quotes, linking(threads, text), slashRows);
   const refused =
     files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
@@ -362,7 +400,11 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent =
-    text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
+    text.trim().length > 0 ||
+    files.length > 0 ||
+    tokens.length > 0 ||
+    quotes.length > 0 ||
+    threads.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
     ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
@@ -433,6 +475,7 @@ export function Composer({
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
+        threads.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -472,12 +515,14 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const body = composedText(chips, send.quotes, words);
+      const linked = threads;
+      const body = composedText(chips, send.quotes, linking(linked, words));
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
       setFiles([]);
       setTokens([]);
+      setThreads([]);
       setPicker(null);
       try {
         if (how === "new-task") {
@@ -510,6 +555,7 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
+        setThreads((current) => [...linked, ...current]);
         send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
@@ -529,6 +575,8 @@ export function Composer({
       text,
       files,
       tokens,
+      threads,
+      linking,
       quotes,
       place,
       slashRows,
@@ -577,9 +625,22 @@ export function Composer({
   }, [view, stop, sendAs, focusRef, setText, text]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
+  // "@" lists the threads the list holds too, after the gateway's bots and routines.
+  const threadRows = useMemo(
+    () =>
+      threadLinks
+        ? threadMentionRows(
+            threadLinks.tasks,
+            threadLinks.gatewayId,
+            taskKey,
+            (id) => threadLinks.bot(id)?.name ?? null,
+          )
+        : [],
+    [threadLinks, taskKey],
+  );
   const shownRows =
     picker && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows
+      ? [...menuRows.rows, ...(menuRows.trigger === "@" ? threadRows : [])]
           .filter((row) => {
             // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
             if (row.attach && detaching !== null) return false;
@@ -639,9 +700,11 @@ export function Composer({
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);
     setText(chosen.text);
-    // The caret goes after a mention as the new text is drawn, before any later key lands.
+    // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
+    // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    else {
+    if (row.kind === "thread") addThread(row.insert);
+    else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
     }
@@ -912,7 +975,25 @@ export function Composer({
       addFiles(event.clipboardData.files);
     }
   };
+  const carriesThread = (event: DragEvent<HTMLDivElement>) =>
+    event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (!carriesThread(event)) return;
+    event.dataTransfer.dropEffect = "link";
+    setThreadOver(true);
+  };
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
+  };
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    setThreadOver(false);
+    if (carriesThread(event)) {
+      event.preventDefault();
+      const thread = addThread(event.dataTransfer.getData(THREAD_DRAG_TYPE));
+      if (thread) onAnnounce(`${threadNow(thread).title} added`);
+      return;
+    }
     if (event.dataTransfer.files.length === 0) return;
     event.preventDefault();
     addFiles(event.dataTransfer.files);
@@ -1143,7 +1224,13 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
-        <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <div
+          className="composer-box"
+          data-drop={threadOver ? "thread" : undefined}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
               {menuRows?.trigger !== picker!.trigger || menuRows.rows === null ? (
@@ -1217,6 +1304,34 @@ export function Composer({
                   </button>
                 </li>
               ))}
+            </ul>
+          )}
+          {threads.length > 0 && (
+            <ul className="composer-threads" aria-label="Threads">
+              {threads.map((thread) => {
+                const chip = threadNow(thread);
+                return (
+                  <li
+                    key={`${thread.link.gateway}/${thread.link.key}`}
+                    className="thread-link"
+                    data-state={chip.state === "open" ? undefined : chip.state}
+                    data-testid="thread-chip"
+                  >
+                    <ThreadChipFace chip={chip} />
+                    <button
+                      type="button"
+                      className="chip-remove"
+                      aria-label={`Remove ${chip.title}`}
+                      onClick={() => {
+                        setThreads((current) => current.filter((each) => each !== thread));
+                        focusRef.current?.focus();
+                      }}
+                    >
+                      <CloseIcon />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {files.length > 0 && (

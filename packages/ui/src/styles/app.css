@@ -1167,9 +1167,10 @@ button.thread-link:hover {
   background: var(--bg-hover);
 }
 
-.thread-link .icon {
-  width: 12px;
-  height: 12px;
+.thread-link .icon,
+.thread-link .thread-link-face {
+  width: 14px;
+  height: 14px;
 }
 
 .thread-link b {

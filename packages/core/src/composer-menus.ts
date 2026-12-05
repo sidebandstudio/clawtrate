@@ -24,16 +24,20 @@
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
+// Then the threads the list holds (`threadMentionRows`): one chosen is linked, as
+// a thread dragged onto the composer is.
 //
 // What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
 // its bound, so no part of one is left; a row whose inserted text carries one is left out.
 
 import { asRecord, type RawRecord } from "./mapping.ts";
+import { threadLinkMarkdown, UNTITLED_THREAD } from "./thread-link.ts";
+import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
 export type MenuRow = {
   /** `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. */
-  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine";
+  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread";
   /** What the row shows: a library skill's slug, which is not what runs it. */
   name: string;
   description: string | null;
@@ -218,4 +222,34 @@ export function mentionRows(
     });
   }
   return rows.slice(0, MAX_MENU_ROWS);
+}
+
+/**
+ * The "@" menu's threads: each task the list holds on the gateway of `gatewayId`, but the one the
+ * message goes to, most recent first, with its bot's name. None while the identity isn't known.
+ */
+export function threadMentionRows(
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+): MenuRow[] {
+  if (gatewayId === null) return [];
+  return [...tasks]
+    .filter((task) => task.key !== current)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .flatMap((task) => {
+      const thread = { link: { gateway: gatewayId, key: task.key }, title: task.title };
+      const insert = threadLinkMarkdown(thread.link, thread.title);
+      if (insert === null) return [];
+      return [
+        {
+          kind: "thread" as const,
+          name: cut(task.title || UNTITLED_THREAD, MAX_NAME_CHARS)!,
+          description: botName(task.botId),
+          insert,
+          thread,
+        },
+      ];
+    });
 }

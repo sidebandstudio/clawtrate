@@ -1,8 +1,9 @@
-// A thread's link in a message, drawn as the thread: its title now, a press that opens only a
-// thread the list holds on this gateway, and words for one it can't open.
+// A thread's link in a message, drawn as the thread: its bot's face and its title now, a press that
+// opens only a thread the list holds on this gateway, and words for one it can't open.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { Bot } from "@clawtrate/core";
 import { Markdown } from "../src/Markdown.tsx";
 import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
 
@@ -14,10 +15,20 @@ const draw = (text: string, links: ThreadLinks | null) =>
   renderToStaticMarkup(
     createElement(ThreadLinksContext.Provider, { value: links }, createElement(Markdown, { text })),
   );
+const PIP: Bot = {
+  id: "pip",
+  name: "Pip",
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+};
 const here = (title: string, gatewayId: string | null = GATEWAY): ThreadLinks => ({
   gatewayId,
-  tasks: [{ key: KEY, botId: "pip", title }],
+  tasks: [{ key: KEY, botId: "pip", title, updatedAt: null }],
   open: () => {},
+  bot: (id) => (id === "pip" ? PIP : null),
 });
 
 describe("a thread link in a message", () => {
@@ -32,8 +43,14 @@ describe("a thread link in a message", () => {
     expect(after, "never an address").not.toContain("clawtrate://");
   });
 
+  it("shows its bot's face before the title", () => {
+    expect(draw(message, here("Weekend trip"))).toMatch(
+      /<button type="button" class="thread-link"><span class="avatar thread-link-face" aria-hidden="true">.*<\/span><b>Weekend trip<\/b><\/button>/,
+    );
+  });
+
   it("says when the thread is gone or on another gateway, and opens nothing", () => {
-    const gone = draw(message, { gatewayId: GATEWAY, tasks: [], open: () => {} });
+    const gone = draw(message, { ...here("Weekend trip"), tasks: [] });
     expect(gone).toContain(
       '<span class="thread-link" data-state="gone"><b>Weekend trip</b><span>No longer available</span></span>',
     );
