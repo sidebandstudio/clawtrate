@@ -13,6 +13,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -99,7 +100,7 @@ function memoryRecord(): StartRecord & { value: { at: number } | "malformed" | n
     reserve: (at: number) => {
       if (record.value !== null) return null;
       record.value = { at };
-      const mine = { dev: 0, ino: Math.random() };
+      const mine = { name: String(Math.random()) };
       holder = mine;
       return mine;
     },
@@ -484,12 +485,11 @@ describe("the fetch", () => {
     const folder = tempDir("set-up-record-");
     const record = startRecord(folder);
     expect(record.read()).toBeNull();
-    expect(record.reserve(1_700_000_000_000)).not.toBeNull();
-    expect(readFileSync(join(folder, "claude-code-install-started"), "utf8")).toBe(
-      "2023-11-14T22:13:20.000Z",
-    );
+    const mine = record.reserve(1_700_000_000_000)!;
+    const file = join(folder, "claude-code-install-starts", mine.name);
+    expect(readFileSync(file, "utf8")).toBe("2023-11-14T22:13:20.000Z");
     expect(record.read()).toEqual({ at: 1_700_000_000_000 });
-    writeFileSync(join(folder, "claude-code-install-started"), "yesterday-ish");
+    writeFileSync(file, "yesterday-ish");
     expect(record.read()).toBe("malformed");
     record.remove();
     expect(record.read()).toBeNull();
@@ -751,10 +751,11 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     expect(b.read()).toEqual({ at: 3_000 });
     b.release(newer);
     expect(b.read()).toBeNull();
-    // Only "no such file" is absent: a record that can't be read is a record.
-    mkdirSync(join(folder, "claude-code-install-started"));
+    // Only "no such folder" is absent: records that can't be read are a record.
+    rmSync(join(folder, "claude-code-install-starts"), { recursive: true });
+    writeFileSync(join(folder, "claude-code-install-starts"), "not a folder");
     expect(a.read()).toBe("malformed");
-    expect(a.reserve(4_000)).toBeNull();
+    expect(() => a.reserve(4_000)).toThrow();
   });
 
   it("F-644 term 5: a copy with another data folder and the same home starts nothing while the first's record stands", async () => {
@@ -865,9 +866,113 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     };
     const seen = found("signed-out");
     expect(afterLook(setUps, record)(seen)).toBe(seen);
-    // A real record with a folder where its file would be: the same.
+    // A real record whose folder can't be read: the same.
     const folder = tempDir("set-up-clean-");
-    mkdirSync(join(folder, "claude-code-install-started"));
+    writeFileSync(join(folder, "claude-code-install-starts"), "not a folder");
     expect(afterLook(setUps, startRecord(folder))(seen)).toBe(seen);
+  });
+
+  it("F-644 term 5: a reservation that couldn't be written whole leaves no record: once there is room, a press starts", async () => {
+    const folder = tempDir("set-up-full-");
+    let full = true;
+    const record = startRecord(folder, {
+      write: (fd, bytes, offset, length) => {
+        if (full) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+        return writeSync(fd, bytes, offset, length);
+      },
+    });
+    expect(() => record.reserve(1_000)).toThrow(/no space/);
+    // Published whole or not at all: nothing of it is a record, and nothing of it is left.
+    expect(record.read()).toBeNull();
+    expect(readdirSync(join(folder, "claude-code-install-starts"))).toEqual([]);
+    // Through the host: the press starts nothing, and once there is room the next one starts.
+    const made = setUpHost();
+    made.host.record = record;
+    const setUps = new ClaudeCodeSetUps();
+    expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: false });
+    expect(made.started).toEqual([]);
+    full = false;
+    expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
+  });
+
+  it("F-644 term 5: a release never removes a record another copy put there while the release was under way", () => {
+    const folder = tempDir("set-up-race-");
+    let during: (() => void) | null = null;
+    const unlinkThen = (path: string) => {
+      const now = during;
+      during = null;
+      now?.();
+      rmSync(path, { force: true });
+    };
+    const a = startRecord(folder, { unlink: unlinkThen });
+    const b = startRecord(folder);
+    const mine = a.reserve(1_000)!;
+    // While A releases its record, another copy clears what it found and reserves anew.
+    during = () => {
+      b.remove();
+      expect(b.reserve(2_000)).not.toBeNull();
+    };
+    a.release(mine);
+    expect(b.read()).toEqual({ at: 2_000 });
+  });
+
+  it("F-644 term 5: the cleanup after a find never removes a record another copy put there while it was under way", () => {
+    const folder = tempDir("set-up-race-");
+    let during: (() => void) | null = null;
+    const unlinkThen = (path: string) => {
+      const now = during;
+      during = null;
+      now?.();
+      rmSync(path, { force: true });
+    };
+    const finder = startRecord(folder, { unlink: unlinkThen });
+    const b = startRecord(folder);
+    const c = startRecord(folder);
+    expect(c.reserve(1_000)).not.toBeNull();
+    // While the finder clears what it listed, another copy clears it too and B reserves anew.
+    during = () => {
+      c.remove();
+      expect(b.reserve(2_000)).not.toBeNull();
+    };
+    finder.remove();
+    expect(b.read()).toEqual({ at: 2_000 });
+  });
+
+  it("F-644: the record's release and the free slot never depend on the attempt's folder being removed, and nothing is left unhandled", async () => {
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", listen);
+    try {
+      const made = setUpHost();
+      made.host.installer.remove = () => {
+        throw new Error("the folder is busy");
+      };
+      const setUps = new ClaudeCodeSetUps();
+      expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
+      made.installs[0]!.end(normal(1));
+      await settle();
+      await settle();
+      expect(made.record.value).toBeNull();
+      expect(await setUps.state(made.host, page)).toEqual({
+        phase: "unfinished",
+        retry: true,
+        cause: null,
+      });
+      expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
+      // Before any start too: the slot is freed for the next press.
+      const before = setUpHost();
+      before.host.installer.remove = made.host.installer.remove;
+      const start = before.host.installer.start;
+      before.host.installer.start = () => {
+        throw new Error("refusing a command Set up doesn't start");
+      };
+      const other = new ClaudeCodeSetUps();
+      expect(await other.setUp(STAMP, before.host, page)).toEqual({ started: false });
+      before.host.installer.start = start;
+      expect(await other.setUp(STAMP, before.host, page)).toEqual({ started: true });
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", listen);
+    }
   });
 });

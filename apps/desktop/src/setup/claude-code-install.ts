@@ -19,14 +19,16 @@ import { spawn as nodeSpawn } from "node:child_process";
 import {
   constants,
   closeSync,
-  fstatSync,
   lstatSync,
+  mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
-  statSync,
   writeSync,
 } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { access, mkdir, mkdtemp } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -211,60 +213,102 @@ export async function prepareAttempt(
 export const removeAttempt = (script: string): void =>
   rmSync(dirname(script), { recursive: true, force: true });
 
-/** A reservation of the start record: the very file this attempt created. */
-export type Reservation = { readonly dev: number; readonly ino: number };
+/** A reservation of the start record: the name of the one file this attempt published. */
+export type Reservation = { readonly name: string };
+
+/** A record's own name: unguessable, and never used twice. */
+const RECORD = /^[0-9a-f]{32}\.start$/;
+
+/** How a record file is removed: `unlinkSync`'s own shape, so a test can act in between. */
+export type Unlink = (path: string) => void;
 
 /**
- * The start record, one for every copy of the app: in `folder`, beside the shared lock. It holds
- * the start time and nothing else. Reserved exclusively (`wx`): while one is there, no other
- * attempt of any copy can reserve it. Only "no such file" reads as absent; anything else that
- * can't be read is `malformed`, which fails closed. An attempt removes it only while it is still
- * the file that attempt created (`release`); the check finding Claude Code removes whatever is
- * there (`remove`).
+ * The start record, one for every copy of the app: in `folder` (beside the shared lock), the
+ * folder `claude-code-install-starts`, where each attempt's record is a file under its own
+ * unguessable name, holding the start time and nothing else. A record is there when that folder
+ * holds one. Only "no such folder" reads as absent; anything else that can't be read is
+ * `malformed`, which fails closed.
+ *
+ * Reserving publishes a record whole or not at all: written fully under a private temporary name,
+ * then renamed to its own name, which no other record has. If another record is there then, this
+ * one is withdrawn and the reservation fails: at most one attempt holds the record (two at once
+ * both withdraw, and neither starts). Removal is only ever by a name: `release` removes this
+ * attempt's own, `remove` (the check found Claude Code) the ones it listed. As no name is ever
+ * reused, neither can remove a record another copy put there meanwhile.
  */
-export const startRecord = (folder: string) => {
-  const path = join(folder, "claude-code-install-started");
+export const startRecord = (folder: string, hooks: { write?: WriteSome; unlink?: Unlink } = {}) => {
+  const records = join(folder, "claude-code-install-starts");
+  const write = hooks.write ?? writeSync;
+  const unlink = hooks.unlink ?? ((path: string) => rmSync(path, { force: true }));
+  /** The records there, by name; throws when the folder can't be read (absent: none). */
+  const names = (): string[] | null => {
+    try {
+      return readdirSync(records).filter((name) => RECORD.test(name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
   return {
     read(): { at: number } | "malformed" | null {
-      let text: string;
+      let found: string[] | null;
       try {
-        text = readFileSync(path, "utf8");
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "malformed";
+        found = names();
+      } catch {
+        return "malformed";
       }
-      const at = Date.parse(text.trim());
-      return /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(text.trim()) && Number.isFinite(at)
-        ? { at }
-        : "malformed";
+      if (!found?.length) return null;
+      let latest: number | null = null;
+      for (const name of found) {
+        let text: string;
+        try {
+          text = readFileSync(join(records, name), "utf8").trim();
+        } catch (error) {
+          // Withdrawn or released between the list and the read: not a record any more.
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          return "malformed";
+        }
+        const at = Date.parse(text);
+        if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(text) || !Number.isFinite(at)) return "malformed";
+        latest = latest === null ? at : Math.max(latest, at);
+      }
+      return latest === null ? null : { at: latest };
     },
-    /** Created here with `at`, or null when a record is already there. */
-    reserve(at: number, write: WriteSome = writeSync): Reservation | null {
-      let fd: number;
+    /** Published whole for this attempt with `at`, or null when another record is there. */
+    reserve(at: number): Reservation | null {
+      if (names()?.length) return null;
+      mkdirSync(records, { recursive: true, mode: 0o700 });
+      const id = randomBytes(16).toString("hex");
+      const draft = join(records, `.${id}.draft`);
+      const name = `${id}.start`;
+      const fd = openSync(draft, "wx", 0o600);
       try {
-        fd = openSync(path, "wx", 0o600);
+        try {
+          writeAll(fd, new TextEncoder().encode(new Date(at).toISOString()), write);
+        } finally {
+          closeSync(fd);
+        }
+        // Its own name: no record is ever replaced by it.
+        renameSync(draft, join(records, name));
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
+        // Never published: nothing of it stays.
+        rmSync(draft, { force: true });
         throw error;
       }
-      try {
-        writeAll(fd, new TextEncoder().encode(new Date(at).toISOString()), write);
-        const { dev, ino } = fstatSync(fd);
-        return { dev, ino };
-      } finally {
-        closeSync(fd);
+      // Another published meanwhile: this one withdraws, by its own name.
+      if (names()!.some((other) => other !== name)) {
+        unlink(join(records, name));
+        return null;
       }
+      return { name };
     },
-    /** Removed only while it is still `mine`: an older attempt never clears a newer one. */
+    /** This attempt's own record removed, by its own name. */
     release(mine: Reservation): void {
-      try {
-        const { dev, ino } = statSync(path);
-        if (dev === mine.dev && ino === mine.ino) rmSync(path);
-      } catch {
-        // Gone already, or unreadable: left as it is, which fails closed.
-      }
+      if (RECORD.test(mine.name)) unlink(join(records, mine.name));
     },
+    /** The records there now removed, each by the name listed: none put there since. */
     remove(): void {
-      rmSync(path, { force: true });
+      for (const name of names() ?? []) unlink(join(records, name));
     },
   };
 };

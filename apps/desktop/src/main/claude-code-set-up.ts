@@ -99,6 +99,15 @@ type Attempt = {
   reservation: Reservation | null;
 };
 
+/** Runs a cleanup step; a step that fails leaves its thing as it is and stops nothing else. */
+const quietly = (step: () => void): void => {
+  try {
+    step();
+  } catch {
+    // Left as it is.
+  }
+};
+
 /** The one install this app may have going, across every window, and what it saw end. */
 export class ClaudeCodeSetUps {
   private attempt: Attempt | null = null;
@@ -141,8 +150,10 @@ export class ClaudeCodeSetUps {
   ): Promise<{ started: boolean }> {
     const now = host.now ?? Date.now;
     const release = () => {
-      if (attempt.prepared && !attempt.child) host.installer.remove(attempt.prepared);
+      // The slot is freed whatever the folder's cleanup does.
       if (this.attempt === attempt) this.attempt = null;
+      if (attempt.prepared && !attempt.child)
+        quietly(() => host.installer.remove(attempt.prepared!));
       return { started: false };
     };
     try {
@@ -180,7 +191,7 @@ export class ClaudeCodeSetUps {
         try {
           return host.installer.start(prepared);
         } catch (error) {
-          host.record.release(mine);
+          quietly(() => host.record.release(mine));
           attempt.reservation = null;
           throw error;
         }
@@ -188,7 +199,8 @@ export class ClaudeCodeSetUps {
       if (!child) return release();
       attempt.child = child;
       this.seen = null;
-      void child.exited.then((end) => this.ended(attempt, end, host));
+      // Whatever the end's cleanup does, nothing is left unhandled.
+      void child.exited.then((end) => this.ended(attempt, end, host)).catch(() => {});
       return { started: true };
     } catch {
       return release();
@@ -199,10 +211,13 @@ export class ClaudeCodeSetUps {
   private ended(attempt: Attempt, end: InstallEnd, host: ClaudeCodeSetUpHost): void {
     if (this.attempt === attempt) this.attempt = null;
     const prepared = attempt.prepared!;
-    const release = () => attempt.reservation && host.record.release(attempt.reservation);
+    // The record's release, the slot and the folder's cleanup each happen whatever the others do.
+    const release = () =>
+      attempt.reservation && quietly(() => host.record.release(attempt.reservation!));
+    const removeFolder = () => quietly(() => host.installer.remove(prepared));
     if (!end.started) {
       // Nothing ran: its folder and its own record go.
-      host.installer.remove(prepared);
+      removeFolder();
       release();
       if (unusableStart(end.error)) this.unusable = true;
       else this.seen = { normal: true, cause: { kind: "refused" } };
@@ -216,7 +231,7 @@ export class ClaudeCodeSetUps {
       // The record and the script stay; it fails closed.
       this.seen = { normal: false };
     } else {
-      host.installer.remove(prepared);
+      removeFolder();
       release();
       // An end with an error says no more than the card's title: no cause line.
       this.seen = { normal: true, cause: null };

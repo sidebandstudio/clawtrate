@@ -126,7 +126,13 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     // The app quits and opens again: a new run, the same record, the writer still going.
     for (const record of ["as left", "expired", "malformed", "removed"] as const) {
       const again = app(home, data, writer("exit 0"));
-      const recordFile = join(installLockFile(home), "..", "claude-code-install-started");
+      // A record of another start beside the first's, as a relaunch could find it.
+      const recordFile = join(
+        installLockFile(home),
+        "..",
+        "claude-code-install-starts",
+        `${"0".repeat(32)}.start`,
+      );
       if (record === "expired")
         writeFileSync(recordFile, new Date(Date.now() - 60 * 60_000).toISOString());
       if (record === "malformed") writeFileSync(recordFile, "x");
