@@ -13,7 +13,9 @@ import {
   type ClaudeCodeCheck,
   type ConnectionState,
 } from "@clawtrate/core";
-import { execFile } from "node:child_process";
+import { execFile, type ChildProcess, type spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import {
   chmodSync,
   mkdirSync,
@@ -23,7 +25,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   answerClaudeCodeCommand,
@@ -35,6 +37,7 @@ import {
 } from "../src/main/claude-code-commands.ts";
 import {
   checkClaudeCode,
+  claudeCodeQuestions,
   ClaudeCodeQuestions,
   claudeCodeRequestCheck,
   QUESTIONS_STOPPED,
@@ -44,6 +47,17 @@ import {
   trustedClaudeCode,
 } from "../src/setup/claude-code.ts";
 import type { ProgramRequest, ProgramResult } from "../src/setup/programs.ts";
+
+// The setup runner's identity lookup, which asks the system's `ps` after each spawn: recorded
+// here and never run, so a test can see that Claude Code's runner looks nothing up.
+const lookedUp = vi.hoisted(() => [] as number[]);
+vi.mock("../../../tools/dev-gateway/src/state-guard.ts", async (actual) => ({
+  ...(await actual<typeof import("../../../tools/dev-gateway/src/state-guard.ts")>()),
+  processIdentity: (pid: number) => {
+    lookedUp.push(pid);
+    return { state: "unknown", reason: "not asked in this test" };
+  },
+}));
 
 /** A temporary home as its folder resolves (the system's temporary folder is reached by a link). */
 const homeFor = (prefix: string) => realpathSync(tempDir(prefix));
@@ -622,6 +636,66 @@ describe("Claude Code's questions at quit", () => {
   });
 });
 
+describe("what Claude Code's runner starts", () => {
+  it("F-644: a check starts the two questions of the validated program and nothing else: no ps after either", async () => {
+    const home = homeFor("claude-spawn-");
+    const program = file(join(home, ".local/bin/claude"));
+    const spawned: string[] = [];
+    // A spawn of the test's own: it starts nothing, and answers as the program does at once.
+    const spy = ((command: string, args: readonly string[]) => {
+      spawned.push([command, ...args].join(" "));
+      const child = Object.assign(new EventEmitter(), {
+        // A pid only for the runner's bookkeeping: nothing here is ever signalled.
+        pid: 2_000_000_000,
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        kill: () => true,
+      });
+      // The program ends once its whole answer has been read.
+      child.stdout.once("end", () =>
+        setImmediate(() => {
+          child.emit("exit", 0);
+          child.emit("close", 0);
+        }),
+      );
+      setImmediate(() => {
+        child.stderr.end();
+        child.stdout.end(args[0] === "--version" ? "2.1.120 (Claude Code)\n" : PLAN);
+      });
+      return child as unknown as ChildProcess;
+    }) as unknown as typeof spawn;
+    lookedUp.length = 0;
+    const questions = claudeCodeQuestions(FOLDER, home, spy);
+    const found = await checkClaudeCode({
+      home,
+      folder: FOLDER,
+      run: questions.run,
+      runnable: runnableFile,
+      places: [program],
+    });
+    expect(found).toEqual({ status: "plan", version: "2.1.120", plan: "pro" });
+    expect(spawned).toEqual([`${program} --version`, `${program} auth status --json`]);
+    expect(lookedUp).toEqual([]);
+    expect(questions.left()).toBe(0);
+  });
+
+  it("F-644: an npm install under another prefix is asked with Homebrew's folders, where its node is", () => {
+    const place = "/Users/someone/.npm-global/bin/claude";
+    const target = "/Users/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js";
+    expect(pathFor(place, target).split(":")).toEqual([
+      "/Users/someone/.npm-global/bin",
+      "/Users/someone/.npm-global/lib/node_modules/@anthropic-ai/claude-code",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/bin",
+      "/usr/sbin",
+      "/sbin",
+    ]);
+  });
+});
+
 describe("an inert stand-in Claude Code", () => {
   it("F-644: its answers read as the plan, another sign-in, signed out or unknown, and it is asked only its two questions", async () => {
     const home = homeFor("claude-home-");
@@ -657,7 +731,7 @@ describe("an inert stand-in Claude Code", () => {
     const place = join(home, ".local/bin/claude");
     symlinkSync(real, place);
     expect(pathFor(place, real)).toBe(
-      `${join(home, ".local/bin")}:${versions}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      `${join(home, ".local/bin")}:${versions}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
     );
     const asked: string[] = [];
     const inside = runInside(home);
