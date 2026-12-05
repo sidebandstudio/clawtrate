@@ -1887,68 +1887,7 @@ describe("the iOS app", () => {
       see(copy),
     ]);
 
-    if (await shoot()) {
-      const sizes = ["large", "accessibility-extra-extra-extra-large"] as const;
-      const postures = canUnfold ? (["folded", "upright", "wide"] as const) : [null];
-      const latest = { id: "jump-to-latest" };
-      // At AX5 the card spans several viewports. Frame its edges inside the chat pane.
-      const frameDraft = async (name: string, area: "actions" | "body" | "top") => {
-        const id = area === "actions" ? copy.id : "draft-content";
-        const edge = area === "top" ? "y1" : "y2";
-        const position = area === "top" ? 0.4 : area === "body" ? 0.74 : 0.83;
-        for (let drag = 0; drag < 8; drag += 1) {
-          const bounds = await layout();
-          const pane = bounds.get("transcript")?.[0];
-          const content = bounds.get(id)?.[0];
-          if (!pane) return;
-          const height = pane.y2 - pane.y1;
-          const target = pane.y1 + height * position;
-          const distance = content ? target - content[edge] : height / 3;
-          if (Math.abs(distance) < 36) return;
-          const travel = Math.max(-height / 2, Math.min(height / 2, distance));
-          const middle = pane.y1 + height * 0.58;
-          const x = Math.round(pane.x1 + (pane.x2 - pane.x1) * 0.78);
-          await steps(`${name}-${drag}`, [
-            {
-              swipe: {
-                start: `${x},${Math.round(middle - travel / 2)}`,
-                end: `${x},${Math.round(middle + travel / 2)}`,
-                duration: 850,
-              },
-            },
-            still,
-          ]);
-        }
-      };
-      try {
-        for (const posture of postures) {
-          if (posture) await duoPosture(posture);
-          for (const size of sizes) {
-            textSize(size);
-            const name = `draft-${posture ?? "iphone-17"}-${size === "large" ? "default" : "ax5"}`;
-            await steps(`${name}-actions`, [
-              { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
-              scrollTo(copy, "UP", TRANSCRIPT_SCROLL_MS),
-              still,
-            ]);
-            if (size !== "large") await frameDraft(`${name}-actions-frame`, "actions");
-            await shoot(size === "large" ? name : `${name}-actions`);
-            if (size !== "large") {
-              await frameDraft(`${name}-body`, "body");
-              await shoot(`${name}-body`);
-              await frameDraft(`${name}-top`, "top");
-              await shoot(name);
-            }
-          }
-        }
-      } finally {
-        textSize("large");
-        if (canUnfold) await duoPosture("folded");
-      }
-      await steps("draft-after-pictures", [
-        { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
-      ]);
-    }
+    await shoot("draft-card");
 
     setPasteboard("draft-copy", "Before copying the draft");
     await steps("draft-copy", [scrollTo(copy, "DOWN", TRANSCRIPT_SCROLL_MS), tap(copy)]);
