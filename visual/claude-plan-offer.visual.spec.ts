@@ -311,6 +311,16 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     expect(await sentOf(page, "deleteBot")).toEqual([]);
   });
 
+  test("F-644: an Undo of a bot made on the plan that the host still lists (not put back) keeps Undo", async ({
+    page,
+  }) => {
+    await PLACES[1]!.open(page, "unconfirmed");
+    await chooseAndCreate(page);
+    await done(page).getByRole("button", { name: W.undo }).click();
+    await expect(done(page)).toContainText(W.undone("Viral", NOT_RESTORED));
+    await expect(done(page).getByRole("button", { name: W.undo })).toBeEnabled();
+  });
+
   test("F-644: Undo of a bot made on the plan, where the gateway's own default still routes it, says so and asks for no account", async ({
     page,
   }) => {
