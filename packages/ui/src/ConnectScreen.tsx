@@ -10,6 +10,7 @@ import type {
 import {
   LOCAL_ROUTE_ONLY,
   plainRemoteGatewayUrl,
+  PROFILE_LINE,
   protectedGatewayUrl,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
@@ -33,11 +34,13 @@ import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+const TOKEN_INFO = "connect-token-info";
 
 /** A command with a copy button that works over plain http too, or says how to copy by hand. */
 export function CommandLine({ command, label }: { command: string; label: string }) {
@@ -388,18 +391,28 @@ function ConnectForm({
             aria-describedby={plain ? warningId : undefined}
           />
         </label>
-        <label className="field">
-          <span className="visually-hidden">Gateway token, for pairing</span>
-          <input
-            className="input"
-            name="token"
-            type="password"
-            value={token ?? ""}
-            onChange={(event) => setDraft({ address: url, token: event.target.value || null })}
-            placeholder="Gateway token, for pairing"
-            autoComplete="off"
-          />
-        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="visually-hidden">Gateway token, for pairing</span>
+            <input
+              className="input"
+              name="token"
+              type="password"
+              value={token ?? ""}
+              onChange={(event) => setDraft({ address: url, token: event.target.value || null })}
+              placeholder="Gateway token, for pairing"
+              autoComplete="off"
+              aria-describedby={TOKEN_INFO}
+            />
+          </label>
+          <InfoTip id={TOKEN_INFO} about="the gateway token" />
+        </div>
+        <InfoCard id={TOKEN_INFO}>
+          On the gateway's computer, OpenClaw keeps the token in the <code>gateway.auth.token</code>{" "}
+          setting of its config file, or in the <code>OPENCLAW_GATEWAY_TOKEN</code> environment
+          variable. To see it, run <code>openclaw gateway auth-token --show</code> in a terminal
+          there. {PROFILE_LINE}
+        </InfoCard>
         {error && (
           <div className="form-error" role="alert">
             <strong>{error.title}</strong>

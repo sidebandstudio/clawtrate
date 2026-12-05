@@ -48,7 +48,7 @@ import {
 import "./setup.css";
 
 /** The screens the person moves between here; the look's own come from the host. */
-export type SetupView = "first" | "here" | "another" | "advanced" | "code";
+export type SetupView = "first" | "here" | "advanced" | "code";
 
 const INSTALL_DOCS = "https://docs.openclaw.ai/install";
 
@@ -1195,9 +1195,10 @@ export function SetupFlow({
     onView("advanced", address);
     if (view === "here") void send({ type: "setupReset" });
   };
+  // Until reaching another computer over SSH is built (#9), it is the address-and-token form.
   const another = () => {
     if (view === "here") void send({ type: "setupReset" });
-    onView("another");
+    onView("advanced");
   };
   // A pasted setup code (§13): the field, and back to it after a connect that ended.
   const pasteCode = () => {
@@ -1266,21 +1267,6 @@ export function SetupFlow({
           onCode={pasteCode}
         />
       );
-  } else if (view === "another") {
-    body = (
-      <>
-        <Back onBack={toFirst} />
-        <Mark />
-        <Title id="setup-title">Another computer</Title>
-        <Lede>
-          Reaching another computer with SSH isn't in this version of Clawtrate yet. Use Advanced
-          with that gateway's address and a token.
-        </Lede>
-        <Actions>
-          <Primary onClick={advanced}>Use Advanced</Primary>
-        </Actions>
-      </>
-    );
   } else if (setup.phase === "installing" || setup.phase === "install-failed") {
     body = (
       <Installing
@@ -1557,11 +1543,7 @@ function FirstScreen({
       </h2>
       <ul className="b-choices" aria-labelledby="setup-title" onKeyDown={onKeyDown}>
         {row("This computer", "Clawtrate looks for OpenClaw here.", onThis)}
-        {row(
-          "Another computer",
-          "A computer you reach with SSH, such as a server or a desktop at home.",
-          onAnother,
-        )}
+        {row("Another computer", "Connect with the gateway's address and token.", onAnother)}
       </ul>
       <p className="s-links">
         {offer.code && <SmallLink onClick={onCode}>Have a setup code?</SmallLink>}

@@ -8,6 +8,7 @@
     - textbox "Gateway address": ws://openclaw-box.lan:18789
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
+    - button "About the gateway token"
     - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one."
     - button "Connect a gateway"
     - button "Use the development gateway"

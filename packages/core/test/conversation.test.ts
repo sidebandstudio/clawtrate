@@ -132,7 +132,7 @@ describe("scope step-up (B1, F-002)", () => {
       approveCommand: "openclaw devices approve up-1",
     });
     expect(client.state.connection.upgrade.approveNote).toMatch(
-      /^On the computer running OpenClaw, open .*, go to Settings › Devices and approve this device\. If that page asks to approve the browser first, or that computer has no browser, run this there instead\.$/,
+      /^On the computer running OpenClaw, open .*, go to Settings › Devices and approve this device\. If that page asks to approve the browser first, or that computer has no browser, run this there instead\. Add --profile <name> after openclaw if the gateway doesn't use the default profile\.$/,
     );
 
     wait.resolve({

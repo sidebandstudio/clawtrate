@@ -1769,6 +1769,10 @@ function isMissingScope(error: unknown): boolean {
 
 export { validateGatewayUrl };
 
+/** Where an `openclaw` command is shown for a gateway whose profile this device doesn't know. */
+export const PROFILE_LINE =
+  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
+
 export function defaultApprovalInstructions(url: string, requestId: string): ApprovalInstructions {
   // OpenClaw's own page approves a device in one click at Settings › Devices (`/settings/devices`
   // in 2026.10.6 and 2026.11.10, docs/web/urls.md), but only from a browser on the gateway's
@@ -1777,18 +1781,28 @@ export function defaultApprovalInstructions(url: string, requestId: string): App
   // request id (a setup connection keeps none), the gateway's pending-devices list.
   const where = `On the computer running OpenClaw, open ${pageAddress(url)}, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser,`;
   if (requestId === "")
-    return { command: "openclaw devices list", note: `${where} find it with this there instead.` };
+    return {
+      command: "openclaw devices list",
+      note: `${where} find it with this there instead. ${PROFILE_LINE}`,
+    };
   return {
     command: `openclaw devices approve ${requestId}`,
-    note: `${where} run this there instead.`,
+    note: `${where} run this there instead. ${PROFILE_LINE}`,
   };
 }
 
-/** OpenClaw's page on the gateway's own computer: the port is known only from a `ws://` address. */
+/**
+ * OpenClaw's page on the gateway's own computer. A `ws://` address's port is the gateway's. A
+ * `wss://` address's explicit port is the gateway's only when the gateway serves TLS itself
+ * (`gateway.tls`); behind a proxy or Tailscale Serve the gateway's local port is unknown here.
+ */
 function pageAddress(url: string): string {
   try {
     const parsed = new URL(url);
     if (parsed.protocol === "ws:" && parsed.port) return `http://127.0.0.1:${parsed.port}`;
+    // URL drops 443, wss's default, so a port here is one the address names.
+    if (parsed.protocol === "wss:" && parsed.port)
+      return `OpenClaw's page (https://127.0.0.1:${parsed.port}, or http://127.0.0.1 and the gateway's port if a proxy serves this address)`;
   } catch {
     // An address that doesn't parse names no port.
   }
