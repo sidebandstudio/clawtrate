@@ -3093,6 +3093,11 @@ button.thread-link:hover {
   margin: 0 -18px;
 }
 
+/* The default model's value stays whole; its line wraps instead. */
+.b-settings .settings-new-bots .b-open-value {
+  flex: none;
+}
+
 .settings-account-main {
   display: flex;
   flex: 1;
