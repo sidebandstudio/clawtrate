@@ -32,6 +32,7 @@ import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
+import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeUndo } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -502,6 +503,25 @@ export type BridgeCommand =
   | { type: "refreshAccounts" }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
+  /**
+   * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
+   * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
+   * any other gateway, gets `unavailable`.
+   */
+  | { type: "checkClaudeCode" }
+  /**
+   * Point one bot at Claude Code, on the gateway its Accounts page was read on (`stamp`).
+   * Answered only by the desktop host, for a gateway proven to be on its own Mac, connected now;
+   * every other host refuses it.
+   */
+  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
+  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  /**
+   * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
+   * bot: the page draws Undo from this answer alone. None from every other host.
+   */
+  | { type: "claudeCodeMoves"; stamp: GatewayStamp }
   /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
@@ -1078,6 +1098,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeRoutine: RoutineRemove;
   readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
+  checkClaudeCode: ClaudeCodeCheck;
+  useClaudeCode: ClaudeCodeMove;
+  undoClaudeCode: ClaudeCodeUndo;
+  claudeCodeMoves: ClaudeCodeMove[];
   findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
@@ -1895,6 +1919,10 @@ function secretText(value: unknown): string {
   return value;
 }
 
+/** Why a host other than the Mac app refuses to move a bot onto Claude Code, or undo it. */
+export const CLAUDE_CODE_ELSEWHERE =
+  "This works in Clawtrate for Mac, for a gateway on the same Mac.";
+
 /** Validate an untrusted command from a renderer before it reaches the client. */
 export function parseBridgeCommand(value: unknown): BridgeCommand {
   if (value === null || typeof value !== "object") throw new Error("invalid command");
@@ -2050,6 +2078,22 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.signInId === undefined ? {} : { signInId: id(command.signInId, "sign-in") }),
         ...(command.setupToken === true ? { setupToken: true } : {}),
       };
+    case "checkClaudeCode":
+      return { type: "checkClaudeCode" };
+    case "useClaudeCode":
+      return {
+        type: "useClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "undoClaudeCode":
+      return {
+        type: "undoClaudeCode",
+        id: id(command.id, "move"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "claudeCodeMoves":
+      return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
     case "refreshAccounts":
     case "findAccounts":
     case "recheckSignIn":
@@ -3579,6 +3623,15 @@ class ViewerSession implements BridgeSession {
         return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
+      // Only a host that can look on its own Mac answers this, before it gets here (#1657).
+      case "checkClaudeCode":
+        return { status: "unavailable", version: null, plan: null } satisfies ClaudeCodeCheck;
+      // Only the desktop host makes or undoes this move, for a gateway on its own Mac.
+      case "useClaudeCode":
+      case "undoClaudeCode":
+        throw new Error(CLAUDE_CODE_ELSEWHERE);
+      case "claudeCodeMoves":
+        return [];
       case "findAccounts":
         return client.findAccounts();
       case "loadModelCatalog":

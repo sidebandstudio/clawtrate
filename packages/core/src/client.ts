@@ -2,6 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
+import type { ClaudeCodeChange } from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -90,12 +91,12 @@ import { readInstructions, writeInstruction, type InstructionWrite } from "./ins
 import {
   SETUP_AUTH_START,
   SETUP_TOKEN_SIGN_IN_ENABLED,
+  catalogModel,
   type ChosenDefaults,
   type DefaultsBackupEdit,
   type ModelList,
   type ModelRefresh,
   type ModelRef,
-  modelEfforts,
   type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
@@ -10202,6 +10203,37 @@ export class ClawtrateClient {
     );
   }
 
+  /**
+   * Connected now to a gateway whose every socket the host proved belongs to a process on this
+   * Mac: local connect's proof (`socketsProved`), the one this Mac's node uses. A gateway reached
+   * through a forwarded port never passes.
+   */
+  gatewayOnThisMac(): boolean {
+    const { status, gatewayUrl } = this.state.connection;
+    return status === "connected" && gatewayUrl !== null && this.socketsProved(gatewayUrl);
+  }
+
+  /**
+   * Point one bot at Claude Code (#1657), only to the gateway the page read (`stamp`). Answered only
+   * by the desktop host, which keeps the move for Undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+  }
+
+  /** Undo of `useClaudeCode`, on the same gateway, for the host's own record of the move. */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    stamp: GatewayStamp,
+  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoClaudeCode(change, this.sameConnection(stamp));
+  }
+
   /** With `stamp`, as for `changeBotAccount`. */
   async setBotModel(
     botId: string,
@@ -11918,7 +11950,12 @@ export class ClawtrateClient {
     );
   }
 
-  readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+  async readProfileEfforts(botId: string, stamp: GatewayStamp, ref: ModelRef): Promise<string[]> {
+    const model = await this.readProfileModel(botId, stamp, ref);
+    return [...new Set(model?.levels)];
+  }
+
+  readProfileModel(botId: string, stamp: GatewayStamp, ref: ModelRef) {
     return this.profileRead(botId, stamp, async () => {
       // The level belongs to the model. authProfileId selects a personal account and
       // cannot name the shared account in a bot's configured model.
@@ -11927,7 +11964,9 @@ export class ClawtrateClient {
         provider: ref.provider,
         includeDetails: true,
       });
-      return modelEfforts(answer, ref.provider, ref.model);
+      if (!Array.isArray(asRecord(answer)?.models))
+        throw new Error("The model list was unreadable.");
+      return catalogModel(answer, ref.provider, ref.model);
     });
   }
 
