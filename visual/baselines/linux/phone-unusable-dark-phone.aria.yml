@@ -19,9 +19,9 @@
       - status: A phone can reach this gateway only at an encrypted address or a Tailscale name, so no code is shown.
       - button "Close"
     - heading "Connected services" [level=4]
-    - button "T3 Code Your bots can send work to your T3 Code threads. Not connected"
+    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
     - heading "Advanced" [level=4]
-    - button "OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover."
+    - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
   - status
 - region "Conversation":
   - button "Back to bots"

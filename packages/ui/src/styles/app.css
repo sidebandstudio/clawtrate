@@ -3227,10 +3227,16 @@ button.settings-card-open:hover {
 
 /* T3 Code's card: its mark, name, line and state; the field with its label; a foot with one line
    and one action. Each change of state comes in with a short, quiet fade. */
-.t3-mark {
+.t3-mark,
+.t3-mark .agent-mark,
+.t3-mark svg {
+  display: block;
   flex: none;
   width: 34px;
   height: 34px;
+}
+
+.t3-mark svg {
   border-radius: 9px;
 }
 
