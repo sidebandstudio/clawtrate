@@ -194,6 +194,14 @@ for (const size of [WIDE, PHONE])
           }
           await tile(page).click();
           await expect(offer(page)).toContainText(line);
+          // Not found, Set up is the card's way on (rule 10), and no filled button.
+          if (claude === "not-found") {
+            await expect(offer(page)).toContainText(W.setUpHint);
+            await expect(offer(page).getByRole("button", { name: W.setUp })).toHaveAttribute(
+              "data-variant",
+              "pill",
+            );
+          }
           await shot(page, `plan-card-${where}-${claude}-dark-${size.name}.png`);
         });
 
@@ -243,7 +251,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     });
 
     for (const [claude, line, hint, href] of [
-      ["not-found", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
+      // Not found where Set up can't be offered (no lock): today's words, the link and Check again.
+      ["nolock", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
       ["other", W.otherSignIn, W.offerOtherHint, "https://code.claude.com/docs/en/authentication"],
     ] as const)
       test(`F-644: ${place.name}, Claude Code ${claude}: one sentence of what to do, Claude Code's own page in the browser, and Check again`, async ({
@@ -770,7 +779,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     expect(pill).not.toBe(card);
     // The not-found card's Check again too.
     await page.goto("about:blank");
-    await PLACES[0]!.open(page, "not-found");
+    await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
     await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
       "data-variant",
@@ -794,7 +803,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
   test("F-644: Check again on Claude's card keeps the card, says it is looking, and keeps focus in it", async ({
     page,
   }) => {
-    await PLACES[0]!.open(page, "not-found");
+    await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
     await page.evaluate(() =>
       (

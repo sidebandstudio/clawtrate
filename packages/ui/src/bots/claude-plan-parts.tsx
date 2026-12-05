@@ -1,9 +1,15 @@
 // What "Your Claude plan" (ClaudePlan.tsx) and its offer where a person is stuck
 // (ClaudePlanOffer.tsx) share (#1657): the host's check of Claude Code, the moves the host says
 // stand on the gateway the page was opened on (Undo's only source), the card a confirmed move ends
-// in, Sign in where Claude Code is signed out, and the links to Anthropic's own pages.
+// in, Set up where Claude Code isn't found, Sign in where it is signed out, and the links to
+// Anthropic's own pages.
 
-import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeSignInEnd } from "@clawtrate/core";
+import type {
+  ClaudeCodeCheck,
+  ClaudeCodeMove,
+  ClaudeCodeSetUpState,
+  ClaudeCodeSignInEnd,
+} from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
@@ -179,6 +185,146 @@ export function useClaudeCodeSignIn(
       if (waiting.current) cancel();
     },
   };
+}
+
+/** How often a card with an install under way asks the host and the check again. */
+export const SET_UP_POLL_MS = 5_000;
+
+/**
+ * Set up, from a card opened on `openedOn` where the check finds no Claude Code: what the host says
+ * of an install (`claudeCodeSetUp`), asked as the card opens and after a press, and while one is
+ * under way every `SET_UP_POLL_MS`, together with the check, which alone moves the card on when it
+ * finds Claude Code. The install outlives the card: leaving it ends nothing.
+ */
+export function useClaudeCodeSetUp(
+  openedOn: ShownStamp,
+  { refresh }: Pick<ReturnType<typeof useClaudeCodeCheck>, "refresh">,
+) {
+  const bridge = useBridge();
+  const [state, setState] = useState<ClaudeCodeSetUpState | null>(null);
+  const live = useRef(true);
+  const read = useCallback(async () => {
+    let now: ClaudeCodeSetUpState;
+    try {
+      now = await bridge.invoke({ type: "claudeCodeSetUp" });
+    } catch {
+      now = { phase: "none", available: false };
+    }
+    if (live.current) setState(now);
+    return now;
+  }, [bridge]);
+  useEffect(() => {
+    live.current = true;
+    void read();
+    return () => void (live.current = false);
+  }, [read]);
+  const installing = state?.phase === "installing";
+  useEffect(() => {
+    if (!installing) return;
+    const timer = setInterval(() => {
+      void read();
+      refresh();
+    }, SET_UP_POLL_MS);
+    return () => clearInterval(timer);
+    // `refresh` is the check's own and changes with each render; the timer keeps the first.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installing, read]);
+  const [pressing, setPressing] = useState(false);
+  const start = async () => {
+    setPressing(true);
+    try {
+      const stamp = await screenStamp(bridge, openedOn);
+      await bridge.invoke({ type: "setUpClaudeCode", stamp });
+    } catch {
+      // Refused here: what the host says next is what the card shows.
+    }
+    if (!live.current) return;
+    await read();
+    if (live.current) setPressing(false);
+    refresh();
+  };
+  return {
+    state: pressing ? ({ phase: "installing" } as const) : state,
+    start: () => void start(),
+  };
+}
+
+/**
+ * Claude Code not found on this Mac (the product desk's rule 10). Where Set up may be offered: the
+ * state and Set up; under way, the shimmering line and nothing to press; not found at the end, the
+ * cause when the app saw one, Try again only when the app saw the installer end, Check again and
+ * Claude Code's setup page. Where it may not (no lock, or not the Mac app): today's words and the
+ * link. No button here is the page's filled one.
+ */
+export function NotFoundNote({
+  setUp,
+  checkAgain,
+  link,
+}: {
+  setUp: ReturnType<typeof useClaudeCodeSetUp>;
+  checkAgain: () => void;
+  /** Claude Code's own setup page, as the card draws its links. */
+  link: ReactNode;
+}) {
+  const { state } = setUp;
+  const pill = (label: string, onClick: () => void, focus = false) => (
+    <button
+      type="button"
+      className="button"
+      data-variant="pill"
+      data-size="sm"
+      data-plan-focus={focus ? "" : undefined}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+  if (state?.phase === "installing")
+    return (
+      <Note icon={false} testId="claude-plan-status">
+        <div role="status">
+          <p>{W.offerNotFound}</p>
+          <p className="b-plan-wait" data-waiting="">
+            {W.installing}
+          </p>
+          <p className="b-hint">{W.installingHint}</p>
+        </div>
+      </Note>
+    );
+  if (state?.phase === "unfinished")
+    return (
+      <Note icon={false} testId="claude-plan-status">
+        <div role="status">
+          <p>{W.setUpUnfinished}</p>
+          {state.cause && <p className="b-hint">{W.setUpCause(state.cause)}</p>}
+          <p className="b-hint">{state.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+        </div>
+        <div className="b-actions">
+          {state.retry && pill(W.tryAgain, setUp.start, true)}
+          {pill(W.checkAgain, checkAgain, !state.retry)}
+          {link}
+        </div>
+      </Note>
+    );
+  const offered = state?.phase === "none" && state.available;
+  return (
+    <Note icon={false} testId="claude-plan-status">
+      <div role="status">
+        <p>{W.offerNotFound}</p>
+        <p className="b-hint">{offered ? W.setUpHint : W.offerNotFoundHint}</p>
+      </div>
+      <div className="b-actions">
+        {offered ? (
+          pill(W.setUp, setUp.start, true)
+        ) : (
+          <>
+            {link}
+            {pill(W.checkAgain, checkAgain)}
+          </>
+        )}
+      </div>
+    </Note>
+  );
 }
 
 /**

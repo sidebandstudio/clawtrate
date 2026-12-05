@@ -29,7 +29,9 @@ import {
   SIGN_IN_PAGE,
   SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSetUp,
   useClaudeCodeSignIn,
+  NotFoundNote,
   useFocusStays,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
@@ -67,6 +69,7 @@ export function ClaudePlan({
   /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
   const { standing, ask, live } = useStandingMoves(openedOn);
   const signIn = useClaudeCodeSignIn(openedOn, checked);
+  const setUp = useClaudeCodeSetUp(openedOn, checked);
   // Focus on a control of the page that goes (Sign in pressed, the plan found, Check again) comes
   // back to the page's own status or its action.
   const box = useRef<HTMLDivElement>(null);
@@ -155,22 +158,23 @@ export function ClaudePlan({
             link={<Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>}
           />
         );
-      // Not found and another sign-in are states, not warnings: the state first, then in grey what
-      // to do, as where a person is stuck (the product desk's words, rule 9).
       case "not-found":
+        return (
+          <NotFoundNote
+            setUp={setUp}
+            checkAgain={checkAgain}
+            link={<Link href={SETUP_PAGE}>{W.offerSetupLink}</Link>}
+          />
+        );
+      // Another sign-in is a state, not a warning: the state first, then in grey what to do, as
+      // where a person is stuck (the product desk's words, rule 9). Words only, no button.
       case "other":
         return (
           <Note icon={false} testId="claude-plan-status">
-            <p>{check.status === "not-found" ? W.offerNotFound : W.otherSignIn}</p>
-            <p className="b-hint">
-              {check.status === "not-found" ? W.offerNotFoundHint : W.offerOtherHint}
-            </p>
+            <p>{W.otherSignIn}</p>
+            <p className="b-hint">{W.offerOtherHint}</p>
             <div className="b-actions">
-              {check.status === "not-found" ? (
-                <Link href={SETUP_PAGE}>{W.offerSetupLink}</Link>
-              ) : (
-                <Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>
-              )}
+              <Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>
               {again}
             </div>
           </Note>
