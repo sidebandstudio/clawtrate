@@ -191,19 +191,22 @@ test.describe("use an existing sign-in, each answer", () => {
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
     await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: true }),
+      W.undone("Otto", { kept: [], restored: true, throughProgram: false }),
     );
   });
 
-  test("F-644: an Undo whose apply couldn't be read back doesn't say the bot is as before", async ({
+  test("F-644: an Undo whose apply couldn't be read back doesn't say the bot is as before, and keeps Undo", async ({
     page,
   }) => {
     await existing(page, "unconfirmed");
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
-    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: false }),
+    const done = plan(page).getByTestId("claude-plan-done");
+    await expect(done).toContainText(
+      W.undone("Otto", { kept: [], restored: false, throughProgram: false }),
     );
+    // Not put back: the host still lists the move, so Undo stays.
+    await expect(done.getByRole("button", { name: W.undo })).toBeEnabled();
   });
 
   for (const [claude, said] of [
@@ -228,8 +231,11 @@ test.describe("use an existing sign-in, each answer", () => {
     await existing(page, "changed");
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
-    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: ["model"], restored: false }),
+    const done = plan(page).getByTestId("claude-plan-done");
+    await expect(done).toContainText(
+      W.undone("Otto", { kept: ["model"], restored: false, throughProgram: false }),
     );
+    // Not put back: the host still lists the move, so Undo stays.
+    await expect(done.getByRole("button", { name: W.undo })).toBeEnabled();
   });
 });

@@ -585,6 +585,11 @@ export type BotCreationState = {
    * (`deletion-pending`, #1648): that id, which Finish removing names before Create again.
    */
   pendingRemoval?: string;
+  /**
+   * Made on the person's Claude plan (#1657): Finish, once it makes the bot whole, moves it onto
+   * the plan as the Create it finishes would have.
+   */
+  onPlan?: true;
 };
 
 /** The last write to a bot's settings or an account, for the line that says how it went. */

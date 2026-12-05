@@ -35,6 +35,7 @@ import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { gatewayLine } from "./words.ts";
 import { ClearOrderConfirm, ClearOutcome, type ClearAsk } from "./ClearOrder.tsx";
 import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./settings-request.ts";
+import { ClaudePlanOffer } from "./ClaudePlanOffer.tsx";
 import { Connect } from "./Connect.tsx";
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode } from "./FastModeSwitch.tsx";
@@ -807,6 +808,14 @@ export function BotSettings({
                 </h3>
               </div>
               {page.body}
+              {/* The person's Claude plan, for this bot, beside the providers (#1657). */}
+              {page.top && (
+                <ClaudePlanOffer
+                  target={{ kind: "bot", bot }}
+                  connection={connection}
+                  announce={announce}
+                />
+              )}
               {page.foot && <div className="b-actions b-connect-foot">{page.foot}</div>}
             </>
           )}

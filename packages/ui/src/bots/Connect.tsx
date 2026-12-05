@@ -69,6 +69,8 @@ export type ConnectView = {
   foot: ReactNode;
   /** Back: what it does depends on the view. */
   onBack: () => void;
+  /** The providers' tiles, where a person chooses how to connect: nothing begun yet. */
+  top?: boolean;
 };
 
 type Where =
@@ -678,6 +680,7 @@ export function useConnect({
     return {
       title: "Connect an account",
       backLabel: "Back to accounts",
+      top: true,
       body,
       foot: admin ? null : (
         <AdminBar
