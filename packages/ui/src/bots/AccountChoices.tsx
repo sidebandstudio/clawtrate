@@ -232,15 +232,18 @@ export function AccountRow({
         <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
         {/* Its provider, then its label and who uses it: the id is on its page, not on the list
             (no machine words). */}
-        <span className="b-choice-text">
-          <span className="b-choice-title" title={name}>
-            <span className="b-choice-name">{providerName(account.provider)}</span>
+        {/* Its text and state on one line; where they don't fit, the state goes under the text. */}
+        <span className="settings-account-main">
+          <span className="b-choice-text">
+            <span className="b-choice-title" title={name}>
+              <span className="b-choice-name">{providerName(account.provider)}</span>
+            </span>
+            <span className="b-choice-sub">{part ? `${part} · ${line.users}` : line.users}</span>
           </span>
-          <span className="b-choice-sub">{part ? `${part} · ${line.users}` : line.users}</span>
-        </span>
-        <span className="settings-card-state">
-          <span className="settings-card-dot" data-tone={state.tone ?? "ok"} aria-hidden="true" />
-          {state.word}
+          <span className="settings-card-state">
+            <span className="settings-card-dot" data-tone={state.tone ?? "ok"} aria-hidden="true" />
+            {state.word}
+          </span>
         </span>
         <ChevronIcon />
       </button>

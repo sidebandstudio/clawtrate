@@ -3087,6 +3087,33 @@ button.thread-link:hover {
   padding: 14px 18px;
 }
 
+/* An account row reaches the card's edges; its hairline keeps the card's inset. */
+.b-settings .settings-accounts .settings-account-rows .b-choice {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+}
+
+.settings-account-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+  min-width: 0;
+}
+
+.settings-account-main > .b-choice-text {
+  flex: 1 1 auto;
+}
+
+.b-settings .settings-accounts .settings-account-main .b-choice-title,
+.b-settings .settings-accounts .settings-account-main .b-choice-name,
+.b-settings .settings-accounts .settings-account-main .b-choice-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .b-settings .settings-accounts .b-choice-title,
 .b-settings .settings-accounts .b-choice-title > .b-choice-name,
 .b-settings .settings-accounts .settings-card button.b-open .settings-card-text > span,
@@ -3102,10 +3129,6 @@ button.thread-link:hover {
   font-size: var(--text-sm);
   line-height: 1.4;
   color: var(--text-muted);
-}
-
-.b-settings .settings-accounts .b-choice > .settings-card-state {
-  margin-left: auto;
 }
 
 /* A row's name that opens its page, beside the switch at the row's right. */
