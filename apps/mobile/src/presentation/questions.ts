@@ -18,8 +18,10 @@ import {
   isTerminal,
   lineOf,
   readingContextOf,
+  selectLateQuestions,
   type ConnectionState,
   type GatewayStamp,
+  type LateQuestion,
   type QuestionCard,
   type QuestionOption,
   type Run,
@@ -31,7 +33,11 @@ import {
   questionNote,
   type AnsweredRow,
 } from "../../../../packages/ui/src/cards/model.ts";
-import { oldestPending, placeCards } from "../../../../packages/ui/src/cards/placement.ts";
+import {
+  coversQuestion,
+  oldestPending,
+  placeCards,
+} from "../../../../packages/ui/src/cards/placement.ts";
 import { itemTitle } from "../../../../packages/ui/src/cards/question-draft.ts";
 import { shelfMessages } from "../../../../packages/ui/src/live.ts";
 import { elsewhere } from "./composer.ts";
@@ -39,6 +45,7 @@ import type { ShownRow } from "./outbox.ts";
 
 /** A question card among the chat's rows. */
 export type QuestionRow = { kind: "question"; id: string; card: QuestionCard };
+export type LateQuestionRow = { kind: "late-question"; id: string; card: LateQuestion };
 
 /** An open ask-user call whose question the gateway doesn't send this connection (7.10). */
 export type AskedRow = {
@@ -51,7 +58,8 @@ export type AskedRow = {
   question: string;
 };
 
-export type ChatShownRow = ShownRow | QuestionRow | AskedRow;
+type RequestRow = QuestionRow | LateQuestionRow | AskedRow;
+export type ChatShownRow = ShownRow | RequestRow;
 
 export const ASKED_WORDS = {
   /** The design's note for a question on the read tier (conversation.md 7.10). */
@@ -117,23 +125,42 @@ export function withQuestions(
   transcript: Transcript,
   connection: Pick<ConnectionState, "canAnswer">,
 ): ChatShownRow[] {
-  const cards = transcript.questions;
-  const asks = askedRows(transcript, connection);
-  if (cards.length === 0 && asks.length === 0) return [...rows];
+  const lateQuestions = selectLateQuestions(transcript);
+  const pending = transcript.questions.filter((card) => card.status === "pending");
+  const lateCards = lateQuestions.filter(
+    (late) => !pending.some((card) => coversQuestion(late, card)),
+  );
+  const cards = transcript.questions.filter(
+    (card) => card.status === "pending" || !lateCards.some((late) => coversQuestion(late, card)),
+  );
+  const asks = askedRows(transcript, connection).filter(
+    (ask) => !lateCards.some((late) => late.toolCallId === ask.id),
+  );
+  if (cards.length === 0 && asks.length === 0 && lateCards.length === 0) return [...rows];
   const row = (card: QuestionCard): QuestionRow => ({ kind: "question", id: card.id, card });
+  const lateRow = (card: LateQuestion): LateQuestionRow => ({
+    kind: "late-question",
+    id: card.id,
+    card,
+  });
 
   // In place of the ask-user call's line, where history shows it.
-  const inLine = new Map<number, QuestionRow | AskedRow>();
+  const inLine = new Map<number, RequestRow>();
+  const placed = new Set<string>();
   rows.forEach((each, index) => {
     if (each.kind !== "action") return;
-    const left = cards.filter((card) => ![...inLine.values()].some((r) => r.id === card.id));
+    const left = cards.filter((card) => !placed.has(card.id));
     const card = askedBy(left, each.id, transcript.sessionKey);
+    const late = lateCards.find((late) => late.toolCallId === each.id && !placed.has(late.id));
     const ask = asks.find((asked) => asked.id === each.id);
-    if (card) inLine.set(index, row(card));
-    else if (ask) inLine.set(index, ask);
+    const request = card ? row(card) : late ? lateRow(late) : ask;
+    if (request) {
+      placed.add(request.id);
+      inLine.set(index, request);
+    }
   });
-  const placed = new Set([...inLine.values()].map((each) => each.id));
   const rest = cards.filter((card) => !placed.has(card.id));
+  const lateRest = lateCards.filter((card) => !placed.has(card.id));
   const placement = placeCards(
     {
       runs: transcript.runs,
@@ -143,17 +170,22 @@ export function withQuestions(
       interSession: [],
     },
     NO_CALLS,
+    [],
+    lateRest,
   );
-  const byId = new Map(rest.map((card) => [card.id, card]));
-  const rowsOf = (refs: ReadonlyArray<{ id: string }>) =>
+  const byId = new Map<string, RequestRow>([
+    ...rest.map((card) => [card.id, row(card)] as const),
+    ...lateRest.map((card) => [card.id, lateRow(card)] as const),
+  ]);
+  const rowsOf = (refs: ReadonlyArray<{ id: string }>): RequestRow[] =>
     refs.flatMap((ref) => {
-      const card = byId.get(ref.id);
-      return card ? [row(card)] : [];
+      const request = byId.get(ref.id);
+      return request ? [request] : [];
     });
 
   // After the message that started the run: its bubble, or the note under it.
-  const after = new Map<number, QuestionRow[]>();
-  const trailing: Array<QuestionRow | AskedRow> = [];
+  const after = new Map<number, RequestRow[]>();
+  const trailing: RequestRow[] = [];
   for (const [itemId, refs] of placement.afterItem) {
     let at = -1;
     rows.forEach((each, index) => {
@@ -247,7 +279,10 @@ export function settledNote(
   card: QuestionCard,
   run: Pick<Run, "state" | "outcomeKnown"> | undefined,
 ): string {
-  if (card.status === "closed" && !(run && isTerminal(run.state) && run.outcomeKnown))
+  if (
+    card.status === "expired" ||
+    (card.status === "closed" && !(run && isTerminal(run.state) && run.outcomeKnown))
+  )
     return CLOSED_UNKNOWN;
   return questionNote(card, run);
 }

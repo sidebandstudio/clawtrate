@@ -1,4 +1,5 @@
 import {
+  actionWords,
   taskWithoutQuietLines,
   updateNoticeScope,
   type Bot,
@@ -44,12 +45,15 @@ export function conversationRows(
       key: task.key,
       bot,
       nested: index !== 0,
-      preview: taskWithoutQuietLines(
-        task,
-        state.transcripts[task.key],
-        scope,
-        state.quietTails?.[task.key],
-      ).preview,
+      preview:
+        row.state === "waiting"
+          ? actionWords.PHRASES.waitingForYou
+          : taskWithoutQuietLines(
+              task,
+              state.transcripts[task.key],
+              scope,
+              state.quietTails?.[task.key],
+            ).preview,
       selected: task.key === selectedKey,
     })),
   );
