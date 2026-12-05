@@ -41,6 +41,7 @@ export function WithDrafts({
 }) {
   const parts = splitDrafts(text);
   if (parts.length === 1 && parts[0]!.type === "text") return <>{bubble(text, true)}</>;
+  // Each stretch of the bot's words as it stands in the message: nothing trimmed or changed.
   const first = parts.findIndex((part) => part.type === "text" && part.text.trim());
   return (
     <>
@@ -48,7 +49,7 @@ export function WithDrafts({
         part.type === "draft" ? (
           <DraftCard key={index} draft={part.draft} messageId={messageId} />
         ) : part.text.trim() ? (
-          <Fragment key={index}>{bubble(part.text.trim(), index === first)}</Fragment>
+          <Fragment key={index}>{bubble(part.text, index === first)}</Fragment>
         ) : null,
       )}
     </>

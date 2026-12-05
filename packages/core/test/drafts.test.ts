@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DRAFT_DISCARD_EMOJI,
   draftDiscarded,
+  drawsDraftCard,
   draftFoldedName,
   draftHead,
   draftLength,
@@ -48,7 +49,8 @@ describe("drafts in a reply", () => {
   it("makes a marked reply a draft of its kind, and keeps the words around it outside", () => {
     const parts = splitDrafts(`Here's one that agrees with her.\n\n${REPLY}\n\nWant it shorter?`);
     expect(parts.map((part) => part.type)).toEqual(["text", "draft", "text"]);
-    expect(parts[0]).toEqual({ type: "text", text: "Here's one that agrees with her.\n" });
+    // Each is the exact substring of the message around the block's own lines.
+    expect(parts[0]).toEqual({ type: "text", text: "Here's one that agrees with her.\n\n" });
     expect(parts[2]).toEqual({ type: "text", text: "\nWant it shorter?" });
     expect((parts[1] as { draft: Draft }).draft).toEqual({
       kind: "reply",
@@ -121,6 +123,10 @@ describe("drafts in a reply", () => {
 
   it("leaves a nested or oversized block, or an oversized field, as ordinary text", () => {
     plain("Draft post\nDraft post\nShipped it.\nEnd draft");
+    // A line that only begins like an opening counts for nesting: a refused outer opening still
+    // holds the inner one, and all of it is text.
+    plain(`Draft post for ${"X".repeat(201)}\nDraft post\nShipped it.\nEnd draft`);
+    plain("Draft tweet for X\nDraft post\nShipped it.\nEnd draft");
     plain(`Draft post\n${"a".repeat(MAX_DRAFT_BYTES)}\nEnd draft`);
     plain(`Draft post for ${"X".repeat(201)}\nShipped it.\nEnd draft`);
     plain(`Draft reply\nIn reply to Rin\n> ${"q".repeat(2049)}\nHello\nEnd draft`);
@@ -145,6 +151,46 @@ describe("drafts in a reply", () => {
     expect(parts.map((part) => part.type)).toEqual(["draft", "text", "draft"]);
   });
 
+  it("returns a message with no line that begins like an opening as that very string", () => {
+    for (const text of [
+      "Nothing here.",
+      "",
+      "A Draft post mid-line.\nEnd draft",
+      "x".repeat(20_000),
+    ]) {
+      const parts = splitDrafts(text);
+      expect(parts).toHaveLength(1);
+      expect((parts[0] as { text: string }).text).toBe(text);
+    }
+  });
+
+  it("keeps the text around a draft byte for byte, indentation and line breaks included", () => {
+    const before = "Here:\r\n\n";
+    const after = "\n    [an example](https://example.com)\n\n  trailing  ";
+    const parts = splitDrafts(`${before}Draft post\nShipped.\nEnd draft\n${after}`);
+    expect(parts).toEqual([
+      { type: "text", text: before },
+      expect.objectContaining({ type: "draft" }),
+      { type: "text", text: after },
+    ]);
+  });
+
+  it("reads any message in time linear in its length", () => {
+    const long = 20_000;
+    const shapes = [
+      `a${" ".repeat(long - 2)}b`,
+      `${"x \t".repeat(long / 3)}\nEnd draft`,
+      "Draft \t  \n".repeat(long / 10),
+      `${"Draft post for X  \t\n".repeat(long / 40)}End draft`,
+      `Draft post for ${" ".repeat(long)}x\nEnd draft`,
+      `**Draft post for ${"*".repeat(long)}\nEnd draft`,
+      `Draft reply\nIn reply to ${"( @a".repeat(long / 4)})\nHi\nEnd draft`,
+    ];
+    const started = Date.now();
+    for (let n = 0; n < 200; n += 1) splitDrafts(shapes[n % shapes.length]!);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it("reads a text with nothing marked as one text part", () => {
     plain("Nothing here.\nEnd draft");
     plain("");
@@ -164,6 +210,13 @@ describe("a draft card's words", () => {
     expect(draftFoldedName(only("Draft post for Bluesky\nHi\nEnd draft"))).toBe("post on Bluesky");
   });
 
+  it("looks a place up only among the places it names, never on an object", () => {
+    for (const place of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const draft = only(`Draft post for ${place}\nHi\nEnd draft`);
+      expect(draftLength(draft)).toBeNull();
+    }
+  });
+
   it("counts characters only where the place has a limit, as the place counts them", () => {
     expect(draftLength(reply)).toEqual({ used: 64, limit: 280 });
     expect(draftLength(email)).toBeNull();
@@ -180,6 +233,16 @@ describe("a draft card's words", () => {
       used: 4,
       limit: 300,
     });
+  });
+});
+
+describe("a message that draws a draft card", () => {
+  it("is a bot's, drawn whole, holding a draft: nothing else draws one or hides its badge", () => {
+    const text = "Draft post\nShipped.\nEnd draft";
+    expect(drawsDraftCard({ role: "assistant", text })).toBe(true);
+    expect(drawsDraftCard({ role: "user", text })).toBe(false);
+    expect(drawsDraftCard({ role: "assistant", text, cut: { itemId: "i" } })).toBe(false);
+    expect(drawsDraftCard({ role: "assistant", text: "No draft here." })).toBe(false);
   });
 });
 

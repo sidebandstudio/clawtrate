@@ -1943,7 +1943,7 @@ test("F-066 F-283 F-067: on a real turn of a progress bubble and a final one, ea
   await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
 });
 
-test("a bot's draft for somewhere else is a card; discarded, it stays folded when the conversation is opened again", async ({
+test("F-669: a bot's draft for somewhere else is a card; discarded, it stays folded when the conversation is opened again", async ({
   page,
 }) => {
   await openShell(page);

@@ -10,6 +10,7 @@
 
 import {
   actionWords,
+  drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
   callsOf,
@@ -1041,12 +1042,8 @@ function GroupView({
                   : null
               }
             >
-              {ref.cut ? (
-                <Bubble title={ref.title}>
-                  <CutMarkdown text={ref.text} cut={ref.cut} />
-                </Bubble>
-              ) : (
-                // Whole, its drafts are cards between bubbles of the bot's own words.
+              {drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+                // Its drafts are cards between bubbles of the bot's own words.
                 <WithDrafts
                   text={ref.text}
                   messageId={ref.messageId ?? null}
@@ -1056,6 +1053,10 @@ function GroupView({
                     </Bubble>
                   )}
                 />
+              ) : (
+                <Bubble title={ref.title}>
+                  <CutMarkdown text={ref.text} cut={ref.cut} />
+                </Bubble>
               )}
               <CutNotice text={ref.text} cut={ref.cut} />
               {ref.pictures && <BubblePictures pictures={ref.pictures} />}

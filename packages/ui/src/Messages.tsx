@@ -7,7 +7,7 @@
 
 import {
   DRAFT_DISCARD_EMOJI,
-  holdsDraft,
+  drawsDraftCard,
   MAX_OUTBOX,
   namesOutgoing,
   type OutgoingMessage,
@@ -689,9 +689,10 @@ function Reactions({ message }: { message: MessageRef }) {
   const bridge = useBridge();
   if (!env) return null;
   const messageId = message.messageId;
-  // A draft's card shows its discard reaction as its state, not as a badge.
+  // A draft's card shows its discard reaction as its state, not as a badge; only where it draws.
+  const card = drawsDraftCard(message);
   const list = (env.transcript.reactions?.[messageId] ?? []).filter(
-    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !holdsDraft(message.text),
+    (reaction) => reaction.emoji !== DRAFT_DISCARD_EMOJI || !card,
   );
   if (list.length === 0) return null;
   return (

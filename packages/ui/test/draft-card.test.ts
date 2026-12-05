@@ -4,7 +4,17 @@
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import {
+  DRAFT_DISCARD_EMOJI,
+  splitDrafts,
+  type ClawtrateBridge,
+  type Draft,
+  type Transcript,
+} from "@clawtrate/core";
+import { BridgeProvider } from "../src/bridge.tsx";
 import { WithDrafts } from "../src/cards/DraftCard.tsx";
+import { Markdown } from "../src/Markdown.tsx";
+import { MessageProvider, MessageUnit } from "../src/Messages.tsx";
 
 // "Show commands" reads the device's storage, which a markup render has none of: off, as by default.
 vi.mock("../src/preferences.ts", async (original) => ({
@@ -26,9 +36,9 @@ describe("a draft in a reply", () => {
     const html = draw(
       "Here's one.\n\nDraft reply for X\n\nIn reply to Rin (@rin)\n\n> The post.\n\nFair.\n\nEnd draft\n\nShorter?",
     );
-    expect(html.indexOf('<p class="bubble">Here&#x27;s one.</p>')).toBe(0);
+    expect(html.indexOf('<p class="bubble">Here&#x27;s one.\n\n</p>')).toBe(0);
     expect(html).toMatch(/<section class="card draft-card"[^>]*data-kind="reply"/);
-    expect(html.trimEnd().endsWith('<p class="bubble">Shorter?</p>')).toBe(true);
+    expect(html.endsWith('<p class="bubble">\nShorter?</p>')).toBe(true);
     expect(html).not.toContain("End draft");
     expect(html).toContain('<div class="draft-text" data-testid="draft-text">Fair.</div>');
   });
@@ -65,5 +75,75 @@ describe("a draft in a reply", () => {
     const html = draw("Draft post\n\nShipped.\n\nEnd draft");
     expect(html).toContain('data-testid="draft-copy"');
     expect(html).not.toContain('data-testid="draft-discard"');
+  });
+
+  it("hands the bot's words to Markdown exactly as they stand in the message", () => {
+    const before = "Like this:\n\n";
+    const after = "\n\n    [an example](https://example.com)\n";
+    const given: string[] = [];
+    const html = renderToStaticMarkup(
+      createElement(WithDrafts, {
+        text: `${before}Draft post\nShipped.\nEnd draft\n${after}`,
+        messageId: null,
+        bubble: (words: string): ReactNode => (
+          given.push(words),
+          createElement(Markdown, { text: words })
+        ),
+      }),
+    );
+    expect(given).toEqual([before, after]);
+    // An indented example after a draft stays code, not a link.
+    expect(html).toContain("<pre><code>[an example](https://example.com)\n</code></pre>");
+    expect(html).not.toMatch(/<a\b/);
+  });
+
+  it("shows exactly the text Copy copies, what Markdown would hide included", () => {
+    const text = "Draft post\nSee you <!-- not hidden --> at six.\nEnd draft";
+    const draft = (splitDrafts(text)[0] as { draft: Draft }).draft;
+    expect(draft.body).toBe("See you <!-- not hidden --> at six.");
+    const shown = /<div class="draft-text" data-testid="draft-text">([^<]*)<\/div>/.exec(
+      draw(text),
+    );
+    const unescaped = shown![1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    expect(unescaped).toBe(draft.body);
+  });
+});
+
+describe("the discard reaction's badge", () => {
+  const badges = (role: "user" | "assistant", text: string, cut?: { itemId: string }) =>
+    renderToStaticMarkup(
+      createElement(
+        BridgeProvider,
+        { bridge: {} as ClawtrateBridge },
+        createElement(
+          MessageProvider,
+          {
+            env: {
+              taskKey: "agent:otto:main",
+              transcript: {
+                items: [],
+                outbox: [],
+                runs: [],
+                reactions: { m1: [{ emoji: DRAFT_DISCARD_EMOJI, count: 1, mine: true }] },
+              } as unknown as Transcript,
+              botName: "Otto",
+              canWrite: false,
+              connected: true,
+              openThread: () => {},
+              announce: () => {},
+            },
+          },
+          createElement(MessageUnit, { message: { messageId: "m1", role, text, cut } }, null),
+        ),
+      ),
+    );
+  const marked = "Draft post\nShipped.\nEnd draft";
+
+  it("is hidden only under a message that draws a draft card", () => {
+    expect(badges("assistant", marked)).not.toContain('data-testid="reaction"');
+    // A person's own message, a bot's cut short, or one with no draft: no card, so the badge shows.
+    expect(badges("user", marked)).toContain('data-testid="reaction"');
+    expect(badges("assistant", marked, { itemId: "i" })).toContain('data-testid="reaction"');
+    expect(badges("assistant", "Nothing marked.")).toContain('data-testid="reaction"');
   });
 });
