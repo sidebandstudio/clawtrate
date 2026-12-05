@@ -32,7 +32,7 @@ import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
-import { READS_STORE } from "./reads-store.ts";
+import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
@@ -116,6 +116,7 @@ let runtime: Runtime | null = null;
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
+  removeLegacyConversationSettings();
   const {
     host,
     createSetupSocket,
@@ -154,6 +155,10 @@ export function startRuntime(): Runtime {
     if (
       gateways.status().busy &&
       (command.type === "connect" ||
+        ((command.type === "retry" ||
+          command.type === "suspend" ||
+          command.type === "requestAccess") &&
+          command.stamp !== undefined) ||
         command.type === "sendMessage" ||
         command.type === "sendSetupMessage" ||
         command.type === "createTask" ||

@@ -90,6 +90,7 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
+  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
   refuseWindows,
@@ -1672,9 +1673,10 @@ export async function start(
           !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
       ),
     );
+    // The iPhone check proves its stand-in this way; the hosted T3 Code check, the real one.
     if (
-      !inst.name?.startsWith("ios-") ||
-      !options.t3CodeSignIn ||
+      !mayTrustCheckName(inst.name) ||
+      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
       !options.iosT3ProofCa ||
       !origin ||
       origin.protocol !== "https:" ||

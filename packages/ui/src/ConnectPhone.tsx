@@ -21,6 +21,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ALLOWED_WORDS, DeviceRequestSheet } from "./DeviceApproval.tsx";
 import { gatewayTitle } from "./format.ts";
+import { ChevronIcon } from "./icons.tsx";
 import {
   followedOf,
   followPhoneCode,
@@ -71,7 +72,8 @@ export const APPROVED_ELSEWHERE_LINE =
   "A device was approved while this code was shown, so the code isn't shown any more.";
 export const MISMATCH_LINE =
   "The gateway's answer didn't agree with its own code, so no code is shown.";
-export const REMOVE_FAILED_LINE = "Clawtrate couldn't remove it. Remove it in Settings, Machines.";
+export const REMOVE_FAILED_LINE =
+  "Clawtrate couldn't remove it. Remove it in Settings, Computer, Paired devices.";
 
 const ADDRESS_WORDS: Record<PhoneCode["address"]["kind"], string> = {
   tailscale: "a Tailscale name",
@@ -121,7 +123,7 @@ const phoneStampOf = (connection: {
   hello: connection.hello,
 });
 
-/** Settings, Gateway: the button, on a host that makes codes, for a device with admin. */
+/** Settings › Gateway: the row, on a host that makes codes, for a device with admin. */
 export function ConnectPhoneButton() {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
@@ -134,12 +136,13 @@ export function ConnectPhoneButton() {
   )
     return null;
   return (
-    <>
-      <button type="button" className="button" onClick={() => setOpen(true)}>
-        Connect a phone
+    <div>
+      <button type="button" className="b-open" onClick={() => setOpen(true)}>
+        <span>Connect a phone</span>
+        <ChevronIcon />
       </button>
       {open && <ConnectPhoneDialog onClose={() => setOpen(false)} />}
-    </>
+    </div>
   );
 }
 

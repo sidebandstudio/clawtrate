@@ -4,7 +4,16 @@
 // that nothing goes to T3 Code's address from the app. Dark at 1440 px and phone width, and light
 // once. Every value is made up.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  hold,
+  openFixture,
+  OTTO_DISK,
+  release,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 const ADDRESS = "https://code.example.net/mcp";
@@ -24,12 +33,12 @@ async function keepOpened(page: Page) {
 const opened = (page: Page) =>
   page.evaluate(() => (window as unknown as { opened: string[] }).opened);
 
-/** Settings, on Gateway, with the T3 Code part in view. */
+/** Settings › Gateway › T3 Code. */
 async function t3Part(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  if ((page.viewportSize()?.width ?? 1440) < 688)
-    await settings.getByRole("button", { name: /^Gateway/ }).click();
+  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+  await settings.getByRole("button", { name: /^T3 Code/ }).click();
   const part = settings.getByTestId("t3-connect");
   await expect(part.getByTestId("t3-state")).not.toHaveText("Reading…");
   await part.scrollIntoViewIfNeeded();
@@ -64,6 +73,13 @@ const PICTURES = [
     press: true,
   },
   {
+    name: "elsewhere",
+    query: `${ADMIN}&t3=elsewhere`,
+    state: "Couldn't reach T3 Code at this address",
+    title: "on another computer, the field with its line",
+    press: true,
+  },
+  {
     name: "update",
     query: `${ADMIN}&t3=old`,
     state: "OpenClaw needs an update for this",
@@ -75,7 +91,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
     for (const picture of PICTURES)
-      test(`F-482: T3 Code ${picture.state.toLowerCase()}`, async ({ page }) => {
+      test(`F-482: T3 Code ${picture.title ?? picture.state.toLowerCase()}`, async ({ page }) => {
         await keepOpened(page);
         await openFixture(page, picture.query, "dark");
         const part = await t3Part(page);
@@ -136,6 +152,31 @@ test.describe("behaviour", () => {
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
   });
 
+  test("F-482: a press while the page's own read is still out connects once that read lands", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    // The Gateway's row has read T3 Code's state; the page's own read is held.
+    const row = settings.getByRole("button", { name: /^T3 Code/ });
+    await expect(row).toContainText("Not connected");
+    await hold(page);
+    await row.click();
+    const part = settings.getByTestId("t3-connect");
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByRole("button", { name: "Connecting…" })).toBeVisible();
+    expect(await sent(page, ["connectT3Code"])).toEqual([]);
+    await release(page);
+    await expect(part.getByTestId("t3-state")).toHaveText("On for every bot until you approve");
+    // One press, sent once the read is in, with the offered address marked as remembered.
+    expect(await sent(page, ["connectT3Code"])).toEqual([
+      expect.objectContaining({ address: ADDRESS, remembered: true }),
+    ]);
+    await expect(part.getByRole("alert")).toHaveCount(0);
+  });
+
   test("F-482: Cancel switches the server off again", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=pending`, "dark");
     const part = await t3Part(page);
@@ -173,6 +214,25 @@ test.describe("behaviour", () => {
     );
     await expect(field).toBeFocused();
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
+  });
+
+  test("F-482: a gateway on another computer where the address tried didn't connect: the field holds it, one line, and a typed address connects", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Couldn't reach T3 Code at this address");
+    await expect(
+      part.getByText("Enter the address of T3 Code on the gateway's computer."),
+    ).toBeVisible();
+    const field = part.getByRole("textbox", { name: "T3 Code's MCP URL" });
+    await expect(field).toHaveValue("https://gateway.example.net/mcp");
+    expect(await opened(page)).toEqual([]);
+    await field.fill(ADDRESS);
+    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await expect.poll(() => opened(page)).toEqual([LINK]);
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
   });
 
   test("F-482: a Connect that fails keeps the address the person typed", async ({ page }) => {
@@ -240,8 +300,7 @@ test.describe("behaviour", () => {
 
   test("F-482: a read that fails says so once, with Try again alone", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=readfails`, "dark");
-    await page.keyboard.press("ControlOrMeta+,");
-    const part = page.getByRole("dialog", { name: "Settings" }).getByTestId("t3-connect");
+    const part = await t3Part(page);
     await expect(part.getByTestId("t3-state")).toHaveText("Couldn't read");
     await expect(part.getByRole("button")).toHaveText(["Try again"]);
   });

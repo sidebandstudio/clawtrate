@@ -3,15 +3,13 @@
   - navigation "Settings":
     - heading "Settings" [level=2]
     - button "Close settings"
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - status
 - region "Conversation":
   - status "Reconnecting in 4s · showing saved messages":

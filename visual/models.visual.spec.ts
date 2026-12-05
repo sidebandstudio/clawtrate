@@ -11,12 +11,25 @@ type Scene = { name: string; query: string; ready: (page: Page) => Promise<void>
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
-/** Settings, on OpenClaw, which opens on Models. */
+/** Settings › Accounts › Default model. */
 async function models(page: Page) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "OpenClaw", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "OpenClaw", level: 3 })).toBeVisible();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+  // A label step left open comes back first: a label and Done finish it, back to the list.
+  const row = settings.getByRole("button", { name: /^Default model/ });
+  const label = settings.getByRole("textbox", { name: "Label" });
+  await expect(row.or(label).first()).toBeVisible();
+  if (await label.isVisible()) {
+    await label.fill("Notes");
+    await settings.getByRole("button", { name: "Done" }).click();
+  }
+  await row.click();
+  await expect(settings.getByRole("heading", { name: "Default model", level: 3 })).toBeVisible();
+  // The page has come to rest: a click during its slide would scroll it anywhere.
+  await settings
+    .locator(".b-view")
+    .evaluate((view) => Promise.all(view.getAnimations().map((each) => each.finished)));
 }
 
 /** Models, after choosing another default model: the line with Put back. */

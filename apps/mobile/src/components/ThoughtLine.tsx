@@ -1,9 +1,8 @@
 import { actionWords, type Thought } from "@clawtrate/core";
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { thoughtRaw } from "../../../../packages/ui/src/actions/raw-content.ts";
 import { useView, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
-import { DetailContext } from "../conversation-details.ts";
 import { rawShown } from "../presentation/action-details.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -72,7 +71,6 @@ export function ThoughtLine({
   onToggle: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const { commands } = useContext(DetailContext);
   const { thought } = row;
   const [open, setOpen] = useView<boolean>(
     cards.thoughtScope,
@@ -122,7 +120,7 @@ export function ThoughtLine({
               {segment.text}
             </Txt>
           ))}
-          {commands && <RawDisclosure thought={thought} cards={cards} onToggle={onToggle} />}
+          <RawDisclosure thought={thought} cards={cards} onToggle={onToggle} />
         </View>
       )}
     </View>

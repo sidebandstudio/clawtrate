@@ -27,6 +27,7 @@ import {
   MAX_T3_HASH_CHARS,
   MAX_T3_LINK_CHARS,
 } from "./state-bounds.ts";
+import { loopbackHost } from "./gateway-url.ts";
 
 type RawRecord = Record<string, unknown>;
 const rec = (value: unknown): RawRecord =>
@@ -49,7 +50,7 @@ export function atT3sOwnPort(url: string): boolean {
   try {
     const parsed = new URL(url);
     const port = parsed.port === "" ? (parsed.protocol === "https:" ? "443" : "80") : parsed.port;
-    const local = isLoopback(parsed.hostname) || parsed.hostname === "0.0.0.0";
+    const local = loopbackHost(parsed.hostname);
     return local && port === new URL(T3_USUAL_ADDRESS).port;
   } catch {
     return false;
@@ -95,15 +96,59 @@ export function t3Address(text: string): { url: string } | { problem: T3AddressP
   const href = url.toString();
   if (href.length > MAX_T3_ADDRESS_CHARS) return { problem: "too-long" };
   if (url.protocol === "https:") return { url: href };
-  if (url.protocol === "http:" && isLoopback(url.hostname)) return { url: href };
+  if (url.protocol === "http:" && loopbackHost(url.hostname)) return { url: href };
   return { problem: url.protocol === "http:" ? "not-secure" : "not-an-address" };
 }
 
-function isLoopback(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  if (host === "localhost" || host === "[::1]") return true;
-  const parts = host.split(".");
-  return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part));
+/**
+ * The one address a press uses on a gateway not known to be on this computer, chosen before
+ * anything is written: the one the person typed for this press; else the one a sign-in last worked
+ * at; else T3 Code published beside the gateway, `https://<the host the app reaches it at>/mcp`
+ * (`inferred`). Never at loopback; null when none is left. `retry` is what the field holds if the
+ * press doesn't connect: the address tried, or after a remembered one, the inferred one. An
+ * address with no path is T3 Code's page: its `/mcp` is used.
+ */
+export function t3AddressAway(
+  typed: string | null,
+  worked: string | null,
+  gatewayHost: string,
+): { url: string; inferred: boolean; retry: string } | null {
+  const usable = (text: string | null) => {
+    const checked = text === null ? null : t3Address(text);
+    if (!checked || "problem" in checked) return null;
+    const url = new URL(checked.url);
+    if (loopbackHost(url.hostname)) return null;
+    return url.pathname === "/" ? `${url.protocol}//${url.host}/mcp` : checked.url;
+  };
+  const inferred = gatewayHost === "" ? null : usable(`https://${gatewayHost}/mcp`);
+  const own = usable(typed);
+  if (own) return { url: own, inferred: false, retry: own };
+  const kept = usable(worked);
+  if (kept) return { url: kept, inferred: false, retry: inferred ?? kept };
+  return inferred ? { url: inferred, inferred: true, retry: inferred } : null;
+}
+
+/** T3 Code's sign-in page, on the origin it was asked at (`McpOAuth.ts`'s authorization endpoint). */
+const T3_AUTHORIZE_PATH = "/oauth/mcp/authorize";
+
+/**
+ * Whether a sign-in link sends a browser on another computer to the server the gateway reached: T3
+ * Code builds its link from the address it was asked at, so its origin is that address's, and it
+ * is never at loopback. For an inferred address the link is T3 Code's own page, not another
+ * service on that host.
+ */
+export function t3LinkAt(link: string, address: string, inferred: boolean): boolean {
+  try {
+    const at = new URL(link);
+    const asked = new URL(address);
+    return (
+      `${at.protocol}//${at.host}` === `${asked.protocol}//${asked.host}` &&
+      !loopbackHost(at.hostname) &&
+      (!inferred || at.pathname === T3_AUTHORIZE_PATH)
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**

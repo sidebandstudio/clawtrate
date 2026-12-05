@@ -2,7 +2,7 @@
 - dialog "Settings":
   - region "Check-ins":
     - button "Close settings"
-    - button "Back to settings"
+    - button "Back to General"
     - heading "Check-ins" [level=3]
     - paragraph: A bot that checks in gets a turn on a schedule to look for anything that needs you. The gateway can skip a scheduled attempt.
     - button "Refresh"
