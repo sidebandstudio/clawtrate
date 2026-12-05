@@ -26,14 +26,20 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
   type LayoutRectangle,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
+import {
+  DESKTOP_WORDS,
+  desktopAccountLabel,
+  desktopSignInBody,
+} from "../../../../packages/ui/src/work/desktop-words.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { fileConnection } from "../task-files.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import type { DesktopKeys } from "./DesktopPicture.tsx";
 import { KeyboardIcon } from "./icons.tsx";
@@ -47,9 +53,9 @@ const FIRST_FRAME_MS = 15_000;
 const words: Record<DesktopPane["status"], string> = {
   unknown: "",
   checking: "Checking",
-  off: "Not set up",
-  "setting-up": "Setting up",
-  "sign-in": "Sign in",
+  off: DESKTOP_WORDS.off,
+  "setting-up": DESKTOP_WORDS.settingUp,
+  "sign-in": DESKTOP_WORDS.needsLogin,
   connecting: "Connecting",
   live: "Awake",
   unreachable: "Can't reach it",
@@ -84,13 +90,19 @@ function StateWord({ word, reduce }: { word: string; reduce: boolean }) {
 }
 
 function SignIn({
+  name,
   asks,
   refused,
+  stack,
   submit,
+  defer,
 }: {
+  name: string;
   asks: DesktopPane["asks"];
   refused: boolean;
+  stack: boolean;
   submit: (username: string, password: string) => void;
+  defer: () => void;
 }) {
   const { c, scheme } = useTheme();
   const username = useRef("");
@@ -99,10 +111,10 @@ function SignIn({
   const pass = useRef<ComponentRef<typeof TextInput>>(null);
   const nameInput = useRef<ComponentRef<typeof TextInput>>(null);
   const signIn = () => {
-    const name = username.current.trim();
+    const account = username.current.trim();
     const secret = password.current;
-    if (!secret || (asks === "account" && !name)) return;
-    const long = [name, secret].some((text) => utf8Bytes(text).length > MAX_SIGN_IN_BYTES);
+    if (!secret || (asks === "account" && !account)) return;
+    const long = [account, secret].some((text) => utf8Bytes(text).length > MAX_SIGN_IN_BYTES);
     setTooLong(long);
     if (long) return;
     nameInput.current?.clear();
@@ -110,60 +122,90 @@ function SignIn({
     username.current = "";
     password.current = "";
     Keyboard.dismiss();
-    submit(name, secret);
+    submit(account, secret);
   };
   const field = [
     styles.field,
     { borderColor: c.border, color: c.text, backgroundColor: c["bg-inset"] },
   ];
+  const accountLabel = desktopAccountLabel(name);
   return (
     <View style={styles.form}>
+      <Txt color="text-muted" testID="phone-computer-sign-in-why">
+        {desktopSignInBody(name, asks !== "account")}
+      </Txt>
       {asks === "account" && (
+        <View style={styles.fieldGroup}>
+          <Txt size={S["text-sm"]} testID="phone-computer-name-label">
+            {accountLabel}
+          </Txt>
+          <TextInput
+            ref={nameInput}
+            testID="phone-computer-name"
+            accessibilityLabel={accountLabel}
+            placeholder={DESKTOP_WORDS.accountHint}
+            placeholderTextColor={c["text-faint"]}
+            autoCapitalize="none"
+            autoCorrect={false}
+            spellCheck={false}
+            keyboardAppearance={scheme}
+            returnKeyType="next"
+            onChangeText={(text) => {
+              username.current = text;
+              setTooLong(false);
+            }}
+            onSubmitEditing={() => pass.current?.focus()}
+            style={field}
+          />
+        </View>
+      )}
+      <View style={styles.fieldGroup}>
+        <Txt size={S["text-sm"]} testID="phone-computer-password-label">
+          {DESKTOP_WORDS.password}
+        </Txt>
         <TextInput
-          ref={nameInput}
-          testID="phone-computer-name"
-          accessibilityLabel="Name"
-          placeholder="Name"
-          placeholderTextColor={c["text-faint"]}
+          ref={pass}
+          testID="phone-computer-password"
+          accessibilityLabel={DESKTOP_WORDS.password}
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
           keyboardAppearance={scheme}
-          returnKeyType="next"
+          secureTextEntry
+          returnKeyType="go"
           onChangeText={(text) => {
-            username.current = text;
+            password.current = text;
             setTooLong(false);
           }}
-          onSubmitEditing={() => pass.current?.focus()}
+          onSubmitEditing={signIn}
           style={field}
         />
-      )}
-      <TextInput
-        ref={pass}
-        testID="phone-computer-password"
-        accessibilityLabel="Password"
-        placeholder="Password"
-        placeholderTextColor={c["text-faint"]}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        keyboardAppearance={scheme}
-        secureTextEntry
-        returnKeyType="go"
-        onChangeText={(text) => {
-          password.current = text;
-          setTooLong(false);
-        }}
-        onSubmitEditing={signIn}
-        style={field}
-      />
+      </View>
       {refused && (
-        <Txt color="danger" testID="phone-computer-refused">
-          Sign-in refused
+        <Txt color="danger" accessibilityRole="alert" testID="phone-computer-refused">
+          {DESKTOP_WORDS.accountRefused}
         </Txt>
       )}
       {tooLong && <Txt color="danger">Name or password is too long</Txt>}
-      <Button label="Sign in" testID="phone-computer-sign-in" onPress={signIn} variant="primary" />
+      <View style={[styles.formFoot, stack && styles.stackedFoot]}>
+        <Button
+          label={DESKTOP_WORDS.notNow}
+          testID="phone-computer-not-now"
+          onPress={() => {
+            Keyboard.dismiss();
+            defer();
+          }}
+          variant="quiet"
+          style={styles.formButton}
+        />
+        <Button
+          label={DESKTOP_WORDS.signIn}
+          testID="phone-computer-sign-in"
+          onPress={signIn}
+          variant="primary"
+          style={[styles.formButton, stack && styles.trailingButton]}
+        />
+      </View>
     </View>
   );
 }
@@ -276,11 +318,12 @@ export function TaskComputer({
   opened: GatewayStamp;
   taskKey: string;
   onExpanded: (full: boolean) => void;
-  children: (row: ReactNode, signIn: ReactNode) => ReactNode;
+  children: (row: ReactNode, signIn: ReactNode, scrollRow: boolean) => ReactNode;
 }) {
   const { c, scheme } = useTheme();
   const { send, session, client, redact } = useRuntime();
   const safe = useSafeAreaInsets();
+  const stack = stacked(useWindowDimensions().fontScale);
   const reduce = useReduceMotion(true);
   const inFront = useInFront(true);
   const online = fileConnection(state, opened) !== null;
@@ -301,6 +344,8 @@ export function TaskComputer({
     [],
   );
   const status = failed ? "unreachable" : desktop.status;
+  const [notNow, setNotNow] = useState(false);
+  if (notNow && status !== "sign-in") setNotNow(false);
   const open = inFront && online && (status === "connecting" || status === "live") && n !== 0;
   const live = open && status === "live" && painted === n;
   const stage = useRef<ComponentRef<typeof View>>(null);
@@ -413,14 +458,18 @@ export function TaskComputer({
   }, [failedPicture, waitingForFrame]);
 
   const word =
-    computerWorking(state.transcripts) && (live || status === "same-computer")
-      ? "Working"
-      : status === "live" && !live
-        ? words.connecting
-        : words[status];
-  const expandable = status === "off" || (live && !control);
+    status === "sign-in" && notNow
+      ? DESKTOP_WORDS.notSignedIn
+      : computerWorking(state.transcripts) && (live || status === "same-computer")
+        ? "Working"
+        : status === "live" && !live
+          ? words.connecting
+          : words[status];
+  const expandable = status === "off" || (status === "sign-in" && notNow) || (live && !control);
   const name = redact(gatewayTitle(state.connection));
-  const signingIn = online && advertised && status === "sign-in";
+  const signingIn = online && advertised && status === "sign-in" && !notNow;
+  const setupLine = status === "off" ? DESKTOP_WORDS.setupLine : "";
+  const scrollSetup = stack && status === "off";
   const box = full ? frame : thumb;
   const transform = transition
     ? [
@@ -439,16 +488,17 @@ export function TaskComputer({
     <View
       testID="phone-computer-row"
       onLayout={measureThumb}
-      style={[styles.row, !signingIn && styles.fixedRow]}
+      style={[styles.row, !scrollSetup && styles.fixedRow]}
     >
       <Pressable
         testID="phone-computer-open"
         accessible={expandable}
         accessibilityRole={expandable ? "button" : undefined}
-        accessibilityLabel={word ? `${name}, ${word}` : name}
+        accessibilityLabel={[name, word, setupLine].filter(Boolean).join(", ")}
         disabled={!expandable}
         onPress={() => {
           if (status === "off") command({ type: "desktopSetUp" });
+          else if (status === "sign-in") setNotNow(false);
           else changeSize(true);
         }}
         style={({ pressed }) => [
@@ -462,6 +512,11 @@ export function TaskComputer({
         <View style={{ flex: 1 }}>
           <Txt weight="medium">{name}</Txt>
           {!!word && <StateWord key={word} word={word} reduce={reduce} />}
+          {setupLine && (
+            <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
+              {setupLine}
+            </Txt>
+          )}
         </View>
         {open && (
           <View
@@ -507,16 +562,43 @@ export function TaskComputer({
         pointerEvents={full ? "none" : "auto"}
       >
         {children(
-          row,
+          signingIn ? null : row,
           signingIn ? (
-            <SignIn
-              asks={desktop.asks}
-              refused={desktop.refused}
-              submit={(username, password) =>
-                command({ type: "desktopSignIn", username, password })
-              }
-            />
+            <View
+              testID="phone-computer-row"
+              style={[
+                styles.signInCard,
+                { backgroundColor: c["bg-bubble"], borderColor: c.border },
+              ]}
+            >
+              <View style={!stack && styles.signInHeader}>
+                <Txt
+                  weight="medium"
+                  style={!stack && styles.signInName}
+                  testID="phone-computer-card-name"
+                >
+                  {name}
+                </Txt>
+                <View style={!stack && styles.signInState}>
+                  <StateWord key={word} word={word} reduce={reduce} />
+                </View>
+              </View>
+              <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
+                {DESKTOP_WORDS.signInLine}
+              </Txt>
+              <SignIn
+                name={name}
+                asks={desktop.asks}
+                refused={desktop.refused}
+                stack={stack}
+                submit={(username, password) =>
+                  command({ type: "desktopSignIn", username, password })
+                }
+                defer={() => setNotNow(true)}
+              />
+            </View>
           ) : null,
+          scrollSetup,
         )}
       </View>
       {full && <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}
@@ -632,7 +714,21 @@ const styles = {
   },
   thumb: { width: 80, height: 50, borderRadius: S["radius-sm"] },
   picture: { position: "absolute", overflow: "hidden", transformOrigin: "top left" },
-  form: { gap: S["space-2"] },
+  signInCard: { padding: S["space-3"], borderWidth: 1, borderRadius: S["radius-md"] },
+  signInHeader: { flexDirection: "row", alignItems: "flex-start", gap: S["space-2"] },
+  signInName: { flex: 1 },
+  signInState: { maxWidth: "45%", alignItems: "flex-end" },
+  form: { marginTop: S["space-3"], gap: S["space-2"] },
+  fieldGroup: { gap: S["space-1"] },
+  formFoot: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    gap: S["space-2"],
+  },
+  formButton: { minHeight: 44 },
+  stackedFoot: { flexDirection: "column", flexWrap: "nowrap" },
+  trailingButton: { alignSelf: "flex-end" },
   field: {
     fontFamily: FONTS.regular,
     fontSize: S["text-base"],

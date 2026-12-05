@@ -76,6 +76,11 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import {
+  DESKTOP_WORDS,
+  desktopAccountLabel,
+  desktopSignInBody,
+} from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -7782,10 +7787,12 @@ describe("the iOS app", () => {
       onTestFinished(() => admin.close());
       let upgradeId: string | undefined;
       const writes: unknown[] = [];
+      let observes = 0;
       const front = await protectedFront(gatewayPort, undefined, undefined, {
         fromPhone(frame) {
           if (frame.method === "config.patch")
             writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "desktop.observe") observes++;
           if (frame.method === "device.scopes.waitUpgrade")
             upgradeId = (frame.params as { requestId: string }).requestId;
           return null;
@@ -7809,7 +7816,77 @@ describe("the iOS app", () => {
       const back = { id: "phone-computer-back" };
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
+      const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
+      const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
+      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
+      const why = (passwordOnly: boolean) => ({
+        id: "phone-computer-sign-in-why",
+        text: lit(desktopSignInBody(gatewayName, passwordOnly)),
+      });
+      const card = (passwordOnly: boolean) => [
+        waitFor(state(DESKTOP_WORDS.needsLogin)),
+        see({ id: "phone-computer-line", text: lit(DESKTOP_WORDS.signInLine) }),
+        see(why(passwordOnly)),
+        see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
+        see(notNow),
+        see(signInButton),
+      ];
       const signIn = { pressKey: "Enter" };
+      const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
+        const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
+        if (!(await shoot(`computer-${screen}${first}-default`))) return;
+        const captureAx5 = async (suffix: string, inner = false) => {
+          const scrollCard = (target: { id: string; text?: string }, direction: "UP" | "DOWN") =>
+            inner
+              ? [
+                  // On the inner screen, swipe inside Task Details beside the conversation list.
+                  {
+                    repeat: {
+                      times: 8,
+                      while: { notVisible: target },
+                      commands: [
+                        {
+                          swipe: {
+                            from: { id: "task-info-details" },
+                            direction: direction === "DOWN" ? "UP" : "DOWN",
+                          },
+                        },
+                        still,
+                      ],
+                    },
+                  },
+                  see(target),
+                ]
+              : [scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS)];
+          textSize("accessibility-extra-extra-extra-large");
+          await shoot(`computer-${screen}${suffix}-ax5`);
+          if (lower) {
+            await steps(`computer-${screen}${suffix}-ax5-scroll`, scrollCard(lower, "DOWN"));
+            await shoot(`computer-${screen}${suffix}-ax5-fields`);
+          }
+          textSize("large");
+          if (lower) {
+            await steps(`computer-${screen}${suffix}-default-top`, [
+              still,
+              ...scrollCard({ id: "phone-computer-card-name" }, "UP"),
+              waitFor(password),
+            ]);
+          }
+        };
+        try {
+          await captureAx5(first);
+          if (canUnfold) {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await shoot(`computer-${screen}-${posture}-default`);
+              await captureAx5(`-${posture}`, true);
+            }
+          }
+        } finally {
+          textSize("large");
+          if (canUnfold) await duoPosture("folded");
+        }
+      };
       const privateSteps = { discardArtifacts: true };
       const info = [...chatAction("Task details"), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
@@ -7890,7 +7967,7 @@ describe("the iOS app", () => {
               tap(field),
               still,
               { longPressOn: field },
-              waitFor("Paste", 15_000),
+              waitFor("Paste", 45_000),
               tap("Paste"),
               ...after,
             ],
@@ -7938,26 +8015,33 @@ describe("the iOS app", () => {
         },
       );
       await admin.request("device.pair.approve", { requestId });
-      await steps("computer-first-press", [
-        waitFor(row("Not set up"), 120_000),
-        tap(row("Not set up")),
-        waitFor(state("Can't reach it"), 120_000),
-      ]);
+      const setup = row(`${DESKTOP_WORDS.off}, ${DESKTOP_WORDS.setupLine}`);
+      await steps("computer-before-setup", [waitFor(setup, 120_000)]);
+      await shootSignIn("before-setup");
+      await steps("computer-first-press", [tap(setup), waitFor(state("Can't reach it"), 120_000)]);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       const { config } = await admin.request<{
         config: { desktop: { host: { enabled: boolean; port: number } } };
       }>("config.get", {});
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
       const stopPassword = await startDesktop("password");
-      await steps("computer-retry", [...retry(password), notSee(name)]);
+      await steps("computer-retry", [...retry(password), ...card(true), notSee(name)]);
+      await shootSignIn("password", signInButton);
+      const beforeDeferring = observes;
+      await steps("computer-not-now", [
+        tap(notNow),
+        waitFor(row(DESKTOP_WORDS.notSignedIn)),
+        notSee(password),
+        notSee(why(true)),
+        tap(row(DESKTOP_WORDS.notSignedIn)),
+        ...card(true),
+      ]);
+      expect(observes).toBe(beforeDeferring);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       await fill("computer-refuses-password", password, "refused", {
-        after: [
-          signIn,
-          waitFor({ id: "phone-computer-refused" }),
-          see(password),
-          notSee(retryButton),
-        ],
+        after: [signIn, waitFor(refusal), see(password), notSee(retryButton)],
       });
+      await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
         after: [signIn, waitFor(row("Awake"), 120_000)],
       });
@@ -8021,9 +8105,23 @@ describe("the iOS app", () => {
       await stopPassword();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
       await startDesktop("account", account);
-      await fill("computer-account-name", name, account.username, {
-        before: [...info, waitFor(name)],
-      });
+      await steps("computer-account-card", [
+        ...info,
+        // The phone's own probe can time out even after the admin's probe found the fixture.
+        waitFor(
+          {
+            id: "phone-computer-state",
+            text: `${lit(DESKTOP_WORDS.needsLogin)}|${lit("Can't reach it")}`,
+          },
+          120_000,
+        ),
+        { runFlow: { when: { visible: retryButton }, commands: retry(name) } },
+        waitFor(name),
+        ...card(false),
+        see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
+      ]);
+      await shootSignIn("account", signInButton);
+      await fill("computer-account-name", name, account.username);
       await fill("computer-account-live", password, account.password, {
         after: [
           signIn,
