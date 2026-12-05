@@ -102,7 +102,7 @@ const openChat = (page: Page) => openFixture(page, `scene=composer&${OTTO_DISK}&
 async function mention(page: Page, query: string, title: string) {
   await page.keyboard.type(`@${query}`);
   const option = page.getByRole("option").filter({ hasText: title });
-  await expect(option).toContainText("Thread");
+  await expect(option.locator(".composer-menu-tag")).toHaveText("Task");
   await expect(option).toContainText("Otto");
   await page.keyboard.press("Enter");
 }
@@ -160,6 +160,127 @@ test.describe("a thread dragged onto a chat, or chosen from @", () => {
   });
 });
 
+/** A drop on the chat carrying `data` under the app's own drag type, as any page could make one. */
+const dropData = (page: Page, data: string) =>
+  page.evaluate(
+    ([data, type]) => {
+      const target = document.querySelector(".composer-box")!;
+      const transfer = new DataTransfer();
+      transfer.setData(type, data);
+      for (const name of ["dragover", "drop"])
+        target.dispatchEvent(
+          new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer: transfer }),
+        );
+    },
+    [data, "application/x-clawtrate-thread"] as const,
+  );
+
+test.describe("what the composer keeps of a task: its key", () => {
+  test.use(contextFor(WIDE));
+
+  test("a drop adds only a task the list holds on this gateway, drawn from the list", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).fill("Words stay.");
+    const chip = page.getByTestId("thread-chip");
+    for (const data of [
+      link("Not listed", "agent:otto:not-a-task"),
+      link("Weekly backup check", "agent:otto:backup-check", "e".repeat(64)),
+      `${link("Weekly backup check", "agent:otto:backup-check")} and more`,
+      `clawtrate://thread/${gateway}/agent:otto:backup-check`,
+      "agent:otto:backup-check",
+      "",
+    ]) {
+      await dropData(page, data);
+      await expect(chip, data).toHaveCount(0);
+      await expect(field(page), data).toHaveValue("Words stay.");
+    }
+    // A listed task with another title in the drop: the chip shows the list's.
+    await dropData(page, link("Something else", "agent:otto:backup-check"));
+    await expect(chip).toHaveText("Weekly backup check");
+  });
+
+  test("its key comes back with the words when the person leaves the chat and returns", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).fill("Back to this later.");
+    await row(page, "Weekly backup check").dragTo(box(page));
+    await row(page, "Certificate renewal warning").click();
+    await expect(page.getByTestId("thread-chip")).toHaveCount(0);
+    await row(page, "Disk almost full on the media box").click();
+    await expect(field(page)).toHaveValue("Back to this later.");
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+  });
+
+  test("a task added while a send is still on its way stays in the draft", async ({ page }) => {
+    // A quote behind a command typed by hand: the send first reads the "/" list, held here.
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`);
+    const opener = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText("disk-report.md", { exact: true }) })
+      .locator(".bot-file-open");
+    await opener.scrollIntoViewIfNeeded();
+    await opener.click();
+    await expect(page.locator(".reader-preview p").first()).toBeVisible();
+    await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector(".reader-preview p")!);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.getByTestId("ask-about-this").click();
+    await dropData(page, link("Certificate", "agent:otto:cert-renewal"));
+    await field(page).fill("/zz Which is it?");
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (c: { type: string; trigger?: string }) => Promise<unknown> };
+        release: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const held = new Promise<void>((resolve) => (w.release = resolve));
+      w.clawtrateFixture.invoke = async (command) => {
+        if (command.type === "readComposerMenu" && command.trigger === "/") await held;
+        return invoke(command);
+      };
+    });
+    await page.keyboard.press("Enter");
+    await dropData(page, link("Weekly backup check", "agent:otto:backup-check"));
+    await expect(page.getByTestId("thread-chip")).toHaveCount(2);
+    await page.evaluate(() => (window as unknown as { release: () => void }).release());
+    await expect.poll(() => sentTexts(page)).toHaveLength(1);
+    const [text] = await sentTexts(page);
+    expect(text).toContain(`(clawtrate://thread/${gateway}/agent:otto:cert-renewal)`);
+    expect(text).not.toContain("backup-check");
+    await expect(page.getByTestId("thread-chip")).toHaveText("Weekly backup check");
+  });
+
+  test("a task that leaves the list isn't sent, and shows as gone until it comes off", async ({
+    page,
+  }) => {
+    await openChat(page);
+    await field(page).click();
+    await mention(page, "weekly", "Weekly backup check");
+    await mention(page, "cert", "Certificate renewal warning");
+    const task = row(page, "Weekly backup check");
+    await task.focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu").getByRole("menuitem", { name: "Archive" }).click();
+    await expect(task).toHaveCount(0);
+    const gone = page.locator('[data-testid="thread-chip"][data-state="gone"]');
+    await expect(gone).toHaveText("TaskNo longer available");
+    await field(page).fill("Only this one.");
+    await page.keyboard.press("Enter");
+    expect(await sentTexts(page)).toEqual([
+      `Only this one.\n\n[Certificate renewal warning](clawtrate://thread/${gateway}/agent:otto:cert-renewal)`,
+    ]);
+    await expect(page.getByTestId("thread-chip")).toHaveCount(1);
+    await gone.getByRole("button", { name: "Remove Task" }).click();
+    await expect(page.getByTestId("thread-chip")).toHaveCount(0);
+  });
+});
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`a thread in the composer ${size.name}`, () => {
     test.use(contextFor(size));
@@ -169,7 +290,12 @@ for (const size of [WIDE, PHONE]) {
       await field(page).click();
       await page.keyboard.type("Compare it with ");
       await page.keyboard.type("@check");
-      await expect(page.getByRole("option").filter({ hasText: "Thread" }).first()).toBeVisible();
+      await expect(
+        page
+          .getByRole("option")
+          .filter({ has: page.locator(".composer-menu-tag", { hasText: /^Task$/ }) })
+          .first(),
+      ).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`thread-mention-list-dark-${size.name}.png`);
       await page.keyboard.press("Escape");

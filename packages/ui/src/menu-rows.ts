@@ -13,7 +13,7 @@ export const TAG: Record<MenuRow["kind"], string> = {
   command: "Command",
   bot: "Bot",
   routine: "Routine",
-  thread: "Thread",
+  thread: "Task",
 };
 
 /**
@@ -92,8 +92,8 @@ export function chosenText(
 
 /** The menus' own words. */
 export const MENU_WORDS = {
-  loading: { "/": "Loading skills and commands…", "@": "Loading bots, routines and threads…" },
-  label: { "/": "Skills and commands", "@": "Mention a bot, routine or thread" },
+  loading: { "/": "Loading skills and commands…", "@": "Loading bots, routines and tasks…" },
+  label: { "/": "Skills and commands", "@": "Mention a bot, routine or task" },
   failed: (error: string) => `Couldn't load the list: ${error}`,
   added: (row: MenuRow) => `${shown(row)} added`,
   removed: (row: MenuRow) => `${row.name} removed`,

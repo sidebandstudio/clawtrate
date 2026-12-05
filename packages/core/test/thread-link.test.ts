@@ -121,12 +121,15 @@ describe("thread links", () => {
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, " [a]\\b\n\r c ")).toBe(
       `[a b c](clawtrate://thread/${GATEWAY}/${KEY})`,
     );
-    // A code span or a table cell can't take the link: backticks and pipes are spaces too.
-    expect(threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, "Fix `npm install` | a*b_c")).toBe(
-      `[Fix npm install a*b_c](clawtrate://thread/${GATEWAY}/${KEY})`,
-    );
+    // Only what is listed stays; the property, through the app's Markdown, is in packages/ui.
+    expect(
+      threadLinkMarkdown(
+        { gateway: GATEWAY, key: KEY },
+        "Fix `npm` | a*b_c ^1 ~x~ <y> Café 日本 #2 (v1.0)?",
+      ),
+    ).toBe(`[Fix npm a b c 1 x y Café 日本 #2 (v1.0)?](clawtrate://thread/${GATEWAY}/${KEY})`);
     expect(threadLinkMarkdown({ gateway: GATEWAY, key: "x)y" }, "")).toBe(
-      `[Thread](clawtrate://thread/${GATEWAY}/x%29y)`,
+      `[Task](clawtrate://thread/${GATEWAY}/x%29y)`,
     );
     expect(taskLinkMarkdown({ key: KEY, title: "Trip" }, GATEWAY)).toBe(
       `[Trip](clawtrate://thread/${GATEWAY}/${KEY})`,
@@ -172,7 +175,7 @@ describe("a thread link's chip", () => {
       threadChip({ gateway: GATEWAY, key: KEY.toUpperCase() }, "x", GATEWAY, tasks).state,
       "only the exact key",
     ).toBe("gone");
-    expect(threadChip(link, "", GATEWAY, []).title).toBe("Thread");
+    expect(threadChip(link, "", GATEWAY, []).title).toBe("Task");
   });
 });
 
@@ -221,7 +224,7 @@ describe("a thread linked from the composer", () => {
     expect(rows.map((row) => [row.name, row.description])).toEqual([
       ["Trip [draft]", "Pip"],
       ["Old", "Pip"],
-      ["Thread", "Marlow"],
+      ["Task", "Marlow"],
     ]);
     expect(rows.every((row) => row.kind === "thread")).toBe(true);
     // The row carries what a drag carries: its Markdown link, read back as the same thread.

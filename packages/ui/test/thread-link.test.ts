@@ -125,22 +125,41 @@ describe("a thread link in a message", () => {
     expect(drawn(true)).toMatch(/<button type="button" class="thread-link">.*Router logs/);
   });
 
-  it("is one chip for its thread whatever its title holds, beside code, emphasis and another link", () => {
+  it("is one chip for its task whatever its title holds, and nothing else in the message changes", () => {
     const links = here("Weekend trip");
-    for (const char of ["`", "*", "_", "<", ">", "!", "~", "|", "&", "\\", "[", "]"]) {
-      const title =
-        char === "<" ? "Fix <https://example.com/?search=npm" : `Fix ${char}npm install`;
+    // Every printable ASCII character, Markdown's specials among them, some scripts and emoji.
+    const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+    const sample = [...ascii, "Café", "日本語", "עברית", "हिन्दी", "🦀", "👩‍👩‍👧", "\u00a0", "\u2028"];
+    const titles = [
+      ...sample,
+      sample.join(""),
+      "^note",
+      "<https://example.com>",
+      "www.example.com",
+      "a@example.com",
+      "&#91;x&#93;",
+      "&amp;",
+      "*a* _b_ ~~c~~ `d` [e](f) ![g](h) | i | [^note]",
+    ];
+    const around = (link: string) => [
+      `See ${link} and run \`npm ci\` *first* or _then_ ~~not~~ [docs](https://example.com) now.`,
+      `| a | b |\n| - | - |\n| ${link} | \`x\` |`,
+      `${link} \`x <b>\` y> <https://example.com/z> www.example.org`,
+      `Read ${link}[^note] and [other](https://example.com/x).\n\n[^note]: My note.`,
+      `${link}> after it`,
+    ];
+    const chip = /<button type="button" class="thread-link">.*?<\/button>/g;
+    for (const title of titles) {
       const link = threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, title)!;
-      for (const text of [
-        `See ${link} and run \`npm ci\` *first* or _then_ ~~not~~ [docs](https://example.com) now.`,
-        `| a | b |\n| - | - |\n| ${link} | \`x\` |`,
-        `${link} \`x <b>\` y>`,
-        `${link}> after it`,
-      ]) {
+      const at = (link.match(/\]\(/) ?? []).length;
+      expect(at, JSON.stringify(title)).toBe(1);
+      for (const [index, text] of around(link).entries()) {
         const html = draw(text, links);
-        expect(html.match(/class="thread-link"/g), `${char}: ${text}`).toHaveLength(1);
-        expect(html, `${char}: ${text}`).toContain("<b>Weekend trip</b>");
-        expect(html, `${char}: ${text}`).not.toContain("clawtrate://");
+        const said = `${JSON.stringify(title)} in case ${index}`;
+        expect(html.match(chip), said).toHaveLength(1);
+        expect(html, said).toContain("<b>Weekend trip</b>");
+        // The same message with a word where the link was draws the same, the chip aside.
+        expect(html.replace(chip, "§"), said).toBe(draw(around("§")[index]!, links));
       }
     }
   });

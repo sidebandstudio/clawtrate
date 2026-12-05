@@ -2,11 +2,11 @@ import {
   isStopNow,
   jsonTextLength,
   parseThreadLinkMarkdown,
+  UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
   threadChip,
   threadMentionRows,
   withThreadLinks,
-  type LinkedThread,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
@@ -119,6 +119,28 @@ function writeDraft(key: string, text: string): void {
     else localStorage.removeItem(`clawtrate.draft.${key}`);
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
+  }
+}
+
+// Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
+// kept the same way and as long as the words.
+const draftTasks = new Map<string, string[]>();
+function readDraftTasks(key: string): string[] {
+  if (draftTasks.has(key)) return draftTasks.get(key)!;
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(`clawtrate.draft-tasks.${key}`) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeDraftTasks(key: string, keys: string[]): void {
+  draftTasks.set(key, keys);
+  try {
+    if (keys.length > 0) localStorage.setItem(`clawtrate.draft-tasks.${key}`, JSON.stringify(keys));
+    else localStorage.removeItem(`clawtrate.draft-tasks.${key}`);
+  } catch {
+    // Storage may be unavailable; the keys still live for this page.
   }
 }
 
@@ -325,33 +347,47 @@ export function Composer({
   // The mode chosen from the menu lasts for the run it was chosen in.
   const [chosen, setChosen] = useState<{ run: string; mode: "steer" | "queue" } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  // The threads the message links, each one dragged onto the field or chosen from "@": sent after
-  // the words as their links, with their titles now.
-  const [threads, setThreads] = useState<LinkedThread[]>([]);
-  const threadLinks = useContext(ThreadLinksContext);
-  const threadNow = (thread: LinkedThread) =>
-    threadChip(thread.link, thread.title, threadLinks?.gatewayId ?? null, threadLinks?.tasks ?? []);
-  const linking = useCallback(
-    (list: readonly LinkedThread[], words: string) =>
-      withThreadLinks(
-        words,
-        list.map(({ link, title }) => ({
-          link,
-          title: threadChip(link, title, threadLinks?.gatewayId ?? null, threadLinks?.tasks ?? [])
-            .title,
-        })),
-      ),
-    [threadLinks],
+  // The tasks the message links, each dragged onto the field or chosen from "@": their keys only,
+  // kept with the draft. Each is drawn from the list as it is now, and sent as its link only while
+  // the list holds it.
+  const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
+  const setTaskKeys = useCallback(
+    (next: (current: string[]) => string[]) =>
+      setTaskKeysState((current) => {
+        const keys = next(current);
+        writeDraftTasks(draftKey, keys);
+        return keys;
+      }),
+    [draftKey],
   );
-  /** A thread's link, from a row's drag or an "@" row: its chip, once. Null when it isn't one. */
-  const addThread = (markdown: string): LinkedThread | null => {
-    const thread = parseThreadLinkMarkdown(markdown);
-    if (!thread) return null;
-    const same = (other: LinkedThread) =>
-      other.link.gateway === thread.link.gateway && other.link.key === thread.link.key;
-    setThreads((current) => (current.some(same) ? current : [...current, thread]));
+  const threadLinks = useContext(ThreadLinksContext);
+  const gatewayNow = threadLinks?.gatewayId ?? null;
+  const listedTask = useCallback(
+    (key: string) =>
+      gatewayNow === null ? undefined : threadLinks?.tasks.find((task) => task.key === key),
+    [gatewayNow, threadLinks],
+  );
+  /** The links of the keys the list holds now, with their titles now. */
+  const linksNow = useCallback(
+    (keys: readonly string[]) =>
+      keys.flatMap((key) => {
+        const task = listedTask(key);
+        return task ? [{ link: { gateway: gatewayNow!, key }, title: task.title }] : [];
+      }),
+    [gatewayNow, listedTask],
+  );
+  const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  /**
+   * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
+   * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
+   */
+  const addTask = (markdown: string): string | null => {
+    const link = parseThreadLinkMarkdown(markdown)?.link;
+    const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
+    if (!task) return null;
+    setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
     focusRef.current?.focus();
-    return thread;
+    return task.title || UNTITLED_THREAD;
   };
   // A thread's row held over the field.
   const [threadOver, setThreadOver] = useState(false);
@@ -373,7 +409,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: composedText(tokens, quotes, linking(threads, text)),
+      text: composedText(tokens, quotes, withThreadLinks(text, linked)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -387,7 +423,7 @@ export function Composer({
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
-  const quotesRefused = quotesRefusal(tokens, quotes, linking(threads, text), slashRows);
+  const quotesRefused = quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows);
   const refused =
     files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
@@ -404,7 +440,7 @@ export function Composer({
     files.length > 0 ||
     tokens.length > 0 ||
     quotes.length > 0 ||
-    threads.length > 0;
+    linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
     ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
@@ -475,7 +511,7 @@ export function Composer({
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
-        threads.length === 0 &&
+        linked.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -515,14 +551,16 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const linked = threads;
-      const body = composedText(chips, send.quotes, linking(linked, words));
+      // The tasks as they stand now: what is cleared is exactly what is sent.
+      const sent = linksNow(taskKeys);
+      const sentKeys = sent.map(({ link }) => link.key);
+      const body = composedText(chips, send.quotes, withThreadLinks(words, sent));
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
       setFiles([]);
       setTokens([]);
-      setThreads([]);
+      setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setPicker(null);
       try {
         if (how === "new-task") {
@@ -555,7 +593,10 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
-        setThreads((current) => [...linked, ...current]);
+        setTaskKeys((current) => [
+          ...sentKeys,
+          ...current.filter((key) => !sentKeys.includes(key)),
+        ]);
         send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
@@ -575,8 +616,10 @@ export function Composer({
       text,
       files,
       tokens,
-      threads,
-      linking,
+      taskKeys,
+      linked,
+      linksNow,
+      setTaskKeys,
       quotes,
       place,
       slashRows,
@@ -625,7 +668,7 @@ export function Composer({
   }, [view, stop, sendAs, focusRef, setText, text]);
 
   // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
-  // "@" lists the threads the list holds too, after the gateway's bots and routines.
+  // "@" lists the tasks the list holds too, after the gateway's bots and routines.
   const threadRows = useMemo(
     () =>
       threadLinks
@@ -703,7 +746,7 @@ export function Composer({
     // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
     // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    if (row.kind === "thread") addThread(row.insert);
+    if (row.kind === "thread") addTask(row.insert);
     else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
@@ -990,8 +1033,8 @@ export function Composer({
     setThreadOver(false);
     if (carriesThread(event)) {
       event.preventDefault();
-      const thread = addThread(event.dataTransfer.getData(THREAD_DRAG_TYPE));
-      if (thread) onAnnounce(`${threadNow(thread).title} added`);
+      const title = addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE));
+      if (title) onAnnounce(`${title} added`);
       return;
     }
     if (event.dataTransfer.files.length === 0) return;
@@ -1306,15 +1349,20 @@ export function Composer({
               ))}
             </ul>
           )}
-          {/* What goes with the words, in one row: the threads linked, then the files. */}
-          {(threads.length > 0 || files.length > 0) && (
+          {/* What goes with the words, in one row: the tasks linked, then the files. */}
+          {(taskKeys.length > 0 || files.length > 0) && (
             <div className="attachments">
               <ul className="chips">
-                {threads.map((thread) => {
-                  const chip = threadNow(thread);
+                {taskKeys.map((key) => {
+                  const chip = threadChip(
+                    { gateway: gatewayNow ?? "", key },
+                    "",
+                    gatewayNow,
+                    threadLinks?.tasks ?? [],
+                  );
                   return (
                     <li
-                      key={`${thread.link.gateway}/${thread.link.key}`}
+                      key={key}
                       className="thread-link"
                       data-state={chip.state === "open" ? undefined : chip.state}
                       data-testid="thread-chip"
@@ -1325,7 +1373,7 @@ export function Composer({
                         className="chip-remove"
                         aria-label={`Remove ${chip.title}`}
                         onClick={() => {
-                          setThreads((current) => current.filter((each) => each !== thread));
+                          setTaskKeys((current) => current.filter((each) => each !== key));
                           focusRef.current?.focus();
                         }}
                       >

@@ -69,20 +69,20 @@ export function parseThreadLink(href: string): ThreadLink | null {
 }
 
 /**
- * A title as a Markdown link's text, which nothing in it can end or take over: brackets,
- * backslashes, line breaks, backticks, pipes and angle brackets as spaces (a code span pairs a
- * backtick in the text with one after the link, and an autolink an angle bracket, and either takes
- * the link with it; a pipe ends a table cell), spaces run together.
+ * A title as a Markdown link's text: letters, marks and digits of any script, spaces, and
+ * `. , : ; ' " - ( ) / & + # @ % ? = $`. Every other character is a space, spaces run together:
+ * what may stay is listed, so no character nobody thought of can end the link or take it over.
+ * The text is only a caption for the raw message; a chip shows the task's title now.
  */
 function linkLabel(title: string): string {
   return title
-    .replace(/[[\]\\\r\n`|<>]/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N} .,:;'"\-()/&+#@%?=$]/gu, " ")
+    .replace(/ +/g, " ")
     .trim();
 }
 
 /** What a thread link reads as where its title can't be had. */
-export const UNTITLED_THREAD = "Thread";
+export const UNTITLED_THREAD = "Task";
 
 /** The link as text: a Markdown link with the thread's title, or null when it can't be written. */
 export function threadLinkMarkdown(link: ThreadLink, title: string): string | null {
@@ -102,7 +102,7 @@ export function parseThreadLinkMarkdown(text: string): { link: ThreadLink; title
   return threadLinkMarkdown(link, title) === text ? { link, title } : null;
 }
 
-/** A thread a message is about, as the composer holds it until it is sent. */
+/** A task a message links: its link, and the title written as the link's text. */
 export type LinkedThread = { link: ThreadLink; title: string };
 
 /**

@@ -528,7 +528,7 @@ test.describe("the composer's menus", () => {
       await page.keyboard.press("Backspace");
       await page.keyboard.type("@");
       const bots = page
-        .getByRole("listbox", { name: "Mention a bot, routine or thread" })
+        .getByRole("listbox", { name: "Mention a bot, routine or task" })
         .getByRole("option");
       await expect(bots.first()).toBeVisible();
       const shown = await bots.count();
@@ -543,7 +543,7 @@ test.describe("the composer's menus", () => {
           page.getByText("Clawtrate couldn't confirm moon-phase was detached."),
         ).toBeVisible();
       await expect(bots).toHaveCount(shown);
-      await expect(page.getByText("Loading bots, routines and threads…")).toHaveCount(0);
+      await expect(page.getByText("Loading bots, routines and tasks…")).toHaveCount(0);
     });
 
   test("F-071: Undo waits while a message with the skill's chip is on its way", async ({
@@ -734,7 +734,7 @@ test.describe("the composer's menus", () => {
     await record(page);
     await field(page).click();
     await page.keyboard.type("Ask @");
-    const list = page.getByRole("listbox", { name: "Mention a bot, routine or thread" });
+    const list = page.getByRole("listbox", { name: "Mention a bot, routine or task" });
     await expect(list.getByRole("option").filter({ hasText: "@Marlow" })).toContainText("Bot");
     await expect(list.getByRole("option").filter({ hasText: "@Morning disk check" })).toContainText(
       "Routine",

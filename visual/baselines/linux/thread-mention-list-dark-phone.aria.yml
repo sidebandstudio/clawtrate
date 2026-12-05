@@ -64,9 +64,9 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - listbox "Mention a bot, routine or thread":
+  - listbox "Mention a bot, routine or task":
     - option "@Morning disk check Routine" [selected]
-    - option "Weekly backup check Thread"
+    - option "Weekly backup check Task"
   - button "Attach files"
   - textbox "Message Otto": Compare it with @check
   - button "Send"
