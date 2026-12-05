@@ -41,17 +41,16 @@ export function WithDrafts({
 }) {
   const parts = splitDrafts(text);
   if (parts.length === 1 && parts[0]!.type === "text") return <>{bubble(text, true)}</>;
-  let first = true;
+  const first = parts.findIndex((part) => part.type === "text" && part.text.trim());
   return (
     <>
-      {parts.map((part, index) => {
-        if (part.type === "draft")
-          return <DraftCard key={index} draft={part.draft} messageId={messageId} />;
-        if (!part.text.trim()) return null;
-        const drawn = bubble(part.text.trim(), first);
-        first = false;
-        return <Fragment key={index}>{drawn}</Fragment>;
-      })}
+      {parts.map((part, index) =>
+        part.type === "draft" ? (
+          <DraftCard key={index} draft={part.draft} messageId={messageId} />
+        ) : part.text.trim() ? (
+          <Fragment key={index}>{bubble(part.text.trim(), index === first)}</Fragment>
+        ) : null,
+      )}
     </>
   );
 }
@@ -88,10 +87,6 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
     focusNext.current = null;
     ({ folded, head, action })[target].current?.focus({ preventScroll: true });
   });
-  // A draft brought back closes the reading of its discarded state.
-  useEffect(() => {
-    if (!discarded) setReading(false);
-  }, [discarded]);
 
   const name = draftFoldedName(draft);
   const canChange = messageId !== null && env !== null && env.canWrite && bridge !== null;
@@ -109,6 +104,8 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
       .then(
         () => {
           setMoved(true);
+          // Brought back, it is open as any draft; discarded again later, it folds.
+          setReading(false);
           focusNext.current = remove ? "action" : "folded";
           announce(remove ? `Brought back: ${name}` : `${DRAFT_WORDS.folded}: ${name}`);
         },

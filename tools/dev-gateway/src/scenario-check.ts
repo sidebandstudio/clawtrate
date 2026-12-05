@@ -61,6 +61,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
+import { DRAFT_REPLY } from "./scenarios.ts";
 import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
@@ -1660,6 +1661,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectCalls([]);
       view.expectEnd("error", null);
       same(view.terminal.errorMessage, shape().emptyReplyError, "the error message");
+    },
+  },
+  {
+    name: "a draft for somewhere else, kept whole",
+    covers: ["#draft-reply"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "draft-reply"), "#draft-reply");
+      view.expectCalls([]);
+      view.expectEnd("final", DRAFT_REPLY);
     },
   },
   {

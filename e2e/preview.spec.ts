@@ -1943,6 +1943,54 @@ test("F-066 F-283 F-067: on a real turn of a progress bubble and a final one, ea
   await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
 });
 
+test("a bot's draft for somewhere else is a card; discarded, it stays folded when the conversation is opened again", async ({
+  page,
+}) => {
+  await openShell(page);
+  const { key, title } = await ownTask(page, "Draft a reply");
+  await composer(page).fill("#draft-reply");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
+  const card = page.locator('[data-testid="draft-card"][data-kind="reply"]');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card.locator(".draft-head")).toHaveText("DraftReply on XNot sent");
+  await expect(card.getByTestId("draft-text")).toHaveText(
+    "Fair. Mine sits on two open projects and says so in the readme.",
+  );
+  // The bot's own words are bubbles of their own, outside the card.
+  await expect(card).not.toContainText("Want it shorter?");
+  await expect(page.locator(".bubble").filter({ hasText: "Want it shorter?" })).toHaveCount(1);
+  // Discard is on the saved row: one reaction, kept on the gateway with the conversation.
+  const [row] = (
+    await gatewayCall<{ messages: Array<{ role: string; __openclaw?: { id?: string } }> }>(
+      "chat.history",
+      { sessionKey: key, limit: 5 },
+    )
+  ).messages.filter((each) => each.role === "assistant");
+  const id = row!.__openclaw!.id!;
+  await card.getByTestId("draft-discard").click({ timeout: 30_000 });
+  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
+    timeout: 30_000,
+  });
+  const listed = async () =>
+    (
+      await gatewayCall<{ reactions: Record<string, Array<{ emoji: string }>> }>(
+        "session.reactions.list",
+        { sessionKey: key },
+      )
+    ).reactions[id]?.map((each) => each.emoji) ?? [];
+  await expect.poll(listed, { timeout: 30_000 }).toEqual(["🗑️"]);
+  // Opened again from nothing: the conversation comes back with it folded.
+  await page.reload();
+  await openShell(page);
+  await openTask(page, "Otto", title);
+  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("draft-card")).toHaveCount(0);
+  await removeGatewayTask(key);
+});
+
 test("F-067: on a real gateway, a progress row and two answers delivered as replies to different messages: each answer appears only in the thread of the message it answers, live and after a reload", async ({
   page,
 }) => {
