@@ -422,9 +422,21 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
         (child) => isValidElement<Props>(child) && child.props.testID === "transcript",
       ),
     );
-    const children = Children.toArray(container?.props.children);
-    expect(all(children[0] as Element, isStrip)).toHaveLength(1);
-    expect((children[1] as Element).props.testID).toBe("transcript");
+    const children = Children.toArray(container?.props.children) as Element[];
+    expect(children.slice(0, 3).map((child) => child.props.testID)).toEqual([
+      "chat-notice",
+      "chat-header-overlay",
+      "transcript",
+    ]);
+    expect(all(children[0], isStrip)).toHaveLength(1);
+    const noticeLayout = children[0]!.props.onLayout as (event: {
+      nativeEvent: { layout: { height: number } };
+    }) => void;
+    noticeLayout({ nativeEvent: { layout: { height: STRIP_HEIGHT } } });
+    const withNotice = draw(chat(shown));
+    expect(byId(withNotice, "chat-header-overlay")?.props.style).toMatchObject({
+      top: STRIP_HEIGHT,
+    });
   });
 
   it("keeps the failure and Try again when returning to a covered chat after a drop", () => {

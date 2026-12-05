@@ -6685,9 +6685,14 @@ describe("the iOS app", () => {
           waitFor({ id: "status-strip" }),
           waitFor({ id: "chat-header-compact" }),
           see(jump),
-          tap(jump),
-          waitGone(jump),
         ]);
+        const at = await layout();
+        const notices = at.get("status-strip") ?? [];
+        expect(notices).toHaveLength(1);
+        const notice = at.get("chat-notice")![0]!;
+        expect(notices[0]!.y1).toBeLessThan(notice.y2);
+        expect(notice.y2).toBeLessThanOrEqual(at.get("transcript")![0]!.y1);
+        await steps("ax5-jump-to-question", [tap(jump), waitGone(jump)]);
       } finally {
         clearInterval(hold);
       }

@@ -865,6 +865,7 @@ export function Chat({
   const [headerHeight, setHeaderHeight] = useState(0);
   const [chatHeight, setChatHeight] = useState(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
+  const { height: windowHeight } = useWindowDimensions();
   const compactHeader =
     chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight);
   const readingTop = chatReadingTop(compactHeader, headerHeight);
@@ -1702,10 +1703,12 @@ export function Chat({
         onTouchStart={outside.tap}
         onLayout={({ nativeEvent }) => setChatHeight(nativeEvent.layout.height)}
       >
+        {/* Reserve the notice's space before placing the blur below it. */}
         <ScrollView
+          testID="chat-notice"
           keyboardShouldPersistTaps="handled"
           onLayout={({ nativeEvent }) => setNoticeHeight(nativeEvent.layout.height)}
-          style={{ flexGrow: 0, maxHeight: "20%", zIndex: 3, backgroundColor: c.bg }}
+          style={{ flexGrow: 0, maxHeight: windowHeight * 0.2, zIndex: 3, backgroundColor: c.bg }}
         >
           {!obscured && statusStrip}
         </ScrollView>
