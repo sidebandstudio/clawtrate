@@ -17,17 +17,16 @@
       - text: Provider limits
       - button "About Provider limits"
     - status: No limits reported, as of 5:38 PM.
-    - heading "Budgets About Budgets" [level=4]:
-      - text: Budgets
-      - button "About Budgets"
-    - button "Otto · weekly · 1,640,000 of 2,500,000 tokens this week. Shown only. Change.": Otto 1,640,000 of 2,500,000 tokens this week
-    - button "Routine Weekly cleanup (Otto) · daily · 41,000 of 200,000 tokens today. Shown only. Change.": Routine Weekly cleanup (Otto) 41,000 of 200,000 tokens today
-    - button "Add a budget"
-    - heading "By bot as of 5:39 PM" [level=4]
+    - heading "This week as of 5:39 PM" [level=4]
     - radiogroup "Period":
       - radio "Today"
       - radio "This week" [checked]
       - radio "30 days"
+    - term: Tokens
+    - definition: 4,820,000
+    - term: Cost
+    - definition: About $11.05
+    - heading "By bot" [level=4]
     - list:
       - 'listitem "main: 0 tokens, as of 5:39 PM"': main
       - 'listitem "Juniper: 2,239,000 tokens, as of 5:39 PM"': Juniper
@@ -35,8 +34,6 @@
       - 'listitem "Otto: 1,640,000 tokens, as of 5:39 PM"': Otto
       - 'listitem "Pip: 379,000 tokens, as of 5:39 PM"': Pip
       - 'listitem "Quartermaster of the Family Calendar and Errands: 0 tokens, as of 5:39 PM"': Quartermaster of the Family Calendar and Errands
-    - term: Every bot
-    - definition: 4,820,000 tokens · about $11.05
     - heading "By source About By source" [level=4]:
       - text: By source
       - button "About By source"
@@ -45,6 +42,13 @@
       - 'listitem "Routines: 312,000 tokens"': Routines
       - 'listitem "Messages from other bots: 83,200 tokens"': Messages from other bots
       - 'listitem "Not attributed: 46,800 tokens"': Not attributed
+    - heading "Budgets About Budgets" [level=4]:
+      - text: Budgets
+      - button "About Budgets"
+    - button "Otto · weekly · 1,640,000 of 2,500,000 tokens this week. Shown only. Change.": Otto 1,640,000 of 2,500,000 tokens this week
+    - button "Routine Weekly cleanup (Otto) · daily · 41,000 of 200,000 tokens today. Shown only. Change.": Routine Weekly cleanup (Otto) 41,000 of 200,000 tokens today
+    - text: Add a budget A warning for one bot or one routine. Nothing is stopped.
+    - button "Add a budget": Add
   - status
 - navigation "Bots":
   - button "Routines"
