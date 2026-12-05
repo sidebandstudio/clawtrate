@@ -296,6 +296,12 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const form = choice.type === DUO ? "duo" : "phone";
     const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
     const t3SignIn = titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"));
+    const onlyFastMode =
+      titles.length > 0 &&
+      titles.every(
+        (title) =>
+          title.startsWith("F-045:") || title.startsWith("F-043: on iPhone, a bot's fast mode"),
+      );
     // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
     const fixtures = [
       {
@@ -303,8 +309,8 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         filter: "!bot-profile && !bot-pictures && !host-desktop",
         flags: [
           ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
-          // The sign-in check pairs its own phone and uses Settings without sample chats.
-          ...(t3SignIn && titles.length === 1 ? ["--no-seed"] : []),
+          // These checks pair their own phone and use no sample chats.
+          ...(onlyFastMode || (t3SignIn && titles.length === 1) ? ["--no-seed"] : []),
         ],
       },
       { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },

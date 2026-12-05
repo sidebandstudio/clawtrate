@@ -7727,7 +7727,13 @@ describe("the iOS app", () => {
   });
 
   it("F-045: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
-    const { key } = await gatewayTask("otto", "Fast mode check");
+    const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
+      name: "Wren",
+      workspace: workspaceFor("fast-mode-task"),
+      model: "scripted/dev-1",
+    });
+    onTestFinished(() => gatewayCall("agents.delete", { agentId, deleteFiles: true }));
+    const { key } = await gatewayTask(agentId, "Fast mode check");
     const session = async () =>
       (
         await gatewayCall<{
@@ -7755,8 +7761,8 @@ describe("the iOS app", () => {
     const toggle = { id: "task-fast-mode" };
     const line = { id: "task-fast-mode-line", text: "Set for this task" };
     await steps("task-fast-mode-open", [
-      waitFor({ id: "bot-otto" }, 120_000),
-      ...openBotTasks("otto"),
+      waitFor({ id: `bot-${agentId}` }, 120_000),
+      ...openBotTasks(agentId),
       scrollTo({ id: `task-${lit(key)}` }, "DOWN"),
       tap({ id: `task-${lit(key)}` }),
       waitFor({ id: "title-pill" }),
