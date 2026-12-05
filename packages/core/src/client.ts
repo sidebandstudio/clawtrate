@@ -2,6 +2,7 @@
 // browser-safe protocol client, with transport, storage and signing injected.
 
 import { readJob, writeJob } from "./bot-job.ts";
+import type { ClaudeCodeChange } from "./claude-code.ts";
 import { noThisMac, ThisMac, tiedTaskOf } from "./this-mac.ts";
 import { readOpenClawUpdate, type OpenClawUpdate } from "./gateway-update.ts";
 import { OpenClawUpdates } from "./openclaw-update.ts";
@@ -9995,6 +9996,37 @@ export class ClawtrateClient {
       effort,
       this.sameConnection(stamp),
     );
+  }
+
+  /**
+   * Connected now to a gateway whose every socket the host proved belongs to a process on this
+   * Mac: local connect's proof (`socketsProved`), the one this Mac's node uses. A gateway reached
+   * through a forwarded port never passes.
+   */
+  gatewayOnThisMac(): boolean {
+    const { status, gatewayUrl } = this.state.connection;
+    return status === "connected" && gatewayUrl !== null && this.socketsProved(gatewayUrl);
+  }
+
+  /**
+   * Point one bot at Claude Code (#1657), only to the gateway the page read (`stamp`). Answered only
+   * by the desktop host, which keeps the move for Undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.useClaudeCode(botId, this.sameConnection(stamp));
+  }
+
+  /** Undo of `useClaudeCode`, on the same gateway, for the host's own record of the move. */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    stamp: GatewayStamp,
+  ): Promise<{ kept: Array<"model" | "runtime">; restored: boolean }> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoClaudeCode(change, this.sameConnection(stamp));
   }
 
   /** With `stamp`, as for `changeBotAccount`. */
