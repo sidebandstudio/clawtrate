@@ -97,7 +97,7 @@ import { ImportBot } from "./bots/ImportBot.tsx";
 import "./bots/bots.css";
 import { RoutinesView, ROUTINES_HOME, type RoutinesNav } from "./routines/RoutinesView.tsx";
 import { shownStamp } from "./stamp.ts";
-import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
+import { listedThreads, ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -1161,19 +1161,20 @@ export function Shell({
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
-  // A thread's link in a message opens it as its row does, from the list as the rail shows it.
+  // A thread's link in a message opens it as its row does, from the list as the rail shows it:
+  // only the tasks of the bots the sidebar lists.
   const tasksRead = state.discovery.tasksRead;
-  const { selectTask } = selection;
+  const { selectTask, listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
       gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
-      tasks: Object.values(state.tasksByBot).flat(),
+      tasks: listedThreads(listed, state.tasksByBot),
       open: (botId, key) => {
         selectTask(botId, key);
         openDetail();
       },
     }),
-    [tasksRead, state.connection, state.tasksByBot, selectTask, openDetail],
+    [tasksRead, state.connection, listed, state.tasksByBot, selectTask, openDetail],
   );
   const workLinks = useMemo<WorkLinks>(
     () => ({

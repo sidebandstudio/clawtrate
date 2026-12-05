@@ -3,7 +3,13 @@
 // keeps the title it was written with and says why it opens nothing.
 
 import { createContext, useContext } from "react";
-import { THREAD_LINK_WORDS, threadChip, type Task, type ThreadLink } from "@clawtrate/core";
+import {
+  THREAD_LINK_WORDS,
+  threadChip,
+  type Bot,
+  type Task,
+  type ThreadLink,
+} from "@clawtrate/core";
 import { LinkIcon } from "./icons.tsx";
 
 /** What a link needs from the shell: the gateway its list was read from, that list, and a row's press. */
@@ -14,6 +20,17 @@ export type ThreadLinks = {
 };
 
 export const ThreadLinksContext = createContext<ThreadLinks | null>(null);
+
+/**
+ * The tasks a link may open: those of the bots the sidebar lists (`selection.listed`), so a link
+ * opens nothing the list doesn't show. A thread of a bot left out reads as gone.
+ */
+export function listedThreads(
+  listed: readonly Pick<Bot, "id">[],
+  tasksByBot: Readonly<Record<string, readonly Task[]>>,
+): Task[] {
+  return listed.flatMap((bot) => (Object.hasOwn(tasksByBot, bot.id) ? tasksByBot[bot.id]! : []));
+}
 
 /** A thread link as a chip; outside a conversation, where nothing opens a thread, its title only. */
 export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: string }) {

@@ -18,6 +18,17 @@ export function neighbour(tasks: Task[], key: string): string | null {
   return tasks[index + 1]?.key ?? tasks[index - 1]?.key ?? null;
 }
 
+/**
+ * Whether a bot's menu offers Copy link for its conversation: only once the gateway lists it. A new
+ * bot's main conversation is a stand-in until then, and its link would open nothing.
+ */
+export function linkOffered(
+  task: Pick<Task, "key"> | null,
+  listed: readonly Pick<Task, "key">[],
+): task is Task {
+  return task !== null && listed.some((each) => each.key === task.key);
+}
+
 export type TaskMenuItem = "rename" | "pin" | "mark" | "copy" | "archive" | "delete";
 
 /**
