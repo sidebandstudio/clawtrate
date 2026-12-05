@@ -251,10 +251,11 @@ export function useClaudeCodeSetUp(
 
 /**
  * Claude Code not found on this Mac (the product desk's rule 10). Where Set up may be offered: the
- * state and Set up; under way, the shimmering line and nothing to press; not found at the end, the
- * cause when the app saw one, Try again only when the app saw the installer end, Check again and
- * Claude Code's setup page. Where it may not (no lock, or not the Mac app): today's words and the
- * link. No button here is the page's filled one.
+ * state and Set up, filled where Sign in is; under way, the shimmering line, which takes focus, and
+ * nothing to press; not found at the end, a cause only when it says more than the title, Try again
+ * (filled) only when the app saw the installer end, Check again (a grey pill) and Claude Code's
+ * setup page. Where it may not (no lock, or not the Mac app): today's words and the link. One live
+ * region, there from the start, so each change is said once; focus goes to each face's action.
  */
 export function NotFoundNote({
   setUp,
@@ -267,11 +268,16 @@ export function NotFoundNote({
   link: ReactNode;
 }) {
   const { state } = setUp;
-  const pill = (label: string, onClick: () => void, focus = false) => (
+  const button = (
+    label: string,
+    onClick: () => void,
+    variant: "primary" | "pill",
+    focus: boolean,
+  ) => (
     <button
       type="button"
       className="button"
-      data-variant="pill"
+      data-variant={variant}
       data-size="sm"
       data-plan-focus={focus ? "" : undefined}
       onClick={onClick}
@@ -279,49 +285,50 @@ export function NotFoundNote({
       {label}
     </button>
   );
-  if (state?.phase === "installing")
-    return (
-      <Note icon={false} testId="claude-plan-status">
-        <div role="status">
-          <p className="b-plan-wait" data-waiting="">
-            {W.installing}
-          </p>
-          <p className="b-hint">{W.installingHint}</p>
-        </div>
-      </Note>
-    );
-  if (state?.phase === "unfinished")
-    return (
-      <Note icon={false} testId="claude-plan-status">
-        <div role="status">
-          <p>{W.setUpUnfinished}</p>
-          {state.cause && <p className="b-hint">{W.setUpCause(state.cause)}</p>}
-          <p className="b-hint">{state.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
-        </div>
-        <div className="b-actions">
-          {state.retry && pill(W.tryAgain, setUp.start, true)}
-          {pill(W.checkAgain, checkAgain, !state.retry)}
-          {link}
-        </div>
-      </Note>
-    );
+  const installing = state?.phase === "installing";
+  const unfinished = state?.phase === "unfinished" ? state : null;
   const offered = state?.phase === "none" && state.available;
   return (
     <Note icon={false} testId="claude-plan-status">
       <div role="status">
-        <p>{W.offerNotFound}</p>
-        <p className="b-hint">{offered ? W.setUpHint : W.offerNotFoundHint}</p>
-      </div>
-      <div className="b-actions">
-        {offered ? (
-          pill(W.setUp, setUp.start, true)
+        {installing ? (
+          <>
+            <p className="b-plan-wait" data-waiting="" tabIndex={-1} data-plan-focus="">
+              {W.installing}
+            </p>
+            <p className="b-hint">{W.installingHint}</p>
+          </>
+        ) : unfinished ? (
+          <>
+            <p>{W.setUpUnfinished}</p>
+            {unfinished.cause && <p className="b-hint">{W.setUpCause(unfinished.cause)}</p>}
+            <p className="b-hint">{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+          </>
         ) : (
           <>
-            {link}
-            {pill(W.checkAgain, checkAgain, true)}
+            <p>{W.offerNotFound}</p>
+            <p className="b-hint">{offered ? W.setUpHint : W.offerNotFoundHint}</p>
           </>
         )}
       </div>
+      {!installing && (
+        <div className="b-actions">
+          {unfinished ? (
+            <>
+              {unfinished.retry && button(W.tryAgain, setUp.start, "primary", true)}
+              {button(W.checkAgain, checkAgain, "pill", !unfinished.retry)}
+              {link}
+            </>
+          ) : offered ? (
+            button(W.setUp, setUp.start, "primary", true)
+          ) : (
+            <>
+              {link}
+              {button(W.checkAgain, checkAgain, "pill", true)}
+            </>
+          )}
+        </div>
+      )}
     </Note>
   );
 }
@@ -349,8 +356,9 @@ export function useFocusStays(box: RefObject<HTMLElement | null>) {
   }, []);
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (!inside.current || (active && active !== document.body)) return;
     const at = box.current;
+    // Focus left on the card's own wrapper counts as lost, so the face's action can take it.
+    if (!inside.current || (active && active !== document.body && active !== at)) return;
     (at?.querySelector<HTMLElement>("[data-plan-focus]") ?? at)?.focus();
   });
 }

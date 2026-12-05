@@ -414,7 +414,8 @@ export function claudeCodeInstaller(options: {
       return attempt;
     },
     start(attempt: PreparedAttempt): ClaudeCodeInstallChild {
-      if (!prepared.has(attempt)) throw new Error("refusing an attempt this installer didn't prepare");
+      if (!prepared.has(attempt))
+        throw new Error("refusing an attempt this installer didn't prepare");
       prepared.delete(attempt);
       const request = installRequest(lockFile, attempt.script, home, lang);
       check(request);

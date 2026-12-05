@@ -199,7 +199,7 @@ for (const size of [WIDE, PHONE])
             await expect(offer(page)).toContainText(W.setUpHint);
             await expect(offer(page).getByRole("button", { name: W.setUp })).toHaveAttribute(
               "data-variant",
-              "pill",
+              "primary",
             );
           }
           await shot(page, `plan-card-${where}-${claude}-dark-${size.name}.png`);
@@ -785,6 +785,25 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       "data-variant",
       "pill",
     );
+  });
+
+  test("F-644: by keyboard, Set up gives focus to the installing line, and the end gives it to Try again, never leaving it on the card", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "not-found");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.setUp }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status.getByText(W.installing)).toBeFocused();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { endClaudeSetUp(ended: string): void } }
+      ).clawtrateFixture.endClaudeSetUp("failed"),
+    );
+    await expect(status.getByRole("button", { name: W.tryAgain })).toBeFocused({
+      timeout: 15_000,
+    });
   });
 
   test("F-644: by keyboard, Sign in gives focus to Cancel, and the plan found gives it to Use", async ({
