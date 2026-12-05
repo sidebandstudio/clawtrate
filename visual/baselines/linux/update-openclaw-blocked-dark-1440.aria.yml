@@ -27,6 +27,7 @@
         - text: "Update it on the gateway's machine the way it was installed:"
         - link "OpenClaw's update instructions":
           - /url: https://docs.openclaw.ai/install/updating
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

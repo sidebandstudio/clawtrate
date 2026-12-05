@@ -11,17 +11,10 @@ import { Avatar } from "./Avatar.tsx";
 import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { TASK_INFO_HINT } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
-import { StatusStrip, type TaskRetry } from "./Strip.tsx";
+import { StatusStrip } from "./Strip.tsx";
 import { Dot, RoundButton, Txt } from "./ui.tsx";
 
-/**
- * The protected band at the top of a chat (section 8): 56 points for the
- * floating controls, then 42 for the status strip, 98 in all. The transcript
- * starts below it at rest and scrolls under it.
- */
-export const HEADER_BAND = 56;
-export const STRIP_BAND = 42;
-export const PROTECTED_BAND = HEADER_BAND + STRIP_BAND;
+const HEADER_BAND = 56;
 // Single-line labels can grow within the fixed header band at accessibility sizes.
 export const HEADER_FONT_SCALE_LIMIT = 2;
 
@@ -30,11 +23,9 @@ export function Top({
   left,
   right,
   bot,
-  taskKey,
-  retry,
+  showStatus = true,
   onTaskInfo,
   taskInfoOpen = false,
-  overlay = false,
   vertical = false,
 }: {
   state: ClawtrateState;
@@ -43,63 +34,31 @@ export function Top({
   /** A round control at the top right: Home's Search. */
   right?: ReactNode;
   bot?: Bot;
-  taskKey: string | null;
-  /** The open task's Try again, shared with the chat: the strip offers it after a drop. */
-  retry?: TaskRetry;
-  /**
-   * Float over the content below (the chat): the controls sit in the header
-   * band, and the strip overlays the transcript under them without moving it.
-   */
-  overlay?: boolean;
+  showStatus?: boolean;
   onTaskInfo?: (() => void) | undefined;
   taskInfoOpen?: boolean;
 }) {
-  const { c } = useTheme();
-  if (overlay) {
-    return (
-      <View pointerEvents="box-none" style={{ position: "absolute", top: 0, left: 0, right: 0 }}>
-        {(!vertical || bot) && (
-          <View
-            style={{
-              height: HEADER_BAND,
-              paddingHorizontal: S["space-3"],
-              flexDirection: "row",
-              alignItems: "center",
-              gap: right ? S["space-2"] : S["space-3"],
-              backgroundColor: c.bg,
-            }}
-          >
-            {left}
-            {bot && (
-              <TitlePill
-                bot={bot}
-                onPress={onTaskInfo}
-                infoOpen={taskInfoOpen}
-                rightControl={!!right}
-                leading={vertical}
-              />
-            )}
-            {right}
-          </View>
-        )}
-        <View pointerEvents="box-none" style={{ paddingHorizontal: S["space-3"], paddingTop: 2 }}>
-          <StatusStrip state={state} taskKey={taskKey} retry={retry} />
-        </View>
-      </View>
-    );
-  }
   return (
     <View
       style={{ paddingHorizontal: S["space-3"], gap: S["space-2"], paddingBottom: S["space-2"] }}
     >
-      {!vertical && (
-        <View style={{ height: 56, flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+      {(!vertical || bot) && (
+        <View
+          style={{
+            height: HEADER_BAND,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: S["space-3"],
+          }}
+        >
           {left}
-          {bot && <TitlePill bot={bot} />}
+          {bot && (
+            <TitlePill bot={bot} onPress={onTaskInfo} infoOpen={taskInfoOpen} leading={vertical} />
+          )}
           {right && <View style={{ marginLeft: "auto" }}>{right}</View>}
         </View>
       )}
-      <StatusStrip state={state} taskKey={taskKey} retry={retry} />
+      {showStatus && <StatusStrip state={state} taskKey={null} />}
     </View>
   );
 }

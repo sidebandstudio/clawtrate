@@ -18,3 +18,4 @@
       - term: Updates
       - definition: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
     - status: Clawtrate handed the update to the macOS updater. After restart, Clawtrate reports the version that is running.
+    - button "Credits and licenses"

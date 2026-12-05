@@ -10,6 +10,7 @@
 // view's (presentation/messaged.ts). Nothing but the avatars moves, and they hold still with Reduce
 // Motion, as everywhere (`Creature`).
 
+import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
@@ -192,7 +193,7 @@ export function MessagedCard({
     if (rawOpen && cards) return () => cards.release(panel);
   }, [rawOpen, cards, panel]);
 
-  const message = view.message;
+  const { message, cutIncomingItem } = view;
   const choices = [
     ...(message !== null
       ? [
@@ -325,7 +326,26 @@ export function MessagedCard({
         >
           <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
             {view.sent.text !== null ? (
-              <Inset testID="messaged-sent" text={view.sent.text} />
+              <>
+                <Inset testID="messaged-sent" text={view.sent.text} />
+                {cutIncomingItem && (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+                    <Txt testID="messaged-ellipsis" accessibilityLabel={CUT_WORDS.notice}>
+                      …
+                    </Txt>
+                    {held?.canReadWhole && (
+                      <Pressable
+                        testID="messaged-show-all"
+                        accessibilityRole="button"
+                        onPress={() => held.selectIncoming(cutIncomingItem, view.sent.text ?? "")}
+                        style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+                      >
+                        <Txt color="accent">{CUT_WORDS.showAll}</Txt>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+              </>
             ) : (
               <Txt size={S["text-base"]} color="text-muted">
                 {W.noText}

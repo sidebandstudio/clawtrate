@@ -12,6 +12,8 @@
 
 import {
   BOT_MESSAGE_TOOL,
+  GATEWAY_CUT_NOTE,
+  OVERSIZED_PLACEHOLDER,
   selectMessageCards,
   type ApprovalCard,
   type Bot,
@@ -22,6 +24,7 @@ import {
   type SelectedCards,
   type Step,
   type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   botFor,
@@ -44,6 +47,7 @@ import {
   senderOf,
   sentVerb,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { CUT_WORDS, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
 import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
@@ -169,6 +173,8 @@ export type MessagedView = {
   open: OpenIn | null;
   /** What "Copy message" copies. */
   message: string | null;
+  /** The history item to read when only the start of an incoming message is shown. */
+  cutIncomingItem?: string;
   raw: RawSource;
 };
 
@@ -289,6 +295,64 @@ export function messagedView(
   };
 }
 
+function incomingBlocks(item: TranscriptItem, itemId: string) {
+  const row = itemId.slice(0, itemId.lastIndexOf(":"));
+  return item.blocks.flatMap((block) =>
+    block.kind === "text" &&
+    (item.role === "user"
+      ? item.messageId === row || (!item.messageId && item.id === itemId)
+      : block.messageId === row || (!block.messageId && item.id === itemId))
+      ? [block]
+      : [],
+  );
+}
+
+function incomingExcerpt(message: InterSessionMessage, item: TranscriptItem | undefined) {
+  const clipped = item
+    ? incomingBlocks(item, message.itemId).some((block) => block.clipped)
+    : false;
+  const text =
+    clipped && message.text.endsWith(GATEWAY_CUT_NOTE)
+      ? message.text.slice(0, -GATEWAY_CUT_NOTE.length)
+      : message.text;
+  return { text, clipped, cut: clipped || message.cut?.includes("text") === true };
+}
+
+type IncomingMessageRef = { role: "incoming"; text: string; cut: CutRef };
+
+/** The cut incoming message as a whole-history read can name it. */
+export function incomingMessageOf(
+  transcript: Transcript,
+  itemId: string,
+): IncomingMessageRef | null {
+  const message = transcript.interSession.find((each) => each.itemId === itemId);
+  const item = transcript.items.find((each) => each.id === itemId);
+  if (!message || !item) return null;
+  const shown = incomingExcerpt(message, item);
+  return shown.cut
+    ? {
+        role: "incoming",
+        text: shown.text,
+        cut: { itemId, clipped: shown.clipped },
+      }
+    : null;
+}
+
+/** Recover only the incoming row's words, using the same join as interSessionMessages. */
+export async function wholeIncomingText(
+  shown: IncomingMessageRef,
+  reads: { read(itemId: string): Promise<TranscriptItem | null> },
+): Promise<string> {
+  const item = await reads.read(shown.cut.itemId);
+  const blocks = item ? incomingBlocks(item, shown.cut.itemId) : [];
+  const text = blocks.map((block) => block.text).join("");
+  if (blocks.length === 0) throw new Error(CUT_WORDS.gone);
+  if (blocks.some((block) => block.clipped)) throw new Error(CUT_WORDS.gatewayCut);
+  if (!text.startsWith(shown.text) && !(shown.cut.clipped && shown.text === OVERSIZED_PLACEHOLDER))
+    throw new Error(CUT_WORDS.gone);
+  return text;
+}
+
 /**
  * A message from another bot in this task: the "Message from" card of the run it started here, with
  * that run's state, or, when it started none, the line that opens to its text.
@@ -297,11 +361,14 @@ export function receivedView(
   message: InterSessionMessage,
   run: Run | undefined,
   env: MessagedEnv,
+  item?: TranscriptItem,
 ): MessagedView {
   const sender = senderOf(message, env.bots);
   const who = named(botFor(env.bots, sender.id, sender.name), env);
   const raw: RawSource = { kind: "incoming", content: incomingRaw(message, run) };
-  const text = scrub(message.text, env, message.cut?.includes("text"));
+  const shownMessage = incomingExcerpt(message, item);
+  const text = scrub(shownMessage.text, env, shownMessage.cut);
+  const cut = shownMessage.cut ? { cutIncomingItem: message.itemId } : {};
   if (!run)
     return {
       verb: MESSAGED_WORDS.from,
@@ -313,6 +380,7 @@ export function receivedView(
       back: null,
       open: null,
       message: text,
+      ...cut,
       raw,
     };
   const state = receivedState(run);
@@ -345,6 +413,7 @@ export function receivedView(
         ? openIn({ botId: sender.id, key: message.sourceSessionKey }, who.name, null, env)
         : null,
     message: text,
+    ...cut,
     raw,
   };
 }
