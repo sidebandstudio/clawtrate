@@ -983,6 +983,17 @@ button.b-choice:hover {
   margin: 0;
 }
 
+/* Nothing in the card is centred: a lead in it reads as the rest of its lines. */
+.b-connect-body > .b-lead {
+  text-align: left;
+  text-wrap: pretty;
+}
+
+/* A note above the card keeps the gap the sheet keeps between its blocks. */
+.b-note + .b-connect-card {
+  margin-top: 12px;
+}
+
 .b-card-steps > li {
   padding-bottom: 14px;
 }
@@ -2883,4 +2894,9 @@ pre.instructions-text {
 .b-hint.b-team {
   text-align: center;
   text-wrap: balance;
+}
+
+.b-hint.b-team[data-in-card] {
+  text-align: left;
+  text-wrap: pretty;
 }
