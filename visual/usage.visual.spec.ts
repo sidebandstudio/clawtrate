@@ -21,6 +21,8 @@ async function settingsUsage(page: Page) {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
   await expect(settings.getByTestId("usage-all")).toBeVisible();
+  // No row of the page under the pointer the click left behind.
+  await page.mouse.move(0, 0);
 }
 
 const SCENES: Scene[] = [
