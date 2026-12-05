@@ -425,6 +425,46 @@ function answerOf(ctx: PlanContext, name: string, lines: number): string {
   return found ? found.text.split("\n").slice(0, lines).join("\n") : "";
 }
 
+/**
+ * The session key a thread's link in a message carries, read as Clawtrate's guide tells a bot to:
+ * the last part of `clawtrate://thread/<identity>/<key>`, its `%XX` escapes read as the characters
+ * they stand for. Null when the message holds none, or its escapes aren't UTF-8.
+ */
+export function linkedThread(prompt: string | undefined): string | null {
+  const tail = /clawtrate:\/\/thread\/[0-9a-f]{64}\/([^\s)]+)/.exec(prompt ?? "")?.[1];
+  if (!tail) return null;
+  try {
+    return decodeURIComponent(tail);
+  } catch {
+    return null;
+  }
+}
+
+/** What `#read-thread` says: the read thread's last answer, or the first line of what it got instead. */
+export function threadSaid(ctx: PlanContext): string {
+  const text = [...ctx.results].reverse().find((r) => r.name === "sessions_history")?.text ?? "";
+  let read: { error?: unknown; messages?: unknown } = {};
+  try {
+    read = JSON.parse(text) as typeof read;
+  } catch {
+    // Not JSON: said as it came.
+  }
+  if (!Array.isArray(read.messages))
+    return `I couldn't read that thread: ${String(read.error ?? text).split("\n")[0]}`;
+  const last = (read.messages as Record<string, unknown>[])
+    .filter((message) => message.role === "assistant")
+    .at(-1)?.content;
+  const words = Array.isArray(last)
+    ? last
+        .map((part) => String((part as { text?: unknown }).text ?? ""))
+        .join(" ")
+        .trim()
+    : typeof last === "string"
+      ? last
+      : "";
+  return words ? `That thread's last answer: ${words}` : "That thread has no answer yet.";
+}
+
 /** A scheduler call on the kept routine, by the id its latest list found. */
 function routineCall(action: "update" | "remove" | "run", extra: Record<string, unknown>): Step {
   return {
@@ -1034,6 +1074,24 @@ export const SCENARIOS: Scenario[] = [
           ),
         ];
       },
+    ],
+  },
+  {
+    name: "read-thread",
+    phrase: "what happened in this thread",
+    summary:
+      "Reads the thread a `clawtrate://thread/…` link in the message names (`sessions_history`, its key the link's last part with its `%XX` escapes read), then says its last answer or what the gateway answered instead.",
+    // The link after this occurrence of the directive, else any in the message.
+    steps: (_arg, rest) => [
+      {
+        kind: "tool-from",
+        build: (ctx) =>
+          tool("sessions_history", {
+            sessionKey: linkedThread(rest) ?? linkedThread(ctx.prompt) ?? "",
+            limit: 3,
+          }),
+      },
+      (ctx) => [say(threadSaid(ctx))],
     ],
   },
   {

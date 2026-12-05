@@ -604,6 +604,7 @@ import {
   type MenuRow,
 } from "./composer-menus.ts";
 import { listedBots } from "./gateway-bot.ts";
+import { threadLinkMarkdown, type LinkedThread } from "./thread-link.ts";
 import {
   CONTROL_EVENT,
   ComputerViews,
@@ -8569,6 +8570,23 @@ export class ClawtrateClient {
       this.options.attachesSkills !== false &&
       this.state.connection.canWrite;
     return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
+  }
+
+  /**
+   * The links of tasks the sidebar lists on the connected gateway, for text that leaves the app (a
+   * message, a copy): each from its title now, in the order asked. A key it doesn't list, or whose
+   * title carries a credential this client holds, is left out, so it is neither added nor sent.
+   */
+  linkTasks(keys: readonly string[]): LinkedThread[] {
+    const gateway = this.state.connection.gatewayId;
+    if (this.state.connection.status !== "connected" || gateway === null) return [];
+    const tasks = listedBots(this.state).flatMap((bot) => this.state.tasksByBot[bot.id] ?? []);
+    return keys.flatMap((key) => {
+      const task = tasks.find((each) => each.key === key);
+      if (!task || this.scrub(task.title) !== task.title) return [];
+      const thread = { link: { gateway, key }, title: task.title };
+      return threadLinkMarkdown(thread.link, thread.title) === null ? [] : [thread];
+    });
   }
 
   /**

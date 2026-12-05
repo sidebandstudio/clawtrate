@@ -43,6 +43,7 @@ import {
   type PlanContext,
 } from "./scenarios.ts";
 import { MESSAGING_PAIR, SHELL_BOT } from "./seed-data.ts";
+import { threadLinkHref } from "../../../packages/core/src/thread-link.ts";
 import {
   IMAGE_PROMPT,
   SAME_CALL_REPLY_SECONDS,
@@ -2748,6 +2749,43 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       recipient.expectEnd("final", scriptedFinalText("#slow 15"));
       lateRun.expectCalls([]);
       lateRun.expectEnd("final", "Marlow's reply arrived. It is shown above.");
+    },
+  },
+  {
+    name: "a thread's link: the bot reads the thread its last part names, a space in the key",
+    covers: ["#read-thread"],
+    run: async (h) => {
+      const [reader, owner] = MESSAGING_PAIR;
+      // The other bot's thread, its key holding a space, with an answer in it.
+      const thread = await h.session(owner, "linked thread");
+      const answer = "Here is a plain reply, streamed in small pieces with no reasoning first.";
+      const first = await h.run("plain", thread, "#text");
+      first.expectCalls([]);
+      first.expectEnd("final", answer);
+      const link = threadLinkHref({ gateway: "0".repeat(64), key: thread });
+      expect(link?.includes("linked%20thread"), `the link: ${link}`);
+      const view = await h.run(
+        "plain",
+        await h.session(reader, "read-thread"),
+        `#read-thread [The linked one](${link})`,
+      );
+      const args = { sessionKey: thread, limit: 3 };
+      view.expectCalls([
+        {
+          name: "sessions_history",
+          args,
+          isError: false,
+          content: (texts, where) => {
+            const read = rec(JSON.parse(texts[0] ?? "null"));
+            same(read.sessionKey, thread, `${where} session`);
+            expect(Array.isArray(read.messages), `${where} holds no messages: ${texts[0]}`);
+          },
+          details: (details: JsonRecord | undefined, where: string) =>
+            same(rec(details).sessionKey, thread, `${where} details' session`),
+          title: `Session History session ${thread}, limit 3`,
+        },
+      ]);
+      view.expectEnd("final", `That thread's last answer: ${answer}`);
     },
   },
   {

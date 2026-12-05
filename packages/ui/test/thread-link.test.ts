@@ -1,5 +1,5 @@
-// A thread's link in a message, drawn as the thread: its title now, a press that opens only a
-// thread the list holds on this gateway, and words for one it can't open.
+// A thread's link in a message, drawn as the thread: its bot's face and its title now, a press that
+// opens only a thread the list holds on this gateway, and words for one it can't open.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -22,10 +22,20 @@ const draw = (text: string, links: ThreadLinks | null) =>
   renderToStaticMarkup(
     createElement(ThreadLinksContext.Provider, { value: links }, createElement(Markdown, { text })),
   );
+const PIP: Bot = {
+  id: "pip",
+  name: "Pip",
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+};
 const here = (title: string, gatewayId: string | null = GATEWAY): ThreadLinks => ({
   gatewayId,
-  tasks: [{ key: KEY, botId: "pip", title }],
+  tasks: [{ key: KEY, botId: "pip", title, updatedAt: null }],
   open: () => {},
+  bot: (id) => (id === "pip" ? PIP : null),
 });
 
 describe("a thread link in a message", () => {
@@ -40,8 +50,14 @@ describe("a thread link in a message", () => {
     expect(after, "never an address").not.toContain("clawtrate://");
   });
 
+  it("shows its bot's face before the title", () => {
+    expect(draw(message, here("Weekend trip"))).toMatch(
+      /<button type="button" class="thread-link"><span class="avatar thread-link-face" aria-hidden="true">.*<\/span><b>Weekend trip<\/b><\/button>/,
+    );
+  });
+
   it("says when the thread is gone or on another gateway, and opens nothing", () => {
-    const gone = draw(message, { gatewayId: GATEWAY, tasks: [], open: () => {} });
+    const gone = draw(message, { ...here("Weekend trip"), tasks: [] });
     expect(gone).toContain(
       '<span class="thread-link" data-state="gone"><b>Weekend trip</b><span>No longer available</span></span>',
     );
@@ -100,6 +116,7 @@ describe("a thread link in a message", () => {
         gatewayId: GATEWAY,
         tasks: listedThreads(listedBots({ bots, tasksByBot, showGatewayBot }), tasksByBot),
         open: () => {},
+        bot: () => null,
       });
     // "Show the gateway's own bot" off: the sidebar holds none of its tasks, so the link opens nothing.
     expect(drawn(false)).toContain('data-state="gone"');
@@ -108,20 +125,41 @@ describe("a thread link in a message", () => {
     expect(drawn(true)).toMatch(/<button type="button" class="thread-link">.*Router logs/);
   });
 
-  it("is one chip for its thread whatever its title holds, beside code, emphasis and another link", () => {
+  it("is one chip for its task whatever its title holds, and nothing else in the message changes", () => {
     const links = here("Weekend trip");
-    for (const char of ["`", "*", "_", "<", ">", "!", "~", "|", "&", "\\", "[", "]"]) {
-      const title = `Fix ${char}npm install`;
+    // Every printable ASCII character, Markdown's specials among them, some scripts and emoji.
+    const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i));
+    const sample = [...ascii, "Café", "日本語", "עברית", "हिन्दी", "🦀", "👩‍👩‍👧", "\u00a0", "\u2028"];
+    const titles = [
+      ...sample,
+      sample.join(""),
+      "^note",
+      "<https://example.com>",
+      "www.example.com",
+      "a@example.com",
+      "&#91;x&#93;",
+      "&amp;",
+      "*a* _b_ ~~c~~ `d` [e](f) ![g](h) | i | [^note]",
+    ];
+    const around = (link: string) => [
+      `See ${link} and run \`npm ci\` *first* or _then_ ~~not~~ [docs](https://example.com) now.`,
+      `| a | b |\n| - | - |\n| ${link} | \`x\` |`,
+      `${link} \`x <b>\` y> <https://example.com/z> www.example.org`,
+      `Read ${link}[^note] and [other](https://example.com/x).\n\n[^note]: My note.`,
+      `${link}> after it`,
+    ];
+    const chip = /<button type="button" class="thread-link">.*?<\/button>/g;
+    for (const title of titles) {
       const link = threadLinkMarkdown({ gateway: GATEWAY, key: KEY }, title)!;
-      for (const text of [
-        `See ${link} and run \`npm ci\` *first* or _then_ ~~not~~ [docs](https://example.com) now.`,
-        `| a | b |\n| - | - |\n| ${link} | \`x\` |`,
-        `${link} \`x <b>\` y>`,
-      ]) {
+      const at = (link.match(/\]\(/) ?? []).length;
+      expect(at, JSON.stringify(title)).toBe(1);
+      for (const [index, text] of around(link).entries()) {
         const html = draw(text, links);
-        expect(html.match(/class="thread-link"/g), `${char}: ${text}`).toHaveLength(1);
-        expect(html, `${char}: ${text}`).toContain("<b>Weekend trip</b>");
-        expect(html, `${char}: ${text}`).not.toContain("clawtrate://");
+        const said = `${JSON.stringify(title)} in case ${index}`;
+        expect(html.match(chip), said).toHaveLength(1);
+        expect(html, said).toContain("<b>Weekend trip</b>");
+        // The same message with a word where the link was draws the same, the chip aside.
+        expect(html.replace(chip, "§"), said).toBe(draw(around("§")[index]!, links));
       }
     }
   });

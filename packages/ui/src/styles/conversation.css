@@ -783,6 +783,32 @@ div.status-line:hover {
   color: var(--text);
 }
 
+/* A thread the message links, in the row with its files, as the message will show it (ThreadLink.tsx). */
+.attachments .thread-link {
+  padding-right: 2px;
+  animation: thread-in 140ms ease-out;
+}
+
+/* A thread's row held over the field: the field shows it takes it. */
+.composer-box[data-drop="thread"] {
+  box-shadow:
+    inset 0 0 0 2px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+}
+
+@keyframes thread-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachments .thread-link {
+    animation: none;
+  }
+}
+
 .chip-remove .icon {
   width: 11px;
   height: 11px;

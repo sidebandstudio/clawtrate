@@ -2095,7 +2095,7 @@ test("F-071 F-070: / lists the bot's own skills by name and the gateway's comman
   await composer(page).click();
   await page.keyboard.type("Ask @");
   const mentions = page
-    .getByRole("listbox", { name: "Mention a bot or routine" })
+    .getByRole("listbox", { name: "Mention a bot, routine or task" })
     .getByRole("option");
   await expect(mentions.filter({ hasText: "@Marlow" })).toContainText("Bot", { timeout: 30_000 });
   await expect(mentions.filter({ hasText: /Bot$/ })).toHaveCount(4);

@@ -18,6 +18,7 @@ import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
+import type { LinkedThread } from "./thread-link.ts";
 import type { DesktopNotifications } from "./notifications.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -290,6 +291,11 @@ export type BridgeCommand =
    * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
    */
   | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
+  /**
+   * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
+   * the connected gateway whose titles carry no credential the client holds.
+   */
+  | { type: "linkTasks"; keys: string[] }
   /** Attach the person's own library skill a "/" row offers to the task, at that revision (F-071). */
   | { type: "attachLibrarySkill"; key: string; skillId: string; revision: string }
   /** Take a library skill off the task again: the attach line's Undo (F-071). */
@@ -1007,6 +1013,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setShowOtherToolSessions: void;
   setShowGatewayBot: void;
   readComposerMenu: MenuRow[];
+  linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
   retryMessage: void;
@@ -1324,6 +1331,8 @@ const BOT_ID_PATTERN = /^[\w.-]{1,128}$/;
 const SKILL_REVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const QUESTION_ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_LABEL_CHARS = 512;
+/** The most tasks one message or copy links. */
+const MAX_LINKED_TASKS = 200;
 /** One write of a viewer's RFB bytes, base64: within one bridge frame (`MAX_BRIDGE_FRAME_BYTES`). */
 const MAX_DESKTOP_WRITE_CHARS = 48_000;
 /** Why a held or queued message cannot be taken back to edit: its files would not fit. */
@@ -2534,6 +2543,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
         trigger: command.trigger,
       };
+    case "linkTasks":
+      if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
+        throw new Error("invalid task list");
+      return { type: "linkTasks", keys: command.keys.map(sessionKey) };
     case "attachLibrarySkill":
       return {
         type: "attachLibrarySkill",
@@ -3843,6 +3856,9 @@ class ViewerSession implements BridgeSession {
         return client.setShowOtherToolSessions(command.on);
       case "setShowGatewayBot":
         return client.setShowGatewayBot(command.on);
+      case "linkTasks":
+        // Other tasks than the open one: what the sidebar lists is what this viewer may link.
+        return client.linkTasks(command.keys);
       case "readComposerMenu":
         // "@" lists the gateway's bots and routines, for a new task too; "/" an open task's.
         return client.readComposerMenu(
