@@ -170,7 +170,7 @@ export function BotTasks({
               selected: row.task.key === openKey,
               busy: row.regenerating || actions.busy(row.task.key),
             }}
-            {...(row.task.isMain ? {} : actions.row(row.task, row.unread))}
+            {...actions.row(row.task, row.unread)}
             onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
             style={({ pressed }) => ({
               minHeight: TOUCH.taskRow,

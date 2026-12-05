@@ -8,7 +8,13 @@
 // or the person's own network says so beside it too. Pure, so the unit tests
 // cover it.
 
-import { loopbackHost } from "@clawtrate/core";
+import {
+  loopbackHost,
+  parseThreadLink,
+  parseThreadLinkMarkdown,
+  THREAD_LINK_PREFIX,
+  type ThreadLink,
+} from "@clawtrate/core";
 import type { Nodes, PhrasingContent, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
@@ -21,6 +27,7 @@ export type Inline =
   | { t: "em"; children: Inline[] }
   | { t: "del"; children: Inline[] }
   | { t: "code"; text: string }
+  | { t: "thread"; link: ThreadLink; title: string }
   | {
       t: "link";
       url: string;
@@ -187,9 +194,11 @@ export function inlineText(nodes: Inline[]): string {
     .map((node) =>
       node.t === "text" || node.t === "code"
         ? node.text
-        : node.t === "break"
-          ? " "
-          : inlineText(node.children),
+        : node.t === "thread"
+          ? node.title
+          : node.t === "break"
+            ? " "
+            : inlineText(node.children),
     )
     .join("");
 }
@@ -205,6 +214,25 @@ function textOf(node: Nodes): string {
  * carry none, so no direction the bot set in them runs on into the host shown beside them.
  */
 const DIRECTION_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+
+type ThreadInline = Extract<Inline, { t: "thread" }>;
+
+function threadInline(node: Extract<Nodes, { type: "link" }>, source: string): ThreadInline | null {
+  const link = parseThreadLink(node.url);
+  if (!link) return null;
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  // A copied caption is literal, even when it spells a Markdown character reference.
+  const copied =
+    start !== undefined && end !== undefined
+      ? parseThreadLinkMarkdown(source.slice(start, end))
+      : null;
+  return {
+    t: "thread",
+    link,
+    title: copied?.title ?? textOf(node).replace(DIRECTION_CONTROLS, ""),
+  };
+}
 
 function withoutDirectionControls(nodes: Inline[]): Inline[] {
   return nodes.map((node): Inline => {
@@ -257,29 +285,31 @@ function linksApart(nodes: Inline[]): Inline[] {
 }
 
 /** A block's inlines: links side by side kept apart for VoiceOver. */
-function blockInlines(nodes: PhrasingContent[]): Inline[] {
-  return linksApart(inlines(nodes));
+function blockInlines(nodes: PhrasingContent[], source: string): Inline[] {
+  return linksApart(inlines(nodes, source));
 }
 
-function inlines(nodes: PhrasingContent[]): Inline[] {
+function inlines(nodes: PhrasingContent[], source: string): Inline[] {
   return nodes.flatMap((node): Inline[] => {
     switch (node.type) {
       case "text":
         return [{ t: "text", text: node.value }];
       case "strong":
-        return [{ t: "strong", children: inlines(node.children) }];
+        return [{ t: "strong", children: inlines(node.children, source) }];
       case "emphasis":
-        return [{ t: "em", children: inlines(node.children) }];
+        return [{ t: "em", children: inlines(node.children, source) }];
       case "delete":
-        return [{ t: "del", children: inlines(node.children) }];
+        return [{ t: "del", children: inlines(node.children, source) }];
       case "inlineCode":
         return [{ t: "code", text: node.value }];
       case "break":
         return [{ t: "break" }];
       case "link": {
+        const thread = threadInline(node, source);
+        if (thread) return [thread];
         const url = openableUrl(node.url);
-        if (!url) return inlines(node.children);
-        const children = withoutDirectionControls(inlines(node.children));
+        if (!url) return inlines(node.children, source);
+        const children = withoutDirectionControls(inlines(node.children, source));
         return [
           {
             t: "link",
@@ -300,32 +330,32 @@ function inlines(nodes: PhrasingContent[]): Inline[] {
   });
 }
 
-function blocks(nodes: RootContent[]): Block[] {
+function blocks(nodes: RootContent[], source: string): Block[] {
   return nodes.flatMap((node): Block[] => {
     switch (node.type) {
       case "paragraph":
-        return [{ t: "p", children: blockInlines(node.children) }];
+        return [{ t: "p", children: blockInlines(node.children, source) }];
       case "heading":
-        return [{ t: "h", depth: node.depth, children: blockInlines(node.children) }];
+        return [{ t: "h", depth: node.depth, children: blockInlines(node.children, source) }];
       case "list":
         return [
           {
             t: "list",
             ordered: node.ordered === true,
             start: node.start ?? 1,
-            items: node.children.map((item) => blocks(item.children)),
+            items: node.children.map((item) => blocks(item.children, source)),
           },
         ];
       case "code":
         return [{ t: "code", text: node.value }];
       case "blockquote":
-        return [{ t: "quote", children: blocks(node.children) }];
+        return [{ t: "quote", children: blocks(node.children, source) }];
       case "thematicBreak":
         return [{ t: "rule" }];
       case "table": {
         const [head, ...body] = node.children;
         const cells = (row: typeof head) =>
-          row ? row.children.map((cell) => blockInlines(cell.children)) : [];
+          row ? row.children.map((cell) => blockInlines(cell.children, source)) : [];
         return [{ t: "table", header: cells(head), rows: body.map(cells) }];
       }
       case "html":
@@ -339,8 +369,35 @@ function blocks(nodes: RootContent[]): Block[] {
 }
 
 export function parseMarkdown(text: string): Block[] {
-  const tree = fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  return blocks(tree.children);
+  return blocks(markdownTree(text).children, text);
+}
+
+function markdownTree(text: string) {
+  return fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+}
+
+/** In sent text, replace thread links alone. All surrounding words keep their original spelling. */
+export function sentThreadLinks(text: string): Inline[] | null {
+  if (!text.includes(THREAD_LINK_PREFIX)) return null;
+  const result: Inline[] = [];
+  let end = 0;
+  const visit = (node: Nodes) => {
+    if (node.type === "link" && node.position) {
+      const thread = threadInline(node, text);
+      if (thread) {
+        const start = node.position.start.offset!;
+        if (start > end) result.push({ t: "text", text: text.slice(end, start) });
+        result.push(thread);
+        end = node.position.end.offset!;
+        return;
+      }
+    }
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(markdownTree(text));
+  if (result.length === 0) return null;
+  if (end < text.length) result.push({ t: "text", text: text.slice(end) });
+  return result;
 }
 
 /** A table column's width bounds, in points: a narrow column still reads, a wide one wraps. */

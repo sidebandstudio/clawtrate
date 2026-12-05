@@ -65,6 +65,12 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   /** Moved by a press here: only then does it settle into place, never on a first drawing. */
   const [moved, setMoved] = useState(false);
   const [reading, setReading] = useState(false);
+  // Opened to read, it folds again whenever its discard changes, from here or another device.
+  const [discardSeen, setDiscardSeen] = useState(discarded);
+  if (discardSeen !== discarded) {
+    setDiscardSeen(discarded);
+    setReading(false);
+  }
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const [rawOpen, setRawOpen] = useState(false);

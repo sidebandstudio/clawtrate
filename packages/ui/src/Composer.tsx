@@ -1,6 +1,12 @@
 import {
   isStopNow,
   jsonTextLength,
+  parseThreadLinkMarkdown,
+  UNTITLED_THREAD,
+  THREAD_DRAG_TYPE,
+  threadChip,
+  threadMentionRows,
+  withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
@@ -16,6 +22,7 @@ import {
 } from "@clawtrate/core";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -63,6 +70,7 @@ import {
   useQuotes,
 } from "./quotes.ts";
 import { QuoteChips, QUOTE_WORDS } from "./SentQuotes.tsx";
+import { ThreadChipFace, ThreadLinksContext } from "./ThreadLink.tsx";
 
 export { messageRefusal, refusalFor, size } from "./file-limits.ts";
 
@@ -111,6 +119,28 @@ function writeDraft(key: string, text: string): void {
     else localStorage.removeItem(`clawtrate.draft.${key}`);
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
+  }
+}
+
+// Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
+// kept the same way and as long as the words.
+const draftTasks = new Map<string, string[]>();
+function readDraftTasks(key: string): string[] {
+  if (draftTasks.has(key)) return draftTasks.get(key)!;
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(`clawtrate.draft-tasks.${key}`) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function writeDraftTasks(key: string, keys: string[]): void {
+  draftTasks.set(key, keys);
+  try {
+    if (keys.length > 0) localStorage.setItem(`clawtrate.draft-tasks.${key}`, JSON.stringify(keys));
+    else localStorage.removeItem(`clawtrate.draft-tasks.${key}`);
+  } catch {
+    // Storage may be unavailable; the keys still live for this page.
   }
 }
 
@@ -186,6 +216,24 @@ export function quotesRefusal(
     return QUOTE_WORDS.command;
   return null;
 }
+
+/**
+ * Why this draft's tasks can't go, or null: behind one of the gateway's own commands, chosen from
+ * "/" or typed, which reads only its first line and would drop their links. A skill takes them.
+ */
+export function tasksRefusal(
+  chips: readonly MenuRow[],
+  tasks: number,
+  words = "",
+  rows: readonly MenuRow[] | null = null,
+): string | null {
+  return tasks > 0 && leadingCommand(chips, words, rows)?.kind === "command"
+    ? TASK_COMMAND_REFUSED
+    : null;
+}
+/** Why a gateway command can't go with tasks above the composer. */
+export const TASK_COMMAND_REFUSED =
+  "This command doesn't take tasks. Remove the command or the tasks to send it.";
 
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
@@ -317,6 +365,53 @@ export function Composer({
   // The mode chosen from the menu lasts for the run it was chosen in.
   const [chosen, setChosen] = useState<{ run: string; mode: "steer" | "queue" } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The tasks the message links, each dragged onto the field or chosen from "@": their keys only,
+  // kept with the draft. Each is drawn from the list as it is now, and sent as its link only while
+  // the list holds it.
+  const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
+  const setTaskKeys = useCallback(
+    (next: (current: string[]) => string[]) =>
+      setTaskKeysState((current) => {
+        const keys = next(current);
+        writeDraftTasks(draftKey, keys);
+        return keys;
+      }),
+    [draftKey],
+  );
+  const threadLinks = useContext(ThreadLinksContext);
+  const gatewayNow = threadLinks?.gatewayId ?? null;
+  const listedTask = useCallback(
+    (key: string) =>
+      gatewayNow === null ? undefined : threadLinks?.tasks.find((task) => task.key === key),
+    [gatewayNow, threadLinks],
+  );
+  /** The links of the keys the list holds now, with their titles now. */
+  const linksNow = useCallback(
+    (keys: readonly string[]) =>
+      keys.flatMap((key) => {
+        const task = listedTask(key);
+        return task ? [{ link: { gateway: gatewayNow!, key }, title: task.title }] : [];
+      }),
+    [gatewayNow, listedTask],
+  );
+  const linked = useMemo(() => linksNow(taskKeys), [linksNow, taskKeys]);
+  /**
+   * A task's link from a row's drag or an "@" row: its key, once, only for a task the list holds
+   * on this gateway. Anything else (another key or gateway, a title, text) adds nothing.
+   */
+  const addTask = async (markdown: string): Promise<string | null> => {
+    const link = parseThreadLinkMarkdown(markdown)?.link;
+    const task = link && link.gateway === gatewayNow ? listedTask(link.key) : undefined;
+    if (!task) return null;
+    // And the client would link it: listed there too, its title carrying no credential it holds.
+    const linkable = await bridge.invoke({ type: "linkTasks", keys: [task.key] }).catch(() => []);
+    if (linkable.length === 0) return null;
+    setTaskKeys((current) => (current.includes(task.key) ? current : [...current, task.key]));
+    focusRef.current?.focus();
+    return task.title || UNTITLED_THREAD;
+  };
+  // A thread's row held over the field.
+  const [threadOver, setThreadOver] = useState(false);
   const modeRef = useRef<HTMLButtonElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
 
@@ -335,7 +430,7 @@ export function Composer({
   const whole = messageRefusal(
     {
       sessionKey: taskKey,
-      text: composedText(tokens, quotes, text),
+      text: composedText(tokens, quotes, withThreadLinks(text, linked)),
       idempotencyKey: "x".repeat(36),
       queueMode: view.mode === "steer" ? "steer" : "followup",
       files: files.map((file) => ({
@@ -349,7 +444,9 @@ export function Composer({
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
-  const quotesRefused = quotesRefusal(tokens, quotes, text, slashRows);
+  const quotesRefused =
+    quotesRefusal(tokens, quotes, withThreadLinks(text, linked), slashRows) ??
+    tasksRefusal(tokens, linked.length, text, slashRows);
   const refused =
     files.some((file) => refusalOf(file) !== null) || tooMuch || quotesRefused !== null;
   // A file the limits admit is on its way to the host until the host holds it.
@@ -362,7 +459,11 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent =
-    text.trim().length > 0 || files.length > 0 || tokens.length > 0 || quotes.length > 0;
+    text.trim().length > 0 ||
+    files.length > 0 ||
+    tokens.length > 0 ||
+    quotes.length > 0 ||
+    linked.length > 0;
   const canSend = hasContent && !refused && !uploading && !attaching;
   const refusalReason = refused
     ? (quotesRefused ?? whole ?? "Remove the files that are too large to send.")
@@ -433,6 +534,7 @@ export function Composer({
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
+        linked.length === 0 &&
         isStopNow(text)
       ) {
         if (!view.stoppable) {
@@ -448,12 +550,17 @@ export function Composer({
         return;
       }
       // A command typed by hand whose kind isn't known yet: the "/" menu's rows are read first, so
-      // quotes never go behind one of the gateway's own commands, which would drop them.
-      if (quotes.length > 0 && leadingCommand(tokens, text, slashRows)?.kind === "unknown") {
+      // quotes and tasks never go behind one of the gateway's own commands, which would drop them.
+      if (
+        (quotes.length > 0 || linked.length > 0) &&
+        leadingCommand(tokens, text, slashRows)?.kind === "unknown"
+      ) {
         const rows = await bridge
           .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           .catch(() => null);
-        const refusal = quotesRefusal(tokens, quotes, text, rows);
+        const refusal =
+          quotesRefusal(tokens, quotes, text, rows) ??
+          tasksRefusal(tokens, linked.length, text, rows);
         if (refusal) {
           onNotice({ title: "Couldn't send this message.", reason: refusal });
           return;
@@ -472,12 +579,30 @@ export function Composer({
       submitting.current = true;
       const words = text;
       const chips = tokens;
-      const body = composedText(chips, send.quotes, words);
+      // The tasks as they stand now, after any wait: the draft's keys and the client's list read
+      // again, and each link built by the client. What is cleared is exactly what is sent.
+      const keysNow = readDraftTasks(draftKey);
+      const sent =
+        keysNow.length === 0
+          ? []
+          : await bridge.invoke({ type: "linkTasks", keys: keysNow }).catch(() => null);
+      if (sent === null) {
+        submitting.current = false;
+        send.settle(false);
+        onNotice({
+          title: "Couldn't send this message.",
+          reason: "Its tasks couldn't be read. Send it again.",
+        });
+        return;
+      }
+      const sentKeys = sent.map(({ link }) => link.key);
+      const body = composedText(chips, send.quotes, withThreadLinks(words, sent));
       const taken = files;
       const attachmentIds = taken.flatMap((file) => (file.info ? [file.info.id] : []));
       setText("");
       setFiles([]);
       setTokens([]);
+      setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setPicker(null);
       try {
         if (how === "new-task") {
@@ -510,6 +635,10 @@ export function Composer({
         });
         setFiles((current) => [...taken, ...current]);
         setTokens((current) => [...chips, ...current]);
+        setTaskKeys((current) => [
+          ...sentKeys,
+          ...current.filter((key) => !sentKeys.includes(key)),
+        ]);
         send.settle(false);
         onNotice({
           title: how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
@@ -529,6 +658,8 @@ export function Composer({
       text,
       files,
       tokens,
+      linked,
+      setTaskKeys,
       quotes,
       place,
       slashRows,
@@ -598,8 +729,31 @@ export function Composer({
   const readMenu = (trigger: "/" | "@") => {
     const asked = ++menuRead.current;
     setMenuRows({ trigger, rows: null, error: null });
-    void bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }).then(
-      (rows) => {
+    // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
+    // client would link.
+    const tasks =
+      trigger === "@" && threadLinks
+        ? threadLinks.tasks.filter((task) => task.key !== taskKey)
+        : [];
+    const linkable =
+      tasks.length === 0
+        ? Promise.resolve([])
+        : bridge.invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) }).catch(() => []);
+    void Promise.all([
+      bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }),
+      linkable,
+    ]).then(
+      ([gatewayRows, links]) => {
+        const keys = new Set(links.map(({ link }) => link.key));
+        const rows = [
+          ...gatewayRows,
+          ...threadMentionRows(
+            tasks.filter((task) => keys.has(task.key)),
+            gatewayNow,
+            taskKey,
+            (id) => threadLinks?.bot(id)?.name ?? null,
+          ),
+        ];
         if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
       },
       (error: unknown) => {
@@ -639,9 +793,11 @@ export function Composer({
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);
     setText(chosen.text);
-    // The caret goes after a mention as the new text is drawn, before any later key lands.
+    // The caret goes after a mention, or where a thread's "@" was, as the new text is drawn,
+    // before any later key lands.
     if (chosen.caret !== null) caretAt.current = chosen.caret;
-    else {
+    if (row.kind === "thread") void addTask(row.insert);
+    else if (chosen.caret === null) {
       setTokens((current) => [...current, row]);
       if (row.attach) attach(row, row.attach);
     }
@@ -912,7 +1068,26 @@ export function Composer({
       addFiles(event.clipboardData.files);
     }
   };
+  const carriesThread = (event: DragEvent<HTMLDivElement>) =>
+    event.dataTransfer.types.includes(THREAD_DRAG_TYPE);
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (!carriesThread(event)) return;
+    event.dataTransfer.dropEffect = "link";
+    setThreadOver(true);
+  };
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setThreadOver(false);
+  };
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    setThreadOver(false);
+    if (carriesThread(event)) {
+      event.preventDefault();
+      void addTask(event.dataTransfer.getData(THREAD_DRAG_TYPE)).then((title) => {
+        if (title) onAnnounce(`${title} added`);
+      });
+      return;
+    }
     if (event.dataTransfer.files.length === 0) return;
     event.preventDefault();
     addFiles(event.dataTransfer.files);
@@ -1143,7 +1318,13 @@ export function Composer({
         <div className="composer-shelf" aria-label="Waiting to send">
           {rows}
         </div>
-        <div className="composer-box" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        <div
+          className="composer-box"
+          data-drop={threadOver ? "thread" : undefined}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
+        >
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
               {menuRows?.trigger !== picker!.trigger || menuRows.rows === null ? (
@@ -1219,9 +1400,39 @@ export function Composer({
               ))}
             </ul>
           )}
-          {files.length > 0 && (
+          {/* What goes with the words, in one row: the tasks linked, then the files. */}
+          {(taskKeys.length > 0 || files.length > 0) && (
             <div className="attachments">
               <ul className="chips">
+                {taskKeys.map((key) => {
+                  const chip = threadChip(
+                    { gateway: gatewayNow ?? "", key },
+                    "",
+                    gatewayNow,
+                    threadLinks?.tasks ?? [],
+                  );
+                  return (
+                    <li
+                      key={key}
+                      className="thread-link"
+                      data-state={chip.state === "open" ? undefined : chip.state}
+                      data-testid="thread-chip"
+                    >
+                      <ThreadChipFace chip={chip} />
+                      <button
+                        type="button"
+                        className="chip-remove"
+                        aria-label={`Remove ${chip.title}`}
+                        onClick={() => {
+                          setTaskKeys((current) => current.filter((each) => each !== key));
+                          focusRef.current?.focus();
+                        }}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </li>
+                  );
+                })}
                 {files.map((file) => (
                   <li
                     key={file.key}

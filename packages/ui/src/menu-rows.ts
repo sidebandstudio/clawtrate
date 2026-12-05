@@ -13,14 +13,18 @@ export const TAG: Record<MenuRow["kind"], string> = {
   command: "Command",
   bot: "Bot",
   routine: "Routine",
+  thread: "Task",
 };
 
 /**
  * What a row and its chip show: a library skill by its slug, since the generated command name it
- * inserts (`/skill s_tide_tabl_…`) means nothing to a person; anything else by what it inserts.
+ * inserts (`/skill s_tide_tabl_…`) means nothing to a person, and a thread by its title, never its
+ * link; anything else by what it inserts.
  */
 export const shown = (row: MenuRow) =>
-  row.kind === "your-skill" || row.kind === "team-skill" ? row.name : row.insert;
+  row.kind === "your-skill" || row.kind === "team-skill" || row.kind === "thread"
+    ? row.name
+    : row.insert;
 
 /** The words as a message sends them: each chosen chip's text in front, then what was typed. */
 export function sentText(chips: readonly MenuRow[], words: string): string {
@@ -47,18 +51,25 @@ export function menuAt(before: string, chosen: boolean): MenuAt | null {
 /** The most rows a menu shows at once. */
 export const MAX_SHOWN = 50;
 
-/** Whether a row matches what was typed after the trigger: by what it shows or inserts. */
+/**
+ * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
+ * only by its title: its link holds a session key no one sees.
+ */
 export function matches(row: MenuRow, query: string): boolean {
   const typed = query.toLowerCase();
   return (
-    !typed || row.name.toLowerCase().includes(typed) || row.insert.toLowerCase().includes(typed)
+    !typed ||
+    row.name.toLowerCase().includes(typed) ||
+    (row.kind !== "thread" && row.insert.toLowerCase().includes(typed))
   );
 }
 
 /**
  * The field once `row` is chosen from the menu `at`, the caret at `caret`. A mention stays where
- * it was typed, as text, the caret after it: the gateway's mentions are people only. A skill or
- * command becomes a chip, so the trigger and what follows it leave the words.
+ * it was typed, as text, the caret after it: the gateway's mentions are people only. A thread
+ * becomes a chip sent after the words (`withThreadLinks`), so the trigger and what follows it
+ * leave them, the caret where they were. A skill or command becomes a chip, so the trigger and
+ * what follows it leave the words.
  */
 export function chosenText(
   text: string,
@@ -74,13 +85,15 @@ export function chosenText(
       caret: at.start + inserted.length,
     };
   }
+  if (row.kind === "thread")
+    return { text: text.slice(0, at.start) + text.slice(caret), caret: at.start };
   return { text: (text.slice(0, at.start) + text.slice(caret)).replace(/^\s+/, ""), caret: null };
 }
 
 /** The menus' own words. */
 export const MENU_WORDS = {
-  loading: { "/": "Loading skills and commands…", "@": "Loading bots and routines…" },
-  label: { "/": "Skills and commands", "@": "Mention a bot or routine" },
+  loading: { "/": "Loading skills and commands…", "@": "Loading bots, routines and tasks…" },
+  label: { "/": "Skills and commands", "@": "Mention a bot, routine or task" },
   failed: (error: string) => `Couldn't load the list: ${error}`,
   added: (row: MenuRow) => `${shown(row)} added`,
   removed: (row: MenuRow) => `${row.name} removed`,

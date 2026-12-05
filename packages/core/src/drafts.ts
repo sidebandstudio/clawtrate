@@ -87,6 +87,8 @@ const KINDS: Record<DraftKind, string> = {
 const OPENING = /^(\*\*)?Draft (post|reply|email|message)(?: for (\S.*?))?\1$/;
 const CLOSING = /^(\*\*)?End draft\1$/;
 const HANDLE = /^@[\w.-]+(?:@[\w.-]+)?$/;
+/** A line shaped like a header field: one word, a colon and a space ("Cc: …"). */
+const HEADER = /^[A-Za-z][A-Za-z-]*: /;
 /** Characters no field may hold: control, format (but the joiners in an emoji) and separators. */
 const UNSHOWN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|(?!\p{Join_Control})\p{Cf}/u;
 
@@ -165,6 +167,9 @@ function draftOf(kind: DraftKind, place: string | null, lines: string[]): Draft 
       draft.subject = take("Subject: ");
       if (draft.subject === null) return null;
     }
+    // The fields are these and no others: a header-shaped line straight after them ("Cc: …")
+    // makes the block ordinary text. A colon later in the body is only the body's.
+    if (HEADER.test(bare(lines[at] ?? ""))) return null;
   }
   const rest = lines.slice(at);
   while (rest.length > 0 && blank(rest[0]!)) rest.shift();
@@ -221,11 +226,17 @@ export function splitDrafts(text: string): DraftPart[] {
       continue;
     }
     if (!opensLike(line)) continue;
-    // Its end: the first "End draft" after it, with no fence between. Another line that begins
-    // like an opening inside it, valid or not, makes all of it, to that end, ordinary text.
+    // Its end: the first "End draft" after it. Another line that begins like an opening inside
+    // it, valid or not, fenced or not, makes all of it, to that end, ordinary text; so does a
+    // fence between, though then only its opening is passed over.
     const end = nextEnd[i + 1]!;
-    if (end === none || nextFence[i + 1]! < end) continue;
+    if (end === none) continue;
     const nested = nextOpen[i + 1]! < end;
+    if (nested && nextFence[i + 1]! < end) {
+      i = end;
+      continue;
+    }
+    if (nextFence[i + 1]! < end) continue;
     const opening = OPENING.exec(line);
     const place = opening?.[3] === undefined ? null : field(opening[3]);
     const blockStart = starts[i]!;
@@ -329,21 +340,30 @@ const light = (code: number) =>
   (code >= 8208 && code <= 8223) ||
   (code >= 8242 && code <= 8247);
 const URL = /https?:\/\/\S+/g;
+/** Something X may make a link of with no scheme: a word, a dot and two letters. */
+const BARE_DOMAIN = /[\p{L}\p{N}_-]\.\p{L}\p{L}/u;
+/** The last character of a link as counted; anything after it is counted beside the link. */
+const linkEnd = (char: string) => /^[A-Za-z0-9=_#/+&-]$/.test(char);
 
 /**
- * Length as X counts it: a link 23, an emoji 2, a character in its light ranges 1, any other 2.
- * A link written without "http" is counted by its characters.
+ * Length as X counts it, of the text in NFC: a link 23, an emoji (a keycap included) 2, a
+ * character in its light ranges 1, any other 2. A link ends at its last letter, digit or one of
+ * `= _ # / + & -`; what follows it (a full stop, a bracket) is counted beside it. Where X might
+ * make a link of a domain written with no scheme, there is no count: never one that may be short.
  */
 function xLength(text: string): number | null {
   const each = segmenter();
   if (!each) return null;
   let length = 0;
-  const rest = text.replace(URL, () => {
+  const rest = text.normalize("NFC").replace(URL, (link) => {
     length += 23;
-    return "";
+    let end = link.length;
+    while (end > 0 && !linkEnd(link[end - 1]!)) end -= 1;
+    return link.slice(end);
   });
+  if (BARE_DOMAIN.test(rest)) return null;
   for (const { segment } of each.segment(rest)) {
-    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(segment)) {
+    if (/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u.test(segment)) {
       length += 2;
       continue;
     }

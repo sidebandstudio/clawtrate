@@ -46,6 +46,7 @@ import {
   ARCHIVED_WORDS,
   deleteQuestion,
   isActive,
+  linkOffered,
   NOTICE_MS,
   stopAndArchiveQuestion,
   TASK_FAILED,
@@ -269,14 +270,14 @@ export function useTaskActions({
     }
   };
   /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
-  const notHere = (at: GatewayStamp): string | null => {
-    const now = latest.current;
+  const notHere = (at: GatewayStamp, needsWrite = true): string | null => {
+    const state = client.store.get();
     const fine =
       mounted.current &&
       AppState.currentState === "active" &&
-      sameStamp(at, now.opened) &&
-      sendWait(at, now.state) === null &&
-      canWrite(now.state.connection);
+      sameStamp(at, latest.current.opened) &&
+      sendWait(at, state) === null &&
+      (!needsWrite || canWrite(state.connection));
     return fine ? null : W.connectionChanged;
   };
   /** Why a choice on `held` sends nothing now: as `notHere`, or the task isn't that one any more. */
@@ -562,7 +563,19 @@ export function useTaskActions({
         }),
     );
 
+  const copy = async (held: HeldTask, at: GatewayStamp) => {
+    const { copyTaskLink } = await import("../screens/SelectText.tsx");
+    const why = notHere(at, false);
+    if (why) return tell({ text: why, tone: "danger" });
+    const listed = client.store.get().tasksByBot[bot.id] ?? [];
+    const task = listed.find((each) => each.key === held.key) ?? null;
+    if (!linkOffered(task, listed) || !sameTask(held, listed, null))
+      return tell({ text: W.taskChanged, tone: "danger" });
+    await copyTaskLink(task, at.gatewayId, redact);
+  };
+
   const choose = (action: HeldTaskAction, held: HeldTask, unread: boolean, at: GatewayStamp) => {
+    if (action === "copy") return void copy(held, at);
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     const task = listedNow().find((each) => each.key === held.key)!;
@@ -582,7 +595,7 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes, liveWrite);
+    const actions = heldTaskActions(task, writes, liveWrite, tasks);
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
@@ -597,7 +610,7 @@ export function useTaskActions({
       onLongPress: () => {
         // The list moved under the finger: no sheet, and it stays where it went.
         if (heldAt.current !== scrolls.current) return;
-        const why = notHere(at);
+        const why = notHere(at, !actions.includes("copy"));
         if (why) return tell({ text: why, tone: "danger" });
         showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
