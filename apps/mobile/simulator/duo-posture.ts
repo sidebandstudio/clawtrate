@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { displays, env, until } from "./harness.ts";
 
 export const foldTool = process.env.CLAWTRATE_IOS_FOLDCTL;
+export const duoTouchTool = process.env.CLAWTRATE_IOS_SIM_USE;
 export type DuoPosture = "folded" | "upright" | "wide";
 
 /** The external tool is supplied by the owner of this local Simulator. */
@@ -28,4 +29,53 @@ export async function duoPosture(posture: DuoPosture) {
     set("--orientation", orientation);
     await until(`the ${posture} display has turned`, turned);
   }
+}
+
+/** Maestro still sends gestures to the cover display when the Duo is open. */
+export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN") {
+  const tool = duoTouchTool;
+  if (!tool) throw new Error("Set CLAWTRATE_IOS_SIM_USE to scroll on the inner display.");
+  const run = (...args: string[]) =>
+    execFileSync(tool, [...args, "--device", env.device], { encoding: "utf8", timeout: 35_000 });
+  for (let swipe = 0; swipe <= 8; swipe++) {
+    const { data } = JSON.parse(run("ui", "--json", "--no-raw")) as {
+      data: {
+        screen: { width: number; height: number };
+        display?: { id: number };
+        entries: Array<{ label: string; frame: { y: number; height: number } }>;
+      };
+    };
+    if (data.display?.id !== 3) throw new Error("Expected the Duo's inner display.");
+    const { width, height } = data.screen;
+    const top = height > width ? Math.round(height * 0.13) : 20;
+    const bottom = Math.round(height * 0.95);
+    if (
+      data.entries.some(
+        ({ label, frame }) => label === text && frame.y >= top && frame.y + frame.height <= bottom,
+      )
+    )
+      return;
+    if (swipe === 8) break;
+    // Keep the drag in Task Details, to the right of the conversation list.
+    const x = Math.round(width * 0.82);
+    const near = `${x},${Math.round(height * 0.26)}`;
+    const far = `${x},${Math.round(height * 0.76)}`;
+    run(
+      "swipe",
+      "--from",
+      direction === "DOWN" ? far : near,
+      "--to",
+      direction === "DOWN" ? near : far,
+      "--duration",
+      "0.45",
+      "--post-delay",
+      "0.35",
+    );
+  }
+  throw new Error(`Could not scroll "${text}" into view on the Duo's inner display.`);
+}
+
+export function stopDuoTouch() {
+  if (duoTouchTool)
+    execFileSync(duoTouchTool, ["daemon", "stop", "--device", env.device], { timeout: 10_000 });
 }
