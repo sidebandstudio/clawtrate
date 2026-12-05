@@ -58,6 +58,7 @@ const state = vi.hoisted(() => ({
   phase: "none" as SyncPhase,
   announceEffects: false,
   announcement: null as ((problem: string | null) => void) | null,
+  keyboardHeight: 0,
 }));
 const send = vi.hoisted(() => vi.fn<(command: unknown) => Promise<unknown>>());
 const redact = vi.hoisted(() => vi.fn<(text: string) => string>());
@@ -104,7 +105,11 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
   },
-  Keyboard: { dismiss: () => {} },
+  Keyboard: {
+    dismiss: () => {},
+    metrics: () => ({ height: state.keyboardHeight }),
+    addListener: () => ({ remove: () => {} }),
+  },
   Pressable: "Pressable",
   Text: "Text",
   FlatList: (await import("./flat-list-native.ts")).FlatList,
@@ -163,6 +168,7 @@ const { Chat } = await vi.importActual<{
     state: ClawtrateState;
     bot: Bot;
     task: Task;
+    duo?: boolean;
     now: number;
     syncPhase: SyncPhase;
     onBack: () => void;
@@ -190,7 +196,10 @@ beforeEach(() => {
   state.phase = "none";
   state.announceEffects = false;
   state.announcement = Strip.createStatusAnnouncement();
+  state.keyboardHeight = 0;
   announceProblem.mockReset();
+  WINDOW.width = 402;
+  WINDOW.height = 874;
   WINDOW.fontScale = 1;
   send.mockReset();
   send.mockResolvedValue(undefined);
@@ -360,16 +369,19 @@ const withTask = (base: ClawtrateState, task: Transcript | undefined) => ({
   transcripts: task ? { [KEY]: task } : {},
 });
 
-const chat = (shown: ClawtrateState) => () =>
-  Chat({
-    state: shown,
-    bot: BOT,
-    task: TASK,
-    now: 0,
-    syncPhase: state.phase,
-    onBack: () => {},
-    onRead: () => {},
-  });
+const chat =
+  (shown: ClawtrateState, duo = false) =>
+  () =>
+    Chat({
+      state: shown,
+      bot: BOT,
+      task: TASK,
+      duo,
+      now: 0,
+      syncPhase: state.phase,
+      onBack: () => {},
+      onRead: () => {},
+    });
 const strip =
   (shown: ClawtrateState, taskKey: string | null = null, phase: SyncPhase = "none") =>
   () =>
@@ -437,6 +449,20 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
     expect(byId(withNotice, "chat-header-overlay")?.props.style).toMatchObject({
       top: STRIP_HEIGHT,
     });
+  });
+
+  it("keeps a compact notice and name pill when the AX5 keyboard is up on the wide Duo", () => {
+    WINDOW.width = 951;
+    WINDOW.height = 669;
+    WINDOW.fontScale = 3.12;
+    state.keyboardHeight = 267;
+    const conversation = draw(chat(reconnecting(), true));
+    expect(byId(conversation, "chat-header-compact")).toBeDefined();
+    const notice = byId(conversation, "chat-notice");
+    expect(notice?.props.style).toMatchObject({ flexShrink: 0 });
+    expect(all(notice, (element) => element.type === "StatusStrip")).toMatchObject([
+      { props: { compact: true } },
+    ]);
   });
 
   it("keeps the failure and Try again when returning to a covered chat after a drop", () => {

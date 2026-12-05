@@ -125,17 +125,19 @@ export function StatusStrip({
   taskKey,
   phase = "none",
   retry,
+  compact = false,
 }: {
   state: ClawtrateState;
   taskKey: string | null;
   phase?: SyncPhase;
   /** The open task's Try again, which the chat shares with the strip. */
   retry?: TaskRetry | undefined;
+  compact?: boolean;
 }) {
   const { send, redact } = useRuntime();
   const { c } = useTheme();
   const { height, fontScale } = useWindowDimensions();
-  const large = stacked(fontScale);
+  const large = stacked(fontScale) && !compact;
   // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
   const line = lineHeight(S["text-sm"]) * fontScale;
   // While a Try again is under way, the strip says what it said when it was pressed.
@@ -289,11 +291,17 @@ export function StatusStrip({
             <View style={large && { height: line, justifyContent: "center" }}>
               <Dot tone={TONE[strip.tone]} />
             </View>
-            <Txt size={S["text-sm"]} weight="medium" style={{ flexShrink: 1 }}>
+            <Txt
+              size={S["text-sm"]}
+              weight="medium"
+              numberOfLines={compact ? 1 : undefined}
+              style={{ flexShrink: 1 }}
+            >
               {text}
             </Txt>
           </View>
-          {more !== null &&
+          {!compact &&
+            more !== null &&
             (large ? (
               <Txt size={S["text-sm"]} color="text-muted">
                 {more}

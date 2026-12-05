@@ -6718,7 +6718,15 @@ describe("the iOS app", () => {
       }
       await steps("ax5-focus-answer", [
         waitGone({ id: "status-strip" }, 90_000),
-        scrollTo({ id: "question-own" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+        {
+          scrollUntilVisible: {
+            element: { id: "question-own" },
+            direction: "DOWN",
+            timeout: LARGEST_TEXT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
         typeInto("question-own", "Weekend by the coast"),
       ]);
       await until("the entire typed-answer field and Send inside the transcript", async () => {

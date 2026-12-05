@@ -92,7 +92,7 @@ import {
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { Composer } from "../components/Composer.tsx";
-import { useOutside } from "../components/ComposerMenu.tsx";
+import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { useReduceMotion } from "../components/motion.ts";
 import { ChatHeader } from "../components/ChatHeader.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -725,11 +725,19 @@ function Empty({
 }
 
 /** Jump to latest (conversation.md, section 18): while a run goes on, its phrase; else the words. */
-function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () => void }) {
+function JumpToLatest({
+  phrase,
+  onPress,
+  compact,
+}: {
+  phrase: string | null;
+  onPress: () => void;
+  compact: boolean;
+}) {
   const { c, scheme } = useTheme();
   const large = stacked(useWindowDimensions().fontScale);
   const gutter = large ? S["space-2"] : 0;
-  const label = phrase ?? W.jumpToLatest;
+  const label = compact ? W.jumpToLatest : (phrase ?? W.jumpToLatest);
   return (
     <View
       pointerEvents="box-none"
@@ -768,7 +776,7 @@ function JumpToLatest({ phrase, onPress }: { phrase: string | null; onPress: () 
           size={S["text-md"]}
           weight="medium"
           maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
-          numberOfLines={large ? undefined : 1}
+          numberOfLines={large && !compact ? undefined : 1}
           style={{ textAlign: "center" }}
         >
           {`${label} ↓`}
@@ -865,9 +873,14 @@ export function Chat({
   const [headerHeight, setHeaderHeight] = useState(0);
   const [chatHeight, setChatHeight] = useState(0);
   const [noticeHeight, setNoticeHeight] = useState(0);
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
+  const keyboardHeight = useKeyboardHeight(duo);
+  // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
+  const tightChat =
+    duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
   const compactHeader =
-    chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight);
+    tightChat ||
+    (chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight));
   const readingTop = chatReadingTop(compactHeader, headerHeight);
   // Where the title and each row sit in the scroll content, the reader's place
   // among them, and, while the view goes back to that place after the chat
@@ -1685,9 +1698,9 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
-  const statusStrip = (
+  const statusStrip = (compact = false) => (
     <View style={{ paddingHorizontal: S["space-3"] }}>
-      <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} />
+      <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
     </View>
   );
   const conversation = (
@@ -1708,9 +1721,15 @@ export function Chat({
           testID="chat-notice"
           keyboardShouldPersistTaps="handled"
           onLayout={({ nativeEvent }) => setNoticeHeight(nativeEvent.layout.height)}
-          style={{ flexGrow: 0, maxHeight: windowHeight * 0.2, zIndex: 3, backgroundColor: c.bg }}
+          style={{
+            flexGrow: 0,
+            flexShrink: tightChat ? 0 : 1,
+            maxHeight: windowHeight * 0.2,
+            zIndex: 3,
+            backgroundColor: c.bg,
+          }}
         >
-          {!obscured && statusStrip}
+          {!obscured && statusStrip(tightChat)}
         </ScrollView>
         <View
           testID={compactHeader ? "chat-header-compact" : "chat-header-overlay"}
@@ -1923,6 +1942,7 @@ export function Chat({
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
+            compact={tightChat}
           />
         )}
       </View>
@@ -1959,6 +1979,7 @@ export function Chat({
             focusAt={edited}
             outside={outside}
             replyHeight={actions.replying ? replyHeight : 0}
+            fieldLines={tightChat ? 1 : undefined}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();
@@ -2011,7 +2032,7 @@ export function Chat({
           task={task.isMain ? { ...task, title: bot.name } : task}
           bot={bot}
           transcript={transcript}
-          status={statusStrip}
+          status={statusStrip()}
           onClose={closeInfo}
           left={backSwipe?.left ?? 0}
           onPreviewChat={backSwipe ? setInfoReveal : undefined}

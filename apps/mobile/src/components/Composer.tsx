@@ -163,6 +163,8 @@ type Menu = {
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
 
+const FIELD_VERTICAL_PADDING = 10;
+
 export function Composer({
   bot,
   taskKey,
@@ -179,6 +181,7 @@ export function Composer({
   focusAt = 0,
   outside,
   replyHeight = 0,
+  fieldLines,
   onSent,
   onCreated,
   onStarted,
@@ -218,6 +221,8 @@ export function Composer({
   outside?: Outside;
   /** How tall the reply bar over the composer is: the "/" and "@" menus leave it room. */
   replyHeight?: number;
+  /** How many draft lines can fit before the field itself should scroll. */
+  fieldLines?: number | undefined;
 }) {
   const { client, send, redact, readOn, drafts, attached } = useRuntime();
   const { c, scheme } = useTheme();
@@ -895,9 +900,11 @@ export function Composer({
           style={{
             flex: 1,
             minHeight: TOUCH.roundButton,
-            maxHeight: fieldMaxHeight(fontScale, height),
-            paddingTop: 10,
-            paddingBottom: 10,
+            maxHeight:
+              fieldMaxHeight(fontScale, height, fieldLines) +
+              (fieldLines === undefined ? 0 : 2 * FIELD_VERTICAL_PADDING),
+            paddingTop: FIELD_VERTICAL_PADDING,
+            paddingBottom: FIELD_VERTICAL_PADDING,
             fontFamily: FONTS.regular,
             fontSize: TOUCH.bodyText,
             color: c.text,
