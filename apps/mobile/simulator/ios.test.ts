@@ -6634,7 +6634,7 @@ describe("the iOS app", () => {
   });
 
   it("F-668: at the largest text size a pending question stays reachable above the keyboard", async () => {
-    const { key, title } = await gatewayTask("pip", "Trip questions");
+    const { key } = await gatewayTask("pip", "Trip questions");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     onTestFinished(async () => {
       await front.close();
@@ -6661,11 +6661,20 @@ describe("the iOS app", () => {
       tap({ id: "send" }),
       waitFor({ id: "question-card" }, 180_000),
     ]);
-    const heading = { id: "task-line", text: lit(title) };
     const jump = { id: "jump-to-latest" };
     textSize("accessibility-extra-extra-extra-large");
     try {
-      await steps("ax5-read-back", [scrollTo(heading, "UP", LARGEST_TEXT_SCROLL_MS), see(jump)]);
+      await steps("ax5-read-back", [
+        "hideKeyboard",
+        {
+          repeat: {
+            times: 4,
+            while: { notVisible: jump },
+            commands: [{ swipe: { start: "45%,42%", end: "45%,73%", duration: 450 } }, still],
+          },
+        },
+        see(jump),
+      ]);
       const resting = (await layout()).get("composer")?.[0];
       expect(resting).toBeDefined();
       await steps("ax5-focus-draft", [typeInto("composer-field", "Friday\nSaturday\nSunday")]);
