@@ -463,6 +463,17 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
+          {sample && (
+            <>
+              <SettingsDivider />
+              <SettingsRow
+                label="Connect your gateway"
+                testID="settings-leave-sample-bots"
+                onPress={sample.leave}
+                navigates={false}
+              />
+            </>
+          )}
           {!sample && actions.disconnect && (
             <>
               <SettingsDivider />

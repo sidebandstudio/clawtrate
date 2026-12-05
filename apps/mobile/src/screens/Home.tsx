@@ -15,6 +15,7 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
+  StyleSheet,
   useWindowDimensions,
   View,
   type FlatListProps,
@@ -467,12 +468,15 @@ export function Home({
             alignItems: "center",
             justifyContent: "space-between",
             columnGap: S["space-2"],
+            rowGap: S["space-1"],
             paddingHorizontal: S["space-3"],
-            paddingVertical: S["space-1"],
+            paddingVertical: S["space-2"],
             marginHorizontal: S["space-3"],
             marginBottom: S["space-2"],
             borderRadius: S["radius-sm"],
-            backgroundColor: c["bg-raised"],
+            // The pill's fill would not show on a raised fill: a hairline, no fill.
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: c.border,
           }}
         >
           <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
@@ -480,10 +484,9 @@ export function Home({
           </Txt>
           <Button
             label="Connect your gateway"
-            variant="quiet"
+            small
             onPress={sample.leave}
             testID="leave-sample-bots"
-            style={{ minHeight: TOUCH.taskRow, paddingHorizontal: S["space-2"] }}
           />
         </View>
       )}
