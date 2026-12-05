@@ -9,7 +9,6 @@
     - button "media-box Connected"
     - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
     - status: Seeing a machine's approvals needs admin access.
-    - heading "Paired devices" [level=4]
     - button "Paired devices"
     - region "Access":
       - text: Device access needed.

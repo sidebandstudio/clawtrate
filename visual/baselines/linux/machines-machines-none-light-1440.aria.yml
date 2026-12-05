@@ -18,7 +18,6 @@
       - button "About Machines" [expanded]
     - note: No machine is paired with this gateway. A paired machine's node host appears here once its owner approves it.
     - button "The gateway's machine Connected"
-    - heading "Paired devices" [level=4]
     - button "Paired devices 2"
   - status
 - navigation "Bots":
