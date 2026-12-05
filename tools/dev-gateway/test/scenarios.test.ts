@@ -151,6 +151,32 @@ describe("scenario selection", () => {
     });
   });
 
+  it("#read-thread reads the key in a thread link's last part, its escapes read as the guide says", () => {
+    const read = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    const link = (key: string) => `[Trip](clawtrate://thread/${"0".repeat(64)}/${key})`;
+    expect(read(`#read-thread ${link("agent:pip:trip%20notes")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:trip notes", limit: 3 },
+    });
+    expect(read(`#read-thread ${link("agent:pip:caf%C3%A9")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:café" },
+    });
+    // The link after its own occurrence; by its phrase, the message's.
+    expect(
+      read(`${link("agent:pip:before")} #read-thread ${link("agent:pip:after")}`),
+    ).toMatchObject({
+      arguments: { sessionKey: "agent:pip:after" },
+    });
+    expect(read(`What happened in this thread? ${link("agent:pip:asked")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:asked" },
+    });
+    // No link, or escapes that aren't UTF-8: an empty key, which the gateway refuses.
+    for (const prompt of ["#read-thread", `#read-thread ${link("agent:pip:%FF")}`])
+      expect(read(prompt)).toMatchObject({ arguments: { sessionKey: "" } });
+  });
+
   it("reads and edits each path when #edit-path names two", () => {
     const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
     const rounds = scenarioRounds(selectScenarios(prompt));
