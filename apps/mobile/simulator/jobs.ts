@@ -30,6 +30,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "on iPhone, the app switcher covers Settings", // 4 (3 to 6)
     "F-427:",
     "F-646:",
+    "F-646 MENU:",
     "on iPhone, a bot's Tasks list", // 5 (3 to 8)
     "on iPhone, a dropped connection", // 6 (3 to 14)
     "F-068 F-073 F-097 F-106:", // 16, on one run
@@ -104,6 +105,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
+    "F-673:",
     "F-674:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
@@ -129,6 +131,7 @@ export const OWN_START: readonly string[] = [
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-668:", // pairs with write to open a pending typed-answer question
+  "F-673:", // pairs with write to discard and restore a draft
   "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",

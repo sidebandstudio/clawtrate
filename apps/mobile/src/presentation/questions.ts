@@ -124,8 +124,8 @@ export function withQuestions(
   rows: readonly ShownRow[],
   transcript: Transcript,
   connection: Pick<ConnectionState, "canAnswer">,
-  lateQuestions = selectLateQuestions(transcript),
 ): ChatShownRow[] {
+  const lateQuestions = selectLateQuestions(transcript);
   const pending = transcript.questions.filter((card) => card.status === "pending");
   const lateCards = lateQuestions.filter(
     (late) => !pending.some((card) => coversQuestion(late, card)),

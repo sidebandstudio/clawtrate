@@ -9,8 +9,8 @@ import {
   hold,
   openFixture,
   OTTO_DISK,
+  picture,
   release,
-  settle,
   SIZES,
   THEMES,
   type Size,
@@ -299,8 +299,7 @@ function shoot(scene: Scene, size: Size, theme: (typeof THEMES)[number]) {
   test(`${scene.rows}: machines: ${scene.name}`, async ({ page }) => {
     await openFixture(page, scene.query, theme);
     await scene.ready(page);
-    await settle(page);
-    await expect(page).toHaveScreenshot(`machines-${scene.name}-${theme}-${size.name}.png`);
+    await picture(page, `machines-${scene.name}-${theme}-${size.name}.png`);
   });
 }
 

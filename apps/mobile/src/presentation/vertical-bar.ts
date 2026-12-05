@@ -1,4 +1,5 @@
 import type { WindowShape } from "./panes.ts";
+import type { ChatMenu, ChatMenuChoice } from "./chat-menu.ts";
 
 export type BarItem = {
   id: string;
@@ -9,9 +10,12 @@ export type BarItem = {
   group: "leading" | "pinned" | "trailing";
   quiet?: boolean;
   enabled: boolean;
+  menu?: ChatMenu;
 };
 
-export type BarAction = BarItem & { press: () => void };
+type BarButton = BarItem & { press: () => void };
+type BarMenu = BarItem & { menu: ChatMenu; choose: (choice: ChatMenuChoice) => void };
+export type BarAction = BarButton | BarMenu;
 
 export function barAction(
   id: string,
@@ -20,18 +24,33 @@ export function barAction(
   group: BarItem["group"],
   press: () => void,
   options: Pick<BarItem, "label" | "hint"> = {},
-): BarAction {
+): BarButton {
   return { id, symbol, title, group, enabled: true, press, ...options };
 }
 
-export function barBack(title: string, press: () => void, id = "back"): BarAction {
+export function barBack(title: string, press: () => void, id = "back"): BarButton {
   return barAction(id, "chevron.backward", title, "leading", press);
 }
 
-export function chatBarActions(back: string, onBack: () => void, onMore: () => void): BarAction[] {
+export function chatBarActions(
+  back: string,
+  onBack: () => void,
+  title: string,
+  menu: ChatMenu,
+  choose: (choice: ChatMenuChoice) => void,
+): [BarButton, BarMenu] {
   return [
     { ...barBack(back, onBack), quiet: true },
-    { ...barAction("chat-more", "ellipsis", "More chat actions", "leading", onMore), quiet: true },
+    {
+      id: "chat-more",
+      symbol: "ellipsis",
+      title,
+      group: "leading",
+      quiet: true,
+      enabled: menu.rows.length > 0,
+      menu,
+      choose,
+    },
   ];
 }
 
@@ -41,7 +60,7 @@ export function barTaskInfo(
   botName: string,
   redact: (text: string) => string,
   press: () => void,
-): BarAction {
+): BarButton {
   return barAction("title-pill", "info.circle", "Task info", "trailing", press, {
     label: redact(botName),
     hint: TASK_INFO_HINT,

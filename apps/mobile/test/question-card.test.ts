@@ -15,7 +15,13 @@ import {
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import {
+  createElement,
+  useEffect,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactElement,
+} from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -36,6 +42,7 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE, WRITE_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
+import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
@@ -60,7 +67,6 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   focused: [] as string[],
   gatewayRead: vi.fn(),
-  choose: undefined as ((index: number) => void) | undefined,
 }));
 
 vi.mock("react-native", async () => ({
@@ -72,12 +78,7 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Keyboard: { dismiss: () => {} },
-  ActionSheetIOS: {
-    showActionSheetWithOptions: (_: unknown, choose: (index: number) => void) => {
-      native.choose = choose;
-    },
-    dismissActionSheet: () => {},
-  },
+  ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
   Image: "Image",
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
@@ -93,6 +94,19 @@ vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" 
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/ChatMenuButton.tsx", () => ({
+  ChatMenuButton: (props: ComponentProps<typeof ChatMenuButton>) => {
+    useEffect(() => {
+      if (props.focus) native.focused.push("chat-more");
+    }, [props.focus]);
+    return createElement("View", {
+      ...props,
+      testID: "chat-more",
+      accessibilityRole: "button",
+      accessibilityLabel: props.buttonLabel,
+    });
+  },
+}));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -278,12 +292,10 @@ const createNodeMock = (element: ReactElement) =>
       ? input
       : (element.props as { testID?: string }).testID === "question-own-row"
         ? fieldRow
-        : (element.props as { testID?: string }).testID === "chat-more"
-          ? { id: "chat-more" }
-          : element.type === "View" &&
-              (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
-            ? { id: "file-heading" }
-            : null;
+        : element.type === "View" &&
+            (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
+          ? { id: "file-heading" }
+          : null;
 
 type Screen = {
   shape?: WindowShape;
@@ -1681,7 +1693,8 @@ describe("a task's files on iPhone", () => {
     await until(() => client.state.discovery.tasksRead?.gatewayId != null);
     gateway.handlers["sessions.files.list"] = () => listed;
     gateway.handlers["sessions.files.get"] = () => answer();
-    const drawn = await draw(client, { dark: true, ...screen });
+    const task = client.state.tasksByBot.otto?.find((row) => row.key === KEY) ?? TASK;
+    const drawn = await draw(client, { dark: true, task, ...screen });
     return { gateway, client, drawn };
   }
   const details = (drawn: Drawn) => one(drawn, "task-info-details");
@@ -1699,8 +1712,10 @@ describe("a task's files on iPhone", () => {
     );
   }
   const open = async (drawn: Drawn) => {
-    await press(one(drawn, "chat-more"));
-    await act(async () => native.choose?.(0));
+    const more = one(drawn, "chat-more");
+    await act(async () =>
+      more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+    );
   };
   const back = (drawn: Drawn, to: string) => press(buttons(drawn, `Back to ${to}`)[0]!);
 
@@ -1724,8 +1739,13 @@ describe("a task's files on iPhone", () => {
     });
     const barPress = (id: string) =>
       act(async () => one(drawn, "native-bar").props.onItemPress({ nativeEvent: { id } }));
-    await barPress("chat-more");
-    await act(async () => native.choose?.(0));
+    const bar = one(drawn, "native-bar");
+    const more = (bar.props.items as BarProps["items"]).find((item) => item.id === "chat-more")!;
+    await act(async () =>
+      bar.props.onItemPress({
+        nativeEvent: { id: more.id, choice: { id: "details", offer: more.menu!.offer } },
+      }),
+    );
     expect(one(drawn, "task-info")).toBeDefined();
     await barPress("back");
     expect(all(drawn, "task-info")).toHaveLength(0);
@@ -2018,10 +2038,7 @@ describe("a task's files on iPhone", () => {
     });
     await act(async () => second.resolve(answer("Old gateway read")));
     expect(all(drawn, "task-info")).toHaveLength(0);
-    native.choose = undefined;
-    await press(one(drawn, "chat-more"));
-    await act(async () => native.choose?.(0));
-    expect(all(drawn, "task-info")).toHaveLength(0);
+    expect(one(drawn, "chat-more").props.menu.rows).toEqual([]);
   });
 
   it("holds Share and Save to Files after reconnect until the open file is read again", async () => {

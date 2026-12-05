@@ -14,12 +14,14 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  picture,
   release,
   sentStamp,
   SIZES,
 } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
+const PHONE = SIZES.find((size) => size.name === "phone")!;
 const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 
 test.use(contextFor(WIDE, "light"));
@@ -1611,3 +1613,80 @@ test("F-157: a removal that completes after its confirmation was cancelled leave
   await expect(page.getByTestId("machine-rows")).toBeVisible();
   await expect(page.getByTestId("machine-rows")).not.toContainText("studio-mac");
 });
+
+// Computer's first level as cards: Machines, then Paired devices, each machine's state a dot and
+// words, no filled button with full access, and each row still opening its page.
+test("Computer is cards: Machines with each state a dot and words, then the Paired devices row", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=offline`, "light");
+  await openMachines(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const body = settings.locator(".b-section-body");
+  // One label: the Paired devices row carries its own name.
+  await expect(body.locator("h4.b-group")).toHaveText(["Machines"]);
+  await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+  const cards = body.locator(".settings-card");
+  await expect(cards).toHaveCount(2);
+  await expect(body.locator("button")).toHaveCount(await cards.locator("button").count());
+  // Each machine's name and state, as before; the dot says connected only when it is.
+  for (const [name, state, tone] of [
+    ["The gateway's machine", "Connected", "ok"],
+    ["media-box", /^Last seen /, null],
+    ["studio-mac", /^Last seen /, null],
+  ] as const) {
+    const row = cards.nth(0).locator(`[data-machine="${name}"] button`);
+    await expect(row.locator(".settings-card-state")).toHaveText(state);
+    const dot = row.locator(".settings-card-dot");
+    if (tone) await expect(dot).toHaveAttribute("data-tone", tone);
+    else await expect(dot).not.toHaveAttribute("data-tone");
+  }
+  await expect(cards.nth(1).getByTestId("paired-devices")).toHaveAccessibleName("Paired devices 2");
+  await machinePage(page, "media-box");
+  await backToComputer(page);
+  await expect(cards.nth(0).locator('[data-machine="media-box"] button')).toBeFocused();
+});
+
+// A long machine name beside its state: where the two don't fit on one line, the state goes under
+// the name, left-aligned, and the name keeps the row's width. Neither is cut.
+const LONG = "Production Rendering and Video Archival Workstation 01";
+for (const size of [{ name: "320", width: 320, height: 700, phone: true }, PHONE])
+  test.describe(`a long machine name at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("the state goes under the name, and the name keeps the row's width", async ({ page }) => {
+      await openFixture(page, `${PANE}&access=admin&machine=offline`, "dark");
+      await page.evaluate((long) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+        const original = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const result = await original(command);
+          if (command.type !== "readMachines") return result;
+          const view = result as { machines: Array<{ name: string }> };
+          return {
+            ...view,
+            machines: view.machines.map((row) =>
+              row.name === "studio-mac" ? { ...row, name: long } : row,
+            ),
+          };
+        };
+      }, LONG);
+      await openMachines(page);
+      const row = page.locator(`[data-machine="${LONG}"] button`);
+      const name = row.locator(".m-row-name");
+      const state = row.locator(".settings-card-state");
+      await expect(state).toHaveText(/^Last seen /);
+      const rowBox = (await row.boundingBox())!;
+      const nameBox = (await name.boundingBox())!;
+      const stateBox = (await state.boundingBox())!;
+      expect(nameBox.width).toBeGreaterThanOrEqual(rowBox.width / 2);
+      // Under the name, at its left, whole on one line.
+      expect(stateBox.y).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
+      expect(Math.abs(stateBox.x - nameBox.x)).toBeLessThanOrEqual(1);
+      expect(await state.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      // The name on at most two lines.
+      expect(nameBox.height).toBeLessThanOrEqual(
+        2 * parseFloat(await name.evaluate((each) => getComputedStyle(each).lineHeight)) + 1,
+      );
+      await picture(page, `machines-long-name-dark-${size.name}.png`);
+    });
+  });

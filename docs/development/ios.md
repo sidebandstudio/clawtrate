@@ -33,4 +33,4 @@ DEVELOPER_DIR=/Applications/Xcode-27.1.0.app/Contents/Developer \
 
 The iPhone Duo Simulator starts folded. The hosted check runs on the outer display. For a local run on the inner display, set `CLAWTRATE_IOS_FOLDCTL` to the absolute path of a locally built foldctl and select the iPhone Duo. The checks wait for the requested display and orientation before driving the app. With foldctl set, `node apps/mobile/simulator/jobs.ts duo` also selects the checks for hiding the list and switching to another bot's task.
 
-For the computer sign-in screenshots at AX5, set `CLAWTRATE_IOS_SIM_USE` to the absolute path of [sim-use](https://github.com/lycorp-jp/sim-use) v0.16.1 or later. It scrolls to the fields and refusal on the inner display.
+Set `CLAWTRATE_IOS_SIM_USE` to the absolute path of [sim-use](https://github.com/lycorp-jp/sim-use) v0.16.1 or later to drive the chat menu on the inner display and scroll to the computer sign-in fields at AX5.

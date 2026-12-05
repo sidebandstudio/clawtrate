@@ -2447,6 +2447,17 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       same(item.questionId, "default_cache", "questionId");
       same((item.options as JsonRecord[])[0]!.label, "A week", "default option");
       await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-default", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User How long should I keep the old cache?",
+        },
+      ]);
       view.expectEnd("final", "I'll keep the old cache for a week.");
     },
   },
