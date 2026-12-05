@@ -48,7 +48,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
     <Txt
       testID={`bot-name-${redact(row.bot.id)}`}
       size={TOUCH.bodyText}
-      weight="medium"
+      weight="strong"
       numberOfLines={stack ? undefined : 1}
       style={{ flexShrink: 1 }}
     >
@@ -69,7 +69,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
       <Txt
         testID={`bot-label-${redact(row.bot.id)}`}
         size={S["text-xs"]}
-        color="text-faint"
+        color="text-muted"
         numberOfLines={1}
       >
         {redact(row.label)}
@@ -90,7 +90,7 @@ function Row({ row, onOpen, held, animate }: BotItem) {
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}
-      color={row.waiting ? "warn" : "text-muted"}
+      color="text-muted"
       numberOfLines={stack ? 2 : 1}
       style={{ flex: 1 }}
     >
