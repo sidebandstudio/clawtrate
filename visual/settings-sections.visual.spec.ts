@@ -43,8 +43,7 @@ for (const size of [WIDE, PHONE]) {
           await settings.getByRole("button", { name: "Accounts", exact: true }).click();
         }
         await expect(heading(page)).toHaveText("Accounts");
-        await settle(page);
-        await expect(page).toHaveScreenshot(`settings-sections-accounts-${theme}-${size.name}.png`);
+        await picture(page, `settings-sections-accounts-${theme}-${size.name}.png`);
       });
 
       if (theme === "light") return;
@@ -328,6 +327,59 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(heading(page)).toHaveText("Other chats");
     await settings.getByRole("button", { name: "Back to General" }).click();
     await expect(otherChats).toBeFocused();
+  });
+
+  // Accounts as cards: each group a card under its label, then the found accounts, Connect an
+  // account with the page's one filled button and an existing sign-in, then New bots. An account
+  // is its provider's mark, its provider, its label and who uses it, and its state, a dot and
+  // words; what it says to a screen reader is unchanged.
+  test("Accounts is cards: one row an account, one filled button, and the default model last", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    const body = settings.locator(".b-section-body");
+    await expect(body.locator("h4.b-group")).toHaveText([
+      "Subscriptions",
+      "API keys",
+      "Kept by one bot",
+      "New bots",
+    ]);
+    const filled = body.locator('.button[data-variant="primary"]');
+    await expect(filled).toHaveCount(1);
+    await expect(filled).toHaveText("Connect");
+    await expect(filled).toHaveAccessibleName("Connect an account");
+    const work = body.getByRole("button", {
+      name: "OpenAI · Work, Subscription, Marlow, Otto. Open.",
+    });
+    await expect(work.locator(".b-logo")).toHaveCount(1);
+    await expect(work.locator(".b-choice-title")).toHaveText("OpenAI");
+    await expect(work.locator(".b-choice-sub")).toHaveText("Work · Marlow, Otto");
+    await expect(work.locator(".settings-card-state")).toHaveText("Connected");
+    await expect(work.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
+    const copilot = body.getByRole("button", { name: /^GitHub Copilot, Subscription, Expires/ });
+    await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "warn");
+    await expect(copilot.locator(".b-choice-sub")).toHaveText("Not used yet");
+    const model = body.getByRole("button", { name: "Default model gpt-5.5, OpenAI" });
+    await expect(model).toHaveAccessibleDescription(
+      "A new bot starts on this unless you choose another.",
+    );
+    await filled.click();
+    await expect(heading(page)).not.toHaveText("Accounts");
+    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await expect(heading(page)).toHaveText("Accounts");
+    await expect(filled).toBeFocused();
+  });
+
+  test("Accounts on a read-only connection offers no Connect an account and no filled button", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "dark");
+    const settings = await open(page);
+    const body = settings.locator(".b-section-body");
+    await expect(body.getByRole("button", { name: /^OpenAI · Work/ })).toBeVisible();
+    await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
+    await expect(body.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
   });
 
   // One rule for every page one level down: Back returns focus to the row that opened it.
