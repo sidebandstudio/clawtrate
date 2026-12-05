@@ -6649,21 +6649,29 @@ describe("the iOS app", () => {
       ).join("\n\n"),
     );
     await pairWritingPhone(front.url);
+    const sender = await operator("Question check", [
+      "operator.read",
+      "operator.write",
+      "operator.questions",
+    ]);
+    onTestFinished(() => sender.close());
     // A loaded runner can take several minutes between Simulator interactions.
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "#ask-text 2700",
-      idempotencyKey: key,
-    });
-    await until(
+    const { runId } = await sender.request<{ runId: string }>(
+      "chat.send",
+      { sessionKey: key, message: "#ask-text 2700", idempotencyKey: key },
+      180_000,
+    );
+    await sender.waitFor(
       "the pending typed-answer question",
-      async () => {
-        const { questions } = await gatewayCall<{
-          questions?: Array<{ sessionKey?: string }>;
-        }>("question.list", {});
-        return questions?.some((question) => question.sessionKey === key);
+      (event) => {
+        const question = event.payload as { sessionKey?: string; runId?: string } | undefined;
+        return (
+          event.event === "question.requested" &&
+          question?.sessionKey === key &&
+          question.runId === runId
+        );
       },
-      120_000,
+      300_000,
     );
     await answered("ax5-open-question-task", key, [
       waitFor({ id: "home" }, 120_000),
