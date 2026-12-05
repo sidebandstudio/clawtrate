@@ -5,7 +5,7 @@
   - region "Connect to your gateway":
     - heading "Connect to your gateway" [level=2]
     - text: Gateway address
-    - textbox "Gateway address": ws://100.64.0.1:18789
+    - textbox "Gateway address": ws://openclaw-box.tail1234.ts.net:18789
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
     - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one. Over ws:// this device connects read-only: it can follow your bots, but can't send without another approval on the gateway, and can't make bots or connect accounts."

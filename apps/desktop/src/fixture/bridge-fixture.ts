@@ -505,7 +505,9 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
       return {
         initial: withConnection(base, {
           gatewayUrl:
-            name === "access-plain" ? "ws://openclaw-box.lan:18789" : "ws://100.64.0.1:18789",
+            name === "access-plain"
+              ? "ws://openclaw-box.lan:18789"
+              : "ws://openclaw-box.tail1234.ts.net:18789",
         }),
         steps: [],
       };

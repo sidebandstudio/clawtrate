@@ -31,7 +31,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
   - status
-  - button "100.64.0.1:18789, connected. Open the gateway menu."
+  - button "openclaw-box.tail1234.ts.net:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

@@ -66,7 +66,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         await openFixture(page, "scene=connect-full", theme);
-        await page.getByPlaceholder("Gateway address").fill("ws://100.64.0.1:18789");
+        await page
+          .getByPlaceholder("Gateway address")
+          .fill("ws://openclaw-box.tail1234.ts.net:18789");
         await expect(page.getByTestId("tailscale-way")).toBeVisible();
         await expect(page.getByRole("button", { name: "Connect read-only" })).toBeVisible();
         await settle(page);

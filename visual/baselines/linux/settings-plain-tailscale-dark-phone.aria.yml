@@ -5,7 +5,7 @@
     - button "Back to settings"
     - heading "Gateway" [level=3]
     - heading "This gateway" [level=4]
-    - text: Another computer Connected
+    - text: openclaw-box.tail1234.ts.net Connected
     - button "Details"
     - text: Use another gateway The gateway keeps this device's pairing while you are away.
     - button "Switch"

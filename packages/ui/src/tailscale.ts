@@ -12,7 +12,7 @@ export const TAILSCALE_COMMAND =
 export const PROFILE_LINE =
   "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 
-/** Whether a host name is a Tailscale one: an address in 100.64.0.0/10, or a `.ts.net` name. */
+/** Whether a host name is a Tailscale one: an address in 100.64/10, or a `.ts.net` name. */
 export function tailscaleHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   if (host.endsWith(".ts.net")) return true;

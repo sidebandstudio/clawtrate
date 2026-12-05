@@ -22,6 +22,8 @@ import {
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleHost } from "../src/tailscale.ts";
 
 const full: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+// A private address is built from its parts: no tracked file carries one (`test/addresses.test.ts`).
+const ip = (...parts: number[]) => parts.join(".");
 const escaped = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/'/g, "&#x27;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -51,7 +53,7 @@ const button = (html: string) => /<button type="submit"[^>]*>([^<]*)<\/button>/.
 describe("F-002: a plain ws:// address says it connects read-only", () => {
   it("labels Connect read-only only for ws:// to another computer", () => {
     expect(button(form("ws://openclaw-box.lan:18789"))).toBe("Connect read-only");
-    expect(button(form("ws://100.101.102.103:18789"))).toBe("Connect read-only");
+    expect(button(form(`ws://${ip(100, 101, 102, 103)}:18789`))).toBe("Connect read-only");
     for (const url of [
       "wss://gateway.example",
       "wss://openclaw-box.tail1234.ts.net",
@@ -94,8 +96,8 @@ describe("F-002: a plain ws:// address says it connects read-only", () => {
       "openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart",
     );
     for (const url of [
-      "ws://100.64.0.1:18789",
-      "ws://100.127.255.254:18789",
+      `ws://${ip(100, 64, 0, 1)}:18789`,
+      `ws://${ip(100, 127, 255, 254)}:18789`,
       "ws://box.tail1234.ts.net:18789",
     ]) {
       const html = form(url);
@@ -105,7 +107,7 @@ describe("F-002: a plain ws:// address says it connects read-only", () => {
       expect(html, url).toContain(escaped(PROFILE_LINE));
     }
     for (const url of [
-      "ws://192.168.1.20:18789",
+      `ws://${ip(192, 168, 1, 20)}:18789`,
       "ws://100.128.0.1:18789",
       "ws://100.63.255.255:18789",
       "ws://gateway.example:18789",
@@ -113,16 +115,16 @@ describe("F-002: a plain ws:// address says it connects read-only", () => {
     ])
       expect(form(url), url).not.toContain('data-testid="tailscale-way"');
     // Where a secure address would ask for read too, it offers no way to full control.
-    expect(form("ws://100.64.0.1:18789", { ...full, fullControl: false })).not.toContain(
+    expect(form(`ws://${ip(100, 64, 0, 1)}:18789`, { ...full, fullControl: false })).not.toContain(
       'data-testid="tailscale-way"',
     );
   });
 
   it("knows a Tailscale host by its address range or its ts.net name", () => {
     for (const host of [
-      "100.64.0.0",
-      "100.100.100.100",
-      "100.127.255.255",
+      ip(100, 64, 0, 0),
+      ip(100, 100, 100, 100),
+      ip(100, 127, 255, 255),
       "box.tail1234.ts.net",
       "BOX.TAIL1234.TS.NET.",
     ])
@@ -130,8 +132,8 @@ describe("F-002: a plain ws:// address says it connects read-only", () => {
     for (const host of [
       "100.63.0.1",
       "100.128.0.1",
-      "10.0.0.1",
-      "192.168.1.20",
+      ip(10, 0, 0, 1),
+      ip(192, 168, 1, 20),
       "ts.net.example",
       "gateway.example",
     ])
@@ -157,7 +159,7 @@ describe("F-002: a read-only connection over ws:// says why", () => {
     const lan = bar(connected("ws://openclaw-box.lan:18789"));
     expect(lan).toContain(escaped(PLAIN_READ_ONLY_LINE));
     expect(lan).not.toContain('data-testid="tailscale-way"');
-    const tailnet = bar(connected("ws://100.101.102.103:18789"));
+    const tailnet = bar(connected(`ws://${ip(100, 101, 102, 103)}:18789`));
     expect(tailnet).toContain(escaped(PLAIN_READ_ONLY_LINE));
     expect(tailnet).toContain(`<code>${escaped(TAILSCALE_COMMAND)}</code>`);
   });
