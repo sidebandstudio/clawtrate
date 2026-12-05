@@ -32,7 +32,10 @@ export function t3ApprovalOrigin(address: string): string | null {
   }
 }
 
-export const t3ApprovalOrigins = (configured: string): readonly string[] => [
-  configured,
-  HOSTED_APPROVAL_ORIGIN,
-];
+/** Start at the gateway's selected server. Only then may approval move to T3 Connect. */
+export function t3ApprovalOrigins(link: string, address: string): readonly string[] | null {
+  const configured = t3ApprovalOrigin(address);
+  return configured && configured === t3ApprovalOrigin(link)
+    ? [configured, HOSTED_APPROVAL_ORIGIN]
+    : null;
+}
