@@ -40,6 +40,8 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   NEEDS_A_JOB,
   DRAFT_DISCARD_EMOJI,
+  draftLength,
+  draftLengthWords,
   jobOf,
   MAX_TEXT_BLOCK_CHARS,
   splitDrafts,
@@ -1853,12 +1855,14 @@ describe("the iOS app", () => {
     const { key } = await gatewayTask("otto", "Draft card");
     const cut = await gatewayTask("otto", "Cut draft");
     const front = await protectedFront(Number(new URL(env.gateway).port));
-    const body = splitDrafts(DRAFT_REPLY).find((part) => part.type === "draft")!.draft.body;
+    const draft = splitDrafts(DRAFT_REPLY).find((part) => part.type === "draft")!.draft;
+    const body = draft.body;
+    const count = draftLengthWords(draftLength(draft)!);
     const own = "Draft post for Bluesky\n\nA draft I typed.\n\nEnd draft";
     const copy = { id: "draft-copy" };
     const discard = { id: "draft-discard" };
     const folded = { id: "draft-folded" };
-    const card = { id: "draft-content", text: `.*${lit(body)}.*` };
+    const card = { id: "draft-content", text: `.*${lit(body)}, ${lit(count)}` };
     const lead = { text: lit("Here's one that agrees with her.") };
     const open = (taskKey: string) => [
       waitFor({ id: "bot-otto" }),
@@ -1884,7 +1888,7 @@ describe("the iOS app", () => {
       see(copy),
     ]);
 
-    if (process.env.CLAWTRATE_IOS_SHOTS) {
+    if (await shoot()) {
       const sizes = ["large", "accessibility-extra-extra-extra-large"] as const;
       const postures = canUnfold ? (["folded", "upright", "wide"] as const) : [null];
       try {
@@ -1916,6 +1920,7 @@ describe("the iOS app", () => {
       notSee({ id: "draft-card" }),
       notSee({ id: "reaction" }),
     ]);
+    await shoot("draft-discarded");
     const reactions = async () =>
       (
         await gatewayCall<{ reactions: Record<string, Array<{ emoji: string; count: number }>> }>(

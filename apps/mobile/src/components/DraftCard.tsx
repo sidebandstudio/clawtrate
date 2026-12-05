@@ -177,11 +177,7 @@ export function DraftCard({ draft }: { draft: Draft }) {
           </View>
         )}
         {draft.quote && (
-          <Txt
-            color="text-muted"
-            numberOfLines={2}
-            style={{ borderLeftWidth: 2, borderLeftColor: c.border, paddingLeft: S["space-2"] }}
-          >
+          <Txt color="text-muted" numberOfLines={2}>
             {draft.quote}
           </Txt>
         )}
