@@ -28,3 +28,4 @@
     - text: Download updates in the background
     - switch "Download updates in the background"
     - status: Checking the downloaded update for Clawtrate 0.2.0…
+    - button "Credits and licenses"
