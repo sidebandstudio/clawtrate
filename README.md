@@ -104,6 +104,10 @@ For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For c
 
 Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. When filing a bug report, include the commit from **Settings** → **Updates** → **Build details** and your OpenClaw version. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
+## Credits
+
+Clawtrate builds on OpenClaw, T3 Code, noVNC, pdf.js, highlight.js, unified, Noble cryptography, Figtree, JetBrains Mono, Electron, React, Expo, and other open-source work. See [CREDITS.md](CREDITS.md) for project credits and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported-code, asset, and library license notices.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
