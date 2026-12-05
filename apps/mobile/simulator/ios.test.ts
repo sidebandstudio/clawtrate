@@ -1191,7 +1191,11 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            await steps(`duo-controls-${posture}`, [waitFor({ id: "conversation-list" })]);
+            await steps(`duo-controls-${posture}`, [
+              waitFor({ id: "conversation-list" }),
+              waitFor({ id: "back" }),
+              waitFor({ id: "chat-more" }),
+            ]);
             await check(posture);
           }
         } finally {
