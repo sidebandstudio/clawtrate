@@ -365,6 +365,39 @@ try {
     );
   }
 
+  if (!double) {
+    // A key is let go only where its press went. The test window is in front, its last click the
+    // bot's: a key pressed and let go through one helper reaches it, down and up. Then a key is
+    // pressed, that helper ends, and a new one is asked to let it go: it never pressed that key,
+    // so it posts its release nowhere, and the window in front sees no release.
+    const pause = () => new Promise<void>((done) => setTimeout(done, 1000));
+    const guard = { use: "44444444-4444-4444-8444-444444444444", exclude: [process.pid] };
+    const from = windowLog().length;
+    await base.post({ type: "keydown", key: 11 }, guard);
+    await base.release([{ type: "keyup", key: 11 }]);
+    await pause();
+    const both = windowLog().slice(from);
+    note(
+      "a key pressed and let go through one helper reaches the window in front, down and up",
+      both.some((e) => e.kind === "text") && both.some((e) => e.kind === "key-up"),
+      both.map((e) => e.kind),
+    );
+    const pressed = windowLog().length;
+    await base.post({ type: "keydown", key: 0 }, guard);
+    await pause();
+    const down = windowLog().slice(pressed);
+    helper!.close();
+    const after = windowLog().length;
+    await base.release([{ type: "keyup", key: 0 }]);
+    await pause();
+    const later = windowLog().slice(after);
+    note(
+      "a new helper lets go of no key it never pressed: the window in front sees no release",
+      down.some((e) => e.kind === "text") && later.every((e) => e.kind !== "key-up"),
+      { down: down.map((e) => e.kind), later: later.map((e) => e.kind) },
+    );
+  }
+
   if (!double && values["own-pid"]) {
     // The helper's own check, for real: the test window counted as Clawtrate's.
     own.push(Number(values["own-pid"]));
