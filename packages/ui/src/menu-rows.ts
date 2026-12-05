@@ -49,7 +49,12 @@ export function leadingCommand(
   const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
   const [first = "", second] = line.split(/\s+/);
   const named = second === undefined ? first : `${first} ${second}`;
-  const row = rows?.find((each) => each.insert === first || each.insert === named);
+  const row = rows?.find(
+    (each) =>
+      each.insert === first ||
+      each.insert === named ||
+      each.aliases?.some((alias) => alias === first || alias === named),
+  );
   return {
     line,
     rest: end < 0 ? "" : typed.slice(end + 1),

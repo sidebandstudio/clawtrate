@@ -298,9 +298,13 @@ export function Composer({
     opened.gatewayId !== null &&
     readOn(transcript.items).gatewayId === opened.gatewayId;
   // The files chosen for this draft, against the gateway's limits; a new task takes none.
+  const previewBody = withThreadLinks(
+    bodyOf(chip, text),
+    taskKeys.length > 0 ? client.linkTasks(taskKeys) : [],
+  );
   const attach = useAttach(
     draftKey,
-    { taskKey, text: bodyOf(chip, text), steer: view.mode === "steer", replyToId: replyTo },
+    { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
@@ -525,10 +529,8 @@ export function Composer({
   };
 
   const needsCommandRead =
-    taskKeys.length > 0 &&
-    leadingCommand(chip ? [chip] : [], text, slashRows)?.kind === "unknown" &&
-    slashRows === null;
-  /** A typed command may have closed the "/" list before its kind was read. */
+    taskKeys.length > 0 && leadingCommand(chip ? [chip] : [], text, slashRows)?.kind === "unknown";
+  /** A typed command may have closed the "/" list, or the gateway only supplied partial rows. */
   const confirmTaskCommand = async (title: string) => {
     try {
       let refusal = commandRefusal;
@@ -540,7 +542,8 @@ export function Composer({
           : known
             ? await client.readComposerMenu(known.key, "/")
             : null;
-        refusal = rows ? tasksRefusal([], taskKeys.length, text, rows) : TASK_COMMAND_REFUSED;
+        const kind = leadingCommand([], text, rows)?.kind;
+        if (kind === "command" || kind === "unknown") refusal = TASK_COMMAND_REFUSED;
       }
       if (refusal) {
         setNotice({ title, reason: refusal });

@@ -6,6 +6,7 @@
 import {
   createBridgeSession,
   MAX_INSERT_CHARS,
+  sendFrameBytes,
   taskLinkMarkdown,
   THREAD_LINK_WORDS,
   type BridgeCommand,
@@ -168,7 +169,7 @@ function lists(gateway: FakeGateway) {
   });
   gateway.handlers["chat.metadata"] = () => ({
     commands: [
-      { name: "status", textAliases: ["/status"], description: "Show status." },
+      { name: "status", textAliases: ["/status", "/s"], description: "Show status." },
       { name: "weather", textAliases: ["/weather"], description: "Run weather." },
     ],
   });
@@ -442,18 +443,73 @@ describe("F-649: task keys in the iPhone composer", () => {
     await typeAt(drawn, "@Back");
     await flush();
     await choose(drawn, backupRow);
-    // Arguments close the slash menu, so Send must check the typed command with the gateway.
-    await typeAt(drawn, "/status details");
+    // Arguments close the slash menu, so Send checks this alias with the gateway.
+    await typeAt(drawn, "/s details");
     await press(one(drawn, "send"));
     await flush();
     expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_COMMAND_REFUSED);
     expect(sentTexts(gateway)).toEqual([]);
+    const metadata = gateway.handlers["chat.metadata"]!;
+    gateway.handlers["chat.metadata"] = () => {
+      throw new Error("Metadata unavailable.");
+    };
+    await typeAt(drawn, "/");
+    await flush();
+    expect(rows(drawn)).toContain(SLASH_ROWS[0]);
+    expect(rows(drawn)).not.toContain(SLASH_ROWS[2]);
+    await typeAt(drawn, "/status");
+    const reads = menuReads(drawn).length;
+    await press(one(drawn, "send"));
+    await flush();
+    expect(menuReads(drawn)).toHaveLength(reads + 1);
+    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_COMMAND_REFUSED);
+    expect(field(drawn).props.value).toBe("/status");
+    expect(sentTexts(gateway)).toEqual([]);
+    gateway.handlers["chat.metadata"] = metadata;
     await typeAt(drawn, "/stat");
     await flush();
     await choose(drawn, SLASH_ROWS[2]!);
     expect(textOf(one(drawn, "task-command-refusal"))).toBe(TASK_COMMAND_REFUSED);
     expect(one(drawn, "send").props.disabled).toBe(true);
     expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
+    client.stop();
+  });
+
+  it("counts the task link in the size preview for a message with a file", async () => {
+    const { drawn, client, key } = await taskPicker();
+    const file = { name: "notes.txt", mimeType: "text/plain", bytes: 80, uri: "file:///notes.txt" };
+    const words = "Read it";
+    const payloadBytes = sendFrameBytes({
+      sessionKey: KEY,
+      text: words,
+      idempotencyKey: "x".repeat(36),
+      queueMode: "followup",
+      replyToId: null,
+      files: [{ fileName: file.name, mimeType: file.mimeType, bytes: file.bytes }],
+    });
+    await drawn.update({
+      state: (state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          sendLimits: { ...state.connection.sendLimits!, payloadBytes },
+        },
+      }),
+    });
+    await act(async () => {
+      drawn.runtime.attached.add(key, [file]);
+    });
+    await focus(drawn);
+    await typeAt(drawn, words);
+    expect(one(drawn, "send").props.disabled).toBe(false);
+    await typeAt(drawn, `${words} @Back`);
+    await choose(drawn, backupRow);
+    expect(field(drawn).props.value.trim()).toBe(words);
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    expect(all(drawn, "attached-note")).toHaveLength(1);
+    await press(one(drawn, "composer-task-remove"));
+    expect(one(drawn, "send").props.disabled).toBe(false);
+    expect(drawn.runtime.attached.get(key)).toHaveLength(1);
     client.stop();
   });
 });
