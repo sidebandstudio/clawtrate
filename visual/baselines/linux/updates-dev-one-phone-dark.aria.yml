@@ -12,3 +12,4 @@
       - term: Updates
       - definition: A development build. It doesn't update itself.
     - status: A development build. It doesn't update itself.
+    - button "Credits and licenses"

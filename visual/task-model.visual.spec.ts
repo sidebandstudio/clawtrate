@@ -151,8 +151,11 @@ test.describe("task model keyboard", () => {
     expect(info).toBeGreaterThan(tab);
     expect(pick).toBeGreaterThan(info);
     expect(effort).toBe(pick + 1);
-    // From the last of them, Tab goes back to Close: the drawer keeps focus inside itself.
+    // Then the task's fast mode switch; from it, the last, Tab goes back to Close: the drawer
+    // keeps focus inside itself.
     await page.getByTestId("task-effort-select").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("task-fast-mode-switch")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(close).toBeFocused();
   });

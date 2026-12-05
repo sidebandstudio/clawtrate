@@ -15,6 +15,7 @@ import {
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
   namedInAutoLabel,
+  taskLinkMarkdown,
   tasksUnderBot,
 } from "@clawtrate/core";
 import {
@@ -95,6 +96,7 @@ import {
   archiveWords,
   deleteQuestion,
   isActive,
+  linkOffered,
   markWords,
   neighbour,
   stopAndArchiveQuestion,
@@ -928,6 +930,15 @@ export function Rail({
    * known first: a row acts with the stamp of its own read, never the connection's at the click.
    */
   const listedOn = (): ShownStamp => discovery.tasksRead ?? shownStamp(connection);
+  /** A task's link with its title, on the gateway its row was read from. */
+  const copyLink = (task: Task) => {
+    const text = taskLinkMarkdown(task, listedOn().gatewayId);
+    void (text === null ? Promise.resolve("failed") : copyText(text)).then((result) =>
+      setAnnouncement(
+        result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
+      ),
+    );
+  };
 
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
     const tasks = tasksByBot[bot.id] ?? [];
@@ -1814,21 +1825,13 @@ export function Rail({
             },
           ]
         : []),
-      ...(task
+      ...(linkOffered(task, tasks)
         ? [
             {
               kind: "item" as const,
-              label: "Copy conversation ID",
+              label: TASK_MENU_WORDS.copyLink,
               icon: <CopyIcon />,
-              onSelect: after(() => {
-                void copyText(task.key).then((result) =>
-                  setAnnouncement(
-                    result === "copied"
-                      ? `Copied the conversation ID of ${task.title}.`
-                      : "Couldn't copy the conversation ID.",
-                  ),
-                );
-              }),
+              onSelect: after(() => copyLink(task)),
             },
           ]
         : []),
@@ -2065,17 +2068,11 @@ export function Rail({
         : []),
       {
         kind: "item",
-        label: TASK_MENU_WORDS.copyId,
+        label: TASK_MENU_WORDS.copyLink,
         icon: <CopyIcon />,
         onSelect: () => {
           closeMenu(true);
-          void copyText(task.key).then((result) =>
-            setAnnouncement(
-              result === "copied"
-                ? `Copied the conversation ID of ${task.title}.`
-                : "Couldn't copy the conversation ID.",
-            ),
-          );
+          copyLink(task);
         },
       },
       // The gateway never archives or deletes a bot's main session: neither is offered for it.

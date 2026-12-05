@@ -21,3 +21,4 @@
       - term: Updates
       - definition: This build can't check for updates on this system.
     - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.
+    - button "Credits and licenses"

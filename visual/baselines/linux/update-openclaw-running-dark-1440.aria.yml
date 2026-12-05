@@ -26,6 +26,7 @@
       - progressbar "OpenClaw update"
       - text: Step 2 of 8, staging
       - status: "Updating OpenClaw to 2026.11.6: step 2 of 8, staging."
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

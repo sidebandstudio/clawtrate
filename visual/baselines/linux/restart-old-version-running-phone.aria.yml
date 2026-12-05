@@ -22,3 +22,4 @@
       - button "Check for Updates"
       - paragraph: Checks stable.updates.example for a newer build.
     - status: Not checked yet. This build can't install updates itself. Clawtrate 0.1.0 is running, not 0.2.0. Check for updates to try again.
+    - button "Credits and licenses"

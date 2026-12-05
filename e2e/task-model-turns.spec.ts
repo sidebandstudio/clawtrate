@@ -230,3 +230,79 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
   await expect(record(1)).toHaveAttribute("title", /dev-2 · requested effort high$/);
   await expect(record(2)).toHaveAttribute("title", /dev-1 · requested effort high$/);
 });
+
+/** The bot's own fast mode default on the gateway, null to clear it, once the gateway runs with it. */
+async function botFastDefault(value: boolean | null): Promise<void> {
+  type Revision = { hash: string; configRevisionHash?: string; appliedConfigHash?: string };
+  const before = await admin.request<Revision>("config.get", {});
+  await admin.request("config.patch", {
+    raw: JSON.stringify({ agents: { entries: { [BOT]: { fastModeDefault: value } } } }),
+    baseHash: before.hash,
+  });
+  await expect
+    .poll(
+      async () => {
+        const now = await admin.request<Revision & { config?: Json }>("config.get", {});
+        const entry = ((now.config?.agents as Json)?.entries as Record<string, Json>)?.[BOT];
+        return (
+          (entry?.fastModeDefault ?? null) === value &&
+          now.appliedConfigHash === now.configRevisionHash
+        );
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+}
+
+test("F-045: a task's fast mode: each press written for that task alone, as pressed, and read back from the gateway", async () => {
+  test.setTimeout(240_000);
+  const sessions = await admin.request<{ sessions: Array<Json & { key: string }> }>(
+    "sessions.list",
+    { agentId: BOT, limit: 100 },
+  );
+  const taskKey = sessions.sessions.find((each) => each.key !== `agent:${BOT}:main`)?.key ?? "";
+  const toggle = page.getByTestId("task-fast-mode-switch");
+  const line = page.getByTestId("task-fast-mode-line");
+  const composer = page.getByTestId("composer-input");
+
+  // Nothing set: off, and no line.
+  await expect(toggle).toHaveAttribute("aria-checked", "false", { timeout: 30_000 });
+  await expect(line).toHaveCount(0);
+  expect(await row(taskKey)).toMatchObject({
+    effectiveFastMode: false,
+    effectiveFastModeSource: "default",
+  });
+
+  // The bot's own default, set on the gateway: the task shows it and where it comes from. This
+  // connection can't read the config, so it names both defaults it may be.
+  await botFastDefault(true);
+  await turn(composer, "#read One more look.");
+  await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(line).toHaveText("From Sparrow's or the gateway's default");
+
+  // Off, for this task alone: written as false, the task's own from now on.
+  await expect(toggle).toBeEnabled({ timeout: 30_000 });
+  await toggle.click();
+  await expect(line).toHaveText("Set for this task", { timeout: 30_000 });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(await row(taskKey)).toMatchObject({
+    fastMode: false,
+    effectiveFastMode: false,
+    effectiveFastModeSource: "session",
+  });
+
+  // On again: written as true, never cleared back to the bot's.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+  await expect(changeLines().last()).toHaveText("Fast mode on · from the next turn");
+  await expect(line).toHaveText("Set for this task");
+  expect(await row(taskKey)).toMatchObject({
+    fastMode: true,
+    effectiveFastMode: true,
+    effectiveFastModeSource: "session",
+  });
+
+  // The gateway left as it was found.
+  await admin.request("sessions.patch", { key: taskKey, fastMode: null });
+  await botFastDefault(null);
+});
