@@ -7832,6 +7832,7 @@ describe("the iOS app", () => {
         see(signInButton),
       ];
       const signIn = { pressKey: "Enter" };
+      const missingShots: string[] = [];
       const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
         const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
         if (!(await shoot(`computer-${screen}${first}-default`))) return;
@@ -7848,7 +7849,7 @@ describe("the iOS app", () => {
                 scrollTo(target, direction, LARGEST_TEXT_SCROLL_MS),
                 ...after,
               ]);
-              return;
+              return true;
             }
             // Maestro's default swipe can land over the conversation list on the inner screen.
             // Use the Task Details bounds and check the target's bounds after each swipe.
@@ -7860,10 +7861,10 @@ describe("the iOS app", () => {
               const item = at.get(target.id)?.[0];
               if (item && item.y1 >= top && item.y2 <= pane.y2) {
                 if (after.length > 0) await steps(label, after);
-                return;
+                return true;
               }
               if (swipe === 8) break;
-              const x = Math.round((pane.x1 + pane.x2) / 2);
+              const x = Math.round(pane.x1 + (pane.x2 - pane.x1) * 0.85);
               const near = `${x},${Math.round(top + (pane.y2 - top) * 0.25)}`;
               const far = `${x},${Math.round(top + (pane.y2 - top) * 0.75)}`;
               await steps(`${label}-${swipe + 1}`, [
@@ -7877,12 +7878,15 @@ describe("the iOS app", () => {
                 still,
               ]);
             }
-            throw new Error(`${label}: ${target.id} did not come into view in Task Details`);
+            missingShots.push(`${label}: ${target.id} did not come into view in Task Details`);
+            return false;
           };
           textSize("accessibility-extra-extra-extra-large");
           await shoot(`computer-${screen}${suffix}-ax5`);
-          if (lower) {
-            await scrollCard(`computer-${screen}${suffix}-ax5-scroll`, lower, "DOWN");
+          if (
+            lower &&
+            (await scrollCard(`computer-${screen}${suffix}-ax5-scroll`, lower, "DOWN"))
+          ) {
             await shoot(`computer-${screen}${suffix}-ax5-fields`);
           }
           textSize("large");
@@ -7973,8 +7977,13 @@ describe("the iOS app", () => {
           ms: 25_000,
         });
       // A loaded runner can miss the gateway's short probe or the first picture's deadline.
-      const waitOrRetry = (word: string, shown: { id: string; text?: string }) => [
-        waitFor({ ...state(word), text: `${lit(word)}|${lit("Can't reach it")}` }, 120_000),
+      const waitOrRetry = (shown: { id: string; text?: string }, word?: string) => [
+        waitFor(
+          word
+            ? { ...state(word), text: `${lit(word)}|${lit("Can't reach it")}` }
+            : { id: `${lit(shown.id)}|${lit(retryButton.id)}` },
+          120_000,
+        ),
         { runFlow: { when: { visible: retryButton }, commands: retry(shown) } },
         waitFor(shown, 120_000),
       ];
@@ -8067,11 +8076,11 @@ describe("the iOS app", () => {
       expect(observes).toBe(beforeDeferring);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       await fill("computer-refuses-password", password, "refused", {
-        after: [signIn, waitFor(refusal), see(password), notSee(retryButton)],
+        after: [signIn, ...waitOrRetry(refusal), see(password), notSee(retryButton)],
       });
       await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
-        after: [signIn, ...waitOrRetry("Awake", row("Awake"))],
+        after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
       });
       expect(front.dropDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
@@ -8135,7 +8144,7 @@ describe("the iOS app", () => {
       await startDesktop("account", account);
       await steps("computer-account-card", [
         ...info,
-        ...waitOrRetry(DESKTOP_WORDS.needsLogin, name),
+        ...waitOrRetry(name),
         ...card(false),
         see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
       ]);
@@ -8144,7 +8153,7 @@ describe("the iOS app", () => {
       await fill("computer-account-live", password, account.password, {
         after: [
           signIn,
-          ...waitOrRetry("Awake", row("Awake")),
+          ...waitOrRetry(row("Awake"), "Awake"),
           tap(row("Awake")),
           waitFor(watching),
           tap(back),
@@ -8153,6 +8162,7 @@ describe("the iOS app", () => {
         ],
       });
       await observerClosed();
+      expect(missingShots).toEqual([]);
     },
   );
 
