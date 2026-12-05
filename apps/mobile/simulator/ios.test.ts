@@ -7726,7 +7726,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-669: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
+  it("F-045: on iPhone, a task's fast mode switch writes and confirms both choices", async () => {
     const { key } = await gatewayTask("otto", "Fast mode check");
     const session = async () =>
       (
@@ -7803,7 +7803,7 @@ describe("the iOS app", () => {
     );
   });
 
-  it("F-670: on iPhone, a bot's fast mode shows below admin and saves both choices with admin", async () => {
+  it("F-043: on iPhone, a bot's fast mode shows below admin and saves both choices with admin", async () => {
     const name = "Laurel";
     const { agentId } = await gatewayCall<{ agentId: string }>("agents.create", {
       name,

@@ -120,7 +120,7 @@ async function taskView(row: Task, supportsFast = true, own: FastMode | null = n
   return { send, confirm, runtime };
 }
 
-it("F-669: sends each task choice once, shows it while saving, and speaks and records the read", async () => {
+it("F-045: sends each task choice once, shows it while saving, and speaks and records the read", async () => {
   const { confirm, send, runtime } = await taskView(off);
   const toggle = () => host("task-fast-mode");
   expect(toggle().props.value).toBe(false);
@@ -159,14 +159,14 @@ it.each([
   [task, true],
   [off, false],
 ])(
-  "F-669: hides the task switch without a reported setting or on an unsupported model",
+  "F-045: hides the task switch without a reported setting or on an unsupported model",
   async (row, support) => {
     await taskView(row, support);
     expect(hosts("task-fast-mode")).toHaveLength(0);
   },
 );
 
-it("F-669: shows the source read from the gateway and restores the value after a refusal", async () => {
+it("F-045: shows the source read from the gateway and restores the value after a refusal", async () => {
   const { send, runtime } = await taskView(
     { ...task, fast: { mode: "auto", from: "defaults" } },
     true,
@@ -203,7 +203,7 @@ async function botView(admin: boolean, supportsFast = true) {
   return { send, readProfileSettings };
 }
 
-it("F-670: the bot shows its setting below admin and writes nothing", async () => {
+it("F-043: the bot shows its setting below admin and writes nothing", async () => {
   const { send } = await botView(false);
   const toggle = host("bot-fast-mode");
   expect(toggle.props).toMatchObject({ value: true, disabled: true });
@@ -214,12 +214,12 @@ it("F-670: the bot shows its setting below admin and writes nothing", async () =
   expect(send).not.toHaveBeenCalled();
 });
 
-it("F-670: an unsupported bot model has no switch", async () => {
+it("F-043: an unsupported bot model has no switch", async () => {
   await botView(true, false);
   expect(hosts("bot-fast-mode")).toHaveLength(0);
 });
 
-it("F-670: the bot writes exactly what was pressed and shows the confirmed config", async () => {
+it("F-043: the bot writes exactly what was pressed and shows the confirmed config", async () => {
   const { send, readProfileSettings } = await botView(true);
   const toggle = () => host("bot-fast-mode");
   for (const on of [false, true]) {
@@ -240,7 +240,7 @@ it("F-670: the bot writes exactly what was pressed and shows the confirmed confi
   expect(send).toHaveBeenCalledTimes(2);
 });
 
-it("F-670: a refusal restores the gateway value and gives the reason", async () => {
+it("F-043: a refusal restores the gateway value and gives the reason", async () => {
   const { send } = await botView(true);
   send.mockRejectedValueOnce(new Error("The bot changed. Open it again."));
   await act(async () => host("bot-fast-mode").props.onValueChange(false));
