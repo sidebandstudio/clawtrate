@@ -2,8 +2,9 @@
 // colour, or the person's own picture. New bot and Edit picture share it.
 
 import {
-  AVATAR_COLOR_NAMES,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_COLORS,
+  AVATAR_EDGE,
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   avatarFor,
@@ -400,10 +401,12 @@ export function AvatarPicker({
         role="radiogroup"
         aria-labelledby="b-color-label"
         onKeyDown={(event) =>
-          onRadioKeys(AVATAR_COLOR_NAMES, choice.color, (color) => set({ ...choice, color }))(event)
+          onRadioKeys(AVATAR_ALL_COLOR_NAMES, choice.color, (color) => set({ ...choice, color }))(
+            event,
+          )
         }
       >
-        {AVATAR_COLOR_NAMES.map((color) => (
+        {AVATAR_ALL_COLOR_NAMES.map((color) => (
           <button
             key={color}
             type="button"
@@ -412,7 +415,10 @@ export function AvatarPicker({
             aria-checked={color === choice.color}
             tabIndex={color === choice.color ? 0 : -1}
             aria-label={COLOR_WORDS[color]}
-            style={{ ["--swatch" as string]: AVATAR_COLORS[color] }}
+            style={{
+              ["--swatch" as string]: AVATAR_COLORS[color],
+              ...(AVATAR_EDGE[color] ? { ["--swatch-edge" as string]: AVATAR_EDGE[color] } : {}),
+            }}
             onClick={() => set({ ...choice, color })}
           />
         ))}

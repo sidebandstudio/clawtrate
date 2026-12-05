@@ -379,16 +379,13 @@ function endedSince(transcript: Transcript, since: number | null): boolean {
   );
 }
 
-/** What to say under an item the gateway truncated when it stored it, or the engine cut a block of to its bound. */
-export function shortenedWords(item: TranscriptItem): string | null {
-  if (item.truncated === true) return CONVERSATION_WORDS.truncated;
-  return (item.cut ?? []).some((path) => path.startsWith("blocks"))
-    ? CONVERSATION_WORDS.shortened
-    : null;
-}
-
+/** The note for user messages and events. Bot bubbles carry their own text block's cut. */
 function noteRow(item: TranscriptItem): ChatRow[] {
-  const text = shortenedWords(item);
+  const text = item.truncated
+    ? CONVERSATION_WORDS.truncated
+    : item.blocks.some((_, i) => textBlockCut(item, i))
+      ? CONVERSATION_WORDS.shortened
+      : null;
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
 }
 
@@ -455,7 +452,6 @@ function rowsOf(
   // Another bot's message is drawn as it came, never as yours or the bot's own words.
   if (incoming) {
     rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
-    rows.push(...noteRow(item));
     return rows;
   }
   if (item.role === "system") {

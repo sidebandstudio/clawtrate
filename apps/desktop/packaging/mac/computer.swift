@@ -17,9 +17,13 @@
 //
 // A post is one event, and it is checked just before it is posted, every time: that its use was
 // not stopped, that the screen is unlocked, and that it cannot land on an excluded process (the
-// window under a pointer event's point, the scroll's at the cursor; the app in front for a key or
-// a character going down). A lookup that fails refuses ("unchecked"): it never counts as finding
-// nothing. A capture is refused while the screen is locked. A failure answers
+// window and the Accessibility element under a pointer event's point, the scroll's at the
+// cursor; the app keys go to, by
+// Accessibility's focused application, for a key or a character going down). A lookup that
+// fails refuses ("unchecked"): it never counts as finding nothing. A capture is refused while
+// the screen is locked. It serves only the app that started
+// it: its parent process, checked once at start by code signature (`callerAllowed`), never by a
+// name or a path; any other caller gets "caller-refused" for every request. A failure answers
 // {"id","error":"<words>"}. Nothing is written anywhere; the only state kept is the stopped uses.
 //
 // Capture, the console's lock state and the input events are ported from OpenClaw's macOS
@@ -55,6 +59,7 @@ import CoreImage
 import CoreMedia
 import Foundation
 import IOKit
+import Security
 @preconcurrency import ScreenCaptureKit
 
 /// The uses stopped, set by `stop` on the reading thread and read before every post. A later post
@@ -74,6 +79,68 @@ final class StoppedUses: @unchecked Sendable {
 struct Failure: Error { let words: String }
 
 let stoppedUses = StoppedUses()
+
+/// The process each key or character that went down was posted to, by the key or the character:
+/// its release goes there too. Posts run on the work queue and releases on the reading thread.
+final class KeyTargets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pids: [String: pid_t] = [:]
+    func set(_ key: String, _ pid: pid_t) { lock.lock(); pids[key] = pid; lock.unlock() }
+    func take(_ key: String) -> pid_t? { lock.lock(); defer { lock.unlock() }; return pids.removeValue(forKey: key) }
+}
+
+let keyTargets = KeyTargets()
+
+/// A key or a character by what it is, for `keyTargets`: a key by its code, a character by itself.
+func keyName(_ event: [String: Any]) -> String {
+    event["type"] as? String == "text" ? "text:\((event["text"] as? String) ?? "")" : "key:\((event["key"] as? Int) ?? -1)"
+}
+
+/// The app this helper serves: packaging/config.ts signs it into this bundle id's Contents/Helpers.
+let appIdentifier = "dev.clawtrate.desktop"
+
+/// The code signing requirement the parent must meet. A shipped helper is signed with the app's
+/// Developer ID, so its own team is the app's: the parent must be that team's `appIdentifier`,
+/// anchored at Apple. A helper with no team (ad hoc, a development build) serves no one. The proof
+/// build (`-D CLAWTRATE_COMPUTER_PROOF`, made only by .github/workflows/computer.yml for its own
+/// ad-hoc packaged app; packaging/config.ts `computerBuild` never passes it) asks for the
+/// identifier alone.
+func parentRequirement() -> String? {
+    #if CLAWTRATE_COMPUTER_PROOF
+    return "identifier \"\(appIdentifier)\""
+    #else
+    var me: SecCode?
+    var staticMe: SecStaticCode?
+    var info: CFDictionary?
+    guard SecCodeCopySelf([], &me) == errSecSuccess, let me,
+          SecCodeCopyStaticCode(me, [], &staticMe) == errSecSuccess, let staticMe,
+          SecCodeCopySigningInformation(staticMe, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+          == errSecSuccess,
+          let team = (info as NSDictionary?)?[kSecCodeInfoTeamIdentifier as String] as? String,
+          team.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil
+    else { return nil }
+    return "anchor apple generic and identifier \"\(appIdentifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    #endif
+}
+
+/// Whether the process that started this one meets `parentRequirement`, read once, at start. A
+/// parent that ends leaves this helper to launchd (pid 1), which never passes; stdin closing then
+/// ends it.
+func callerAllowed() -> Bool {
+    let parent = getppid()
+    guard parent > 1, let text = parentRequirement() else { return false }
+    var requirement: SecRequirement?
+    var guest: SecCode?
+    guard SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement,
+          SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: parent] as CFDictionary, [], &guest)
+          == errSecSuccess, let guest,
+          SecCodeCheckValidity(guest, [], requirement) == errSecSuccess
+    else { return false }
+    // The pid checked is still this helper's parent.
+    return getppid() == parent
+}
+
+let serving = callerAllowed()
 let output = FileHandle.standardOutput
 let outputLock = NSLock()
 
@@ -189,9 +256,16 @@ func capture(_ request: [String: Any]) async throws -> [String: Any] {
     guard let display = content.displays.first(where: { Int($0.displayID) == id }) else {
         throw Failure(words: "display changed")
     }
+    // Only what may be in it: the windows listed now of every process but the app's. A window of
+    // the app's shown after this list (the pill, one being brought up) is in no list, so it can
+    // never be in the frame; excluding the app instead would miss it whenever the app had no
+    // window on screen when the list was made. A list that can't be made refuses the capture.
     let exclude = Set((request["exclude"] as? [Int]) ?? [])
-    let excluded = content.applications.filter { exclude.contains(Int($0.processID)) }
-    let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
+    let shown = content.windows.filter { window in
+        guard let owner = window.owningApplication else { return false }
+        return !exclude.contains(Int(owner.processID))
+    }
+    let filter = SCContentFilter(display: display, including: shown)
     let config = SCStreamConfiguration()
     config.width = width
     config.height = height
@@ -298,24 +372,58 @@ func windowRefusal(_ point: CGPoint, exclude: Set<Int>) -> String? {
     return nil
 }
 
-/// What refuses this event now, or nil: checked just before it is posted.
+/// The process keys and characters go to now: Accessibility's focused application, asked of the
+/// system for each event, or nil if it can't be read. Never `NSWorkspace.frontmostApplication`:
+/// this process runs no main run loop, so that property keeps the app that was in front when it
+/// was first read, and a bot typed into Clawtrate's own window while it named another app.
+func keyTarget() -> Int? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 1)
+    var focused: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &focused) == .success,
+          let app = focused, CFGetTypeID(app) == AXUIElementGetTypeID()
+    else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(app as! AXUIElement, &pid) == .success, pid > 0 else { return nil }
+    return Int(pid)
+}
+
+/// The process whose element Accessibility finds at a global point, or nil if it can't be read.
+func elementOwner(_ point: CGPoint) -> Int? {
+    let system = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(system, 1)
+    var element: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
+          let found = element
+    else { return nil }
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(found, &pid) == .success, pid > 0 else { return nil }
+    return Int(pid)
+}
+
+/// Whether a pointer event at a point could land on an excluded process: the window list first
+/// (`windowRefusal`), then the element Accessibility finds there, so a window that lets the mouse
+/// through to one of the app's can't hide it. A lookup that fails refuses ("unchecked").
+func pointRefusal(_ point: CGPoint, exclude: Set<Int>) -> String? {
+    if let refused = windowRefusal(point, exclude: exclude) { return refused }
+    guard let owner = elementOwner(point) else { return "unchecked" }
+    return exclude.contains(owner) ? "own-window" : nil
+}
+
+/// What refuses this event now, or nil: checked just before it is posted. A key or a character
+/// is checked, and sent, by `post`: to the one process it was checked for.
 func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? {
     if stoppedUses.contains(use) { return "stopped" }
     let desktop = desktopState()
     if desktop != "unlocked" { return desktop }
     let type = event["type"] as? String
-    let goingDown = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
-    if goingDown {
-        guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return "unchecked" }
-        if exclude.contains(Int(front)) { return "own-focus" }
-    }
     switch type {
     case "move", "drag", "down", "up":
         let point = CGPoint(x: (event["x"] as? Double) ?? 0, y: (event["y"] as? Double) ?? 0)
-        return windowRefusal(point, exclude: exclude)
+        return pointRefusal(point, exclude: exclude)
     case "scroll":
         guard let point = CGEvent(source: nil)?.location else { return "unchecked" }
-        return windowRefusal(point, exclude: exclude)
+        return pointRefusal(point, exclude: exclude)
     default:
         return nil
     }
@@ -324,10 +432,37 @@ func refusal(_ event: [String: Any], use: String, exclude: Set<Int>) -> String? 
 func post(_ request: [String: Any]) throws -> [String: Any] {
     guard let use = request["use"] as? String, !use.isEmpty, let event = request["event"] as? [String: Any]
     else { throw Failure(words: "invalid post") }
+    let exclude = Set((request["exclude"] as? [Int]) ?? [])
     let made = try build(event)
-    if let refused = refusal(event, use: use, exclude: Set((request["exclude"] as? [Int]) ?? [])) {
+    if let refused = refusal(event, use: use, exclude: exclude) {
         return ["refused": refused]
     }
+    let type = event["type"] as? String
+    if type == "keydown" || type == "keyup" || type == "text" {
+        // A key or a character goes to the process that was checked, never to whichever is in
+        // front by the time it is posted: a press to the one Accessibility has focused, when that
+        // is not one of the app's; its release to the one its press went to, or nowhere.
+        let key = keyName(event)
+        let down = type == "keydown" || (type == "text" && (event["up"] as? Bool) != true)
+        let pid: pid_t
+        if down {
+            guard let target = keyTarget() else { return ["refused": "unchecked"] }
+            if exclude.contains(target) { return ["refused": "own-focus"] }
+            pid = pid_t(target)
+        } else {
+            guard let pressed = keyTargets.take(key) else { return ["refused": NSNull()] }
+            pid = pressed
+        }
+        // Stop wins over a read in flight: looked at again once the process is known.
+        if stoppedUses.contains(use) {
+            if !down { keyTargets.set(key, pid) }
+            return ["refused": "stopped"]
+        }
+        made.postToPid(pid)
+        if down { keyTargets.set(key, pid) }
+        return ["refused": NSNull()]
+    }
+    if stoppedUses.contains(use) { return ["refused": "stopped"] }
     made.post(tap: .cghidEventTap)
     return ["refused": NSNull()]
 }
@@ -340,11 +475,22 @@ func release(_ request: [String: Any]) throws -> [String: Any] {
         guard type == "up" || type == "keyup" || (type == "text" && (event["up"] as? Bool) == true)
         else { throw Failure(words: "a release only lets go") }
     }
-    for made in try events.map(build) { made.post(tap: .cghidEventTap) }
+    for event in events {
+        let made = try build(event)
+        // A key or a character is let go in the process its press went to.
+        let type = event["type"] as? String
+        if type == "keyup" || type == "text" {
+            // Only where its press went: a key this helper never pressed is let go nowhere.
+            if let pid = keyTargets.take(keyName(event)) { made.postToPid(pid) }
+        } else {
+            made.post(tap: .cghidEventTap)
+        }
+    }
     return [:]
 }
 
 func handle(_ request: [String: Any]) async throws -> Any {
+    guard serving else { throw Failure(words: "caller-refused") }
     switch request["op"] as? String {
     case "status": return status()
     case "ask": return ["screen": CGRequestScreenCaptureAccess()]
@@ -352,13 +498,12 @@ func handle(_ request: [String: Any]) async throws -> Any {
     case "capture": return try await capture(request)
     case "cursor": return cursor()
     case "post": return try post(request)
-    case "release": return try release(request)
     default: throw Failure(words: "unknown op")
     }
 }
 
-// Requests are read on their own thread so `stop` takes effect before anything queued behind it;
-// everything else runs one at a time, in order.
+// Requests are read on their own thread so `stop` takes effect, and `release` lets go, before
+// anything queued behind them; everything else runs one at a time, in order.
 let (requests, queue) = AsyncStream<[String: Any]>.makeStream()
 Thread.detachNewThread {
     while let line = readLine(strippingNewline: true) {
@@ -369,6 +514,16 @@ Thread.detachNewThread {
         if request["op"] as? String == "stop", let use = request["use"] as? String {
             stoppedUses.add(use)
             answer(id, ["result": [String: Any]()])
+        } else if request["op"] as? String == "release" {
+            // What a bot held is let go at once, never behind a capture that has stalled.
+            guard serving else { answer(id, ["error": "caller-refused"]); continue }
+            do {
+                answer(id, ["result": try release(request)])
+            } catch let failure as Failure {
+                answer(id, ["error": failure.words])
+            } catch {
+                answer(id, ["error": "\(error.localizedDescription)"])
+            }
         } else {
             queue.yield(request)
         }

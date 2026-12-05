@@ -9,8 +9,12 @@ import {
   type BridgePolicy,
   type ClientOptions,
   type HostInfo,
+  type ThisMacHost,
 } from "@clawtrate/core";
-import { createNodeHost, type SecretBox } from "@clawtrate/core/node";
+
+/** Where the computer node's own key is kept: a credential key, so secure storage seals it. */
+export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
+import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
 import { randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -185,6 +189,8 @@ export async function startHostRuntime(options: {
    * never resume a saved gateway, whatever its address.
    */
   resume?: boolean;
+  /** This Mac for the bot (`this-mac.ts`): the desktop app on a Mac gives its helper and its pill. */
+  thisMac?: Omit<ThisMacHost, "signer" | "version">;
 }): Promise<HostRuntime> {
   if (options.devOnly && !options.devGateway) {
     throw new Error(
@@ -213,6 +219,13 @@ export async function startHostRuntime(options: {
       if (level !== "debug") console[level === "info" ? "log" : level](`[core] ${message}`);
     },
   });
+  // The computer node's own key, apart from the operator's, sealed with the device tokens.
+  if (options.thisMac)
+    host.thisMac = {
+      ...options.thisMac,
+      signer: storedKeySigner(host.storage, THIS_MAC_NODE_KEY),
+      version: APP_VERSION,
+    };
   // A first pairing asks for full control once wherever this device's credentials are in secure
   // storage and the host allows writes; there is no switch for it (docs/decisions.md, 2026-11-25).
   const full = !!options.secretBox && !options.readOnly;

@@ -85,6 +85,7 @@ vi.mock("../src/screens/Gateways.tsx", () => ({
   useGatewayStatus: () => ({ loading: false, problem: null }),
 }));
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
   Home: ({ onOpenBot, onNewBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
     createElement("Home", {

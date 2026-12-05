@@ -122,7 +122,6 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): NativeElement;
 }>("../src/screens/Chat.tsx");
-const { STRIP_BAND } = await vi.importActual<{ STRIP_BAND: number }>("../src/components/Top.tsx");
 
 function renderEvent(line = LINE, text: string | undefined = EXEC): NativeElement {
   return GatewayEvent({ line, text });
@@ -276,7 +275,9 @@ function eventInChat(raw: unknown) {
       if (found) return found;
     }
   };
-  const [scroller] = childrenOf(pane(draw())!) as ReactElement<ScrollProps>[];
+  const scroller = (childrenOf(pane(draw())!) as ReactElement<ScrollProps>[]).find(
+    (child) => child.props.testID === "transcript",
+  );
   expect(scroller?.props.testID).toBe("transcript");
   const [, body] = childrenOf(scroller!);
   const row = childrenOf(body!).find(
@@ -364,9 +365,9 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   return { ...chat, close };
 }
 
-// The reader is at the end. The text adds 416 points and just fails to fit, so the
+// The reader is at the end. The text adds 456 points and just fails to fit, so the
 // button is held under the header, 8 points from the end.
-const HELD_NEAR_END = { height: 1_450, offset: 950, added: 416 };
+const HELD_NEAR_END = { height: 1_452, offset: 952, added: 456 };
 
 function pressEvent(event: () => NativeElement): NativeElement {
   const toggle = childrenOf(event()).find((child) => child.props.testID === "event-text-toggle");
@@ -432,7 +433,7 @@ describe("iPhone gateway events (#699)", () => {
       added: 780,
     });
     expect(scrollToEnd).not.toHaveBeenCalled();
-    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400 - STRIP_BAND, animated: false });
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400, animated: false });
 
     scroll.onScrollBeginDrag();
     sendScroll(1_780, 2_280);
@@ -478,13 +479,13 @@ describe("iPhone gateway events (#699)", () => {
     );
     // The hold is unchanged: the button stays under the header, with no Jump to latest yet.
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      y: 1_400 - STRIP_BAND,
+      y: 1_400,
       animated: false,
     });
     expect(jumpShown()).toBe(false);
 
     // A 52-point message ends 60 points below the view, inside the near-end margin.
-    resize(1_918);
+    resize(1_960);
     expect(jumpShown()).toBe(true);
     expect(scrollToEnd).not.toHaveBeenCalled();
     expect(scrollTo).toHaveBeenCalledOnce();
@@ -492,30 +493,30 @@ describe("iPhone gateway events (#699)", () => {
 
   it("#1044: a scroll short of the end keeps Jump to latest under a held event", () => {
     const { sendScroll, resize, jumpShown } = openInChat(eventRow(EXEC.repeat(8)), HELD_NEAR_END);
-    resize(1_918);
+    resize(1_960);
     // The hold's own move reported late, then VoiceOver moving the view without a drag.
-    for (const y of [1_358, 1_390]) {
-      sendScroll(y, 1_918);
+    for (const y of [1_400, 1_432]) {
+      sendScroll(y, 1_960);
       expect(jumpShown()).toBe(true);
     }
   });
 
   // Each leaves content of the given height, with the reader at its end.
   it.each<[string, number, (chat: ReturnType<typeof openInChat>) => void]>([
-    // Closing takes the text's 416 points away.
-    ["closing the event", 1_502, (chat) => chat.close(1_502)],
+    // Closing takes the text's 456 points away.
+    ["closing the event", 1_504, (chat) => chat.close(1_504)],
     [
       "dragging to the end",
-      1_918,
+      1_960,
       (chat) => {
         chat.scroll.onScrollBeginDrag();
-        chat.sendScroll(1_418, 1_918);
+        chat.sendScroll(1_460, 1_960);
       },
     ],
-    ["VoiceOver scrolling to the end", 1_918, (chat) => chat.sendScroll(1_418, 1_918)],
+    ["VoiceOver scrolling to the end", 1_960, (chat) => chat.sendScroll(1_460, 1_960)],
   ])("#1044: after a message under a held event, %s follows again", (_case, height, act) => {
     const chat = openInChat(eventRow(EXEC.repeat(8)), HELD_NEAR_END);
-    chat.resize(1_918);
+    chat.resize(1_960);
     act(chat);
     expect(chat.jumpShown()).toBe(false);
 
