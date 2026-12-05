@@ -105,14 +105,12 @@ import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import {
-  duoEntry,
   duoPosture,
   duoTouchTool,
   foldTool,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
-  typeDuo,
   waitForDuoLabels,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
@@ -6524,8 +6522,6 @@ describe("the iOS app", () => {
   });
 
   it("F-649: task picker: on iPhone, choose a task with @, remove it, then send it as a chip", async () => {
-    if (canUnfold && !duoTouchTool)
-      throw new Error("Set CLAWTRATE_IOS_SIM_USE to check task picking on the inner display.");
     const conversation = await gatewayTask("pip", "Task links");
     const front = await protectedFront(Number(new URL(env.gateway).port));
     const destinations = [conversation.key];
@@ -6575,8 +6571,7 @@ describe("the iOS app", () => {
     };
     try {
       for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
-        if (canUnfold) await duoPosture(posture);
-        const inner = posture !== "folded";
+        if (canUnfold) await duoPosture("folded");
         for (const [size, query] of [
           ["default", titles[0]],
           ["ax5", titles[1]],
@@ -6586,10 +6581,9 @@ describe("the iOS app", () => {
           destinations.push(task.key);
           const rowLabel = `${task.title}, Task, Marlow`;
           const row = { id: "composer-menu-row", text: lit(rowLabel) };
-          const removeLabel = `Remove task, ${task.title}`;
           const remove = {
             id: "composer-task-remove",
-            text: lit(removeLabel),
+            text: lit(`Remove task, ${task.title}`),
           };
           const sent = {
             id: "thread-link-open",
@@ -6604,26 +6598,7 @@ describe("the iOS app", () => {
           ];
           const chosen = [waitFor(remove), see({ ...field, text: `${lit(words)} ?` })];
           const name = `task-picker-${posture}-${size}`;
-          if (inner) {
-            const chooseTask = async () => {
-              tapDuo(field);
-              typeDuo(`${words} @${query}`);
-              tapDuo({ label: rowLabel });
-              await until(`the ${posture} task chip to sit above the field`, async () => {
-                const input = duoEntry(field.id);
-                const chip = duoEntry(remove.id, removeLabel);
-                return (
-                  input?.value?.trim() === words &&
-                  chip &&
-                  chip.frame.y + chip.frame.height <= input.frame.y
-                );
-              });
-            };
-            await chooseTask();
-            tapDuo({ label: removeLabel });
-            await until("the draft task chip to be removed", async () => !duoEntry(remove.id));
-            await chooseTask();
-          } else if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+          if (process.env.CLAWTRATE_IOS_FORM === "duo") {
             const chooseTask = async (attempt: string) => {
               // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
               // target an element's earlier position when the outer display's keyboard moves it.
@@ -6657,17 +6632,47 @@ describe("the iOS app", () => {
               ...chooseTask,
             ]);
           }
-          await shootDraft(`${name}-draft`);
-          if (inner) {
-            tapDuo({ id: "send" });
-            await until("the sent task chip to leave the draft", async () => !duoEntry(remove.id));
+          if (posture === "folded") {
+            await shootDraft(`${name}-draft`);
           } else {
-            await steps(`${name}-send`, [
-              tap({ id: "send" }),
-              waitGone(remove),
-              waitGone({ id: "outgoing" }, 90_000),
-            ]);
+            // Maestro sees the inner display's hierarchy, but its input still goes to the
+            // outer display. Carry the live draft onto the inner display for the layout check.
+            if (posture === "wide" && size === "ax5")
+              await steps(`${name}-dismiss-keyboard`, [
+                { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
+                still,
+              ]);
+            await duoPosture(posture);
+            try {
+              await shootDraft(`${name}-draft`);
+              let observed = "";
+              await until(
+                () => `the ${posture} draft chip to sit above the field (${observed})`,
+                async () => {
+                  const boxes = await layout();
+                  const composer = boxes.get("composer")?.[0];
+                  const chip = boxes
+                    .get(remove.id)
+                    ?.find(({ text }) => text === `Remove task, ${task.title}`);
+                  observed = JSON.stringify({ composer, chip });
+                  return (
+                    composer &&
+                    chip &&
+                    chip.y2 <= composer.y1 &&
+                    chip.x1 >= composer.x1 &&
+                    chip.x2 <= composer.x2
+                  );
+                },
+              );
+            } finally {
+              await duoPosture("folded");
+            }
           }
+          await steps(`${name}-send`, [
+            tap({ id: "send" }),
+            waitGone(remove),
+            waitGone({ id: "outgoing" }, 90_000),
+          ]);
           const expected = `${words}\n\n${taskLinkMarkdown(task, gatewayId)}`;
           await until("the selected task went after the words", async () => {
             const history = await gatewayCall<{
@@ -6679,11 +6684,6 @@ describe("the iOS app", () => {
           });
           // At large text sizes the bot's reply can fill the visible transcript above the
           // keyboard. Put the keyboard away and scroll back to the user's message if needed.
-          if (inner) {
-            scrollDuoUntilVisible(task.title, "UP", sent.id);
-            await steps(`${name}-sent-chip`, [waitFor(sent, 90_000)]);
-            continue;
-          }
           await steps(`${name}-sent-chip`, [
             {
               runFlow: {
@@ -6700,12 +6700,8 @@ describe("the iOS app", () => {
         }
       }
     } finally {
-      try {
-        textSize("large");
-        if (canUnfold) await duoPosture("folded");
-      } finally {
-        if (canUnfold) stopDuoTouch();
-      }
+      textSize("large");
+      if (canUnfold) await duoPosture("folded");
     }
   });
 

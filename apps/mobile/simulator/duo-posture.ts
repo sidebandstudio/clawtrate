@@ -18,12 +18,7 @@ function innerDisplayUI() {
     data: {
       screen: { width: number; height: number };
       display?: { id: number };
-      entries: Array<{
-        uniqueId?: string;
-        label: string;
-        value?: string;
-        frame: { x: number; y: number; width: number; height: number };
-      }>;
+      entries: Array<{ label: string; frame: { y: number; height: number } }>;
     };
   };
   if (data.display?.id !== 3) throw new Error("Expected the Duo's inner display.");
@@ -34,17 +29,6 @@ function innerDisplayUI() {
 export function tapDuo(selector: { id: string } | { label: string }) {
   const target = "id" in selector ? ["--id", selector.id] : ["--label", selector.label];
   duoTouch("tap", ...target, "--wait-timeout", "20", "--post-delay", "0.35");
-}
-
-export function typeDuo(text: string) {
-  duoTouch("ios", "key-combo", "--modifiers", "227", "--key", "4"); // Command+A
-  duoTouch("type", text);
-}
-
-export function duoEntry(id: string, label?: string) {
-  return innerDisplayUI().entries.find(
-    (entry) => entry.uniqueId === id && (label === undefined || entry.label === label),
-  );
 }
 
 export async function waitForDuoLabels(...patterns: RegExp[]) {
@@ -81,7 +65,7 @@ export async function duoPosture(posture: DuoPosture) {
 }
 
 /** Maestro still sends gestures to the cover display when the Duo is open. */
-export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN", id?: string) {
+export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN") {
   for (let swipe = 0; swipe <= 8; swipe++) {
     const {
       screen: { width, height },
@@ -91,16 +75,12 @@ export function scrollDuoUntilVisible(text: string, direction: "UP" | "DOWN", id
     const bottom = Math.round(height * 0.95);
     if (
       entries.some(
-        ({ label, uniqueId, frame }) =>
-          label === text &&
-          (id === undefined || uniqueId === id) &&
-          frame.y >= top &&
-          frame.y + frame.height <= bottom,
+        ({ label, frame }) => label === text && frame.y >= top && frame.y + frame.height <= bottom,
       )
     )
       return;
     if (swipe === 8) break;
-    // Keep the drag in the right pane, away from the conversation list.
+    // Keep the drag in Task Details, to the right of the conversation list.
     const x = Math.round(width * 0.82);
     const near = `${x},${Math.round(height * 0.26)}`;
     const far = `${x},${Math.round(height * 0.76)}`;
