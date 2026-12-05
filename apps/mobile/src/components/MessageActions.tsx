@@ -827,7 +827,7 @@ function Reactions({
           borderRadius: 999,
           borderWidth: 1,
           borderColor: reaction.mine ? c["accent-line"] : c.border,
-          backgroundColor: reaction.mine ? c["accent-soft"] : c["bg-bubble"],
+          backgroundColor: c[reaction.mine ? "accent-soft" : reacts ? "button-fill" : "bg-bubble"],
         };
         const inside = (
           <>
