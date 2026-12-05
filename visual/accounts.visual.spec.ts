@@ -12,6 +12,15 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
+
 /** New bot, on its Account step. */
 async function accountStep(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
@@ -171,9 +180,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=0`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await expect(page.getByTestId("api-key")).toBeFocused();
       await expect(page.getByText(/This replaces the Anthropic key/)).toBeVisible();
     },
@@ -197,9 +204,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
       await page.mouse.move(0, 0);
     },
@@ -210,9 +215,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await newBot(page)
         .getByRole("button", { name: /^Paste a setup token/ })
         .click();
@@ -226,9 +229,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await newBot(page)
         .getByRole("button", { name: /^Paste a setup token/ })
         .click();
