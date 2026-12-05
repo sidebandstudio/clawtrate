@@ -130,8 +130,8 @@ async function inBothThemes<T>(
         },
         20_000,
       );
-      results.push(inspect(pixel, palette));
       await shoot(name, scheme);
+      results.push(inspect(pixel, palette));
     }
   } finally {
     simctlOnce(["ui", env.device, "appearance", "light"]);
@@ -149,7 +149,12 @@ async function inspectChoice(shell: string, color: "blue" | "pink") {
     return preview(at, pixel, name, color);
   });
   if (!fits) {
-    await steps(name, [scrollTo(option(lastColor), "DOWN"), still]);
+    // The accessibility frame can include swatches clipped behind the fixed footer.
+    await steps(name, [
+      { swipe: { start: "90%,75%", end: "90%,35%", duration: 400 } },
+      still,
+      see(option(lastColor)),
+    ]);
     const controls = await layout();
     await inBothThemes(`${name}-controls`, controls, (pixel, palette) =>
       checkControls(controls, pixel, palette, shell, color),
