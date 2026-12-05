@@ -8107,6 +8107,15 @@ describe("the iOS app", () => {
       await startDesktop("account", account);
       await steps("computer-account-card", [
         ...info,
+        // The phone's own probe can time out even after the admin's probe found the fixture.
+        waitFor(
+          {
+            id: "phone-computer-state",
+            text: `${lit(DESKTOP_WORDS.needsLogin)}|${lit("Can't reach it")}`,
+          },
+          120_000,
+        ),
+        { runFlow: { when: { visible: retryButton }, commands: retry(name) } },
         waitFor(name),
         ...card(false),
         see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
