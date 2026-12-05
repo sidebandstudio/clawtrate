@@ -59,10 +59,23 @@ export const CLAUDE_PLAN_WORDS = {
   offerNotFoundHint:
     "To use your Claude plan, install Claude Code and sign in to it, then press Check again.",
   offerSignedOut: "Claude Code on this Mac isn't signed in.",
-  offerSignedOutHint:
-    "To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.",
   offerOtherHint:
     "To use your plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  /**
+   * Sign in, where Claude Code is installed and signed out (the product desk's words, rule 10): it
+   * starts Claude Code's own sign-in, which opens its page in the browser; the card says only what
+   * the app can know.
+   */
+  signIn: "Sign in",
+  signInHint: "Sign in opens its sign-in page in your browser. Clawtrate never sees your sign-in.",
+  signInWaiting: "Finish the sign-in in your browser. If no page opened, press Cancel.",
+  cancel: "Cancel",
+  signInUnfinished: "Sign-in didn't finish.",
+  signInUnfinishedHint:
+    "Try again, or sign in with your Claude account in Claude Code itself, then press Check again.",
+  /** Claude's tile among the plans, where the host can look; it opens the card (rule 11). */
+  tileName: "Your Claude plan",
+  backToProviders: "Back to providers",
   offerSetupLink: "Claude Code's setup page",
   offerSignInLink: "Signing in to Claude Code",
   /** Said beside each link: where it goes, and that it leaves Clawtrate. */

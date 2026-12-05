@@ -925,6 +925,10 @@ export function createFixtureBridge(
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
   /** With `claudelate=1`: the held check of Claude Code answers now. */
   answerClaudeCheck(): void;
+  /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
+  endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** How many sign-ins of Claude Code the host started, and whether one waits. */
+  claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
   sent: BridgeCommand[];
   /** The task of every history read, in order. */
@@ -2469,6 +2473,8 @@ export function createFixtureBridge(
     },
     setState: (change) => set(change(state)),
     answerClaudeCheck: () => answerClaudeCheck(),
+    endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
+    claudeSignIns: () => claudeCode.signIns(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,

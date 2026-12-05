@@ -10,6 +10,7 @@ import {
   normalizeLabel,
   parseModelRef,
   SETUP_TOKEN_METHOD,
+  signInTeamBilled,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -34,6 +35,8 @@ import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
+import { CLAUDE_PLAN_TILE, ClaudePlanCard, ClaudePlanTile } from "./claude-plan-tile.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { planFirst, providerTiles, tileLine, type ProviderTile } from "./provider-tiles.ts";
 import {
   accountName,
@@ -77,6 +80,8 @@ type Where =
   | { view: "methods" }
   /** A provider's several sign-in methods, from its tile. */
   | { view: "provider"; tile: string }
+  /** The person's Claude plan through Claude Code, from its tile (the offer draws the card). */
+  | { view: "claude-plan" }
   /** `tile`: the provider whose methods it was chosen from, where Back goes. */
   | { view: "flow"; method: string; tile?: string }
   /** `foreign`: another screen's sign-in added it; first setup doesn't choose it for the person. */
@@ -387,6 +392,20 @@ export function useConnect({
     };
   }
 
+  // --- The person's Claude plan, from its tile: the card the offer around the picker has ---
+  if (where.view === "claude-plan")
+    return {
+      title: CLAUDE_PLAN_WORDS.tileName,
+      backLabel: CLAUDE_PLAN_WORDS.backToProviders,
+      top: true,
+      body: <ClaudePlanCard />,
+      foot: null,
+      onBack: () => {
+        setLeftTile(CLAUDE_PLAN_TILE);
+        setWhere({ view: "methods" });
+      },
+    };
+
   // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
     const tile = tiles.find((each) => each.key === where.tile);
@@ -490,6 +509,7 @@ export function useConnect({
     const { first, rest: hidden } = planFirst(tiles);
     const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
     const shown = showAll ? [...first, ...hidden] : first;
+    const claudeAt = shown[0]?.key === "openai" ? 1 : 0;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -601,7 +621,18 @@ export function useConnect({
         {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
         {tiles.length > 0 && (
           <ul className="b-tiles" aria-label="Providers">
-            {shown.map(tileButton)}
+            {/* The person's Claude plan, where the offer around the picker has a tile for it:
+                second after OpenAI, else first (#1657). */}
+            {shown.slice(0, claudeAt).map(tileButton)}
+            <ClaudePlanTile
+              key={CLAUDE_PLAN_TILE}
+              focus={leftTile === CLAUDE_PLAN_TILE}
+              onOpen={() => {
+                setLeftTile(CLAUDE_PLAN_TILE);
+                setWhere({ view: "claude-plan" });
+              }}
+            />
+            {shown.slice(claudeAt).map((tile, index) => tileButton(tile, index + claudeAt))}
           </ul>
         )}
         {!showAll && hidden.length > 0 && (
@@ -1576,14 +1607,30 @@ export function useConnect({
     );
   }
 
+  // A plan a team or organisation may pay past its allowance for, by the app's list: its own
+  // sign-in screen says so, in one grey line (the product desk's rule 8).
+  const team = chosen ? signInTeamBilled(chosen.provider, chosen.id) : false;
   return {
     title,
     backLabel: "Back to sign-in methods",
-    body,
+    body: (
+      <>
+        {team && (
+          <p className="b-hint" data-testid="team-billed">
+            {TEAM_BILLED}
+          </p>
+        )}
+        {body}
+      </>
+    ),
     foot,
     onBack: () => void toMethods(),
   };
 }
+
+/** The grey line on the sign-in screen of a plan a team or organisation may pay past its allowance for. */
+export const TEAM_BILLED =
+  "If your plan belongs to a team or organisation, usage past its allowance may be billed to them.";
 
 /** The connect component, drawn by its caller's frame (`children`). */
 export function Connect({

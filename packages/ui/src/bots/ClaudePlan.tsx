@@ -5,7 +5,8 @@
 // what the host did, which it can know; whether the bot then answers is for its own conversation.
 // The host keeps each move: on open and after every answer the page asks it which stand
 // (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
-// nothing. No sign-in happens here: a person signs in through Claude Code itself.
+// nothing. Where Claude Code is signed out, Sign in has the host start Claude Code's own sign-in,
+// which opens its page in the browser; the page turns to found only by the check after it.
 
 import {
   gatewayBotHidden,
@@ -26,7 +27,9 @@ import {
   PlanLink as Link,
   SETUP_PAGE,
   SIGN_IN_PAGE,
+  SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSignIn,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
@@ -47,7 +50,7 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const { check, again: checkAgain } = useClaudeCodeCheck();
+  const { check, again: checkAgain, refresh } = useClaudeCodeCheck();
   const [chosen, setChosen] = useState<string | null>(null);
   /** A move asked and not answered yet. */
   const [pointing, setPointing] = useState<Bot | null>(null);
@@ -61,6 +64,7 @@ export function ClaudePlan({
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
   /** The moves the host says stand on this gateway, the latest for each bot: Undo's only source. */
   const { standing, ask, live } = useStandingMoves(openedOn);
+  const signIn = useClaudeCodeSignIn(openedOn, check, refresh);
 
   const admin = connection.canAdmin;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
@@ -129,26 +133,24 @@ export function ClaudePlan({
             <p>{W.signedIn(check.plan)}</p>
           </Note>
         );
-      // Not found, signed out and another sign-in are states, not warnings: the state first, then
-      // in grey what to do, as where a person is stuck (the product desk's words, rule 9).
-      case "not-found":
+      // Signed out: Sign in, as where a person is stuck (the product desk's words, rule 10).
       case "signed-out":
+        return (
+          <SignedOutNote
+            signIn={signIn}
+            checkAgain={checkAgain}
+            link={<Link href={SIGN_IN_PAGE}>{W.offerSignInLink}</Link>}
+          />
+        );
+      // Not found and another sign-in are states, not warnings: the state first, then in grey what
+      // to do, as where a person is stuck (the product desk's words, rule 9).
+      case "not-found":
       case "other":
         return (
           <Note icon={false} testId="claude-plan-status">
-            <p>
-              {check.status === "not-found"
-                ? W.offerNotFound
-                : check.status === "signed-out"
-                  ? W.offerSignedOut
-                  : W.otherSignIn}
-            </p>
+            <p>{check.status === "not-found" ? W.offerNotFound : W.otherSignIn}</p>
             <p className="b-hint">
-              {check.status === "not-found"
-                ? W.offerNotFoundHint
-                : check.status === "signed-out"
-                  ? W.offerSignedOutHint
-                  : W.offerOtherHint}
+              {check.status === "not-found" ? W.offerNotFoundHint : W.offerOtherHint}
             </p>
             <div className="b-actions">
               {check.status === "not-found" ? (

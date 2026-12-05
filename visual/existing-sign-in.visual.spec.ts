@@ -79,6 +79,25 @@ for (const size of [WIDE, PHONE])
       await expect(page).toHaveScreenshot(`existing-sign-in-not-found-dark-${size.name}.png`);
     });
 
+    test("F-644: Claude Code signed out: Sign in, waiting with a quiet Cancel, and not finished", async ({
+      page,
+    }) => {
+      await existing(page, "signed-out");
+      const status = plan(page).getByTestId("claude-plan-status");
+      await expect(status).toContainText(W.offerSignedOut);
+      await expect(status).toContainText(W.signInHint);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`existing-sign-in-signed-out-dark-${size.name}.png`);
+      await status.getByRole("button", { name: W.signIn, exact: true }).click();
+      await expect(status.getByRole("status")).toHaveText(W.signInWaiting);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`existing-sign-in-waiting-dark-${size.name}.png`);
+      await status.getByRole("button", { name: W.cancel }).click();
+      await expect(status.getByRole("status")).toHaveText(W.signInUnfinished);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`existing-sign-in-unfinished-dark-${size.name}.png`);
+    });
+
     test("F-644: Use this sign-in says the bot is set to run on the plan, with Message and Undo", async ({
       page,
     }) => {
@@ -98,7 +117,6 @@ test.describe("use an existing sign-in, each answer", () => {
   test.use(contextFor(WIDE, "dark"));
 
   for (const [claude, words] of [
-    ["signed-out", [W.offerSignedOut, W.offerSignedOutHint]],
     ["other", [W.otherSignIn, W.offerOtherHint]],
     ["unknown", [W.unknown]],
   ] as const)
@@ -109,10 +127,35 @@ test.describe("use an existing sign-in, each answer", () => {
       const status = plan(page).getByTestId("claude-plan-status");
       for (const line of words) await expect(status).toContainText(line);
       await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
+      // Words only: Sign in would replace a sign-in the person already has.
+      await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
       await expect(plan(page).getByRole("button", { name: W.use })).toHaveCount(0);
       // No field: nothing of a sign-in is ever asked for here.
       await expect(plan(page).getByRole("textbox")).toHaveCount(0);
     });
+
+  test("F-644: signed out, Sign in starts Claude Code's own sign-in with the stamp alone, and the page turns to the plan only by the check after it", async ({
+    page,
+  }) => {
+    await existing(page, "signed-out");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(plan(page).getByRole("textbox")).toHaveCount(0);
+    await status.getByRole("button", { name: W.signIn, exact: true }).click();
+    await expect(status.getByRole("status")).toHaveText(W.signInWaiting);
+    const sent = await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<Record<string, unknown>> } }
+      ).clawtrateFixture.sent.filter((each) => each.type === "signInClaudeCode"),
+    );
+    expect(sent.map((each) => Object.keys(each).sort())).toEqual([["stamp", "type"]]);
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { endClaudeSignIn(ended: string): void } }
+      ).clawtrateFixture.endClaudeSignIn("found"),
+    );
+    await expect(status).toHaveText(W.signedIn("max"));
+    await expect(plan(page).getByRole("button", { name: W.use })).toBeVisible();
+  });
 
   test("F-644: away from a gateway on this Mac it says where it works, and offers nothing", async ({
     page,

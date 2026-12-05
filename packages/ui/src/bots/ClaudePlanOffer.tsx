@@ -5,9 +5,13 @@
 // (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run
 // for want of an account leads to, it moves that bot. Undo comes only from what the host says
 // stands. Where the host can't look (not the Mac app, or not a gateway proved on this Mac) nothing
-// is offered. Not installed, signed out or signed in another way, it says in one sentence what the
-// person does, in Claude Code itself, with a link to Claude Code's own page in their browser.
-// Nothing here signs in, and nothing of a sign-in is ever asked for.
+// is offered. Not installed or signed in another way, it says in one sentence what the person
+// does, in Claude Code itself, with a link to Claude Code's own page in their browser. Signed out,
+// Sign in has the host start Claude Code's own sign-in, which opens its page in the browser; the
+// card turns to found only by the check after it. Nothing of a sign-in is ever asked for or seen.
+// Around a picker (first-bot setup's providers, a bot's Connect page), the plan not found is
+// Claude's tile among the plans, which opens this card (`claude-plan-tile.tsx`), and nothing sits
+// at the foot.
 
 import type {
   Bot,
@@ -29,9 +33,12 @@ import {
   PlanLink,
   SETUP_PAGE,
   SIGN_IN_PAGE,
+  SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSignIn,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
+import { ClaudePlanInPicker } from "./claude-plan-tile.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
@@ -46,7 +53,10 @@ export type ClaudePlanTarget =
  * foot. Before the host has said, and where it can't look, only `instead` and `before`.
  */
 type Placing = {
-  /** What the page shows before the offer's foot section, found or not (the provider tiles). */
+  /**
+   * What the page shows before the offer's foot section, found or not: the picker. Where it is
+   * given, the offer not found is Claude's tile among its plans, and has no foot section.
+   */
   before?: ReactNode;
   /** What the found row takes the place of ("No accounts yet"). */
   instead?: ReactNode;
@@ -76,8 +86,9 @@ export function ClaudePlanOffer(props: OfferProps) {
 
 function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
   const bridge = useBridge();
-  const { check, again: checkAgain } = useClaudeCodeCheck();
+  const { check, again: checkAgain, refresh } = useClaudeCodeCheck();
   const [openedOn] = useState(() => shownStamp(connection));
+  const signIn = useClaudeCodeSignIn(openedOn, check, refresh);
   const { standing, ask, live } = useStandingMoves(openedOn);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -107,7 +118,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
 
   // Where the host can't look, or before it has said, nothing is offered. The page's own part
   // (`before`) keeps one place whatever the check says, so a late answer never redraws it.
-  if (!check || check.status === "unavailable") return placed(null, instead, before, null);
+  if (!check || check.status === "unavailable") return placed(null, instead, before, null, null);
 
   const use = async () => {
     if (target.kind === "choose") {
@@ -231,16 +242,22 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else {
-    // Not found, signed out and another sign-in are states, not warnings: the plain card, no icon.
+  } else if (check.status === "signed-out")
+    body = (
+      <SignedOutNote
+        signIn={signIn}
+        checkAgain={checkAgain}
+        link={link(SIGN_IN_PAGE, W.offerSignInLink)}
+      />
+    );
+  else {
+    // Not found and another sign-in are states, not warnings: the plain card, no icon.
     const [line, hint] =
       check.status === "not-found"
         ? [W.offerNotFound, W.offerNotFoundHint]
-        : check.status === "signed-out"
-          ? [W.offerSignedOut, W.offerSignedOutHint]
-          : check.status === "other"
-            ? [W.otherSignIn, W.offerOtherHint]
-            : [W.unknown, null];
+        : check.status === "other"
+          ? [W.otherSignIn, W.offerOtherHint]
+          : [W.unknown, null];
     body = (
       <Note
         tone={check.status === "unknown" ? "warn" : undefined}
@@ -276,7 +293,24 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       whenFound,
       before,
       null,
+      null,
     );
+  // Around a picker: Claude's tile, which opens this card, and nothing at the foot.
+  if (before !== undefined)
+    return placed(null, instead, before, null, {
+      card: (
+        <section
+          className="b-plan-offer"
+          data-testid="claude-plan-offer"
+          aria-label={W.title}
+          tabIndex={-1}
+          ref={sectionRef}
+        >
+          <p className="b-hint">{W.entryLine}</p>
+          {body}
+        </section>
+      ),
+    });
   return placed(
     null,
     instead,
@@ -292,21 +326,29 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       <p className="b-hint">{W.entryLine}</p>
       {body}
     </section>,
+    null,
   );
 }
 
 /**
  * The offer's page in four fixed places: the found offer, what goes with it or what it takes the
- * place of, the page's own part, and the offer at the foot. The page's own part is always third,
- * so whatever the check answers, and whenever, it is never drawn anew.
+ * place of, the page's own part, and the offer at the foot; around them, what the picker's tile
+ * opens. The page's own part is always third, so whatever the check answers, and whenever, it is
+ * never drawn anew.
  */
-const placed = (top: ReactNode, beside: ReactNode, page: ReactNode, foot: ReactNode) => (
-  <>
+const placed = (
+  top: ReactNode,
+  beside: ReactNode,
+  page: ReactNode,
+  foot: ReactNode,
+  tile: { card: ReactNode } | null,
+) => (
+  <ClaudePlanInPicker.Provider value={tile}>
     {top}
     {beside}
     {page}
     {foot}
-  </>
+  </ClaudePlanInPicker.Provider>
 );
 
 /** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */
