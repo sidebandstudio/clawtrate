@@ -10,4 +10,4 @@
   - textbox "Type your own answer Send this answer":
     - /placeholder: Type your own answer
   - button "Send this answer" [disabled]
-  - paragraph: No answer in 40 seconds, so Otto carried on without one.
+  - text: No answer in 40 seconds, so Otto was free to carry on without one.

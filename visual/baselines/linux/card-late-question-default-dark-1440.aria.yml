@@ -10,4 +10,4 @@
   - textbox "Type your own answer Send this answer":
     - /placeholder: Type your own answer
   - button "Send this answer" [disabled]
-  - paragraph: No answer in an hour, so Otto went with A week.
+  - text: No answer in an hour. Otto said it would go with A week.
