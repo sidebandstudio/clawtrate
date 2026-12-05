@@ -2437,6 +2437,20 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
     },
   },
   {
+    name: "a question with a default takes its first option if nobody answers",
+    covers: ["#ask-default"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-default");
+      const view = await h.start("questions", key, "#ask-default");
+      const asked = await question(h, key);
+      const item = (asked.questions as JsonRecord[])[0]!;
+      same(item.questionId, "default_cache", "questionId");
+      same((item.options as JsonRecord[])[0]!.label, "A week", "default option");
+      await h.wait(view, 90_000);
+      view.expectEnd("final", "I'll keep the old cache for a week.");
+    },
+  },
+  {
     name: "several questions in one card",
     covers: ["#ask-many"],
     run: (h) =>

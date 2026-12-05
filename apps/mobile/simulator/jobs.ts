@@ -104,6 +104,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-081 F-084 F-089:", // new, not timed yet
     "F-662:",
     "F-663:",
+    "F-674:",
     "F-090 F-102:", // new, not timed yet, with the status line check's pairing
   ],
 ];
@@ -128,6 +129,7 @@ export const OWN_START: readonly string[] = [
   "F-663:", // pairs with write to start a run that waits for approval
   "F-423 F-090 F-429:", // pairs with write to send the scripted turn
   "F-668:", // pairs with write to open a pending typed-answer question
+  "F-674:", // pairs with write to send a late answer
   PAIRING, // starts on the address screen the welcome check leaves
   "on iPhone, a paired gateway that repeats",
   "on iPhone, a bot whose tasks the gateway failed",

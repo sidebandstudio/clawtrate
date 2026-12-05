@@ -349,9 +349,7 @@ describe("a folded card (F-113, F-302)", () => {
         settledLines(card({ status }), state ? { state, outcomeKnown: true } : undefined),
       );
     expect(note("dismissed")).toBe("Which route should I plan for Saturday? Dismissed.");
-    expect(note("expired")).toBe(
-      "Which route should I plan for Saturday? Expired without an answer.",
-    );
+    expect(note("expired")).toBe(`Which route should I plan for Saturday? ${CLOSED_UNKNOWN}.`);
     expect(note("cancelled")).toBe(
       "Which route should I plan for Saturday? Cancelled: you stopped the run.",
     );
