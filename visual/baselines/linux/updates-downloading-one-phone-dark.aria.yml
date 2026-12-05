@@ -15,3 +15,4 @@
         - text: Downloading Clawtrate 0.2.0… 41,000 of 120,000 bytes
         - progressbar "Downloading Clawtrate 0.2.0"
     - status: Downloading Clawtrate 0.2.0… 30% This build can't install updates itself.
+    - button "Credits and licenses"
