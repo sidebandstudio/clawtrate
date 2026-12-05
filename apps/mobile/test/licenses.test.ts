@@ -53,3 +53,9 @@ it("carries ported-code and bundled runtime library notices for iPhone", () => {
   expect(THIRD_PARTY_LICENSES.some((entry) => entry.name.startsWith("expo"))).toBe(true);
   expect(THIRD_PARTY_LICENSES.some((entry) => entry.name.startsWith("react"))).toBe(true);
 });
+
+it("carries the mobile workspace notice whole", () => {
+  const license = THIRD_PARTY_LICENSES.find((entry) => entry.name.includes("mobile layout"));
+  const original = readFileSync(join(import.meta.dirname, "../licenses/mobile-layout.txt"), "utf8");
+  expect(license?.text.trim().endsWith(original.trim())).toBe(true);
+});
