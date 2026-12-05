@@ -1,0 +1,50 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "main, primary bot": main
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - text: Name
+  - textbox "Name":
+    - /placeholder: Juniper
+    - text: Juniper
+  - paragraph:
+    - text: Uses OpenAI.
+    - button "About checking this account"
+  - group "Add starter bots too":
+    - heading "Add starter bots too" [level=3]
+    - list:
+      - listitem:
+        - checkbox "Scout Researches questions and answers with sources"
+        - text: Scout Researches questions and answers with sources
+      - listitem:
+        - checkbox "Sol Runs a morning brief and the check-ins you set up" [checked]
+        - text: Sol Runs a morning brief and the check-ins you set up
+      - listitem:
+        - checkbox "Patch Helps with code, and hands bigger work to T3 Code"
+        - text: Patch Helps with code, and hands bigger work to T3 Code
+      - listitem:
+        - checkbox "Keeper Watches this computer’s disks, logs and backups" [checked]
+        - text: Keeper Watches this computer’s disks, logs and backups
+  - contentinfo:
+    - button "Create 3 bots"
+  - status: Connected to OpenAI
+- status

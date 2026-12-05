@@ -1,0 +1,195 @@
+// First setup's starter bots (#1879, F-676): the Create label counts the bots, ticking keeps the
+// listed order, the group is offered only where the first bot can be made as it is, the starters
+// are made only after the first bot is made whole, one that fails leaves the next to be made, and
+// none is sent a first message.
+import {
+  STARTER_BOTS,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type StarterBot,
+  type StarterBotId,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  createFirstAndStarters,
+  createLabel,
+  makeStarter,
+  StarterGroup,
+  startersOffered,
+  STARTERS_HEADING,
+  withStarter,
+  type StarterRow,
+  type StarterUse,
+} from "../src/bots/starters.tsx";
+
+const use: StarterUse = {
+  account: "acme:work",
+  provider: "acme",
+  model: "dev-1",
+  effort: "medium",
+  stamp: { gatewayId: "gateway-a", target: 1 },
+};
+
+/** A bridge that records what is sent, and makes or refuses each bot by name. */
+function bridgeFor(refuse: readonly string[] = []) {
+  const sent: BridgeCommand[] = [];
+  const bridge = {
+    invoke: async (command: BridgeCommand) => {
+      sent.push(command);
+      if (command.type !== "createBot") return undefined;
+      if (refuse.includes(command.name)) throw new Error("The gateway didn't answer in time.");
+      return { botId: command.name.toLowerCase(), missing: [] };
+    },
+    send: async (command: BridgeCommand) => {
+      sent.push(command);
+    },
+  } as unknown as Pick<ClawtrateBridge, "invoke" | "send">;
+  return { bridge, sent };
+}
+
+const ready = { admin: true, here: true, ready: true, account: true, recovering: false };
+
+describe("F-676: starter bots at first setup", () => {
+  it("F-676: Create's label counts the first bot and each ticked starter", () => {
+    expect(createLabel(0)).toBe("Create bot");
+    expect(createLabel(1)).toBe("Create 2 bots");
+    expect(createLabel(2)).toBe("Create 3 bots");
+  });
+
+  it("F-676: ticking and unticking keeps the starters in their listed order", () => {
+    let ticked: StarterBotId[] = [];
+    ticked = withStarter(ticked, "keeper", true);
+    ticked = withStarter(ticked, "sol", true);
+    expect(ticked).toEqual(["sol", "keeper"]);
+    ticked = withStarter(ticked, "sol", true);
+    expect(ticked).toEqual(["sol", "keeper"]);
+    ticked = withStarter(ticked, "sol", false);
+    expect(ticked).toEqual(["keeper"]);
+  });
+
+  it("F-676: every starter is offered unticked, as a named group of checkboxes", () => {
+    const html = renderToStaticMarkup(
+      createElement(StarterGroup, {
+        ticked: [],
+        rows: null,
+        disabled: false,
+        onTick: () => {},
+        onRetry: () => {},
+      }),
+    );
+    expect(html).toContain('role="group"');
+    expect(html).toContain(`id="b-starters-title">${STARTERS_HEADING}</h3>`);
+    expect(html.match(/type="checkbox"/g)).toHaveLength(STARTER_BOTS.length);
+    expect(html).not.toContain("checked");
+    for (const starter of STARTER_BOTS) {
+      expect(html).toContain(starter.name);
+      expect(html).toContain(starter.line);
+    }
+  });
+
+  it("F-676: starters are hidden without admin, off the sheet's gateway, and while the first bot is recovered", () => {
+    expect(startersOffered(ready)).toBe(true);
+    expect(startersOffered({ ...ready, admin: false })).toBe(false);
+    expect(startersOffered({ ...ready, here: false })).toBe(false);
+    expect(startersOffered({ ...ready, ready: false })).toBe(false);
+    expect(startersOffered({ ...ready, account: false })).toBe(false);
+    expect(startersOffered({ ...ready, recovering: true })).toBe(false);
+  });
+
+  it("F-676: starters are created only after the first bot is made whole, in order", async () => {
+    const order: string[] = [];
+    const make = async (starter: StarterBot): Promise<StarterRow> => {
+      order.push(starter.id);
+      return { at: "added" };
+    };
+    const notMade = await createFirstAndStarters({
+      first: async () => {
+        order.push("first");
+        return null;
+      },
+      starters: ["sol", "keeper"],
+      make,
+      report: () => {},
+      goOn: () => true,
+    });
+    expect(notMade).toBeNull();
+    expect(order).toEqual(["first"]);
+
+    order.length = 0;
+    const made = await createFirstAndStarters({
+      first: async () => {
+        await Promise.resolve();
+        order.push("first");
+        return "juniper";
+      },
+      starters: ["sol", "keeper"],
+      make,
+      report: () => {},
+      goOn: () => true,
+    });
+    expect(made).toEqual({ botId: "juniper", allAdded: true });
+    expect(order).toEqual(["first", "sol", "keeper"]);
+  });
+
+  it("F-676: a failed starter shows Try again and doesn't stop the next one", async () => {
+    const { bridge, sent } = bridgeFor(["Sol"]);
+    const rows: Partial<Record<StarterBotId, StarterRow>> = {};
+    const made = await createFirstAndStarters({
+      first: async () => "juniper",
+      starters: ["sol", "keeper"],
+      make: (starter) => makeStarter(bridge, starter, use, "data:image/png;base64,AA=="),
+      report: (id, row) => {
+        rows[id] = row;
+      },
+      goOn: () => true,
+    });
+    expect(made).toEqual({ botId: "juniper", allAdded: false });
+    expect(rows).toEqual({
+      sol: { at: "failed", reason: "The gateway didn't answer in time." },
+      keeper: { at: "added" },
+    });
+    expect(sent.flatMap((command) => (command.type === "createBot" ? [command.name] : []))).toEqual(
+      ["Sol", "Keeper"],
+    );
+
+    const html = renderToStaticMarkup(
+      createElement(StarterGroup, {
+        ticked: ["sol", "keeper"],
+        rows,
+        disabled: true,
+        onTick: () => {},
+        onRetry: () => {},
+      }),
+    );
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).toContain("Couldn’t add Sol. The gateway didn&#x27;t answer in time.");
+    expect(html).toContain('aria-label="Try again to add Sol"');
+    expect(html).not.toContain("Try again to add Keeper");
+    expect(html).toContain("Added");
+    expect(html).not.toContain("Scout");
+  });
+
+  it("F-676: a starter is made with its job on the first bot's account, and no setup message", async () => {
+    const { bridge, sent } = bridgeFor();
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    expect(await makeStarter(bridge, scout, use, "data:image/png;base64,AA==")).toEqual({
+      at: "added",
+    });
+    expect(sent).toEqual([
+      {
+        type: "createBot",
+        name: "Scout",
+        avatar: "data:image/png;base64,AA==",
+        account: "acme:work",
+        provider: "acme",
+        model: "dev-1",
+        effort: "medium",
+        job: scout.job,
+        stamp: use.stamp,
+      },
+      { type: "dismissBotCreation" },
+    ]);
+  });
+});
