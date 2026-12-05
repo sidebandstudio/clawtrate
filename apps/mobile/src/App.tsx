@@ -35,6 +35,7 @@ import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
 import { Search, type SearchTarget } from "./screens/Search.tsx";
 import { GatewayFeedback, GatewaysPage, useGatewayStatus } from "./screens/Gateways.tsx";
+import { StatusAnnouncement, useTaskSync } from "./components/Strip.tsx";
 import { VerticalBarScope, useVerticalBar } from "./components/VerticalBar.tsx";
 import { Button } from "./components/ui.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -96,6 +97,7 @@ function useMinuteClock(): number {
 
 function Screens({ appearance }: { appearance: BubblePreference }) {
   const state = useClawtrateState();
+  const taskSync = useTaskSync(state);
   const { client, gateways, reads, send, setupCodes } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
@@ -630,6 +632,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         state={state}
         bot={keptChatBot}
         task={keptChat}
+        syncPhase={taskSync.has(keptChat.key) ? "dropped" : "none"}
         now={now}
         onBack={() => {}}
         onRead={onRead}
@@ -663,6 +666,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
         state={state}
         bot={bot}
         task={task}
+        syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
         now={now}
         // The message Search opened it at is that visit's only: the next opens at the start.
         onBack={onChatBack}
@@ -891,6 +895,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
+  const [announcement] = useState<{ current: string | null }>(() => ({ current: null }));
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
@@ -900,7 +905,9 @@ export function App({ switcherProbePort }: { switcherProbePort?: number }) {
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
-            <Screens appearance={appearance} />
+            <StatusAnnouncement.Provider value={announcement}>
+              <Screens appearance={appearance} />
+            </StatusAnnouncement.Provider>
           </WindowShapeProvider>
         </SafeAreaProvider>
       </ThemeContext.Provider>

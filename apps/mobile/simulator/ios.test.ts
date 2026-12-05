@@ -1592,7 +1592,7 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("F-665: iPhone chat keeps the reply clear when the connection drops and returns", async () => {
+  const chatStatus = async () => {
     const { key } = await gatewayTask("otto", "Workspace check");
     onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
     await gatewayCall("chat.send", {
@@ -1627,12 +1627,41 @@ describe("the iOS app", () => {
       waitGone({ id: "status-strip" }, 120_000),
       see({ id: "turn-bot" }),
       notSee({ id: "reply-ellipsis" }),
+    ]);
+    await steps("task-info-connected", [
+      ...chatAction("Task details"),
+      waitFor({ id: "task-info" }),
+      notSee({ id: "status-strip" }),
+    ]);
+    await proxy.cut();
+    try {
+      await steps("task-info-disconnected", [waitFor({ id: "status-strip" })]);
+      const at = await layout();
+      const strips = at.get("status-strip") ?? [];
+      expect(strips).toHaveLength(1);
+      const info = at.get("task-info")![0]!;
+      expect(strips[0]!.x1).toBeGreaterThanOrEqual(info.x1);
+      expect(strips[0]!.x2).toBeLessThanOrEqual(info.x2);
+      expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
+      await shoot("task-info-disconnected");
+    } finally {
+      await proxy.restore();
+    }
+    await steps("task-info-restored", [
+      waitGone({ id: "status-strip" }, 120_000),
+      tap({ id: "back", text: "Back to chat" }),
+      waitFor({ id: "chat-more" }),
       tap({ id: "back" }),
       waitFor({ id: "bot-tasks-otto" }),
       ...backToBots(),
       waitFor({ id: "home" }),
     ]);
-  });
+  };
+
+  it("F-665: iPhone chat and Task info keep connection notices in view", chatStatus);
+  if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+    it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", chatStatus);
+  }
 
   it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
     const holdLine = "Here is the end of the start.";

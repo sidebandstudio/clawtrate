@@ -25,10 +25,10 @@ import {
   stripDetail,
   stripFor,
   stripText,
-  taskInSync,
+  taskSyncAfter,
   type SyncPhase,
 } from "../presentation/strip.ts";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -43,20 +43,16 @@ import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Dot, lineHeight, Txt, type DotTone } from "./ui.tsx";
 
-/** Keep track of a drop until the lists and the open task have loaded again. */
-export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
-  const connected = state.connection.status === "connected";
-  const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
-  if (!connected && phase !== "dropped") setPhase("dropped");
-  else if (
-    connected &&
-    phase === "dropped" &&
-    state.discovery.status === "ready" &&
-    taskInSync(state, taskKey)
-  )
-    setPhase("none");
-  return phase;
+/** Remember each task's drop for the lifetime of the shell. */
+export function useTaskSync(state: ClawtrateState) {
+  const [previous, setPrevious] = useState(() => taskSyncAfter(null, state));
+  const current = taskSyncAfter(previous, state);
+  if (current !== previous) setPrevious(current);
+  return current.dropped;
 }
+
+/** The visible strip can move between panes without repeating the same problem. */
+export const StatusAnnouncement = createContext<RefObject<string | null> | null>(null);
 
 const TONE: Record<"warn" | "danger" | "off", DotTone> = {
   warn: "connecting",
@@ -116,10 +112,12 @@ export function useTaskRetry(
 export function StatusStrip({
   state,
   taskKey,
+  phase = "none",
   retry,
 }: {
   state: ClawtrateState;
   taskKey: string | null;
+  phase?: SyncPhase;
   /** The open task's Try again, which the chat shares with the strip. */
   retry?: TaskRetry | undefined;
 }) {
@@ -129,13 +127,20 @@ export function StatusStrip({
   const large = stacked(fontScale);
   // A line of the strip's text at the larger sizes: the dot's, and the action's own height.
   const line = lineHeight(S["text-sm"]) * fontScale;
-  const phase = useSyncPhase(state, taskKey);
   // While a Try again is under way, the strip says what it said when it was pressed.
   const shown =
     taskKey && retry?.pending && retry.shown
       ? { ...state, transcripts: { ...state.transcripts, [taskKey]: retry.shown } }
       : state;
   const strip = stripFor(shown, phase, taskKey);
+  const ownAnnouncement = useRef<string | null>(null);
+  const announcement = useContext(StatusAnnouncement) ?? ownAnnouncement;
+  const problem = strip ? redact(strip.text) : null;
+  useEffect(() => {
+    if (announcement.current === problem) return;
+    announcement.current = problem;
+    if (problem) AccessibilityInfo.announceForAccessibilityWithOptions(problem, { queue: true });
+  }, [announcement, problem]);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
   const [opacity] = useState(() => new Animated.Value(1));

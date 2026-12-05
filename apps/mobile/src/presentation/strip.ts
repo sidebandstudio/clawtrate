@@ -71,6 +71,36 @@ export function taskInSync(state: ClawtrateState, taskKey: string | null): boole
   );
 }
 
+type TaskSync = {
+  target: ClawtrateState["connection"]["target"];
+  connectedAt: number | null;
+  dropped: ReadonlySet<string>;
+};
+
+/** The tasks still catching up, including any chat covered by another screen. */
+export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState): TaskSync {
+  const { target, connectedAt, status } = state.connection;
+  const sameTarget = previous?.target === target;
+  const before = sameTarget ? previous : null;
+  const dropped =
+    status !== "connected" || (before?.connectedAt != null && before.connectedAt !== connectedAt)
+      ? Object.keys(state.transcripts)
+      : [...(before?.dropped ?? [])];
+  const pending = dropped.filter(
+    (key) =>
+      state.transcripts[key] !== undefined &&
+      (status !== "connected" || state.discovery.status !== "ready" || !taskInSync(state, key)),
+  );
+  if (
+    before &&
+    connectedAt === before.connectedAt &&
+    pending.length === before.dropped.size &&
+    pending.every((key) => before.dropped.has(key))
+  )
+    return before;
+  return { target, connectedAt, dropped: new Set(pending) };
+}
+
 export type Strip = {
   tone: "warn" | "danger" | "off";
   /** The state. It keeps its place beside the action and shortens only after the explanation. */
