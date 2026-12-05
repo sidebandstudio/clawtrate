@@ -785,28 +785,22 @@ const RESTART_READY = { kind: "restart-available", offerId: "o" } as const;
 /** The card's first row: from its start to the next row. */
 const firstRow = (html: string) => {
   const start = html.indexOf('class="update-result');
-  const next = html.indexOf('class="settings-card-row', start + 1);
-  return html.slice(start, next === -1 ? undefined : next);
+  const rest = html.slice(start + 1);
+  const next = rest.search(/class="(settings-card-row|b-disclosure|b-open)/);
+  return html.slice(start, next === -1 ? undefined : start + 1 + next);
 };
 const greyLines = (row: string) => (row.match(/<small[ >]/g) ?? []).length;
 
 it("the first row carries one grey line, the state, in each state; the standing facts are in Build details", () => {
-  const ready = { kind: "verified", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
+  const ready = { kind: "verified", version: "1.1.0", offerId: "o", size: 100 } as const;
   const states: DesktopUpdateState[] = [
     { kind: "not-checked" },
     { kind: "checking" },
     { kind: "nothing-newer" },
     { kind: "offered", version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" },
-    {
-      kind: "downloading",
-      version: "1.1.0",
-      releaseDate: "2026-10-01",
-      offerId: "o",
-      received: 1,
-      expected: 10,
-    },
-    ready as DesktopUpdateState,
-    { kind: "failed", stage: "check", reason: "network" } as DesktopUpdateState,
+    { kind: "downloading", version: "1.1.0", received: 1, expected: 10 },
+    ready,
+    { kind: "failed", stage: "check", reason: "unsupported-system" },
   ];
   for (const state of states) {
     const { html } = render(state, {
@@ -832,12 +826,9 @@ it("the first row carries one grey line, the state, in each state; the standing 
 it("the two lines in plain words, and the size and checksum in Build details when a download is ready", () => {
   const offer = { version: "1.1.0", releaseDate: "2026-10-01", offerId: "o" };
   expect(render({ kind: "offered", ...offer }).html).toContain("Clawtrate 1.1.0 is available.");
-  const ready = render(
-    { kind: "verified", ...offer } as DesktopUpdateState,
-    {
-      install: RESTART_READY,
-    } as Partial<DesktopUpdateSnapshot>,
-  ).html;
+  const ready = render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, {
+    install: RESTART_READY,
+  } as Partial<DesktopUpdateSnapshot>).html;
   expect(firstRow(ready)).toContain("Clawtrate 1.1.0 is downloaded and checked. Ready to install.");
   expect(ready.slice(ready.indexOf('data-testid="build-details"'))).toContain(
     "The download's size and checksum match the update source.",
@@ -875,7 +866,7 @@ it("one filled button on the page: Restart to Update, else Download, else Update
   } as Partial<DesktopUpdateSnapshot>;
   expect(filled(render({ kind: "offered", ...offer }, available).html)).toEqual(["Download"]);
   expect(
-    filled(render({ kind: "verified", ...offer } as DesktopUpdateState, available).html),
+    filled(render({ kind: "verified", offerId: "o", version: "1.1.0", size: 100 }, available).html),
   ).toEqual(["Restart to Update"]);
   expect(filled(render({ kind: "not-checked" }).html)).toEqual([]);
 });
