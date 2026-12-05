@@ -9624,6 +9624,9 @@ describe("the iOS app", () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
     const hint = lit("Made-up bots to look around with. No gateway needed.");
     const sent = "Could you check the fan?";
+    const dismissKeyboard = {
+      swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
+    };
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const take = async (name: string) => {
@@ -9670,8 +9673,13 @@ describe("the iOS app", () => {
         tap({ id: "bot-otto" }),
         waitFor({ id: "composer-field" }),
         typeInto("composer-field", sent),
+        // Dragging the transcript also closes the system's text editing menu.
+        dismissKeyboard,
+        still,
         tap({ id: "send" }),
-        "hideKeyboard",
+        waitGone({ id: "send" }),
+        dismissKeyboard,
+        still,
         waitFor(lit(SAMPLE_REPLY)),
         see(lit(sent)),
       ]);
