@@ -3,18 +3,16 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Credits and licenses":
     - button "Close settings"
-    - button "Back to Advanced"
+    - button "Back to Updates"
     - heading "Credits and licenses" [level=3]
     - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
     - region "Core upstream projects":
@@ -163,7 +161,6 @@
       - group: unified and 1 other MIT package MIT
       - group: unist-util-is 6.0.1 MIT
       - group: ws 8.23.0 MIT
-  - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

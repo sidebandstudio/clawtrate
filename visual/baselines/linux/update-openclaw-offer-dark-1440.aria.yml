@@ -24,6 +24,7 @@
       - paragraph: Applies to the gateway, for every device connected to it.
       - paragraph: OpenClaw 2026.11.6 is out. The gateway runs 2026.10.6.
       - button "Update OpenClaw to 2026.11.6"
+    - button "Credits and licenses"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
