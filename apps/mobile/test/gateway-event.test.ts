@@ -22,7 +22,7 @@ import { Txt } from "../src/components/ui.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
-import { S } from "../src/theme/index.ts";
+import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
 
 const LINE = "The gateway started a turn by itself";
@@ -124,7 +124,8 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): NativeElement;
 }>("../src/screens/Chat.tsx");
-const READING_TOP = 42;
+const HEADER_HEIGHT = 34;
+const READING_TOP = HEADER_HEIGHT + CHAT_HEADER_FADE;
 
 function renderEvent(line = LINE, text: string | undefined = EXEC): NativeElement {
   return GatewayEvent({ line, text });
@@ -284,7 +285,7 @@ function eventInChat(raw: unknown) {
     }
   };
   childrenOf(pane(draw())!).find((element) => element.props.testID === "chat-header-overlay")!.props
-    .onLayout!(layout(0, READING_TOP - S["space-2"]));
+    .onLayout!(layout(0, HEADER_HEIGHT));
   const scroller = (childrenOf(pane(draw())!) as ReactElement<ScrollProps>[]).find(
     (element) => element.props.testID === "transcript",
   );

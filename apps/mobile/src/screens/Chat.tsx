@@ -1252,17 +1252,12 @@ export function Chat({
     if (!row || !view) return;
     view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
       row.measureInWindow((_x, y, _w, height) => {
-        const { content } = extent.current;
-        const to = revealOffset(
-          { y: scrollY.current + y - viewY, height },
-          {
-            scrollY: scrollY.current,
-            view: viewHeight,
-            content,
-            band: readingTop,
-            gap: S["space-2"],
-          },
-        );
+        if (field.current !== row || viewHeight <= 0) return;
+        const gap = S["space-2"];
+        const above = y - (viewY + readingTop + gap);
+        const below = y + height + gap - (viewY + viewHeight);
+        const shift = above < 0 ? above : Math.max(0, below);
+        const to = Math.max(0, scrollY.current + shift);
         if (to === scrollY.current) return;
         scroller.current?.scrollTo({ y: to, animated: true });
         scrollY.current = to;
