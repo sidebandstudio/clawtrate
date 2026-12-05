@@ -504,12 +504,7 @@ import {
   type SidebarState,
 } from "./sidebar.ts";
 import { askUserQuestionId } from "./action-feed.ts";
-import {
-  lateAnswerText,
-  lateSkipText,
-  questionKind,
-  selectLateQuestions,
-} from "./late-questions.ts";
+import { lateQuestionMessage, questionKind, selectLateQuestions } from "./late-questions.ts";
 import {
   addOpenQuestion,
   OPEN_QUESTIONS_PREF_KEY,
@@ -9194,21 +9189,8 @@ export class ClawtrateClient {
     const card = selectLateQuestions(
       this.state.transcripts[key] ?? { runs: [], items: [], outbox: [] },
     ).find((each) => each.stepId === stepId);
-    const item = card?.questions[questionIndex];
-    if (!card || !item) throw new Error("That question is no longer here.");
-    if (card.answers[questionIndex] !== null) throw new Error("That question has an answer.");
-    const question = this.scrub(item.question);
-    let text: string;
-    if (choice === "skip") text = lateSkipText(question);
-    else if ("option" in choice) {
-      const label = item.options[choice.option];
-      if (label === undefined) throw new Error("The card shows no such option.");
-      text = lateAnswerText(question, this.scrub(label));
-    } else {
-      const own = choice.text.trim();
-      if (!own) throw new Error("Choose or type an answer.");
-      text = lateAnswerText(question, own);
-    }
+    if (!card) throw new Error("That question is no longer here.");
+    const text = lateQuestionMessage(card, questionIndex, choice, (each) => this.scrub(each));
     return this.sendMessage(key, text);
   }
 

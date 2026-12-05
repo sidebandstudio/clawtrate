@@ -39,6 +39,32 @@ export function lateSkipText(question: string): string {
   return lateAnswerText(question, "skipped. Don't do anything that needed my answer.");
 }
 
+/**
+ * The one message a press on a late card sends: the question as the bot wrote it and the answer (a
+ * shown option by its place, typed text, or the skip), the bot's words through `scrub`, the
+ * client's held-credential scrub.
+ */
+export function lateQuestionMessage(
+  card: LateQuestion,
+  questionIndex: number,
+  choice: { option: number } | { text: string } | "skip",
+  scrub: (text: string) => string,
+): string {
+  const item = card.questions[questionIndex];
+  if (!item) throw new Error("That question is no longer here.");
+  if (card.answers[questionIndex] !== null) throw new Error("That question has an answer.");
+  const question = scrub(item.question);
+  if (choice === "skip") return lateSkipText(question);
+  if ("option" in choice) {
+    const label = item.options[choice.option];
+    if (label === undefined) throw new Error("The card shows no such option.");
+    return lateAnswerText(question, scrub(label));
+  }
+  const own = choice.text.trim();
+  if (!own) throw new Error("Choose or type an answer.");
+  return lateAnswerText(question, own);
+}
+
 /** Whether a live question was answered with the skip, every question of it. */
 export function isSkipAnswer(answers: Record<string, string[]> | null | undefined): boolean {
   const values = Object.values(answers ?? {});
