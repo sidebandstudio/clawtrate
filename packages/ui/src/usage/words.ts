@@ -62,6 +62,8 @@ export function limitWords(provider: string, window: LimitWindow, updatedAt: num
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
     heading: `${provider} · ${window.label}`,
     share,
+    // The share alone, the figure the card shows large; "used" follows it.
+    percent: `${percent}%`,
     reset,
     width: Math.min(100, window.usedPercent),
     tone: meterTone(percent, 100),
@@ -142,6 +144,11 @@ export function budgetInput(
 const soFar = (counting: boolean) => (counting ? " so far" : "");
 
 /** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
+/** The tokens as the Tokens tile's figure: the number, and whether it is still counting. */
+export function tokensFigure(figure: UsageFigure): string {
+  return `${full(figure.tokens.total)}${soFar(figure.counting)}`;
+}
+
 export function tokensText(figure: UsageFigure): string {
   return `${full(figure.tokens.total)} tokens${soFar(figure.counting)}`;
 }

@@ -59,18 +59,18 @@
   overflow-wrap: anywhere;
 }
 
-/* A provider's limit (F-235): the share used and the reset read first, over a
-   thicker bar; which provider and window, and the gateway's time, quieter above. */
-/* Provider limits: one card, a row each window: which, its share and reset, and its bar under them. */
+/* Provider limits (F-235): one card. A window is its provider and name, its share large with
+   "used", its bar, and when it resets; a provider that reports none is a row with its value. */
 .facts.c-limits > .c-limit {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas:
-    "which figures"
-    "bar bar";
-  align-items: baseline;
-  gap: 8px 12px;
-  padding: 12px 0;
+    "which which"
+    "share share"
+    "bar bar"
+    "reset reset";
+  gap: 0;
+  padding: 14px 0;
 }
 
 .facts.c-limits > .c-limit:not(:has(.c-meter-bar)) {
@@ -81,26 +81,82 @@
 .c-limit-which {
   grid-area: which;
   min-width: 0;
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.c-limit-share {
+  grid-area: share;
+  margin-top: 10px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.c-limit-big {
+  margin-right: 2px;
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  line-height: 1;
+  letter-spacing: -0.5px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.c-limit .c-meter-bar {
+  grid-area: bar;
+  margin: 12px 0 8px;
+}
+
+.c-limit-reset {
+  grid-area: reset;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
 }
 
 .c-limit-figures {
   grid-area: figures;
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
   text-align: right;
-}
-
-.c-limit-reset::before {
-  content: " · ";
-}
-
-.c-limit .c-meter-bar {
-  grid-area: bar;
 }
 
 .c-limit[data-tone="warn"] .c-meter-bar > span {
   background: var(--warn);
+}
+
+/* The period's totals: two tiles side by side, one above the other on a phone. */
+.c-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 0;
+}
+
+.b-settings .facts.c-tile {
+  display: block;
+  padding: 14px 18px;
+}
+
+.c-tile dt {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.c-tile dd {
+  margin: 4px 0 0;
+  font-size: var(--text-title-sm);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: left;
+}
+
+@media (max-width: 687px) {
+  .c-tiles {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* A group heading with when its figures are from, said once at its right. */

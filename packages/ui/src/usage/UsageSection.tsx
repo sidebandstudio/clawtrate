@@ -14,6 +14,7 @@ import {
   type BudgetRoutine,
   MAX_BOTS,
   type UsagePeriod,
+  type UsageReport,
 } from "@clawtrate/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -24,7 +25,6 @@ import { Bars, PeriodChoice, useNow, useUsageReport } from "./parts.tsx";
 import {
   asOf,
   botBars,
-  costShort,
   figureAge,
   botsLeftOut,
   budgetLine,
@@ -39,7 +39,9 @@ import {
   sourceBars,
   sourcesNote,
   stillCounted,
-  tokensText,
+  tokensFigure,
+  costValue,
+  PERIODS,
   USAGE_COUNTING,
   USAGE_LOADING,
   usageError,
@@ -50,8 +52,8 @@ import {
 import "./usage.css";
 
 /**
- * One provider limit as a row of the Provider limits card: which provider and window, its share
- * and reset as the value, and its bar under them. The gateway's time is the heading's.
+ * One provider limit in the Provider limits card: which provider and window, its share large, its
+ * bar, and when it resets. The gateway's time is the label's.
  */
 function Limit({
   provider,
@@ -65,11 +67,11 @@ function Limit({
   const words = limitWords(provider, window, updatedAt);
   return (
     <div className="c-limit" data-tone={words.tone} data-testid="limit">
-      <span className="c-limit-which">{words.heading}</span>
-      <span className="c-limit-figures">
-        <span className="c-limit-share">{words.share}</span>
-        {words.reset && <span className="c-limit-reset">{words.reset}</span>}
+      <span className="c-limit-which settings-card-title">{words.heading}</span>
+      <span className="c-limit-share">
+        <span className="c-limit-big">{words.percent}</span> used
       </span>
+      {words.reset && <small className="c-limit-reset">{words.reset}</small>}
       <div
         className="c-meter-bar"
         role="meter"
@@ -149,7 +151,7 @@ function Limits() {
           </p>
         )}
         {reporting.length + silent.length > 0 && (
-          <div className="facts c-limits">
+          <div className="facts settings-card c-limits">
             {reporting.flatMap((provider) =>
               provider.windows.map((window) => (
                 <Limit
@@ -162,7 +164,7 @@ function Limits() {
             )}
             {silent.map((each) => (
               <div className="c-limit" key={each.provider} data-testid="limit-silent">
-                <span className="c-limit-which">{each.displayName}</span>
+                <span className="c-limit-which settings-card-title">{each.displayName}</span>
                 <span className="c-limit-figures" title={each.error ?? undefined}>
                   {each.error ? `No limits reported: ${each.error}` : "No limits reported"}
                 </span>
@@ -245,7 +247,7 @@ function Budgets({
   };
   return (
     <>
-      <div className="facts" data-testid="budgets">
+      <div className="facts settings-card" data-testid="budgets">
         {budgets.length === 0 && (
           <div data-testid="budgets-none">
             <span>No budgets</span>
@@ -300,18 +302,23 @@ function Budgets({
           );
         })}
         {canSet && !adding && !edited && (
-          <div>
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title">Add a budget</span>
+              <small>A warning for one bot or one routine. Nothing is stopped.</small>
+            </span>
             <button
               type="button"
-              className="b-open"
+              className="button"
+              data-size="sm"
               data-testid="budget-add"
+              aria-label="Add a budget"
               onClick={() => {
                 setEditing(null);
                 setAdding(true);
               }}
             >
-              <span>Add a budget</span>
-              <ChevronIcon />
+              Add
             </button>
           </div>
         )}
@@ -416,22 +423,12 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const report = useUsageReport(null, period, true, shown);
   const r = report.report;
-  // When the figures are from, said once by the heading.
+  // When the figures are from, said once by the period's label.
   const when = r ? figureAge(r.figure) : null;
+  const periodName = PERIODS.find(([id]) => id === period)![1];
   return (
     <>
-      <GroupHeading
-        name="By bot"
-        when={when}
-        info={
-          left > 0
-            ? {
-                id: "usage-bots-note",
-                text: `${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`,
-              }
-            : null
-        }
-      />
+      <GroupHeading name={periodName} when={when} />
       <PeriodChoice value={period} onChange={setPeriod} />
       {report.status === "loading" && report.waiting && (
         <p className="b-hint" role="status" data-testid="usage-waiting">
@@ -471,38 +468,71 @@ function ByBot({ bots, shown }: { bots: readonly Bot[]; shown: boolean }) {
               {USAGE_COUNTING}
             </p>
           )}
-          <Bars
-            when={when}
-            testId="usage-bots"
-            rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
-          />
-          <dl className="facts c-total">
-            <div>
-              <dt>Every bot</dt>
-              <dd data-testid="usage-all-total">
-                {`${tokensText(r.figure)} · ${costShort(r.figure.cost, r.figure.counting)}`}
-              </dd>
+          {/* Every bot's total for the period, as two tiles. */}
+          <dl className="c-tiles" data-testid="usage-all-total">
+            <div className="facts settings-card c-tile">
+              <dt>Tokens</dt>
+              <dd data-testid="usage-all-tokens">{tokensFigure(r.figure)}</dd>
+            </div>
+            <div className="facts settings-card c-tile">
+              <dt>Cost</dt>
+              <dd data-testid="usage-all-cost">{costValue(r.figure.cost, r.figure.counting)}</dd>
             </div>
           </dl>
-          <GroupHeading
-            name="By source"
-            info={
-              r.sources
-                ? {
-                    id: "usage-sources-note",
-                    text: `Messages from other bots counts only runs a send's result names. The rest is not attributed, never charged to one message.${sourcesNote(r.sources, stillCounted(r))}`,
-                  }
-                : null
-            }
-          />
-          {r.sources ? (
-            <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
-          ) : (
-            <p className="b-hint" role="status" style={{ marginTop: 0 }}>
-              Unavailable{r.detailError ? `: ${r.detailError}` : "."}
-            </p>
-          )}
+          <ByBotBars bots={bots} r={r} when={when} left={left} />
         </div>
+      )}
+    </>
+  );
+}
+
+/** By bot and By source, each a card of bars under its label. */
+function ByBotBars({
+  bots,
+  r,
+  when,
+  left,
+}: {
+  bots: readonly Bot[];
+  r: UsageReport;
+  when: string | null;
+  left: number;
+}) {
+  return (
+    <>
+      <GroupHeading
+        name="By bot"
+        info={
+          left > 0
+            ? {
+                id: "usage-bots-note",
+                text: `${full(left)} more ${left === 1 ? "bot isn't" : "bots aren't"} shown by name: Clawtrate lists at most ${full(MAX_BOTS)} bots.`,
+              }
+            : null
+        }
+      />
+      <Bars
+        when={when}
+        testId="usage-bots"
+        rows={botBars(r, (id) => bots.find((bot) => bot.id === id)?.name ?? id)}
+      />
+      <GroupHeading
+        name="By source"
+        info={
+          r.sources
+            ? {
+                id: "usage-sources-note",
+                text: `Messages from other bots counts only runs a send's result names. The rest is not attributed, never charged to one message.${sourcesNote(r.sources, stillCounted(r))}`,
+              }
+            : null
+        }
+      />
+      {r.sources ? (
+        <Bars testId="usage-sources" rows={sourceBars(r.sources)} />
+      ) : (
+        <p className="b-hint" role="status" style={{ marginTop: 0 }}>
+          Unavailable{r.detailError ? `: ${r.detailError}` : "."}
+        </p>
       )}
     </>
   );
@@ -528,8 +558,9 @@ export function useUsageSection({
   shown: boolean;
 }): { title: string; back: ReactNode; body: ReactNode; foot: ReactNode } {
   const body = (
-    <div className="c-usage" data-testid="usage-section">
+    <div className="c-usage settings-cards" data-testid="usage-section">
       <Limits />
+      <ByBot bots={bots} shown={shown} />
       <h4 className="b-group">
         Budgets
         <InfoTip id="budgets-note" about="Budgets" />
@@ -539,7 +570,6 @@ export function useUsageSection({
         your time unless it was set in another time zone.
       </InfoCard>
       <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
-      <ByBot bots={bots} shown={shown} />
     </div>
   );
   return { title: "Usage", back: toNav, body, foot: null };
