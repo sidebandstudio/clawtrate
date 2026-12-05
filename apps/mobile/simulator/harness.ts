@@ -3418,7 +3418,7 @@ export type Front = {
   setupTraffic(): { upgrades: number; bootstrapFrames: number };
   desktopObservers(): number;
   /** Drops the picture streams while the phone stays connected to the gateway. */
-  dropDesktopObservers(): number;
+  closeDesktopObservers(): number;
   /** Drops the connected phones and leaves the front listening for their reconnect. */
   dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
@@ -3597,9 +3597,10 @@ export async function serveFront(
     requests,
     setupTraffic: () => ({ upgrades, bootstrapFrames }),
     desktopObservers: () => desktop.size,
-    dropDesktopObservers: () => {
+    closeDesktopObservers: () => {
       const observers = [...desktop];
-      for (const phone of observers) phone.terminate();
+      // Give the simulator a WebSocket close event over the protected connection.
+      for (const phone of observers) phone.close(1011, "Desktop fixture stopped");
       return observers.length;
     },
     dropPhones: () => {

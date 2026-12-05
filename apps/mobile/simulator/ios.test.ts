@@ -82,6 +82,11 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
+import {
+  DESKTOP_WORDS,
+  desktopAccountLabel,
+  desktopSignInBody,
+} from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -94,7 +99,13 @@ import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
 import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkNewBotIdentity } from "./new-bot-identity.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
-import { duoPosture, foldTool } from "./duo-posture.ts";
+import {
+  duoPosture,
+  duoTouchTool,
+  foldTool,
+  scrollDuoUntilVisible,
+  stopDuoTouch,
+} from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
 import {
@@ -8099,10 +8110,12 @@ describe("the iOS app", () => {
       onTestFinished(() => admin.close());
       let upgradeId: string | undefined;
       const writes: unknown[] = [];
+      let observes = 0;
       const front = await protectedFront(gatewayPort, undefined, undefined, {
         fromPhone(frame) {
           if (frame.method === "config.patch")
             writes.push(JSON.parse((frame.params as { raw: string }).raw));
+          if (frame.method === "desktop.observe") observes++;
           if (frame.method === "device.scopes.waitUpgrade")
             upgradeId = (frame.params as { requestId: string }).requestId;
           return null;
@@ -8112,6 +8125,7 @@ describe("the iOS app", () => {
       // The password server takes the instance's reserved port. The account server gets its own.
       let closeDesktop: (() => Promise<void>) | undefined;
       onTestFinished(() => closeDesktop?.());
+      if (canUnfold && duoTouchTool) onTestFinished(stopDuoTouch);
 
       const state = (text: string) => ({ id: "phone-computer-state", text: lit(text) });
       // The row reads the name this check gives the gateway, then its state.
@@ -8126,7 +8140,68 @@ describe("the iOS app", () => {
       const back = { id: "phone-computer-back" };
       const password = { id: "phone-computer-password" };
       const name = { id: "phone-computer-name" };
+      const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
+      const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
+      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
+      const why = (passwordOnly: boolean) => ({
+        id: "phone-computer-sign-in-why",
+        text: lit(desktopSignInBody(gatewayName, passwordOnly)),
+      });
+      const card = (passwordOnly: boolean) => [
+        waitFor(state(DESKTOP_WORDS.needsLogin)),
+        see({ id: "phone-computer-line", text: lit(DESKTOP_WORDS.signInLine) }),
+        see(why(passwordOnly)),
+        see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
+        see(notNow),
+        see(signInButton),
+      ];
       const signIn = { pressKey: "Enter" };
+      const shootSignIn = async (screen: string, lower?: typeof signInButton) => {
+        const first = process.env.CLAWTRATE_IOS_FORM === "duo" ? "-folded" : "";
+        if (!(await shoot(`computer-${screen}${first}-default`))) return;
+        const captureAx5 = async (suffix: string, inner = false) => {
+          textSize("accessibility-extra-extra-extra-large");
+          await shoot(`computer-${screen}${suffix}-ax5`);
+          if (lower && (!inner || duoTouchTool)) {
+            if (inner) {
+              scrollDuoUntilVisible(
+                lower.id === refusal.id ? DESKTOP_WORDS.accountRefused : DESKTOP_WORDS.signIn,
+                "DOWN",
+              );
+            } else {
+              await steps(`computer-${screen}${suffix}-ax5-scroll`, [
+                still,
+                scrollTo(lower, "DOWN", LARGEST_TEXT_SCROLL_MS),
+              ]);
+            }
+            await shoot(`computer-${screen}${suffix}-ax5-fields`);
+          }
+          textSize("large");
+          if (!lower) return;
+          if (inner) {
+            if (duoTouchTool) scrollDuoUntilVisible(gatewayName, "UP");
+          } else {
+            await steps(`computer-${screen}${suffix}-default-top`, [
+              still,
+              scrollTo({ id: "phone-computer-card-name" }, "UP", LARGEST_TEXT_SCROLL_MS),
+              waitFor(password),
+            ]);
+          }
+        };
+        try {
+          await captureAx5(first);
+          if (canUnfold) {
+            for (const posture of ["upright", "wide"] as const) {
+              await duoPosture(posture);
+              await shoot(`computer-${screen}-${posture}-default`);
+              await captureAx5(`-${posture}`, true);
+            }
+          }
+        } finally {
+          textSize("large");
+          if (canUnfold) await duoPosture("folded");
+        }
+      };
       const privateSteps = { discardArtifacts: true };
       const info = [...chatAction("Task details"), waitFor({ id: "task-info-details" })];
       const backToChat = [tap({ id: "back", text: "Back to chat" }), waitFor({ id: "transcript" })];
@@ -8190,6 +8265,17 @@ describe("the iOS app", () => {
         tapUntilShown(retryButton, shown, "Retry gateway computer", {
           ms: 25_000,
         });
+      // A loaded runner can miss the gateway's short probe or the first picture's deadline.
+      const waitOrRetry = (shown: { id: string; text?: string }, word?: string) => [
+        waitFor(
+          word
+            ? { ...state(word), text: `${lit(word)}|${lit("Can't reach it")}` }
+            : { id: `${lit(shown.id)}|${lit(retryButton.id)}` },
+          120_000,
+        ),
+        { runFlow: { when: { visible: retryButton }, commands: retry(shown) } },
+        waitFor(shown, 120_000),
+      ];
       // Put fixture credentials into the fields through the system pasteboard. The flow files,
       // logs and screenshots carry none of the typed values.
       const fill = async (
@@ -8207,7 +8293,7 @@ describe("the iOS app", () => {
               tap(field),
               still,
               { longPressOn: field },
-              waitFor("Paste", 15_000),
+              waitFor("Paste", 45_000),
               tap("Paste"),
               ...after,
             ],
@@ -8255,30 +8341,37 @@ describe("the iOS app", () => {
         },
       );
       await admin.request("device.pair.approve", { requestId });
-      await steps("computer-first-press", [
-        waitFor(row("Not set up"), 120_000),
-        tap(row("Not set up")),
-        waitFor(state("Can't reach it"), 120_000),
-      ]);
+      const setup = row(`${DESKTOP_WORDS.off}, ${DESKTOP_WORDS.setupLine}`);
+      await steps("computer-before-setup", [waitFor(setup, 120_000)]);
+      await shootSignIn("before-setup");
+      await steps("computer-first-press", [tap(setup), waitFor(state("Can't reach it"), 120_000)]);
       expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       const { config } = await admin.request<{
         config: { desktop: { host: { enabled: boolean; port: number } } };
       }>("config.get", {});
       expect(config.desktop.host).toMatchObject({ enabled: true, port });
       const stopPassword = await startDesktop("password");
-      await steps("computer-retry", [...retry(password), notSee(name)]);
+      await steps("computer-retry", [...retry(password), ...card(true), notSee(name)]);
+      await shootSignIn("password", signInButton);
+      const beforeDeferring = observes;
+      await steps("computer-not-now", [
+        tap(notNow),
+        waitFor(row(DESKTOP_WORDS.notSignedIn)),
+        notSee(password),
+        notSee(why(true)),
+        tap(row(DESKTOP_WORDS.notSignedIn)),
+        ...card(true),
+      ]);
+      expect(observes).toBe(beforeDeferring);
+      expect(writes).toEqual([{ desktop: { host: { enabled: true } } }]);
       await fill("computer-refuses-password", password, "refused", {
-        after: [
-          signIn,
-          waitFor({ id: "phone-computer-refused" }),
-          see(password),
-          notSee(retryButton),
-        ],
+        after: [signIn, ...waitOrRetry(refusal), see(password), notSee(retryButton)],
       });
+      await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
-        after: [signIn, waitFor(row("Awake"), 120_000)],
+        after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
       });
-      expect(front.dropDesktopObservers()).toBe(1);
+      expect(front.closeDesktopObservers()).toBe(1);
       await steps("computer-retries-kept-password", [
         waitFor(state("Can't reach it")),
         ...retry(row("Awake")),
@@ -8338,13 +8431,18 @@ describe("the iOS app", () => {
       await stopPassword();
       const account = { ...DESKTOP_ACCOUNT, password: ["remote", "desktop"].join("-") };
       await startDesktop("account", account);
-      await fill("computer-account-name", name, account.username, {
-        before: [...info, waitFor(name)],
-      });
+      await steps("computer-account-card", [
+        ...info,
+        ...waitOrRetry(name),
+        ...card(false),
+        see({ id: "phone-computer-name-label", text: lit(desktopAccountLabel(gatewayName)) }),
+      ]);
+      await shootSignIn("account", signInButton);
+      await fill("computer-account-name", name, account.username);
       await fill("computer-account-live", password, account.password, {
         after: [
           signIn,
-          waitFor(row("Awake"), 120_000),
+          ...waitOrRetry(row("Awake"), "Awake"),
           tap(row("Awake")),
           waitFor(watching),
           tap(back),
