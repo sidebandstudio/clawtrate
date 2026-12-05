@@ -165,8 +165,9 @@ async function unfold(bot: string): Promise<void> {
 async function setOthersShown(on: boolean): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "Show sessions from other tools" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
+  const toggle = settings.getByRole("switch", { name: "Sessions other tools started" });
   if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", String(on));
   await page.keyboard.press("Escape");
@@ -228,6 +229,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await approver?.close();
+  await page?.context().close();
   if (host) await stopChild(host.child);
   // This file's host, folder and instance, stopped by their recorded processes and removed.
   const problems = cleanUp(RECORDS, record, (name, runId) =>
@@ -295,7 +297,7 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
   await setOthersShown(true);
   await expect(botRow("pip")).toHaveAccessibleName(/, 2 tasks\b/, { timeout: 30_000 });
   await setOthersShown(false);
-  await expect(botRow("pip")).toHaveAccessibleName(/, 0 tasks\b/);
+  await expect(botRow("pip")).toHaveAccessibleName(/^pip(?!.*\d+ tasks?\b)/i);
   await expect(botRow("pip").locator(".unread-dot")).toHaveCount(0);
   await expect(taskRow(api)).toHaveCount(0);
   await expect(taskRow(scheduled)).toHaveCount(0);
@@ -311,7 +313,7 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
   const order = await botOrder();
   expect(order.indexOf("marlow")).toBeLessThan(order.indexOf("pip"));
   await expect(botRow("marlow")).toHaveAccessibleName(/, 1 task\b/);
-  await expect(botRow("pip")).toHaveAccessibleName(/, 0 tasks\b/);
+  await expect(botRow("pip")).toHaveAccessibleName(/^pip(?!.*\d+ tasks?\b)/i);
   await expect(taskRow(api)).toHaveCount(0);
   await expect(taskRow(scheduled)).toHaveCount(0);
   await shots("after-hidden");
@@ -323,7 +325,12 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
     .getByRole("button", { name: /Nightly sync/ })
     .first()
     .click();
-  await view.getByTestId("run-row").first().click();
+  // The run started above, once it has finished. While it runs, its row is a placeholder listed
+  // first, which opens nothing.
+  await view
+    .getByTestId("run-row")
+    .and(view.getByRole("button", { name: /, started by hand, / }))
+    .click();
   await view.getByRole("button", { name: "Open conversation" }).click();
   await expect(page.getByTestId("transcript")).toContainText("Here is a plain reply", {
     timeout: 30_000,
@@ -346,7 +353,7 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
   // once a person continues it from another device: an operator's turn there asks.
   await setOthersShown(false);
   await expect(taskRow(api)).toHaveCount(0);
-  await expect(botRow("otto")).toHaveAccessibleName(/^otto, 0 tasks\b/i);
+  await expect(botRow("otto")).toHaveAccessibleName(/^otto(?!.*\d+ tasks?\b)/i);
   const waiting = "agent:otto:openai-user:e2e-approver";
   expect((await apiTurn("otto", "e2e-approver", "#text")).status).toBe(200);
   const before = approver!.lastSeq;
@@ -359,13 +366,15 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
     90_000,
     before,
   );
-  // Otto's one task while it waits: his row says so, and opens it.
+  // Otto's one task while it waits: his row says so, and it is listed under him.
   await expect(botRow("otto")).toHaveAccessibleName(/^otto, waiting for you, 1 task\b/i, {
     timeout: 30_000,
   });
   await shots("waiting");
-  // Open while it is answered, it stays listed until the person opens another task.
+  // Open while it is answered, it stays listed until the person opens another task. Otto's row
+  // opens his main conversation, and the task is listed under it.
   await botRow("otto").click();
+  await taskRow(waiting).click();
   await expect(page.getByTestId("transcript")).toContainText("#approve", { timeout: 30_000 });
   await approver!.request("exec.approval.resolve", {
     id: String((asked.payload as { id: unknown }).id),
@@ -375,7 +384,9 @@ test("F-563: an API client's session and a scheduled run stay out of a bot's tas
   await expect(botRow("otto")).toHaveAccessibleName(/^otto, 1 task\b/i, { timeout: 30_000 });
   await expect(page.getByTestId("transcript")).toContainText("#approve");
   await botRow("marlow").click();
-  await expect(botRow("otto")).toHaveAccessibleName(/^otto, 0 tasks\b/i, { timeout: 30_000 });
+  await expect(botRow("otto")).toHaveAccessibleName(/^otto(?!.*\d+ tasks?\b)/i, {
+    timeout: 30_000,
+  });
   // The task started in Clawtrate was there throughout.
   await expect(botRow("marlow")).toHaveAccessibleName(/, 1 task\b/);
 });

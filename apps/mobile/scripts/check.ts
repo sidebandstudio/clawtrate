@@ -22,6 +22,9 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readDevConnection } from "../../desktop/src/host/runtime.ts";
+import { selectedTitles } from "../simulator/jobs.ts";
+import { protectedCertificate, saveDevLogs } from "../simulator/harness.ts";
+import { serveT3Approval } from "../simulator/t3-fixture.ts";
 import { bootDevice, installApp, type SimctlRun } from "./boot.ts";
 import { APP_PATH, BUILD_DIR, BUNDLE_ID } from "./build.ts";
 import {
@@ -112,20 +115,23 @@ function chooseDevice(env: NodeJS.ProcessEnv): { runtime: string; type: string; 
   throw new Error(`No installed iOS Simulator runtime supports ${wanted.join(" or ")}.`);
 }
 
-function devGateway(...args: string[]): number {
+function devGateway(action: "start" | "reset", ...args: string[]) {
   const result = spawnSync(
     process.execPath,
-    [join(REPO, "tools/dev-gateway/src/cli.ts"), ...args],
+    [join(REPO, "tools/dev-gateway/src/cli.ts"), action, ...args],
     {
       cwd: REPO,
       // The approved workspace listing in the seed fixture uses byte order.
       env: { ...process.env, LC_ALL: "C" },
-      stdio: "inherit",
+      // The start's stderr identifies the health wait separately from later checks and seeding.
+      stdio: action === "start" ? ["inherit", "inherit", "pipe"] : "inherit",
+      encoding: "utf8",
     },
   );
+  if (result.stderr) process.stderr.write(result.stderr);
   // A tool that never started printed nothing of its own, so say why here.
-  if (result.error) console.error(`pnpm dev-gateway ${args[0]}: ${result.error.message}`);
-  return result.status ?? 1;
+  if (result.error) console.error(`pnpm dev-gateway ${action}: ${result.error.message}`);
+  return result;
 }
 
 /** A loopback port nothing listens on, for what must not reach the network. */
@@ -200,7 +206,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
       } else console.log(`Removed the Simulator device ${found.name}.`);
     }
   }
-  if (devGateway("reset", "--instance", record.instance, "--run-id", record.run) !== 0) {
+  if (devGateway("reset", "--instance", record.instance, "--run-id", record.run).status !== 0) {
     console.error(
       `Could not reset the development gateway instance ${record.instance}; it was left as it is.`,
     );
@@ -211,7 +217,7 @@ function clean(record: CheckRecord, env: NodeJS.ProcessEnv): boolean {
   return ok;
 }
 
-export async function main(): Promise<number> {
+export async function main(vitestArgs = process.argv.slice(2)): Promise<number> {
   if (!existsSync(APP_PATH))
     throw new Error(`There is no build at ${APP_PATH}. Run pnpm mobile:build first.`);
   const developerDir = findDeveloperDir();
@@ -237,6 +243,8 @@ export async function main(): Promise<number> {
     deviceName: name,
     instance: instanceName(run),
   };
+  let t3Tls: ReturnType<typeof protectedCertificate> | undefined;
+  let t3Approval: Awaited<ReturnType<typeof serveT3Approval>> | undefined;
   let child: ChildProcess | null = null;
   let stopping = false;
   const stop = (signal: NodeJS.Signals) => {
@@ -285,45 +293,146 @@ export async function main(): Promise<number> {
     installApp(record.device, APP_PATH, within);
     if (stopping) return 130;
 
-    console.log(
-      `Starting the development gateway instance ${record.instance} (it seeds its bots; a few minutes)…`,
-    );
-    if (devGateway("start", "--instance", record.instance, "--run-id", run) !== 0)
-      throw new Error("pnpm dev-gateway start failed; its output above says which step.");
-    const gateway = readDevConnection(REPO, { instance: record.instance });
-    if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
-    const driverEnv = maestroEnv(await closedPort());
-    if (stopping) return 130;
-
-    child = spawn(
-      join(REPO, "node_modules/.bin/vitest"),
-      // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-      ["run", "--root", join(import.meta.dirname, "../simulator"), ...process.argv.slice(2)],
+    const form = choice.type === DUO ? "duo" : "phone";
+    const titles = selectedTitles(vitestArgs, { ...env, ...CHECKS_ENV, CLAWTRATE_IOS_FORM: form });
+    const t3SignIn = titles.some((title) => title.startsWith("F-655 F-656 F-657 F-659:"));
+    const onlyFastMode =
+      titles.length > 0 &&
+      titles.every(
+        (title) =>
+          title.startsWith("F-045:") || title.startsWith("F-043: on iPhone, a bot's fast mode"),
+      );
+    // The desktop check serves two scripted sign-ins on the instance's reserved desktop port.
+    const fixtures = [
       {
-        cwd: REPO,
-        stdio: "inherit",
-        detached: true,
-        env: {
-          ...env,
-          ...CHECKS_ENV,
-          ...driverEnv,
-          JAVA_HOME: javaHome,
-          CLAWTRATE_IOS_MAESTRO: maestro,
-          CLAWTRATE_IOS_DEVICE: record.device,
-          CLAWTRATE_IOS_FORM: choice.type === DUO ? "duo" : "phone",
-          CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
-          CLAWTRATE_IOS_APP: APP_PATH,
-          CLAWTRATE_IOS_INSTANCE: record.instance,
-          CLAWTRATE_IOS_GATEWAY: gateway.url,
-          CLAWTRATE_IOS_TOKEN: gateway.token,
-        },
+        name: "ordinary",
+        filter: "!bot-profile && !bot-pictures && !host-desktop",
+        flags: [
+          ...(t3SignIn ? ["--with-t3-code-sign-in"] : []),
+          // These checks pair their own phone and use no sample chats.
+          ...(onlyFastMode || (t3SignIn && titles.length === 1) ? ["--no-seed"] : []),
+        ],
       },
+      { name: "profile", filter: "bot-profile", flags: ["--with-plugin", "clawtrate-bots"] },
+      { name: "pictures", filter: "bot-pictures", flags: ["--with-images", "--with-message-tool"] },
+      { name: "desktop", filter: "host-desktop", flags: ["--desktop", "none"] },
+    ];
+    const selected = new Set<string>(
+      titles.map((title) => {
+        if (title.startsWith("F-037 F-038:")) return "profile";
+        if (title.startsWith("F-535:")) return "pictures";
+        if (title.startsWith("F-660 F-661:")) return "desktop";
+        return "ordinary";
+      }),
     );
-    const code = await new Promise<number>((resolve) =>
-      child!.on("exit", (status) => resolve(status ?? 1)),
-    );
-    return stopping ? 130 : code;
+    if (!titles.length) selected.add("ordinary"); // Let Vitest report an empty selection.
+    const groups = fixtures.filter(({ name }) => selected.has(name));
+    for (const [index, group] of groups.entries()) {
+      const previous = groups[index - 1];
+      if (previous) {
+        saveDevLogs(record.instance, run, {
+          output: join(BUILD_DIR, "maestro", "logs", previous.name),
+        });
+        if (devGateway("reset", "--instance", record.instance, "--run-id", run).status !== 0)
+          throw new Error(
+            `Could not reset the development gateway before the ${group.name} check.`,
+          );
+      }
+      const seeding = group.flags.includes("--no-seed")
+        ? ""
+        : " (it seeds its bots; a few minutes)";
+      console.log(`Starting the development gateway instance ${record.instance}${seeding}…`);
+      const withT3Proof = group.flags.includes("--with-t3-code-sign-in");
+      if (withT3Proof) {
+        t3Tls = protectedCertificate();
+        simctl(env, "keychain", record.device, "add-root-cert", t3Tls.ca);
+        t3Approval = await serveT3Approval(t3Tls);
+      }
+      const start = () =>
+        devGateway(
+          "start",
+          "--instance",
+          record.instance,
+          "--run-id",
+          run,
+          ...group.flags,
+          ...(t3Tls && t3Approval
+            ? [
+                "--ios-t3-proof-ca",
+                t3Tls.ca,
+                "--ios-t3-proof-origin",
+                new URL(t3Approval.url).origin,
+              ]
+            : []),
+        );
+      let started = start();
+      // These are the gateway health wait's two failures (startProblem in the dev tool).
+      if (
+        !stopping &&
+        started.status === 1 &&
+        /^(?:the development gateway exited after \d+ s, before it answered|timed out after \d+ s waiting for the development gateway, which is still running)$/m.test(
+          started.stderr ?? "",
+        )
+      ) {
+        console.log(
+          "The development gateway did not answer during startup. Starting it once more.",
+        );
+        started = start();
+      }
+      if (started.status !== 0)
+        throw new Error("pnpm dev-gateway start failed; its output above says which step.");
+      const gateway = readDevConnection(REPO, { instance: record.instance });
+      if (!gateway) throw new Error(`The instance ${record.instance} is not running.`);
+      const driverEnv = maestroEnv(await closedPort());
+      if (stopping) return 130;
+
+      child = spawn(
+        join(REPO, "node_modules/.bin/vitest"),
+        // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
+        [
+          "run",
+          "--root",
+          join(import.meta.dirname, "../simulator"),
+          ...vitestArgs,
+          ...(groups.length > 1 ? [`--tagsFilter=${group.filter}`] : []),
+        ],
+        {
+          cwd: REPO,
+          stdio: "inherit",
+          detached: true,
+          env: {
+            ...env,
+            ...CHECKS_ENV,
+            ...driverEnv,
+            JAVA_HOME: javaHome,
+            CLAWTRATE_IOS_MAESTRO: maestro,
+            CLAWTRATE_IOS_DEVICE: record.device,
+            CLAWTRATE_IOS_FORM: form,
+            CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
+            CLAWTRATE_IOS_APP: APP_PATH,
+            CLAWTRATE_IOS_INSTANCE: record.instance,
+            CLAWTRATE_IOS_GATEWAY: gateway.url,
+            CLAWTRATE_IOS_TOKEN: gateway.token,
+            ...(withT3Proof && t3Tls && t3Approval
+              ? {
+                  NODE_EXTRA_CA_CERTS: t3Tls.ca,
+                  CLAWTRATE_IOS_T3_HTTPS: t3Approval.url,
+                }
+              : {}),
+          },
+        },
+      );
+      const code = await new Promise<number>((resolve) =>
+        child!.on("exit", (status) => resolve(status ?? 1)),
+      );
+      child = null;
+      if (stopping || code !== 0) return stopping ? 130 : code;
+    }
+    return 0;
   } finally {
+    await t3Approval?.close();
+    t3Tls?.close();
+    saveDevLogs(record.instance, record.run);
     if (!clean(record, env)) process.exitCode = 1;
   }
 }

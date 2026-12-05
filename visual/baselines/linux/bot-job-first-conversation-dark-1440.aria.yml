@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Wren"
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Wren. Show details.": Wren
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Wren" [level=1]
+    - paragraph: "What you're for: Keeps my reading list and tells me what to read next."
+    - paragraph: Please set yourself up for this. Say back in a few lines what you understood, ask me what you still need to know, and keep your job in your own files.
+    - group "Wren, thinking.": Thinking
+    - status
+  - button "Attach files"
+  - textbox "Message Wren"
+  - button "Stop Wren"
+  - button "Request a steer" [disabled]
+  - status: Wren is working
+- status

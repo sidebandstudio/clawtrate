@@ -4,14 +4,11 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { GetHelpButton } from "./GetHelp.tsx";
 import {
   gatewayStamp,
   type ComputerUseChange,
-  notRunRetryKey,
-  notRunRetryRecorded,
-  retryPlan,
   isTerminal,
-  repeatedNotRun,
   type Bot,
   type OutgoingMessage,
   type Run,
@@ -20,12 +17,21 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
 import { copyText, selectContents } from "./clipboard.ts";
 import { CloseIcon, WarnIcon } from "./icons.tsx";
-import { endingOf, failedTurnTitle, forEarlierMessage, notRunWords } from "./live.ts";
+import {
+  botOfSession,
+  endingOf,
+  replyCutOff,
+  steersMayRun,
+  stoppedWithLines,
+  turnErrorOf,
+} from "./live.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
+import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 
@@ -109,13 +115,18 @@ export function OutgoingBubble({
       data-status={message.status}
       data-mode={message.mode}
     >
-      <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
-        {message.text && (
-          <div className="bubble">
-            <Markdown text={message.text} />
+      {/* Passages quoted with "Ask about this" stand above the words. */}
+      <PersonText
+        text={message.text}
+        bubble={(words) => (
+          <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
+            <div className="bubble">{words}</div>
           </div>
         )}
-      </div>
+      />
+      {!message.text.trim() && (
+        <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
+      )}
       <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
@@ -137,20 +148,31 @@ export function RunReply({ run }: { run: Run }) {
   // pressing Stop does not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
   // Cut off only if the reply was not complete when the run stopped or failed.
-  const cut = !run.textComplete && (run.state === "stopped" || run.state === "failed");
+  const cut = replyCutOff(run);
+  const gatewayCut = run.cut?.includes("text") ?? false;
+  const bubble = (text: string) => (
+    <div className="msg" data-role="assistant">
+      <div
+        className="bubble"
+        data-live="true"
+        data-streaming={streaming || undefined}
+        aria-busy={streaming}
+      >
+        <Markdown text={text} />
+        {streaming && <span className="stream-caret" aria-hidden="true" />}
+      </div>
+    </div>
+  );
   return (
     <div className="turn" data-role="assistant" data-testid="live-turn">
-      <div className="msg" data-role="assistant">
-        <div
-          className="bubble"
-          data-live="true"
-          data-streaming={streaming || undefined}
-          aria-busy={streaming}
-        >
-          <Markdown text={run.text} />
-          {streaming && <span className="stream-caret" aria-hidden="true" />}
-        </div>
-      </div>
+      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+          gateway cut short is drawn as text, as its saved row is. */}
+      {gatewayCut ? (
+        bubble(run.text)
+      ) : (
+        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+      )}
+      {gatewayCut && <LiveCutNotice />}
       {cut && <IncompleteCaption />}
     </div>
   );
@@ -164,51 +186,9 @@ export function IncompleteCaption() {
   );
 }
 
-/** A bot's name from one of its session keys (`agent:<bot>:…`), or the key's bot id. */
-function botOfSession(bots: readonly Bot[], key: string): string {
-  const id = /^agent:([^:]+):/.exec(key)?.[1] ?? key;
-  return bots.find((each) => each.id === id)?.name ?? id;
-}
+export { stoppedWithLines };
 
-/** "a, b and c". */
-function listed(words: string[]): string {
-  return words.length <= 1
-    ? (words[0] ?? "")
-    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
-}
-
-/**
- * The lines under a stop's note: every helper run and bot run the gateway reported stopped with
- * the run, each recipient whose stop it refused or did not answer, and each message whose delivery
- * is not known (F-298). No process is named: the gateway does not say which run started one.
- */
-export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
-  const also = run.stoppedWith;
-  if (!also) return [];
-  const lines: string[] = [];
-  const stopped: string[] = [];
-  if (also.helpers > 0)
-    stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
-  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
-  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
-  for (const key of also.refused)
-    lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
-  for (const key of also.unanswered)
-    lines.push(`${nameOf(key)}'s run for this message may still be going: its stop got no answer.`);
-  for (const key of also.uncertain)
-    lines.push(`The message to ${nameOf(key)} may or may not have been delivered.`);
-  for (const key of also.followUps)
-    lines.push(
-      `Then stopped: the turn the gateway started here on its own once ${nameOf(key)}'s run was stopped.`,
-    );
-  if (also.omitted > 0)
-    lines.push(
-      `${also.omitted} more ${also.omitted === 1 ? "run was" : "runs were"} asked to stop, not listed here.`,
-    );
-  return lines;
-}
-
-export { messageReplyOf, messageTextOf, retryPlan, type RetryPlan } from "@clawtrate/core";
+export { messageReplyOf, messageTextOf, retryPlan } from "@clawtrate/core";
 
 /**
  * How a run ended, where the transcript says more than its text: the stop
@@ -304,15 +284,9 @@ export function RunEnding({
               Completed actions are not undone.
             </p>
           )}
-          {ending.timeouts === null &&
-            transcript.outbox.some(
-              (message) =>
-                // Its parent as Stop found it: a send that got no answer names it only by alias.
-                (message.runId === run.id || transcript.steerAliases[message.id] === run.id) &&
-                message.mode === "steer" &&
-                message.leftAt !== null &&
-                message.steer === undefined,
-            ) && <p>The gateway may still run messages it already accepted.</p>}
+          {ending.timeouts === null && steersMayRun(run, transcript) && (
+            <p>The gateway may still run messages it already accepted.</p>
+          )}
           {(run.omittedTools ?? 0) > 0 && (
             <p>Some actions are no longer shown. Other bots' work may continue.</p>
           )}
@@ -350,15 +324,14 @@ export function RunEnding({
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  // No message is known to have started it: said to be for an earlier one, with no Try again.
-  const earlier = forEarlierMessage(run, transcript);
-  const notRun =
-    ending.kind === "not-run" || ending.kind === "not-started"
-      ? notRunWords(ending, bot.name, earlier)
-      : null;
-  const repeated =
-    ending.kind === "not-run" && repeatedNotRun(run, transcript.runs, transcript.items);
-  const cause = ending.kind === "not-run" ? ending.cause : null;
+  const { notRun, repeated, cause, title, retry, resend, reason, resentAway } = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    taskKey,
+    bot.name,
+  );
+  if (resentAway) return null;
   const details = cause?.words;
   const computerUse = cause?.kind === "computer-use-timeout";
   const canAdmin =
@@ -422,39 +395,6 @@ export function RunEnding({
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
-  // The app's own limit and the gateway's are worded apart: each says who ended the turn.
-  const title = notRun
-    ? notRun.title
-    : ending.kind === "turn-limit"
-      ? `${bot.name}'s turn reached its ${ending.minutes} minute limit`
-      : ending.kind === "gateway-timeout"
-        ? `${bot.name}'s turn reached the gateway's time limit`
-        : failedTurnTitle(bot.name, earlier);
-  const retry = retryPlan(run, transcript);
-  const retryId = notRun ? notRunRetryKey(taskKey, run.id) : null;
-  const retried = retryId ? transcript.outbox.find((message) => message.id === retryId) : undefined;
-  const retryRecorded = !retried && retryId !== null && notRunRetryRecorded(transcript, retryId);
-  // What Try again sends, when there is one.
-  const resend =
-    !retryRecorded &&
-    (retry?.kind === "again" || retry?.kind === "retained" || retry?.kind === "text")
-      ? retry
-      : null;
-  const retryInFlight =
-    retrying ||
-    (retried !== undefined &&
-      !["failed", "unknown", "not-sent", "cancelled"].includes(retried.status));
-  const reason = notRun
-    ? cause?.kind === "other" && (repeated || !resend) && !run.retryGatewayChanged
-      ? "Choose another model for this bot."
-      : notRun.reason
-    : ending.kind === "turn-limit"
-      ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
-      : ending.kind === "gateway-timeout"
-        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
-        : ending.kind === "failed"
-          ? ending.reason
-          : null;
   if (dismissed) {
     return (
       <button
@@ -472,6 +412,11 @@ export function RunEnding({
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
   const ways = run.retryGatewayChanged ? [] : (notRun?.ways ?? []);
+  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
+  // like, and how the gateway ended this run, with the same repairs.
+  const helpable =
+    !run.retryGatewayChanged &&
+    (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
   const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
   const wayButton = (way: (typeof ways)[number]) => (
     <button
@@ -588,7 +533,7 @@ export function RunEnding({
           Couldn't send it again: {retryError}
         </p>
       )}
-      {notRun && run.retryGatewayChanged && (
+      {run.retryGatewayChanged && (
         <p className="turn-error-reason">
           {run.retryFiles === "gone"
             ? "This message went to a different gateway. Its files are no longer available to retry."
@@ -620,6 +565,7 @@ export function RunEnding({
       {(resend ||
         requestId ||
         raw ||
+        helpable ||
         connectAccount ||
         details ||
         ways.length > 0 ||
@@ -670,7 +616,7 @@ export function RunEnding({
               data-size="sm"
               disabled={
                 changingComputerUse ||
-                retryInFlight ||
+                retrying ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
               onClick={() => {
@@ -744,6 +690,9 @@ export function RunEnding({
             >
               Copy request ID
             </button>
+          )}
+          {helpable && (
+            <GetHelpButton subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }} />
           )}
           {(requestId || raw || details) && (
             <button

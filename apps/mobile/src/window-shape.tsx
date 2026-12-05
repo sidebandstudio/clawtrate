@@ -5,13 +5,20 @@
 // no shape, and the app shows the phone's stack.
 
 import { requireNativeView } from "expo";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
+import { VerticalBarHost, type BarProps } from "./components/VerticalBar.tsx";
+import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
+import { ChatMenuHost, type ChatMenuButton } from "./components/ChatMenuButton.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
 
 const LayoutView = requireNativeView<
   ViewProps & { onLayoutChange: (event: { nativeEvent: WindowShape }) => void }
 >("ClawtrateLayout");
+
+const BarView = requireNativeView<BarProps>("ClawtrateBar");
+const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
+const MenuButton = requireNativeView<ComponentProps<typeof ChatMenuButton>>("ClawtrateMenuButton");
 
 const ShapeContext = createContext<WindowShape | null>(null);
 
@@ -26,7 +33,11 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
         style={StyleSheet.absoluteFill}
         onLayoutChange={({ nativeEvent }) => setShape(nativeEvent)}
       />
-      {children}
+      <VerticalBarHost.Provider value={{ shape, BarView }}>
+        <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
+          <ChatMenuHost.Provider value={{ MenuButton }}>{children}</ChatMenuHost.Provider>
+        </ChatBackdropHost.Provider>
+      </VerticalBarHost.Provider>
     </ShapeContext.Provider>
   );
 }

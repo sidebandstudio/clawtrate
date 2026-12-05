@@ -3,39 +3,39 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - paragraph: Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees a password or keeps a sign-in.
-    - button "Connect an account"
-    - heading "Subscriptions" [level=4]
+    - button "Default model gpt-5.5, OpenAI"
+    - heading "Subscriptions About Accounts" [level=4]:
+      - text: Subscriptions
+      - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI · Work, Subscription, Marlow, Otto. Open.": OpenAI · Work Subscription · Marlow, Otto
+        - button "OpenAI · Work, Subscription, Marlow, Otto. Open.": OpenAI · Work Connected
       - listitem:
-        - button "OpenAI · Home, Subscription, Pip. Open.": OpenAI · Home Subscription · Pip
+        - button "OpenAI · Home, Subscription, Pip. Open.": OpenAI · Home Connected
       - listitem:
-        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Subscription · Not used yet
+        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Connected
       - listitem:
-        - button "GitHub Copilot github-copilot:github, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot github-copilot:github Subscription · Expires in 3 days · Not used yet
-        - button "Add a label to GitHub Copilot github-copilot:github": Add a label
+        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic · Lab key API key · Not used yet
+        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic · Lab key Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key API key · Only Pip can use it
+        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key Connected
+    - button "Connect an account"
+    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
   - status
 - navigation "Bots":
   - button "Routines"
@@ -67,7 +67,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -75,6 +75,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

@@ -575,21 +575,28 @@ export class UsageEngine {
   /**
    * A page's figures: read now, not kept. At most `MAX_USAGE_REPORTS` at once;
    * one more is answered `busy`. A report belongs to the connection it started
-   * on: once that closes, it sends nothing more, uses no answer, and fails.
+   * on. Closing the connection or leaving the report stops any further requests.
    */
-  async readReport(request: UsageReportRequest): Promise<UsageReport | UsageBusy> {
+  async readReport(
+    request: UsageReportRequest,
+    current?: () => boolean,
+  ): Promise<UsageReport | UsageBusy> {
     if (this.reports >= MAX_USAGE_REPORTS) return { busy: true };
     this.reports += 1;
     const generation = this.generation;
+    const check = () => {
+      if (generation !== this.generation) throw new Error(CLOSED);
+      if (current && !current()) throw new Error("Usage read cancelled.");
+    };
     const ask: Ask = async (method, params) => {
-      if (generation !== this.generation) throw new Error(CLOSED);
+      check();
       const result = await this.ctx.request(method, params);
-      if (generation !== this.generation) throw new Error(CLOSED);
+      check();
       return result;
     };
     try {
       const report = await this.report(request, ask);
-      if (generation !== this.generation) throw new Error(CLOSED);
+      check();
       return report;
     } finally {
       this.reports -= 1;

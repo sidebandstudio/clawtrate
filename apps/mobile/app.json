@@ -18,11 +18,27 @@
           "NSAllowsLocalNetworking": true
         },
         "NSLocalNetworkUsageDescription": "Clawtrate connects to the OpenClaw gateway you choose, which is often a computer on your own network."
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["3B52.1"]
+          }
+        ]
       }
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
       "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": false,
+          "microphonePermission": false,
+          "cameraPermission": "Clawtrate uses the camera to scan a setup code or take a photo to send in a task."
+        }
+      ],
       [
         "expo-font",
         {

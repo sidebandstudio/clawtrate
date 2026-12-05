@@ -1,20 +1,17 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
-    - paragraph: Applies on this device.
-    - group "Update status":
-      - term: Updates
-      - definition: "This copy can't check for updates: no update source is set up for it."
+    - heading "Clawtrate on this device" [level=4]
+    - group "Update status": "Clawtrate This copy can't check for updates: no update source is set up for it."
+    - button "Credits and licenses"
     - status: "This copy can't check for updates: no update source is set up for it."

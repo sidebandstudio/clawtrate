@@ -1,0 +1,296 @@
+/* The gateway's own computer in the Computer tab (DesktopRow.tsx): one row, and its picture
+   grown to the window. Motion is transform and opacity only, and none under reduced motion. */
+
+.desktop-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-button);
+}
+
+/* The row's press covers the whole row, its picture included. */
+.desktop-row-press {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.desktop-row-press::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.desktop-row-press:disabled {
+  cursor: default;
+}
+
+.desktop-row-press:not(:disabled):hover::after {
+  background: var(--bg-hover);
+}
+
+.desktop-row-press:focus-visible {
+  outline: none;
+}
+
+.desktop-row-press:focus-visible::after {
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+/* The name, and one grey line: what a press will do, or what the card is for. */
+.desktop-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-line {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.desktop-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-word {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  animation: desktop-word-in var(--dur-base) var(--ease-out);
+}
+
+.desktop-row[data-status="live"] .desktop-word,
+.desktop-row[data-status="same-computer"] .desktop-word {
+  color: var(--accent);
+}
+
+@keyframes desktop-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+.desktop-row > .button {
+  position: relative;
+  grid-column: 3;
+}
+
+.desktop-thumb {
+  grid-column: 1;
+  width: 96px;
+  height: 60px;
+}
+
+.desktop-picture {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000;
+  pointer-events: none;
+}
+
+.desktop-screen {
+  width: 100%;
+  height: 100%;
+}
+
+/* Full: the desktop fills the window, with one pill at the bottom and a way back. */
+.desktop-picture[data-full="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  border-radius: 0;
+  pointer-events: auto;
+}
+
+/* The picture holds focus in the full view; a ring around the whole window says nothing. */
+.desktop-picture[data-full="true"]:focus {
+  outline: none;
+}
+
+.desktop-back {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  color: #f3f3f2;
+  background: rgba(16, 17, 18, 0.72);
+}
+
+.desktop-pill {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-5);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: rgba(16, 17, 18, 0.82);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+  transform: translateX(-50%);
+}
+
+.desktop-pill button {
+  position: relative;
+  z-index: 1;
+  min-height: 32px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: #b4b6b9;
+  font: inherit;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-base) var(--ease-out);
+}
+
+.desktop-pill button[aria-pressed="true"] {
+  color: #04261f;
+}
+
+.desktop-pill button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.desktop-pill button:focus-visible {
+  outline: 2px solid #3ee6c1;
+  outline-offset: 2px;
+}
+
+/* The chosen side's mark slides between the two. */
+.desktop-pill-mark {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: var(--radius-pill);
+  background: #3ee6c1;
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.desktop-pill-mark[data-control="true"] {
+  transform: translateX(100%);
+}
+
+/* The sign-in card's body: why the computer asks and where the login goes, each field under its
+   label, the refusal under the fields, and Not now beside Sign in. */
+.desktop-sign-in {
+  position: relative;
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.desktop-sign-in-why {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.desktop-sign-in .field {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.desktop-field-label {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.desktop-sign-in-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
+.desktop-sign-in-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* This Mac's row (ThisMacRow.tsx): the few words before set-up, and a note while one is needed. */
+.desktop-row[data-status="this-mac-awake"] .desktop-word,
+.desktop-row[data-status="this-mac-working"] .desktop-word {
+  color: var(--accent);
+}
+
+.this-mac-ask {
+  position: relative;
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--space-2);
+  animation: desktop-word-in var(--dur-base) var(--ease-out);
+}
+
+.this-mac-ask p,
+.this-mac-note {
+  position: relative;
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* "Needs full control": the app's own offer (FullControl.tsx), on a line of its own. */
+.desktop-row > .settings-full {
+  position: relative;
+  grid-column: 1 / -1;
+}
+
+.desktop-row > .settings-full .consent {
+  margin-top: 0;
+}
+
+.this-mac-ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-word,
+  .this-mac-ask {
+    animation: none;
+  }
+
+  .desktop-pill-mark,
+  .desktop-pill button {
+    transition: none;
+  }
+}

@@ -25,7 +25,40 @@ import {
   screenOf,
 } from "../e2e-packaged/first-run/screens.ts";
 import { tempDir } from "./temp-dir.ts";
+import { EventEmitter } from "node:events";
+import {
+  ACCOUNT_SAVE_LEAST_TRY_MS,
+  ACCOUNT_SAVE_PATIENCE_MS,
+  RESULT_RESERVE_MS,
+  SaveCancelled,
+  saveWithPatience,
+  WALK_BUDGET_MS,
+  writeOnce,
+  WriterWouldNotEnd,
+  type Writer,
+} from "../e2e-packaged/first-run/patience.ts";
+import {
+  createSampler,
+  OBSERVATION_FAILURES,
+  OBSERVATION_PAUSES_MS,
+  ObservationError,
+} from "../e2e-packaged/first-run/sampler.ts";
+import { FIRST_BOT_RECONNECT_WAIT_MS } from "../packages/ui/src/bots/words.ts";
 import { releaseDigest } from "../e2e-packaged/first-run/release-digest.ts";
+import { planReply } from "../tools/dev-gateway/src/scripts.ts";
+import {
+  appNotes,
+  computerMessage,
+  conversationFacts,
+  headingWords,
+  modelSawOf,
+  overlaps,
+  placeFor,
+  pointsIn,
+  within,
+  rowWordOf,
+  windowFacts,
+} from "../e2e-packaged/first-run/this-mac.ts";
 import {
   settingsReadCounts,
   settingsReadLog,
@@ -474,6 +507,17 @@ describe("Packaged first run pictures", () => {
 
   it("keeps a whole-display capture on the runner", () => {
     expect(pictureDecision(picker, picker, false).withheld).toBe("not-a-window-crop");
+    // Only when the app is in front, its window whole and uncovered (review B4).
+    expect(pictureDecision(picker, picker, true, false).withheld).toBe("not-in-front");
+    // The Work pane as a drawer over the conversation is a screen the walk knows.
+    const drawer = [
+      { role: "AXButton", text: "Close work panel" },
+      { role: "AXRadioButton", text: "Computer" },
+    ];
+    expect(pictureDecision(drawer, drawer, true)).toEqual({
+      screen: "work-drawer",
+      withheld: null,
+    });
   });
 
   it("keeps a capture on the runner when a read around it failed", () => {
@@ -819,5 +863,591 @@ describe("Published release digest", () => {
       releaseDigest({ ...release(notes), draft: true }, "1.2.3-beta.4", asset),
     ).toThrow();
     expect(() => releaseDigest(release(notes), "1.2.3-beta.5", asset)).toThrow();
+  });
+});
+
+describe("Packaged first run on a slow runner (#1316)", () => {
+  const timeout = () => Object.assign(new Error("fixture: timed out"), { killed: true });
+  const permission = {
+    id: 5,
+    pid: 77,
+    owner: null,
+    title: "Allow",
+    layer: 0,
+    bounds: { X: 0, Y: 0, Width: 400, Height: 200 },
+  };
+  /** Stand-in lists that answer from a script, one entry per try; a function throws. */
+  const commands = (windows: (string | (() => never))[], processes: (string | (() => never))[]) => {
+    const calls = { windows: 0, processes: 0 };
+    const next = (script: (string | (() => never))[], index: number) => {
+      const step = script[Math.min(index, script.length - 1)]!;
+      return new Promise<string>((resolve, reject) => {
+        if (typeof step === "string") resolve(step);
+        else
+          try {
+            step();
+          } catch (error) {
+            reject(error);
+          }
+      });
+    };
+    return {
+      calls,
+      windows: () => next(windows, calls.windows++),
+      processes: () => next(processes, calls.processes++),
+    };
+  };
+  const fail = () => {
+    throw timeout();
+  };
+  const broken = () => {
+    throw new Error("fixture: osascript failed");
+  };
+  const noPause = { wait: async () => {} };
+
+  it("never turns a failed sample into an empty one: it fails after its last try", async () => {
+    const lists = commands([fail], ["1 launchd"]);
+    const sampler = createSampler(lists, noPause);
+    const failure = await sampler.sample(1).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ObservationError);
+    expect((failure as ObservationError).failure).toBe("window-list-timeout");
+    // Four tries, both lists each time.
+    expect(lists.calls).toEqual({ windows: 4, processes: 4 });
+    expect(sampler.lists()).toEqual({ retries: 3, failure: "window-list-timeout" });
+  });
+
+  it("takes both lists again on a retry, so a window opened meanwhile has its owner (a)", async () => {
+    // The first window list times out; by the second try a permission window has opened, and
+    // only a process list taken at that moment names the process that owns it.
+    const lists = commands(
+      [fail, JSON.stringify([permission])],
+      ["1 launchd", "1 launchd\n77 /System/Library/CoreServices/UserNotificationCenter"],
+    );
+    const seen = await createSampler(lists, noPause).sample(1);
+    expect(lists.calls).toEqual({ windows: 2, processes: 2 });
+    expect(seen.elements).toEqual([
+      {
+        role: "SystemPermissionWindow",
+        text: "macOS permission window owned by UserNotificationCenter: Allow",
+      },
+    ]);
+  });
+
+  it("reads around a picture with one try, so a window that closes during a retry withholds it (b)", async () => {
+    // At the read after the capture the window list times out while a permission window is up;
+    // a retry would find it closed and approve the picture.
+    const lists = commands([fail, "[]"], ["1 launchd\n77 UserNotificationCenter"]);
+    const sampler = createSampler(lists, noPause);
+    const after = await sampler.sample(1, { retry: false }).then(
+      (seen) => seen.elements,
+      () => null,
+    );
+    expect(after).toBeNull();
+    expect(lists.calls.windows).toBe(1);
+    expect(pictureDecision(picker, after, true).withheld).toBe("read-failed");
+    // A read around a picture is not the walk's loss: the public word stays for a walk's sample.
+    expect(sampler.lists()).toEqual({ retries: 0, failure: null });
+    // The wiring: the walk's reads retry, the reads around a picture don't.
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    const readElements = check.slice(check.indexOf("async function readElements"));
+    expect(readElements.slice(0, readElements.indexOf("\n}\n"))).toMatch(/\{ retry: false \}/);
+    const sample = check.slice(check.indexOf("async function sample("));
+    // A walk's sample that failed every try stops the walk; it never becomes an empty list.
+    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
+      /catch \(error\) \{\n\s+throw new Stop\("system-observation-failed", show\(error\)\);\n\s+\}/,
+    );
+    expect(sample.slice(0, sample.indexOf("\n}\n"))).toMatch(
+      /system\.sample\(active\.step as \(typeof STEPS\)\[number\], child\?\.pid, atStep\)/,
+    );
+    const observation = readFileSync("e2e-packaged/first-run/system-observation.ts", "utf8");
+    const observed = observation.slice(observation.indexOf("  async function sample("));
+    const body = observed.slice(0, observed.indexOf("\n  }\n"));
+    expect(body).toContain("await sampler.sample(appPid, { retry });");
+    // Nothing between the sampler and the walk turns a failure into a result.
+    expect(body).not.toMatch(/catch|try \{/);
+  });
+
+  it("pauses 2, 4 and 8 s between tries, and names the list it lost in fixed words", async () => {
+    const waits: number[] = [];
+    const lists = commands([broken, broken, broken, "[]"], ["1 launchd"]);
+    const sampler = createSampler(lists, { wait: async (ms) => waits.push(ms) });
+    expect((await sampler.sample(1)).elements).toEqual([]);
+    expect(waits).toEqual([...OBSERVATION_PAUSES_MS]);
+    expect(OBSERVATION_PAUSES_MS).toEqual([2_000, 4_000, 8_000]);
+    const processes = createSampler(commands(["[]"], [broken]), noPause);
+    expect(
+      ((await processes.sample(1).catch((error: unknown) => error)) as ObservationError).failure,
+    ).toBe("process-list-failed");
+    expect(processes.lists().failure).toBe("process-list-failed");
+  });
+
+  it("starts no pause past the walk's deadline", async () => {
+    let clock = 0;
+    const lists = commands([fail], ["1 launchd"]);
+    const sampler = createSampler(lists, {
+      now: () => clock,
+      until: () => 5_000,
+      wait: async (ms) => (clock += ms),
+    });
+    await expect(sampler.sample(1)).rejects.toBeInstanceOf(ObservationError);
+    // Tried at 0 s and after the 2 s pause; a 4 s pause would end past 5 s.
+    expect(lists.calls.windows).toBe(2);
+    // The walk's budget leaves time for the job's setup (about 3 minutes so far) and the upload.
+    expect(WALK_BUDGET_MS + 6 * 60_000).toBeLessThanOrEqual(30 * 60_000);
+    expect(RESULT_RESERVE_MS).toBeGreaterThanOrEqual(60_000);
+    expect(readFileSync("e2e-packaged/first-run/check.ts", "utf8")).toContain(
+      'throw new Stop("walk-out-of-time"',
+    );
+  });
+
+  it("publishes what the sampler tried again, and the list it lost, as fixed words only", () => {
+    const raw = rawResult();
+    expect(assertPublic(publicResult(raw)).systemObservation).toEqual({
+      retries: 0,
+      failure: null,
+    });
+    for (const failure of OBSERVATION_FAILURES) {
+      raw.systemObservation = { retries: 3, failure };
+      expect(assertPublic(publicResult(raw)).systemObservation).toEqual({ retries: 3, failure });
+    }
+    raw.systemObservation = { retries: 3, failure: seeded("osascript timed out") };
+    const published = assertPublic(publicResult(raw));
+    expect(published.systemObservation).toEqual({ retries: 3, failure: null });
+    for (const value of SEEDED) expect(JSON.stringify(published)).not.toContain(value);
+    raw.steps[5]!.outcome = "walk-out-of-time";
+    expect(assertPublic(publicResult(raw)).steps[5]!.outcome).toBe("walk-out-of-time");
+  });
+
+  /** A stand-in writer: nothing is started or signalled; `kill` only records and may close it. */
+  class StandInWriter extends EventEmitter {
+    pid: number | undefined = 4242;
+    kills: string[] = [];
+    closed = false;
+    written = "";
+    closesOn: string[];
+    stdin = Object.assign(new EventEmitter(), { end: (data: string) => (this.written = data) });
+    stderr = new EventEmitter();
+    constructor(closesOn: string[] = []) {
+      super();
+      this.closesOn = closesOn;
+    }
+    kill(signal: NodeJS.Signals = "SIGTERM") {
+      this.kills.push(signal);
+      if (this.closesOn.includes(signal)) this.close(null, signal);
+      return true;
+    }
+    close(code: number | null, signal: string | null = null) {
+      this.closed = true;
+      setImmediate(() => this.emit("close", code, signal));
+    }
+  }
+  const asWriter = (writer: StandInWriter) => writer as unknown as Writer;
+  /** A real, short pause: the stand-in writer closes on the next turn of the event loop. */
+  const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const live = () => new AbortController().signal;
+
+  it("settles a try only after its writer closed, ending it through its own handle on a broken pipe", async () => {
+    const writer = new StandInWriter(["SIGKILL"]);
+    const done = writeOnce(() => asWriter(writer), "key\n", 60_000, live(), tick, 20);
+    writer.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    const failure = await done.catch((error: unknown) => error as Error);
+    expect((failure as Error).message).toMatch(/input broke/);
+    expect(writer.kills).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(writer.closed).toBe(true);
+  });
+
+  it("stops retrying when a writer will not end, and starts no second one", async () => {
+    const writers: StandInWriter[] = [];
+    const failure = await saveWithPatience(
+      (left, signal) => {
+        const writer = new StandInWriter([]);
+        writers.push(writer);
+        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
+        writer.stdin.emit("error", new Error("write EPIPE"));
+        return done;
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { wait: async () => {} },
+    ).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WriterWouldNotEnd);
+    expect(writers).toHaveLength(1);
+    expect(writers[0]!.kills).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("starts the next try only after the failed writer closed, and saves once", async () => {
+    const order: string[] = [];
+    let n = 0;
+    const tries = await saveWithPatience(
+      (left, signal) => {
+        n += 1;
+        const writer = new StandInWriter(["SIGTERM"]);
+        const id = n;
+        order.push(`start ${id}`);
+        writer.on("close", () => order.push(`closed ${id}`));
+        const done = writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20);
+        if (id === 1) writer.stdin.emit("error", new Error("write EPIPE"));
+        else writer.close(0);
+        return done;
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => order.push("pause"),
+      { wait: async () => {} },
+    );
+    expect(tries).toBe(2);
+    expect(order).toEqual(["start 1", "closed 1", "pause", "start 2", "closed 2"]);
+  });
+
+  it("cancels the save when the walk stops waiting, and returns once its writer closed", async () => {
+    const cancel = new AbortController();
+    const writer = new StandInWriter(["SIGTERM"]);
+    const saving = saveWithPatience(
+      (left, signal) => writeOnce(() => asWriter(writer), "key\n", left, signal, tick, 20),
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { signal: cancel.signal, wait: async () => {} },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    cancel.abort();
+    await expect(saving).rejects.toBeInstanceOf(SaveCancelled);
+    expect([writer.kills, writer.closed]).toEqual([["SIGTERM"], true]);
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    expect(check).toMatch(
+      /cancel\.abort\(\);\n\s+await saving\.catch\(\(\) => undefined\);\n\s+throw error;/,
+    );
+    const provider = readFileSync("e2e-packaged/first-run/provider.ts", "utf8");
+    expect(provider).toContain("return writeOnce(");
+    expect(provider).toContain("{ signal },");
+    expect(provider).not.toContain("timeout:");
+  });
+
+  it("keeps trying the save while it fails, each try with only the time left, and never after it succeeds", async () => {
+    let clock = 0;
+    let calls = 0;
+    const given: number[] = [];
+    let retries = 0;
+    const tries = await saveWithPatience(
+      async (left) => {
+        calls += 1;
+        given.push(left);
+        clock += 10_000;
+        if (calls < 4) throw new Error("the auth store lock may be busy");
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => (retries += 1),
+      { now: () => clock, wait: async (ms) => (clock += ms) },
+    );
+    expect([tries, calls, retries]).toEqual([4, 4, 3]);
+    expect(given).toEqual([150_000, 138_000, 126_000, 114_000]);
+  });
+
+  it("checks the deadline again before the last try, and gives up when the walk's wait is over", async () => {
+    // A try fails at 140 s; the 2 s pause oversleeps to 148 s on a loaded runner. With 2 s left,
+    // no further try is started.
+    let clock = 0;
+    const given: number[] = [];
+    const failure = await saveWithPatience(
+      async (left) => {
+        given.push(left);
+        // A second try would save: only the deadline's recheck keeps it from starting.
+        if (given.length > 1) return;
+        clock = 140_000;
+        throw new Error("OpenClaw did not save the scripted account (exit 1)");
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { now: () => clock, wait: async () => (clock = 148_000) },
+    ).catch((error: unknown) => error as Error);
+    expect((failure as Error).message).toBe("The account save ran out of time before try 2.");
+    expect(given).toEqual([150_000]);
+    // Without the pause oversleeping, it gives up once a pause and a try no longer fit.
+    let late = 0;
+    let calls = 0;
+    const out = await saveWithPatience(
+      async () => {
+        calls += 1;
+        late += 20_000;
+        throw new Error("exit 1");
+      },
+      ACCOUNT_SAVE_PATIENCE_MS,
+      () => {},
+      { now: () => late, wait: async (ms) => (late += ms) },
+    ).catch((error: unknown) => error as Error);
+    expect((out as Error).message).toMatch(
+      /^The account save failed 7 times; last: Error: exit 1$/,
+    );
+    expect([calls, late <= ACCOUNT_SAVE_PATIENCE_MS + ACCOUNT_SAVE_LEAST_TRY_MS]).toEqual([
+      7,
+      true,
+    ]);
+    expect(ACCOUNT_SAVE_PATIENCE_MS).toBeGreaterThanOrEqual(3 * FIRST_BOT_RECONNECT_WAIT_MS);
+    const check = readFileSync("e2e-packaged/first-run/check.ts", "utf8");
+    expect(check).toContain(
+      "await waitForGatewayReturn(performance.now() + ACCOUNT_SAVE_PATIENCE_MS);",
+    );
+    expect(check).toContain('throw new Stop("account-saved-after-reconnect"');
+  });
+
+  it("publishes how many tries the account save took, and that it was tried again", () => {
+    const raw = rawResult();
+    raw.accountTiming.saveTries = 3;
+    raw.trace.push({
+      kind: "fixture",
+      text: "account-save-retried",
+      seconds: 122,
+      step: "configure-scripted-provider",
+    });
+    const published = assertPublic(publicResult(raw));
+    expect(published.accountTiming.saveTries).toBe(3);
+    expect(published.trace.at(-1)).toMatchObject({ kind: "fixture", id: "account-save-retried" });
+  });
+});
+
+describe("The this-Mac phase's account of the app's set-up", () => {
+  it("keeps the set-up's fixed words after the step began, and nothing else of the app's output", () => {
+    const before = "[core] this-mac: the row's press starts the set-up\n";
+    const output = [
+      before,
+      "[core] this-mac: the helper reads Screen Recording as granted\n",
+      "[core] this-mac: ws://127.0.0.1:18789 token abc\n",
+      "[core] Could not reconnect to the gateway; trying again.\n",
+      "noise [core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket opened\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent\n",
+      "[core] this-mac: the node's socket closed before the gateway answered: by ws://127.0.0.1\n",
+    ].join("");
+    expect(appNotes(output, before.length)).toEqual([
+      "the helper reads Screen Recording as granted",
+      "the node's socket opened",
+      "the node's socket closed before the gateway answered: by the node, code 1008, its connect not sent",
+    ]);
+  });
+});
+
+describe("The this-Mac phase's read of the row", () => {
+  it("takes the row's word from its button's name, the only place Accessibility gives it", () => {
+    // ThisMacRow.tsx names its button "<name>, <word>"; the word on screen is not its own element.
+    expect(
+      rowWordOf([
+        { role: "AXButton", text: "Show work panel" },
+        { role: "AXButton", text: "Clawtrate on this Mac, awake" },
+      ]),
+    ).toBe("awake");
+    expect(rowWordOf([{ role: "AXStaticText", text: "Awake" }])).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of a bot's use of the computer", () => {
+  const sent = "#computer 700 400 860 480";
+
+  it("reads the conversation after the step's own message, in fixed terms", () => {
+    expect(conversationFacts("This is the scripted development model.", sent)).toEqual({
+      messageShown: false,
+      computerStep: null,
+      runLine: null,
+      runEnded: null,
+    });
+    // An earlier run's words before the message don't count for this one.
+    const earlier = "Used the computer: 5 calls.";
+    expect(conversationFacts(`${earlier} ${sent} Using the computer`, sent)).toEqual({
+      messageShown: true,
+      computerStep: "using",
+      runLine: null,
+      runEnded: null,
+    });
+    expect(
+      conversationFacts(`${sent} Used the computer The screenshot had no size.`, sent),
+    ).toEqual({
+      messageShown: true,
+      computerStep: "used",
+      runLine: null,
+      runEnded: "no screenshot size",
+    });
+    // An ended run's cards fold under its line, which keeps the counts.
+    expect(
+      conversationFacts(
+        `${sent}\n3\tAXStaticText\t\t\tThe computer refused: …\n4\tAXGroup\t\t\tWorked for 3s · 5 actions · 4 failed`,
+        sent,
+      ),
+    ).toMatchObject({
+      computerStep: null,
+      runLine: { actions: 5, failed: 4 },
+      runEnded: "refused",
+    });
+    expect(conversationFacts(`${sent} Used the computer: 5 calls.`, sent).runEnded).toBe("used");
+  });
+
+  it("keeps the scripted model's record only in its fixed terms", () => {
+    const turn = {
+      requests: 2,
+      computerOffered: false,
+      results: ["answered"],
+      lastAnswer: "other",
+    };
+    expect(modelSawOf(turn)).toEqual(turn);
+    expect(modelSawOf({ ...turn, results: ["COMPUTER_REFUSED: that point"] })).toBeNull();
+    expect(modelSawOf({ ...turn, lastAnswer: "Used the computer" })).toBeNull();
+    expect(modelSawOf(null)).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's account of the app's windows", () => {
+  const screen = { width: 1920, height: 1080 };
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  const ids = { app: 10, testWindow: 20, frontmost: 10, settings: false };
+
+  it("takes the app in front from the system, never from the order of the window list", () => {
+    const app = { pid: 10, layer: 0, bounds: box(0, 25, 900, 560) };
+    const test = { pid: 20, layer: 0, bounds: box(16, 601, 328, 200) };
+    // The test window first in the list while Clawtrate is the active app, and the reverse.
+    expect(windowFacts([test, app], ids, screen, true).frontmost).toBe("Clawtrate");
+    expect(windowFacts([app, test], { ...ids, frontmost: 20 }, screen, true).frontmost).toBe(
+      "the test window",
+    );
+  });
+
+  it("names the main window, the app's windows, what is in front and what covers it", () => {
+    // The window server lists windows front to back; the menu bar is a layer of its own.
+    const list = [
+      { pid: 1, layer: 25, bounds: box(0, 0, 1920, 25) },
+      { pid: 10, layer: 0, bounds: box(800, 900, 300, 40) },
+      { pid: 20, layer: 0, bounds: box(1190, 324, 615, 280) },
+      { pid: 10, layer: 0, bounds: box(0, 25, 1114, 1020) },
+      { pid: 30, layer: 0, bounds: box(100, 100, 400, 300) },
+    ];
+    expect(windowFacts(list, ids, screen, true)).toEqual({
+      appAlive: true,
+      frontmost: "Clawtrate",
+      appWindows: 2,
+      mainWindow: { width: 1114, height: 1020, onScreen: true },
+      coveredBy: [],
+      // That list's 300 by 40 window of the app's is the pill.
+      pillUp: true,
+    });
+    // The pill, above every ordinary window: named as such, never taken for the app's window.
+    const withPill = [{ pid: 10, layer: 1000, bounds: box(362, 37, 300, 40) }, ...list];
+    expect(windowFacts(withPill, ids, screen, true)).toMatchObject({
+      pillUp: true,
+      mainWindow: { width: 1114, height: 1020 },
+    });
+    const covered = [list[4]!, ...list.slice(0, 4)];
+    expect(
+      windowFacts(covered, { ...ids, frontmost: 30, settings: true }, screen, true),
+    ).toMatchObject({ frontmost: "System Settings", coveredBy: ["another app"] });
+    expect(windowFacts([], { ...ids, frontmost: null }, screen, false)).toEqual({
+      appAlive: false,
+      frontmost: null,
+      appWindows: 0,
+      mainWindow: null,
+      coveredBy: [],
+      pillUp: false,
+    });
+  });
+});
+
+describe("The this-Mac phase's messages to the scripted computer scenarios", () => {
+  /** The scripted model's first answer to a message, as the gateway would send it. */
+  const answer = (text: string) =>
+    planReply(
+      [
+        { role: "system", content: "Runtime: agent=juniper | session=agent:juniper:main" },
+        { role: "user", content: text },
+      ],
+      new Set(["computer"]),
+    );
+
+  it("parse to the points the scenario needs: its first answer is the screenshot", () => {
+    for (const message of [
+      computerMessage("#computer", [700, 400, 860, 480]),
+      computerMessage("#computer-hold", [700, 400, 860, 480]),
+      computerMessage("#computer", [500, 980, 500, 980]),
+    ]) {
+      expect(message).not.toMatch(/\d \d/);
+      expect(answer(message)).toMatchObject([
+        { kind: "tool", name: "computer", arguments: { action: "screenshot" } },
+      ]);
+    }
+    // As the hosted Mac changed spaced points: the scenario asks for them again.
+    expect(answer("#computer. 700 400 860480")).toMatchObject([
+      { kind: "text", text: expect.stringMatching(/^Name the points/) },
+    ]);
+    // A period macOS may add after the marker leaves comma-joined points whole.
+    expect(answer("#computer. 700,400,860,480")[0]).toMatchObject({ kind: "tool" });
+  });
+
+  it("are found in the conversation's dump once sent as typed, and not when changed", () => {
+    const message = computerMessage("#computer", [700, 400, 860, 480]);
+    const dump = (words: string) =>
+      ["0\tAXGroup\tAXLandmarkRegion\tconversation\t", `3\tAXStaticText\t\t\t${words}`].join("\n");
+    expect(conversationFacts(dump(message), message).messageShown).toBe(true);
+    expect(conversationFacts(dump("#computer. 700,400,860480"), message).messageShown).toBe(false);
+  });
+});
+
+describe("The this-Mac phase's geometry", () => {
+  const box = (X: number, Y: number, Width: number, Height: number) => ({ X, Y, Width, Height });
+  const screen = { width: 1280, height: 800 };
+  /** The app's window at the visible area's top left, at its minimum (900 by 560). */
+  const app = box(0, 25, 900, 560);
+
+  it("finds no point for the bot where the app's window covers the test window", () => {
+    // As the hosted Mac had them before: the app kept 900 over the test window's left part.
+    const covered = box(794, 240, 130, 208);
+    expect(overlaps(box(0, 25, 900, 686), covered)).toBe(true);
+    expect(pointsIn(covered, [box(0, 25, 900, 686)], screen)).toBeNull();
+  });
+
+  it("fits a small test window to the right of the app's when that strip is wide enough", () => {
+    const place = placeFor(app, box(0, 25, 1280, 705))!;
+    expect(place.arrangement).toBe("beside");
+    expect(place.box).toEqual({ X: 916, Y: 41, Width: 320, Height: 160 });
+    expect(overlaps(app, place.box)).toBe(false);
+    const points = pointsIn(place.box, [app], screen)!;
+    for (const [mx, my] of [points.slice(0, 2), points.slice(2)] as [number, number][]) {
+      const x = (mx / 1000) * screen.width;
+      const y = (my / 1000) * screen.height;
+      expect(x).toBeGreaterThan(place.box.X);
+      expect(x).toBeLessThan(place.box.X + place.box.Width);
+      expect(y).toBeGreaterThan(place.box.Y);
+      expect(y).toBeLessThan(place.box.Y + place.box.Height);
+    }
+  });
+
+  it("puts it below the app's on a screen too narrow beside it, above the Dock", () => {
+    const small = { width: 1024, height: 768 };
+    // The visible area ends where the Dock begins.
+    const visible = box(0, 25, 1024, 673);
+    const place = placeFor(app, visible)!;
+    expect(place.arrangement).toBe("below");
+    expect(place.box.Y).toBeGreaterThanOrEqual(app.Y + app.Height);
+    expect(place.box.Y + place.box.Height).toBeLessThanOrEqual(visible.Y + visible.Height);
+    expect(pointsIn(place.box, [app], small)).not.toBeNull();
+  });
+
+  it("takes the points from the test window's visible part, never under the Dock", () => {
+    // As the hosted Mac had them: 1024 by 768, visible to 711; the test window kept 328 by 200.
+    const hosted = { width: 1024, height: 768 };
+    const visible = box(0, 25, 1024, 686);
+    const test = box(16, 601, 328, 200);
+    const part = within(test, visible)!;
+    expect(part).toEqual(box(16, 601, 328, 110));
+    const points = pointsIn(part, [app], hosted)!;
+    for (const my of [points[1]!, points[3]!])
+      expect((my / 1000) * hosted.height).toBeLessThan(visible.Y + visible.Height);
+    // The points the hosted run gave were under the visible area's bottom.
+    expect((939 / 1000) * hosted.height).toBeGreaterThan(visible.Y + visible.Height);
+  });
+
+  it("says there is no room when the app's window fills the visible area", () => {
+    expect(placeFor(box(0, 25, 1024, 690), box(0, 25, 1024, 700))).toBeNull();
+  });
+});
+
+describe("The this-Mac phase's failure record in fixed words (review B4)", () => {
+  it("keeps a heading only when the walk knows it", () => {
+    expect(headingWords("Make your first bot")).toBe("Make your first bot");
+    expect(headingWords("Where Juniper works")).toBe("Where the bot works");
+    expect(headingWords("Notes about a person's private folder")).toBe("another heading");
+    expect(headingWords(null)).toBeNull();
   });
 });

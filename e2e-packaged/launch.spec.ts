@@ -40,7 +40,7 @@ import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin } from "./quit.ts";
+import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -217,17 +217,21 @@ test("opens its window from the packaged app on the connect screen", async () =>
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: seven functions and the platform name. `attach` hands a file's
-  // bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `setBadge` gives it the
-  // number of unread tasks for the dock badge, and `onChatLink` hears each Clawtrate
-  // link the main process validated, never the raw link; anything else here is a regression.
+  // The whole bridge: eight functions, the platform name and `notifications`. `attach` hands a
+  // file's bytes to the main process for a later message, `save` hands it the bytes of a file
+  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // page drew of a picture to open in the default app, `setBadge` gives it the number of
+  // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
+  // validated, never the raw link, and `notifications` keeps each bot's switch and hears the
+  // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "desktopUpdates",
     "hello",
+    "notifications",
     "onChatLink",
     "onState",
+    "openPicture",
     "platform",
     "save",
     "send",
@@ -276,12 +280,9 @@ test("starts with the update tracks compiled into the packaged app", async () =>
       window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
     ).clawtrateHost.desktopUpdates.get(),
   );
-  expect(updates).toMatchObject({
-    revision: 0,
-    preferenceIssue: null,
-    lastCheck: null,
-    pendingTrack: null,
-  });
+  expect(updates).toMatchObject({ preferenceIssue: null, pendingTrack: null });
+  // A build with a feed checks by itself at launch, and that read may end before this one.
+  if (!updates.tracks.length) expect(updates).toMatchObject({ revision: 0, lastCheck: null });
   const tracks = updates.tracks.map(({ track }) => track);
   const supported = ["stable", "nightly"] as const;
   expect(tracks).toEqual(supported.filter((track) => tracks.includes(track)));
@@ -291,7 +292,7 @@ test("starts with the update tracks compiled into the packaged app", async () =>
     expect(updates.selectedTrack).toBe(
       tracks.find((track) => track === updates.runningTrack) ?? tracks[0],
     );
-    expect(updates.state).toEqual({ kind: "not-checked" });
+    expect(["not-checked", "offered", "nothing-newer"]).toContain(updates.state.kind);
     return;
   }
   expect(updates).toMatchObject({
@@ -885,7 +886,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   }
   gated.release();
   let second: Browser | undefined;
-  try {
+  const steps = async () => {
     const port = await debuggingPort(USER_DATA, next);
     second = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     await expect
@@ -928,7 +929,8 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     expect(after.connection).toBe(before.connection);
     for (const name of Object.keys(before).filter((each) => each.startsWith("deviceToken:")))
       expect(after[name], name).toBeTruthy();
-  } finally {
+  };
+  const end = async () => {
     // Asked to quit while the debugging client is still attached, as the first
     // app was: a SIGTERM right after that client leaves was seen to go unanswered.
     // The 15 seconds start at SIGTERM; closing the client runs alongside.
@@ -943,7 +945,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
           );
     const outcome = quit ? "exited" : "running";
     if (outcome === "running") {
-      // Ended by its PID, and its helpers by theirs: nothing outlives the test.
+      // Only the newer build, through the handle Node holds for it alone, never a PID from a list.
       next.kill("SIGKILL");
       await exited;
     }
@@ -951,19 +953,11 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     // first app; a crash on the way out (SIGSEGV, another code) does not.
     const status = { code: next.exitCode, signal: next.signalCode };
     let left: number[];
-    const unsignalled: string[] = [];
     try {
+      // Its helpers end by themselves once it has. Any left fail the test, listed but not
+      // ended: a command line says only how a process was started, and a PID can be reused.
       for (let i = 0; i < 50 && processesUsing(USER_DATA).length > 0; i += 1) await sleep(200);
       left = processesUsing(USER_DATA);
-      for (const pid of left) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch (error) {
-          // Gone since the listing: nothing to end.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ESRCH") unsignalled.push(`${pid}: ${code ?? String(error)}`);
-        }
-      }
     } finally {
       closeSync(logFd);
     }
@@ -972,10 +966,10 @@ test("opens with the same pairing and tasks after a newer build takes its place"
       status.code === 0,
       `the newer build quits cleanly, not with ${JSON.stringify(status)}`,
     ).toBe(true);
-    // First, so a helper that could not be ended names why it is still listed.
-    expect(unsignalled, "every helper left could be ended").toEqual([]);
     expect(left, "the newer build's helpers end within 10 seconds of it").toEqual([]);
-  }
+  };
+  // A failed step stays the test's error, and what the end then finds is printed beside it.
+  await withCleanup(steps, end);
 });
 
 /** The Keychain check runs where the release check asks for it, in a desktop session with the login keychain. */

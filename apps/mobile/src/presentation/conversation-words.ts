@@ -38,11 +38,15 @@ export const CONVERSATION_WORDS = {
   earlier: "Only part of this task's history is loaded here, so earlier messages may be missing.",
   jumpToLatest: "Jump to latest",
   /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
-  noChatTitle: "No chat open",
-  noChatBody: "Choose a task to read its chat here.",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */
-export function emptyBody(botName: string): string {
+export function emptyBody(botName: string, main = false): string {
+  if (main) return `Ask ${botName} anything, or to put work in a task.`;
   return `Messages between you and ${botName} in this task will appear here.`;
+}
+
+/** An explicit search result or card takes precedence over the usual opening position. */
+export function opensAtLatest(main: boolean | undefined, at: unknown, arrive: unknown): boolean {
+  return main === true && !at && !arrive;
 }

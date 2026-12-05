@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ICON_PATHS } from "../src/components/icon-paths.ts";
 import { COLOR_TOKENS, DARK, LIGHT, SIZE_TOKENS } from "../src/theme/tokens.ts";
-import { stacked } from "../src/theme/index.ts";
+import { stacked, themeFor } from "../src/theme/index.ts";
 
 const UI = join(import.meta.dirname, "../../../packages/ui/src");
 const css = readFileSync(join(UI, "styles/tokens.css"), "utf8");
@@ -29,6 +29,11 @@ describe("the iOS app's design tokens", () => {
     const sizes = block(":root");
     for (const [token, value] of Object.entries(SIZE_TOKENS))
       expect(`${value}px`, `--${token}`).toBe(sizes[token]);
+  });
+
+  it("defaults to dark and follows the device's appearance when it is known", () => {
+    expect(themeFor(null)).toEqual({ scheme: "dark", c: DARK });
+    expect(themeFor("light")).toEqual({ scheme: "light", c: LIGHT });
   });
 
   it("draw the desktop's own icons", () => {

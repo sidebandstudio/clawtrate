@@ -13,8 +13,8 @@
 //   &files=loaded          the Work pane's Files states (files.ts), with &checkout=1, &fileload=failed
 //   &tab=files             the Work pane's tab
 //   &access=admin, &lock=locked, &signin=failed …   accounts (accounts.ts)
-//   &computer=control      the Work pane's Computer states (computer.ts), with &firstwatch=1,
-//                          &takerace=grant, &access=read
+//   &computer=control      the Work pane's Computer states (computer.ts), with &takerace=grant,
+//                          &access=read
 //   ?sheet=avatars         every creature in every state at every size (avatars.tsx)
 //   ?setup=first           the desktop's first screen and a state of setup (setup.ts)
 //   &checkins=off, &scheduler=off, &cisave=fail …    check-ins (check-ins.ts)
@@ -22,6 +22,7 @@
 //   &usage=…, &budget=…, &plimit=…, &uview=usage     usage and budgets (usage.ts)
 //   &search=on, &src=…, &routinepage=3 …            search (search.ts)
 //   &delshared=1, &delresult=partial …              Delete bot… (bot-delete.ts)
+//   &copyresult=attention, &copykept=1 …            Duplicate <Bot> (bot-copy.ts)
 
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
 import { StrictMode } from "react";
@@ -38,10 +39,13 @@ import { accountParams } from "./accounts.ts";
 import { checkInParams } from "./check-ins.ts";
 import { releaseRoutineReads, routineParams } from "./routines.ts";
 import { usageParams } from "./usage.ts";
+import { settingsParam } from "./gateway-settings.ts";
 import { fixtureUpdates } from "./updates.ts";
 import { machineParams } from "./machines.ts";
+import { botCopyParams } from "./bot-copy.ts";
 import { botDeleteParams } from "./bot-delete.ts";
 import { searchParams } from "./search.ts";
+import { fixtureNotifications } from "./notifications.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -75,19 +79,6 @@ function seedPreferences() {
   if (panel === "open" || panel === "closed") write("panel", panel);
   const tab = params.get("tab");
   if (tab) write("workTab", tab);
-  // The Computer scenes: the one-time note before the first watch was seen, unless asked for,
-  // then unseen even when an earlier scene in this browser saw it.
-  if (params.has("computer")) {
-    for (const bot of ["clawtrate-main-bot", "otto", "marlow", "pip"]) {
-      if (params.get("firstwatch") !== "1") write(`computerNote.${bot}`, "1");
-      else
-        try {
-          localStorage.removeItem(`clawtrate.computerNote.${bot}`);
-        } catch {
-          // Storage may be unavailable; the note then shows as it would.
-        }
-    }
-  }
   const list = (name: string) => params.get(name)?.split(",").filter(Boolean);
   if (params.has("pins") || params.has("hidden") || params.has("sort")) {
     // Kept per gateway, under the fixture gateway's identity.
@@ -115,18 +106,39 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   checkIns: checkInParams(params),
   routines: routineParams(params),
   usage: usageParams(params),
+  settings: settingsParam(params),
   machines: machineParams(params),
+  t3Code: params.get("t3"),
   botDelete: botDeleteParams(params),
+  botCopy: botCopyParams(params),
   search: searchParams(params),
   voice: voiceParams(params),
   guides: guidesParam(params),
   fullPairing: params.get("full") === "1",
   device: params.get("device"),
   deviceRead: params.get("deviceread"),
+  code: params.get("code"),
+  phone: params.get("phone"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  taskModel: params.get("taskmodel"),
+  desktopPictures: params.get("pictures") === "desktop",
 });
 if (params.has("hold")) bridge.hold();
+// System notifications as the desktop host has them (`notify=on`, `system-off`, `bot-off`,
+// `quiet`, `task-on`, `task-off`, `failing`).
+const notifications = fixtureNotifications(params.get("notify"), () => {
+  const state = bridge.getState();
+  const key = params.get("task") ?? OPEN_TASK;
+  const task = Object.values(state.tasksByBot)
+    .flat()
+    .find((each) => each.key === key);
+  const gatewayId = state.connection.gatewayId;
+  return task?.sessionId && gatewayId
+    ? { gatewayId, taskKey: task.key, sessionId: task.sessionId }
+    : null;
+});
+if (notifications) bridge.notifications = notifications;
 // "Show sessions from other tools" on, for checks of what it lists (F-563, F-193).
 if (params.get("others") === "show")
   bridge.setState((state) => ({ ...state, showOtherToolSessions: true }));
@@ -153,7 +165,11 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
 // For tests and manual checks: change the state from the console.
-Object.assign(window, { clawtrateFixture: bridge, releaseRoutineReads });
+Object.assign(window, {
+  clawtrateFixture: bridge,
+  releaseRoutineReads,
+  clawtrateNotifications: notifications,
+});
 
 // The sheet has no app around it to apply the theme from the address.
 if (params.get("sheet") === "avatars")

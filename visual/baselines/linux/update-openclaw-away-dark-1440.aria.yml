@@ -3,27 +3,23 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
   - region "Updates":
     - button "Close settings"
     - heading "Updates" [level=3]
     - heading "Clawtrate on this device" [level=4]
-    - paragraph: Applies on this device.
-    - group "Update status":
-      - term: Updates
-      - definition: "This copy can't check for updates: no update source is set up for it."
+    - group "Update status": "Clawtrate This copy can't check for updates: no update source is set up for it."
+    - button "Credits and licenses"
     - status: "This copy can't check for updates: no update source is set up for it."
     - region "OpenClaw on 127.0.0.1:18789":
       - heading "OpenClaw on 127.0.0.1:18789" [level=4]
-      - paragraph: Applies to the gateway, for every device connected to it.
+      - text: OpenClaw
       - paragraph: The gateway hasn't come back since the update restarted it.
       - progressbar "OpenClaw update"
       - text: Step 6 of 8, restarting
@@ -59,7 +55,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -67,6 +63,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

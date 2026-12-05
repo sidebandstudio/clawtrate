@@ -5,14 +5,18 @@ import {
   attachmentsCut,
   emptyActivity,
   enforceState,
+  MAX_TEXT_BLOCK_CHARS,
   historyQueuePairs,
   initialState,
   mapHistory,
   mergeHistoryRuns,
   newRun,
+  notRunRetryKey,
+  type OutgoingMessage,
   RawTable,
   registerRunAlias,
   runsFromHistory,
+  settingUpByRow,
   throughRunAliases,
   type Bot,
   type ClawtrateBridge,
@@ -119,15 +123,26 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
           'Auth profile "acme:me" uses oauth auth, but acme/acme-responses requires token-sharing consent. Sign in again and enable sharing, or explicitly choose another inference credential.',
         ),
       ),
-    ).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
-    );
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
   });
 
   it("an unknown reason gives a recovery action, and a reason the gateway did not keep stays absent", () => {
+    // Words that don't name a model never point at it.
     expect(words(failed("Error: The session is locked by another device."))).toBe(
-      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+      "The gateway couldn't run this message | The gateway's reason is under Details.",
     );
+    // Words that do keep the way to change it; the settings' Models section is no model.
+    for (const said of ["Error: The model is overloaded.", "Model overloaded."])
+      expect(words(failed(said))).toBe(
+        "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+      );
+    expect(
+      words(
+        failed(
+          "⚠️ Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`.",
+        ),
+      ),
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
     // 2026.11.10's history, after a reload, for a message it failed at dispatch.
     expect(
       words(
@@ -163,7 +178,7 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
     expect(endingOf(failed("401 Invalid API key", { origin: "history" }))?.kind).toBe("failed");
   });
 
-  it("a request settles on its own bot's page only, once drawn, focusing what can take focus", () => {
+  it("a request settles on its own bot's page only, once drawn, pressing what opens its part", () => {
     const model: BotSettingsRequest = { botId: "otto", part: "model", seq: 1 };
     const account: BotSettingsRequest = { botId: "otto", part: "account", seq: 2 };
     const page =
@@ -174,7 +189,11 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
       "[data-bs='account']": "usable",
       '[data-testid="model-select"]': "usable",
     });
-    expect(settlement(model, "otto", first)).toEqual({ focus: '[data-testid="model-select"]' });
+    // The model menu, pressed open (#1647).
+    expect(settlement(model, "otto", first)).toEqual({
+      focus: '[data-testid="model-select"]',
+      press: true,
+    });
     // Another bot's page, drawn with an enabled model menu: Otto's request is not settled there.
     expect(settlement(model, "pip", first)).toBeNull();
     expect(settlement(account, "pip", page({ "[data-bs='change']": "usable" }))).toBeNull();
@@ -187,13 +206,16 @@ describe("#663: a message the gateway couldn't run says so, and why", () => {
         "otto",
         page({ "[data-bs='account']": "usable", '[data-testid="model-select"]': "disabled" }),
       ),
-    ).toEqual({ focus: null });
-    // The Account page: its Change button, else its heading.
+    ).toEqual({ focus: null, press: false });
+    // The Account page: its Change button pressed, so the Change account page opens; else its
+    // heading.
     expect(settlement(account, "otto", page({ "[data-bs='change']": "usable" }))).toEqual({
       focus: "[data-bs='change']",
+      press: true,
     });
     expect(settlement(account, "otto", page({ "[data-bs-focus]": "usable" }))).toEqual({
       focus: "[data-bs-focus]",
+      press: false,
     });
   });
 
@@ -417,8 +439,8 @@ describe("#686: a not-run line sits only under the message its run is known to h
       "This device can no longer resend the files. To try again, attach them to a new message.",
     );
     expect(html).not.toContain(">Try again</button>");
-    expect(html).not.toContain("Try again, or choose another model");
-    expect(html).toContain("Choose another model for this bot.");
+    expect(html).not.toContain("hoose another model");
+    expect(html).toContain("The gateway&#x27;s reason is under Details.");
   });
 
   it("words alone go again only when the message is known to have had no files", () => {
@@ -472,7 +494,7 @@ describe("#686: a not-run line sits only under the message its run is known to h
   });
 
   it("words go again only when they are known whole (#726)", () => {
-    const long = "Back up the photos. ".repeat(150);
+    const long = "Back up the photos. ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 20) + 1);
     const { transcript } = reloaded([userRow("run-a", long, 1), failedRow("run-a", 2)]);
     const failed = transcript.runs.find((each) => each.id === "run-a")!;
     const anchorOf = (t: Transcript) => t.items.find((item) => item.id === failed.anchorItemId)!;
@@ -630,6 +652,49 @@ describe("#686: a not-run line sits only under the message its run is known to h
         text: "Back up the photos.",
       });
     }
+  });
+
+  it("#1175: a failed turn whose words only the previous gateway's history holds offers no Try again, and says why", () => {
+    const ctx = { raw: new RawTable(), sessionKey: KEY, now: T0 + 10_000 };
+    const rows = [userRow("run-a", "Back up the photos.", 1), failedRow("run-a", 2)];
+    const live = [
+      failed("provider down", { id: "run-a", messageId: "run-a", reportedStartAt: T0 + 1 }),
+    ];
+    const { runs } = mergeHistoryRuns(live, runsFromHistory(rows, null, ctx), ctx);
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: mapHistory(rows),
+      runs,
+      error: null,
+      hasMore: false,
+    } as Transcript;
+    const run = runs.find((each) => each.id === "run-a")!;
+    const card = (shown: Run) =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: {
+            getState: () => ({
+              ...initialState,
+              connection: { ...initialState.connection, status: "connected" },
+            }),
+          } as unknown as ClawtrateBridge,
+          children: createElement(RunEndingCard, {
+            run: shown,
+            bot: { id: "otto", name: "Otto" } as Bot,
+            transcript,
+            taskKey: KEY,
+          }),
+        }),
+      );
+    expect(endingOf(run)?.kind).toBe("failed");
+    expect(card(run)).toContain("Try again");
+    const replaced = card({ ...run, retryGatewayChanged: true });
+    expect(replaced).not.toContain("Try again");
+    expect(replaced).toContain(
+      "This message went to a different gateway, so it can&#x27;t be retried here.",
+    );
   });
 
   it("a reply goes again as a reply only for a run known by its key", () => {
@@ -804,5 +869,263 @@ describe("#686: a not-run line sits only under the message its run is known to h
       "Otto couldn't finish an earlier turn",
     );
     expect(failedTurnTitle("Otto", false)).toBe("Otto couldn't finish this turn");
+  });
+});
+
+describe("F-480: #1314: a task's first message the gateway failed while the task was still being set up", () => {
+  // OpenClaw 2026.11.11 and 2026.11.12, a task one bot started under another: the gateway's words,
+  // live and in the task's row, and what its history keeps of the brief's run.
+  const SAID =
+    "SessionMutationAuthorizationChangedError: session changed before sessions.create; retry the request";
+  const REASON = "The gateway was still setting up this task, so this message didn't run.";
+  /** The reason as the card draws it where Try again is offered, for markup. */
+  const OFFERED = `${REASON} Try again.`.replace("didn't", "didn&#x27;t");
+  const T0 = 1_795_000_000_000;
+  const BRIEF = "Read over the Saturday route and say what you would change. Reply in plain text.";
+  const briefRow = (runId: string, seq: number) => ({
+    role: "user",
+    content: BRIEF,
+    timestamp: T0 + seq,
+    provenance: {
+      kind: "inter_session",
+      sourceSessionKey: "agent:pip:route",
+      sourceTool: "sessions_spawn",
+    },
+    __openclaw: { id: `u-${seq}`, seq, senderId: "agent:pip", idempotencyKey: `${runId}:user` },
+  });
+  const failedRow = (runId: string, seq: number, said?: string) => ({
+    role: "custom",
+    customType: "run-failed-before-reply",
+    display: true,
+    timestamp: T0 + seq,
+    content: said
+      ? `Your request couldn't be completed: ${said}`
+      : "Your request couldn't be completed.",
+    __openclaw: { id: `c-${seq}`, seq, runId },
+  });
+  function transcriptOf(rows: unknown[], row?: Record<string, unknown>): Transcript {
+    const ctx = { raw: new RawTable(), sessionKey: KEY, now: T0 + 10_000 };
+    const runs = runsFromHistory(rows, null, ctx);
+    return {
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      items: mapHistory(rows),
+      runs: row ? settingUpByRow(runs, null, row) : runs,
+      error: null,
+      hasMore: false,
+    } as Transcript;
+  }
+  const card = (transcript: Transcript, runId: string) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", gatewayId: "gw" },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: transcript.runs.find((each) => each.id === runId)!,
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+
+  it("says the task was still being set up, with no way to change the model", () => {
+    expect(words(failed(SAID))).toBe(`The gateway couldn't run this message | ${REASON}`);
+    expect(words(failed("session changed before sessions.create; retry the request"))).toBe(
+      `The gateway couldn't run this message | ${REASON}`,
+    );
+    // Any other reason says what it says today.
+    expect(words(failed("model unavailable"))).toBe(
+      "The gateway couldn't run this message | Try again, or choose another model for this bot. | Change model",
+    );
+  });
+
+  it("the same class for an ordinary send, or in an unknown model's name, keeps today's card", () => {
+    expect(
+      words(
+        failed(
+          "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request",
+        ),
+      ),
+    ).toBe("The gateway couldn't run this message | The gateway's reason is under Details.");
+    expect(words(failed("Unknown model: acme/SessionMutationAuthorizationChangedError"))).toBe(
+      "The gateway couldn't run this message | The gateway doesn't know Otto's model. Choose another model. | Change model",
+    );
+  });
+
+  it("after a reload, from the task's row: the reason and Try again, no Change model, none of the gateway's words", () => {
+    const transcript = transcriptOf([briefRow("run-a", 1), failedRow("run-a", 2)], {
+      lastRunId: "run-a",
+      lastRunError: SAID,
+      status: "failed",
+    });
+    const html = card(transcript, "run-a");
+    expect(html).toContain("The gateway couldn&#x27;t run this message");
+    expect(html).toContain(OFFERED);
+    expect(html).toContain(">Try again</button>");
+    expect(html).not.toContain("Change model");
+    expect(html).not.toContain("choose another model");
+    expect(html).not.toContain("SessionMutationAuthorizationChangedError");
+    expect(html).not.toContain("session changed before");
+  });
+
+  it('with no Try again on offer, the reason ends without "Try again."', () => {
+    const row = { lastRunId: "run-a", lastRunError: SAID, status: "failed" };
+    // No brief in history, so nothing to send; and a message that went to another gateway.
+    const noBrief = transcriptOf([failedRow("run-a", 2)], row);
+    const withBrief = transcriptOf([briefRow("run-a", 1), failedRow("run-a", 2)], row);
+    const elsewhere = {
+      ...withBrief,
+      runs: withBrief.runs.map((run) => ({ ...run, retryGatewayChanged: true })),
+    } as Transcript;
+    for (const transcript of [noBrief, elsewhere]) {
+      const html = card(transcript, "run-a");
+      expect(html).toContain(`${REASON.replace("didn't", "didn&#x27;t")}<`);
+      expect(html).not.toContain("Try again");
+      expect(html).not.toContain("Change model");
+    }
+  });
+
+  it("a second such failure says the same, and never that sending again is unlikely to help", () => {
+    const rows = (said: string) => [
+      briefRow("run-a", 1),
+      failedRow("run-a", 2, said),
+      {
+        ...briefRow("run-b", 3),
+        provenance: undefined,
+        __openclaw: { id: "u-3", seq: 3, idempotencyKey: "run-b:user" },
+      },
+      failedRow("run-b", 4, said),
+    ];
+    const twice = card(transcriptOf(rows(SAID)), "run-b");
+    expect(twice).toContain(OFFERED);
+    expect(twice).toContain(">Try again</button>");
+    expect(twice).not.toContain("previous attempt");
+    expect(twice).not.toContain("Change model");
+    expect(twice).not.toContain("hoose another model");
+    // Another reason, twice, says what it says today.
+    const other = card(transcriptOf(rows("Error: model unavailable")), "run-b");
+    expect(other).toContain(
+      "This happened on the previous attempt too. Sending again is unlikely to help.",
+    );
+    expect(other).toContain("Choose another model for this bot.");
+    expect(other).toContain("Change model");
+  });
+});
+
+describe("a passing fault of the gateway's own is never blamed on the model", () => {
+  // The Codex plugin's `ProcessInspectionError` (OpenClaw 2026.11.10), as the gateway reports a
+  // turn it failed before reply.
+  const UNAVAILABLE =
+    "Embedded agent failed before reply: Cannot inspect Codex processes. Process identity is unavailable or invalid. Check /proc on Linux or native process inspection on macOS, then retry.";
+  const PERMISSION =
+    "Embedded agent failed before reply: Cannot inspect Codex processes. Check process inspection permissions (/proc on Linux, native process inspection on macOS), then retry.";
+  const sent = (id: string, status: OutgoingMessage["status"]): OutgoingMessage => ({
+    id,
+    text: "Check the disk.",
+    mode: "new",
+    status,
+    runId: id,
+    messageSeq: null,
+    leftAt: NOW,
+    createdAt: NOW,
+    error: null,
+    attachments: [],
+  });
+  /** This device's message `run-1`, failed with `said`, and what else its outbox holds. */
+  const transcriptOf = (said: string, outbox: OutgoingMessage[] = []): Transcript =>
+    ({
+      ...emptyActivity,
+      sessionKey: KEY,
+      status: "ready",
+      runs: [failed(said, { messageId: "run-1", requestId: "req-1" })],
+      outbox: [sent("run-1", "sent"), ...outbox],
+      items: [],
+      error: null,
+      hasMore: false,
+    }) as unknown as Transcript;
+  const card = (transcript: Transcript) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          getState: () => ({
+            ...initialState,
+            connection: { ...initialState.connection, status: "connected", gatewayId: "gw" },
+          }),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run: transcript.runs.find((each) => each.id === "run-1")!,
+          bot: { id: "otto", name: "Otto" } as Bot,
+          transcript,
+          taskKey: KEY,
+        }),
+      }),
+    );
+  const retry = notRunRetryKey(KEY, "run-1");
+
+  it("says the gateway had a passing fault, with Try again, Details and Copy request ID, and no model", () => {
+    expect(words(failed(UNAVAILABLE))).toBe(
+      "The gateway couldn't run this message | The gateway had a passing fault, so this message didn't run.",
+    );
+    const html = card(transcriptOf(UNAVAILABLE));
+    expect(html).toContain(
+      "The gateway had a passing fault, so this message didn&#x27;t run. Try again.",
+    );
+    expect(html).toContain(">Try again</button>");
+    expect(html).toContain(">Copy request ID</button>");
+    expect(html).toContain(">Details</button>");
+    expect(html).not.toContain("odel");
+  });
+
+  it("no card while its send again is on its way or in history; the card when that send failed to go", () => {
+    expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(UNAVAILABLE, [sent(retry, "sent")]))).toBe("");
+    // Its own message in history speaks for it now, its run failed or not; its run alone doesn't.
+    const recorded = transcriptOf(UNAVAILABLE);
+    const runOnly = {
+      ...recorded,
+      runs: [...recorded.runs, { ...failed(UNAVAILABLE), id: retry, messageId: retry }],
+    };
+    expect(card(runOnly)).toContain("passing fault");
+    const row = {
+      id: "u-again:0",
+      role: "user",
+      timestamp: NOW,
+      blocks: [{ kind: "text", text: "Check the disk." }],
+      model: null,
+      idempotencyKey: `${retry}:user`,
+    } as Transcript["items"][number];
+    expect(card({ ...runOnly, items: [row] })).toBe("");
+    for (const status of ["failed", "unknown", "not-sent", "cancelled"] as const)
+      expect(card(transcriptOf(UNAVAILABLE, [sent(retry, status)]))).toContain("passing fault");
+    // Any message the gateway couldn't run gives way to its Try again's send the same way.
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "sending")]))).toBe("");
+    expect(card(transcriptOf(PERMISSION, [sent(retry, "failed")]))).toContain(
+      ">Try again</button>",
+    );
+  });
+
+  it("a second passing fault says the same, never that sending again is unlikely to help", () => {
+    const first = { ...failed(UNAVAILABLE), id: "run-0", messageId: "run-0", startedAt: NOW - 1 };
+    const transcript = transcriptOf(UNAVAILABLE);
+    const html = card({ ...transcript, runs: [first, ...transcript.runs] });
+    expect(html).toContain(">Try again</button>");
+    expect(html).not.toContain("previous attempt");
+    expect(html).not.toContain("odel");
+  });
+
+  it("a gateway that may not inspect its Codex processes says so, and points at no model", () => {
+    expect(words(failed(PERMISSION))).toBe(
+      "The gateway couldn't run this message | The gateway isn't allowed to inspect its own Codex processes, so this message didn't run.",
+    );
+    const html = card(transcriptOf(PERMISSION));
+    expect(html).toContain(">Details</button>");
+    expect(html).not.toContain("passing fault");
+    expect(html).not.toContain("odel");
   });
 });

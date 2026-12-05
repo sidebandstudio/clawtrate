@@ -118,8 +118,11 @@ export function returnOffset(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   maxScroll: number,
+  coveredTop = 0,
 ): number | null {
-  return state === null || place === null ? null : offsetFor(place, rows, maxScroll);
+  if (state === null || place === null) return null;
+  const visible = offsetFor(place, rows, maxScroll + coveredTop);
+  return visible === null ? null : Math.max(0, visible - coveredTop);
 }
 
 /**
@@ -133,6 +136,23 @@ export function keptPlace(
   place: ReadingPlace | null,
   rows: readonly RowBox[],
   scrollY: number,
+  coveredTop = 0,
 ): ReadingPlace | null {
-  return state !== null ? place : readingPlace(rows, scrollY);
+  return state !== null ? place : readingPlace(rows, scrollY > 0 ? scrollY + coveredTop : scrollY);
+}
+
+/**
+ * The smallest scroll that shows a row whole between the band over the top of the view and its
+ * foot, `gap` clear of each (search.md §9: a message opened from Search). A row already in view
+ * stays put; one taller than the room left shows from its top.
+ */
+export function revealOffset(
+  row: { y: number; height: number },
+  at: { scrollY: number; view: number; content: number; band: number; gap: number },
+): number {
+  const { scrollY, view, content, band, gap } = at;
+  const top = row.y - band - gap;
+  const bottom = row.y + row.height + gap - view;
+  const y = top < scrollY ? top : bottom > scrollY ? Math.min(bottom, top) : scrollY;
+  return Math.max(0, Math.min(Math.max(0, content - view), y));
 }

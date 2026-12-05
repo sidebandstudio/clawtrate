@@ -18,6 +18,7 @@ import {
   modelWords,
   restartWords,
   useModelsSection,
+  defaultModelName,
 } from "../src/bots/ModelsSection.tsx";
 
 const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
@@ -290,5 +291,82 @@ describe("F-569: Settings › Models", () => {
     expect(html).toContain("Changing the models needs admin access.");
     // Nothing that looks pressable is shown for what can't be changed.
     expect(html).not.toContain(">Remove<");
+  });
+
+  it("a backup list OpenClaw takes from a file or a variable is read-only up front, its source behind an i", () => {
+    const shown = (
+      backupsFrom: NonNullable<NonNullable<AccountsState["defaults"]>["backupsFrom"]>,
+    ) => render({ ...accounts, defaults: { ...accounts.defaults!, backupsFrom } });
+    const file = shown({ kind: "file", from: "backups.json5" });
+    expect(file).toContain(
+      "These backups can&#x27;t be changed here: OpenClaw&#x27;s settings include another file.",
+    );
+    expect(file).toContain('aria-label="About where these backups come from"');
+    // Closed, the "i" is its label alone: the name is read only once the card is open.
+    expect(file).not.toContain('aria-describedby="models-backups-from"');
+    expect(file).toContain(
+      '<p class="info-tip-card" id="models-backups-from" role="note" hidden="">Included file: backups.json5</p>',
+    );
+    // The list is shown, with nothing to change it by.
+    expect(file).toContain("Globex One, Globex");
+    expect(file).not.toContain(">Remove<");
+    expect(file).not.toContain('aria-label="Add a backup model"');
+    const variable = shown({ kind: "variable", from: "BACKUP_LIST" });
+    expect(variable).toContain(
+      "These backups can&#x27;t be changed here: OpenClaw fills them in from a variable.",
+    );
+    expect(variable).toContain(">Variable: BACKUP_LIST</p>");
+    expect(variable).not.toContain(">Remove<");
+    expect(variable).not.toContain('aria-label="Add a backup model"');
+    // An included file with no plain name to say: the line alone, no "i".
+    const unnamed = shown({ kind: "file", from: null });
+    expect(unnamed).toContain("OpenClaw&#x27;s settings include another file.");
+    expect(unnamed).not.toContain("models-backups-from");
+    expect(unnamed).not.toContain(">Remove<");
+    const other = shown({ kind: "other", from: null });
+    expect(other).toContain(
+      "These backups can&#x27;t be changed here: OpenClaw&#x27;s settings don&#x27;t write them as a list.",
+    );
+    expect(other).not.toContain("About where these backups come from");
+    expect(other).not.toContain(">Remove<");
+    // A list written in the config itself is unchanged.
+    const ordinary = render(accounts);
+    expect(ordinary).not.toContain("can&#x27;t be changed here");
+    expect(ordinary).not.toContain("models-backups-from");
+    expect(ordinary).toContain(">Remove<");
+    expect(ordinary).toContain('aria-label="Add a backup model"');
+  });
+
+  it("offers no Remove for a backup longer than the bridge takes", () => {
+    const long = `acme/${"x".repeat(600)}`;
+    const html = render({
+      ...accounts,
+      defaults: { ...accounts.defaults!, fallbacks: ["globex/one@globex:team", long] },
+    });
+    expect(html).toContain('aria-label="Remove Globex One, Globex from the backups"');
+    expect(html.match(/>Remove</g)).toHaveLength(1);
+  });
+});
+
+describe("Accounts' Default model row", () => {
+  it("is the model's name with its account's label, and never an id, visible or spoken", () => {
+    expect(defaultModelName(accounts)).toBe("Swift 1, on Work");
+    // The same account with no label: its provider, not "acme:work".
+    const unlabeled = {
+      ...accounts,
+      accounts: accounts.accounts.map((each) =>
+        each.id === "acme:work" ? { ...each, label: null } : each,
+      ),
+    };
+    expect(defaultModelName(unlabeled)).toBe("Swift 1, Acme");
+    expect(defaultModelName(unlabeled)).not.toContain("acme:work");
+    // A model the catalog doesn't know is named by its model, still without the account's id.
+    expect(
+      defaultModelName({
+        ...accounts,
+        defaults: { ...accounts.defaults!, primary: "initech/unlisted@initech:lab" },
+      }) ?? "",
+    ).not.toContain("initech:lab");
+    expect(defaultModelName({ ...accounts, defaults: null })).toBeNull();
   });
 });

@@ -59,6 +59,59 @@ async function view(bot: string, provider: string) {
   return status.providers?.find((each) => each.provider === provider);
 }
 
+/**
+ * The timing of #1008's two sightings, on purpose: refreshing status reads of bots other than
+ * main, as an accounts load sends them, kept out back to back until the gateway refuses one as
+ * superseded (an account was saved under it), then no more. `stop()` ends them and says how many
+ * were refused so. The gateway doesn't refuse every time a save lands under a read, so a run
+ * says which it met; what the sheet shows is checked against the host's result either way.
+ */
+function readsUnderTheSave(bots: string[]) {
+  let refused = 0;
+  let stopped = false;
+  const loops = bots.map(async (bot) => {
+    while (!stopped && refused === 0) {
+      await admin.request("models.authStatus", { agentId: bot, refresh: true }).catch((error) => {
+        if (/superseded/.test(String(error))) refused += 1;
+      });
+    }
+  });
+  return {
+    stop: async () => {
+      stopped = true;
+      await Promise.all(loops);
+      return refused;
+    },
+  };
+}
+
+/** Where the last sign-in the host published a result for landed, as the host said (#1008). */
+function lastLanded(): string | null {
+  for (let n = frames.length - 1; n >= 0; n -= 1) {
+    if (!frames[n]!.includes('"landed"')) continue;
+    const state = (JSON.parse(frames[n]!) as { state?: Json }).state;
+    const signIn = (state?.accounts as Json | undefined)?.signIn as Json | null | undefined;
+    const result = signIn?.result as Json | null | undefined;
+    if (result) return (result.landed as string | null) ?? null;
+  }
+  return null;
+}
+
+/**
+ * The line that says where it landed, as the host's result has it: none when the other bot's
+ * read was refused to the end (`unknown`), else `expected`. Says which, for the run's record.
+ */
+async function landedSaid(settings: ReturnType<typeof dialog>, refused: number, expected: RegExp) {
+  const landed = lastLanded();
+  test.info().annotations.push({
+    type: "#1008",
+    description: `reads refused under the save: ${refused}; landed: ${landed}`,
+  });
+  if (landed === "unknown") await expect(settings.getByTestId("landed")).toHaveCount(0);
+  else await expect(settings.getByTestId("landed")).toHaveText(expected);
+  return landed;
+}
+
 async function scripted<T = Json>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${providerUrl}${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -183,6 +236,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 
 test.afterAll(async () => {
   await admin?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });
@@ -199,6 +253,7 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await expect(account.getByText("Choose the account Second runs on.")).toBeVisible();
@@ -251,7 +306,17 @@ test("F-034 F-472: New bot asks for admin access, then creates a bot on the seco
   expect(requests.every((each) => each.account === "acme:home")).toBe(true);
 });
 
-test("F-037: Edit picture saves a new creature on the gateway with agents.update, and it reads back", async () => {
+test("F-037: Edit picture saves a new creature in the bot's settings only, its IDENTITY.md byte for byte as it was, and it reads back", async () => {
+  // The bot keeps an IDENTITY.md written its own way: a name of its own, CRLF and a byte-order mark.
+  await admin.request("agents.files.set", {
+    agentId: "second",
+    name: "IDENTITY.md",
+    content:
+      "\ufeff# IDENTITY.md - Who Am I?\r\n\r\n- **Name:** Vale\r\n- **Creature:** a lantern moth\r\n" +
+      "- **Theme:** dusk\r\n\r\nI wrote this myself. Keep it.\r\n",
+  });
+  const file = await workspaceFile("second", "IDENTITY.md");
+  const identity = entry(await config(), "second")!.identity as Json;
   // The bot just created is open; its picture in the Work pane opens Edit picture on admin.
   await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("button", { name: "Change Second's picture" }).click();
@@ -261,9 +326,10 @@ test("F-037: Edit picture saves a new creature on the gateway with agents.update
   await edit.getByRole("radio", { name: "Reach" }).click();
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit).toHaveCount(0, { timeout: 30_000 });
-  const kept = String(
-    (entry(await config(), "second")!.identity as Json | undefined)?.avatar ?? "",
-  );
+  expect(await workspaceFile("second", "IDENTITY.md")).toEqual(file);
+  const after = entry(await config(), "second")!.identity as Json;
+  expect({ ...after, avatar: null }).toEqual({ ...identity, avatar: null });
+  const kept = String(after.avatar ?? "");
   expect(choiceFromPicture(kept)).toEqual({
     family: "lantern",
     body: "round",
@@ -279,6 +345,7 @@ test("F-472: a bot created with Let the gateway choose is stored with no account
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await create.getByRole("textbox", { name: "Name" }).fill("Chooser");
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   const choose = account.getByRole("radio", { name: /^Let the gateway choose/ });
@@ -362,6 +429,7 @@ test("F-520: a bot made in New bot starts as itself: no first-run sequence, its 
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();
@@ -444,10 +512,11 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
   await page.keyboard.press("ControlOrMeta+n");
   const create = dialog("New bot");
   await expect(create.getByRole("textbox", { name: "Name" })).toBeFocused();
-  // A picture, as most bots made in New bot have: the gateway would copy it into the file.
+  // A picture, as most bots made in New bot have: a rename must not copy it into the file.
   await create.getByRole("radio", { name: "Shellfolk" }).click();
   await create.getByRole("radio", { name: "Turret" }).click();
   await create.getByRole("radio", { name: "Sky" }).click();
+  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await create.getByRole("button", { name: "Next" }).click();
   const account = dialog("Account");
   await account.getByRole("radio", { name: /^Let the gateway choose/ }).click();
@@ -475,7 +544,8 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
       platform: process.platform,
     },
   });
-  // Every request the second client sends, by method: it must never send a rename.
+  // Every request the second client sends, by method: it must never send a rename (the file's
+  // save or the settings' patch), nor `agents.update`, which rewrote the whole file.
   const secondSent: string[] = [];
   const second = new ClawtrateClient(
     {
@@ -497,7 +567,10 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     },
     { allowGatewayUrl: (url) => url === connection.url },
   );
-  const renames = () => secondSent.filter((method) => method === "agents.update");
+  const renames = () =>
+    secondSent.filter((method) =>
+      ["agents.update", "agents.files.set", "config.patch"].includes(method),
+    );
   // Each name check the second client begins, with its run's tag: the last one is waited for.
   const names = second["botNames"];
   const checks: Array<{ run: string | null; done: Promise<void> }> = [];
@@ -543,13 +616,22 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     };
     await field.fill("can i name u");
     await field.press("Enter");
-    await expect(transcript.getByText("It has no reply written for:")).toBeVisible({
+    // Its own reply, after the one to New bot's setup message: that one can be on screen already.
+    await expect(transcript.getByText("It has no reply written for:")).toHaveCount(2, {
       timeout: 60_000,
     });
     await expect(page.getByRole("button", { name: "Stop New bot" })).toHaveCount(0, {
       timeout: 60_000,
     });
 
+    // The bot's file as New bot made it: each change below may differ from it only in the Name.
+    const made = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
+    const madeName = /^- \*\*Name:\*\* New bot$/m;
+    expect(made).toMatch(madeName);
+    const names = async () => {
+      const each = entry(await config(), "new-bot")!;
+      return { name: each.name, identity: ((each.identity ?? {}) as Json).name };
+    };
     // Renamed at once, and Undo is offered. The scripted bot reads its IDENTITY.md before it
     // edits it, and a read of that file counts as reading a file: the line is the bot's own.
     await field.fill("#take-name Johnny");
@@ -558,11 +640,11 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
       "New bot renamed itself to Johnny after reading a file",
       { timeout: 60_000 },
     );
-    expect(await identity()).toBe("Johnny");
+    expect(await names()).toEqual({ name: "Johnny", identity: "Johnny" });
+    // The file is the bot's own edit of its Name line, nothing more: no picture copied in, no
+    // Theme or Emoji from the settings.
     const file = String((await workspaceFile("new-bot", "IDENTITY.md")).content);
-    expect(file).toMatch(/^- Name: Johnny$/m);
-    // The gateway wrote the picture into the file with the name; Clawtrate took it out again.
-    expect(file).not.toMatch(/^- Avatar:/m);
+    expect(file).toBe(made.replace(madeName, "- **Name:** Johnny"));
     expect(await picture()).toEqual(chosen);
     await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
     // The second client shows the first one's change, and made none of its own.
@@ -579,7 +661,10 @@ test("F-552: a bot made in New bot takes a name in the chat and is renamed at on
     // lists it.
     await line.getByRole("button", { name: "Undo: back to New bot" }).click();
     await expect(line.getByRole("status")).toHaveText("Back to New bot.", { timeout: 30_000 });
-    expect(await identity()).toBe("New bot");
+    expect(await names()).toEqual({ name: "New bot", identity: "New bot" });
+    // Undo put the Name back in the file's own line, every other byte as it was.
+    expect(String((await workspaceFile("new-bot", "IDENTITY.md")).content)).toBe(made);
+    expect(await picture()).toEqual(chosen);
     await expect.poll(() => second.state.botNames?.[0]?.status, { timeout: 30_000 }).toBe("undone");
     // A fresh request for the same name is a new edit: applied again, with its line.
     await field.fill("#take-name Johnny");
@@ -705,14 +790,54 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
     account: "browse",
   });
   await paste.fill(answered.code);
-  await settings.getByRole("button", { name: "Continue" }).click();
-  await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(settings.getByTestId("landed")).toContainText("Every bot can use it");
-  expect(
-    (await view("otto", "acme"))?.profiles.find((p) => p.profileId === "acme:browse")?.source,
-  ).toBe("inherited");
+  // Answered while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Continue" }).click();
+    await expect(settings.getByRole("heading", { name: "Connected to Acme" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
+  // Said only when known, and then true: another bot's refreshed view lists it as inherited.
+  // This check's own read can meet the same refusal, which on 2026.11.11 and later can last minutes
+  // (#1292): asked again until the gateway answers. If it never does, only that refusal may stand.
+  if ((await landedSaid(settings, refused, /^Every bot can use it/)) !== "unknown") {
+    // Answers kept apart from refusals: a later refusal never hides an earlier answer.
+    const answers: Array<string | undefined> = [];
+    const errors: string[] = [];
+    let refusals = 0;
+    await expect
+      .poll(
+        async () =>
+          await view("otto", "acme").then(
+            (each) => {
+              const source = each?.profiles.find((p) => p.profileId === "acme:browse")?.source;
+              answers.push(source);
+              return source;
+            },
+            (error: unknown) => {
+              if (/superseded/.test(String(error))) refusals += 1;
+              else errors.push(String(error));
+              return undefined;
+            },
+          ),
+        { timeout: 45_000, intervals: [1_000, 2_000, 4_000, 8_000] },
+      )
+      .toBe("inherited")
+      .catch(() => {
+        // Only when every read that completed was refused as superseded.
+        expect({ answers, errors }, "otto's view, or only the gateway's lasting refusal").toEqual({
+          answers: [],
+          errors: [],
+        });
+        expect(refusals).toBeGreaterThan(0);
+        test.info().annotations.push({ type: "#1008", description: "otto's view stayed refused" });
+      });
+  }
   // The pasted code went to the gateway; the host sent none of it back.
   expect(frames.some((frame) => frame.includes(answered.code))).toBe(false);
   await settings.getByRole("textbox", { name: "Label" }).fill("Browse");
@@ -735,11 +860,20 @@ test("F-474 F-475: an API key typed into the key path reaches the gateway once a
   await expect(settings.getByText(/This replaces the Acme key/)).toHaveCount(0);
   const field = settings.getByTestId("api-key");
   await field.fill(TYPED_KEY);
-  await settings.getByRole("button", { name: "Save key" }).click();
-  await expect(field).toHaveCount(0, { timeout: 30_000 });
-  await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
-    timeout: 30_000,
-  });
+  // Saved while other bots' refreshing reads are out (#1008): main's own read confirms it.
+  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
+  let refused: number;
+  try {
+    await settings.getByRole("button", { name: "Save key" }).click();
+    await expect(field).toHaveCount(0, { timeout: 30_000 });
+    await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
+      timeout: 30_000,
+    });
+  } finally {
+    // Whatever threw above, the reads end here, not in teardown.
+    refused = await reads.stop();
+  }
+  await landedSaid(settings, refused, /^Every bot can use it/);
   expect(
     (await view("main", "acme"))?.profiles.find((p) => p.profileId === "acme:typed")?.type,
   ).toBe("api_key");
@@ -759,9 +893,13 @@ test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
   const settings = await connectFromSettings();
   await settings.getByRole("button", { name: "Connect an account" }).first().click();
   const tiles = settings.getByRole("list", { name: "Providers" }).getByRole("button");
-  await expect(tiles.nth(0)).toHaveText(/^OpenAI/);
-  await expect(tiles.nth(1)).toHaveText(/^Claude.*API key.*Billed per token/s);
-  await tiles.nth(1).click();
+  // A key alone is billed per token: Claude's tile waits behind Show more, after the plans.
+  await expect(tiles.filter({ hasText: /^Claude/ })).toHaveCount(0);
+  await settings.getByRole("button", { name: "Show more" }).click();
+  // One grey line: connected, or else billed per token.
+  const claude = tiles.filter({ hasText: /^Claude\s*(Connected|Billed per token)$/ });
+  await expect(claude).toHaveCount(1);
+  await claude.click();
   await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
   await expect(settings.getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
   await expect(settings.getByTestId("api-key")).toHaveValue("");

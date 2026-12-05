@@ -1,0 +1,726 @@
+import {
+  INSTRUCTION_FILES,
+  ROOT_MEMORY,
+  READ_SCOPE,
+  formatModelRef,
+  parseModelRef,
+  scopeSatisfied,
+  sameStamp,
+  type Bot,
+  type ClawtrateState,
+  type GatewayStamp,
+  type InstructionFile,
+  type UsagePeriod,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
+import { fullDate } from "../../../../packages/ui/src/format.ts";
+import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
+import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ProfileEffort } from "../components/ProfileEffort.tsx";
+import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
+import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
+import { BotJob } from "../components/BotJob.tsx";
+import { ChevronIcon } from "../components/icons.tsx";
+import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
+import { BackButton } from "../components/Top.tsx";
+import { Button, Txt } from "../components/ui.tsx";
+import { sameRoutineGateway } from "../navigation.ts";
+import {
+  profileConnection,
+  profileIssue,
+  profileWords,
+  type createProfileReader,
+} from "../profile-read.ts";
+import { useRuntime } from "../runtime.ts";
+import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { Usage } from "./Usage.tsx";
+
+type Readers = ReturnType<typeof createProfileReader>;
+type Detail =
+  | { kind: "instruction"; name: InstructionFile }
+  | { kind: "memory"; path: string }
+  | { kind: "skill"; key: string };
+
+const edges = ["top", "left", "right", "bottom"] as const;
+const gap = S["space-3"];
+
+function Header({
+  title,
+  back,
+  onBack,
+  active = true,
+}: {
+  title: string;
+  back: string;
+  onBack: () => void;
+  active?: boolean;
+}) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
+      <BackButton label={back} onPress={onBack} />
+      <View style={{ flex: 1 }}>
+        <Title text={title} active={active} />
+      </View>
+    </View>
+  );
+}
+
+function Title({ text, active }: { text: string; active: boolean }) {
+  const heading = useRef<ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (active && heading.current)
+      AccessibilityInfo.sendAccessibilityEvent(heading.current, "focus");
+  }, [active, text]);
+  return (
+    <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
+      <Txt size={TOUCH.bodyText} weight="strong">
+        {text}
+      </Txt>
+    </View>
+  );
+}
+
+function Row({
+  name,
+  detail,
+  id,
+  onPress,
+}: {
+  name: string;
+  detail?: string;
+  id?: string;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      testID={id}
+      accessibilityRole="button"
+      accessibilityLabel={detail ? `${name}, ${detail}` : name}
+      onPress={() => onPress()}
+      style={({ pressed }) => ({
+        minHeight: TOUCH.taskRow,
+        flexDirection: "row",
+        alignItems: "center",
+        gap,
+        padding: gap,
+        borderRadius: S["radius-md"],
+        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+      })}
+    >
+      <View style={{ flex: 1 }}>
+        <Txt weight="medium">{name}</Txt>
+        {!!detail && <Txt color="text-muted">{detail}</Txt>}
+      </View>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <ChevronIcon color={c["text-muted"]} />
+      </View>
+    </Pressable>
+  );
+}
+
+function Section({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
+        {name}
+      </Txt>
+      {children}
+    </View>
+  );
+}
+
+function Problem({
+  text,
+  retry,
+  retryId,
+}: {
+  text: string;
+  retry: () => void;
+  retryId?: string | undefined;
+}) {
+  return (
+    <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+      <Txt accessibilityRole="alert" color="text-muted">
+        {text}
+      </Txt>
+      <Button
+        {...(retryId && { testID: retryId })}
+        label="Try again"
+        onPress={retry}
+        style={{ minHeight: TOUCH.taskRow }}
+      />
+    </View>
+  );
+}
+
+function Result<T>({
+  result,
+  subject,
+  retry,
+  retryId,
+  children,
+}: {
+  result: Read<T>;
+  subject: string;
+  retry: () => void;
+  retryId?: string;
+  children: (value: T) => ReactNode;
+}) {
+  if (result.status === "loading") return <Txt color="text-muted">Loading {subject}…</Txt>;
+  if (result.status === "error")
+    return <Problem text={profileIssue(result.error, subject)} retry={retry} retryId={retryId} />;
+  return children(result.value);
+}
+
+function Document({ text }: { text: string }) {
+  return (
+    <Txt selectable testID="profile-document">
+      {text.trim() ? text : "This file is empty."}
+    </Txt>
+  );
+}
+
+type Props = {
+  bot: Bot;
+  state: ClawtrateState;
+  stamp: GatewayStamp;
+  left: number;
+  reader: Readers;
+  visible: boolean;
+  backLabel?: string;
+  preview: ReactNode;
+  onPreview?: ((reveal: BackReveal | null) => void) | undefined;
+  onBack: () => void;
+  onRoutines: () => void;
+  onUsage: () => void;
+  onFiles: () => void;
+};
+
+export function BotProfile({
+  bot,
+  state,
+  stamp,
+  left,
+  reader,
+  visible,
+  backLabel,
+  preview,
+  onPreview,
+  onBack,
+  onRoutines,
+  onUsage,
+  onFiles,
+}: Props) {
+  const runtime = useRuntime();
+  const { client, send } = runtime;
+  const { c } = useTheme();
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [reveal, setReveal] = useState<BackReveal | null>(null);
+  const [pull, setPull] = useState(false);
+  const at = profileConnection(state, stamp, bot.id);
+  const scope = at === null ? null : JSON.stringify([stamp.target, stamp.gatewayId, at, bot.id]);
+  const current = () => at !== null && profileConnection(client.store.get(), stamp, bot.id) === at;
+  const ask = <T,>(slot: string, load: () => Promise<T>, key = scope!) =>
+    reader(slot, key, current, load);
+  const [identity, retryIdentity] = useKeyedRead(scope, () =>
+    ask("identity", () => client.refreshProfileBot(bot.id, stamp)),
+  );
+  const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model]);
+  const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
+    ask("settings", () => client.readProfileSettings(bot.id, stamp), settingsKey!),
+  );
+  const [agents, retryAgents] = useKeyedRead(scope, () =>
+    ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
+  );
+  const [soul, retrySoul] = useKeyedRead(scope, () =>
+    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md")),
+  );
+  const [memory, retryMemory] = useKeyedRead(scope, () =>
+    ask("memory", () => send({ type: "listMemory", botId: bot.id })),
+  );
+  const [roots, retryRoots] = useKeyedRead(scope, () =>
+    ask("roots", () =>
+      Promise.all(
+        ROOT_MEMORY.map(async (path) => {
+          try {
+            const file = await send({ type: "readMemory", botId: bot.id, path });
+            return { path, file, error: false } as const;
+          } catch {
+            return { path, file: null, error: true } as const;
+          }
+        }),
+      ),
+    ),
+  );
+  const [skills, retrySkills] = useKeyedRead(scope, () =>
+    ask("skills", () => client.readProfileSkills(bot.id, stamp)),
+  );
+
+  const memoryPath = detail?.kind === "memory" ? detail.path : null;
+  const isRoot = ROOT_MEMORY.some((path) => path === memoryPath);
+  const root = roots.status === "ready" && roots.value.find((row) => row.path === memoryPath);
+  const noteKey =
+    scope !== null && memoryPath !== null && !isRoot ? JSON.stringify([scope, memoryPath]) : null;
+  const [note, retryNote] = useKeyedRead(noteKey, () =>
+    ask("note", () => send({ type: "readMemory", botId: bot.id, path: memoryPath! }), noteKey!),
+  );
+  const skill =
+    detail?.kind === "skill" && skills.status === "ready"
+      ? skills.value.rows.find((row) => row.key === detail.key)
+      : null;
+  const skillKey =
+    scope !== null && skill && (skill.path || skill.hasCard)
+      ? JSON.stringify([scope, skill.key, skill.path, skill.hasCard])
+      : null;
+  const [card, retryCard] = useKeyedRead(skillKey, () =>
+    ask(
+      "skill-card",
+      () =>
+        skill!.hasCard
+          ? client.readProfileSkillCard(bot.id, stamp, skill!.key)
+          : client.readProfileSkillFile(bot.id, stamp, skill!.path!),
+      skillKey!,
+    ),
+  );
+
+  const loading = [identity, settings, agents, soul, memory, roots, skills].some(
+    (read) => read.status === "loading",
+  );
+  if (pull && (!loading || at === null)) setPull(false);
+  const refresh = () => {
+    if (at === null || loading) return;
+    setPull(true);
+    for (const retry of [
+      retryIdentity,
+      retrySettings,
+      retryAgents,
+      retrySoul,
+      retryMemory,
+      retryRoots,
+      retrySkills,
+    ])
+      retry();
+  };
+  const clean = (text: string, cut = false) => profileWords({ text, cut }, runtime);
+  const cleanValue = (value: Parameters<typeof profileWords>[0]) => profileWords(value, runtime);
+  const name = clean(bot.name, bot.cut?.includes("name"));
+  const label = bot.theme ? clean(bot.theme, bot.cut?.includes("theme")) : null;
+  const model = bot.model ? clean(bot.model, bot.cut?.includes("model")) : null;
+  const connection = state.connection;
+  const roster = botListStamp(connection, state.discovery);
+  const jobScope = roster && scopeSatisfied(connection.scopes, READ_SCOPE) ? scope : null;
+  // The unsent picture belongs to this profile visit. A new socket must still confirm
+  // admin access and read the bot list before the editor can send anything.
+  const keepEditor =
+    visible &&
+    detail === null &&
+    sameRoutineGateway(stamp, connection) &&
+    (connection.status === "reconnecting" ||
+      connection.status === "connecting" ||
+      (connection.status === "connected" && connection.canAdmin));
+  const identityStamp =
+    visible && detail === null && scope !== null && connection.canAdmin ? roster : null;
+  const configuredModel =
+    settings.status === "ready" && settings.value.hasOwnModel && !settings.value.model.cut
+      ? parseModelRef(settings.value.model.text)
+      : null;
+  // agents.list can omit the account suffix config.get keeps for the same model.
+  const effortModel =
+    configuredModel &&
+    !bot.cut?.includes("model") &&
+    (!bot.model ||
+      bot.model === formatModelRef(configuredModel) ||
+      bot.model === `${configuredModel.provider}/${configuredModel.model}`)
+      ? configuredModel
+      : null;
+  const profileModel =
+    effortModel ??
+    parseModelRef(
+      bot.model ??
+        (settings.status === "ready" && !settings.value.model.cut
+          ? settings.value.model.text
+          : null),
+    );
+  const modelKey = settingsKey && profileModel ? JSON.stringify([settingsKey, profileModel]) : null;
+  const [details, retryDetails] = useKeyedRead(modelKey, () =>
+    ask("profile-model", () => client.readProfileModel(bot.id, stamp, profileModel!), modelKey!),
+  );
+  const renameWarning = state.botNames?.find(
+    (line) =>
+      line.botId === bot.id &&
+      line.whose === "person" &&
+      ((line.status === "renamed" && line.to === bot.name) ||
+        (line.status === "failed" && line.from === bot.name)) &&
+      sameStamp(line.stamp, stamp),
+  )?.error;
+  const instruction = (file: InstructionFile) => (file === "AGENTS.md" ? agents : soul);
+  const retryInstruction = (file: InstructionFile) =>
+    file === "AGENTS.md" ? retryAgents : retrySoul;
+  const close = () => (detail ? setDetail(null) : onBack());
+  const detailTitle =
+    detail?.kind === "skill"
+      ? skill
+        ? cleanValue(skill.name)
+        : "Skill"
+      : detail?.kind === "memory"
+        ? clean(detail.path)
+        : detail?.name;
+  const content = { padding: S["space-4"], paddingBottom: S["space-8"], gap: S["space-4"] };
+  return (
+    <View style={{ flex: 1 }}>
+      <BackLayer shown={detail === null} reveal={detail ? reveal : null}>
+        <SwipeBack
+          page="profile"
+          left={left}
+          onBack={visible && !detail ? onBack : undefined}
+          preview={preview}
+          onPreview={onPreview}
+        >
+          <SafeAreaView
+            edges={edges}
+            style={{ flex: 1, backgroundColor: c.bg }}
+            testID="bot-profile"
+          >
+            <Header
+              title="Profile"
+              back={backLabel ?? `Back to ${name}'s tasks`}
+              onBack={onBack}
+              active={visible && detail === null}
+            />
+            <ScrollView
+              automaticallyAdjustKeyboardInsets
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={content}
+              refreshControl={
+                <RefreshControl refreshing={pull} onRefresh={refresh} tintColor={c["text-muted"]} />
+              }
+            >
+              <View style={{ gap: S["space-2"], alignItems: "flex-start" }}>
+                <ProfileIdentity
+                  key={keepEditor ? JSON.stringify([stamp.target, stamp.gatewayId, bot.id]) : null}
+                  bot={bot}
+                  name={name}
+                  label={label}
+                  shown={identityStamp}
+                />
+                {scope && renameWarning && (
+                  <Txt accessibilityRole="alert" testID="profile-rename-warning">
+                    {clean(renameWarning)}
+                  </Txt>
+                )}
+                {identity.status === "error" && (
+                  <Problem
+                    text={profileIssue(identity.error, "bot details")}
+                    retry={retryIdentity}
+                  />
+                )}
+              </View>
+              <BotJob
+                key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
+                active={visible && detail === null}
+                bot={bot}
+                connection={state.connection}
+                scope={jobScope}
+                load={() =>
+                  ask("job", async () => {
+                    const result = await send({ type: "readBotJob", botId: bot.id });
+                    if (!sameStamp(stamp, result.stamp))
+                      throw new Error("The bot profile's connection changed.");
+                    return result;
+                  })
+                }
+              />
+              <View style={{ gap: gap }}>
+                <Row name="Routines" onPress={onRoutines} id="profile-routines" />
+                <Row name="Usage" onPress={onUsage} id="profile-usage" />
+                <Row name="Files" onPress={onFiles} id="profile-files" />
+              </View>
+              <View style={{ gap: gap }}>
+                <Section name="Model">
+                  <Txt>
+                    {model ??
+                      (settings.status === "ready"
+                        ? cleanValue(settings.value.model) || "Not reported"
+                        : "Not reported")}
+                  </Txt>
+                </Section>
+                <Section name="Effort">
+                  {at !== null && (
+                    <Result
+                      result={settings}
+                      subject="effort"
+                      retry={retrySettings}
+                      retryId="profile-effort-retry"
+                    >
+                      {(value) => (
+                        <>
+                          <Txt testID="profile-effort-value">
+                            {value.effort.text
+                              ? levelWord(cleanValue(value.effort))
+                              : "Not reported"}
+                          </Txt>
+                          {identityStamp && effortModel && (
+                            <ProfileEffort
+                              key={JSON.stringify([settingsKey, effortModel])}
+                              bot={bot}
+                              shown={identityStamp}
+                              model={effortModel}
+                              effort={value.effort.cut ? null : value.effort.text}
+                              levels={
+                                details.status === "ready"
+                                  ? { status: "ready", value: [...new Set(details.value?.levels)] }
+                                  : details
+                              }
+                              retry={retryDetails}
+                              reread={retrySettings}
+                            />
+                          )}
+                        </>
+                      )}
+                    </Result>
+                  )}
+                </Section>
+                {settings.status === "ready" && (
+                  <ProfileFastMode
+                    key={settingsKey}
+                    botId={bot.id}
+                    shown={modelKey !== null && details.status === "loading" ? null : identityStamp}
+                    setting={settings.value}
+                    model={details.status === "ready" ? details.value : null}
+                  />
+                )}
+              </View>
+              {at === null ? (
+                <Txt color="text-muted">Not connected to the gateway.</Txt>
+              ) : (
+                <>
+                  <Section name="Instructions">
+                    {INSTRUCTION_FILES.map((file) => (
+                      <Result
+                        key={file}
+                        result={instruction(file)}
+                        subject={file}
+                        retry={retryInstruction(file)}
+                      >
+                        {(value) =>
+                          value === null ? (
+                            <Txt color="text-muted">No {file} file.</Txt>
+                          ) : (
+                            <Row
+                              id={`profile-${file}`}
+                              name={file}
+                              onPress={() => setDetail({ kind: "instruction", name: file })}
+                            />
+                          )
+                        }
+                      </Result>
+                    ))}
+                  </Section>
+                  <Section name="Memory">
+                    <Result result={roots} subject="memory files" retry={retryRoots}>
+                      {(files) =>
+                        files.map(({ path, file, error }) =>
+                          error ? (
+                            <Problem
+                              key={path}
+                              text={`Couldn't load ${path}.`}
+                              retry={retryRoots}
+                            />
+                          ) : (
+                            file?.hash && (
+                              <Row
+                                key={path}
+                                name={path}
+                                detail={fullDate(file.modifiedAt)}
+                                onPress={() => setDetail({ kind: "memory", path })}
+                              />
+                            )
+                          ),
+                        )
+                      }
+                    </Result>
+                    <Result result={memory} subject="notes" retry={retryMemory}>
+                      {(list) => (
+                        <>
+                          {list.notesError && (
+                            <Problem
+                              text={profileIssue(list.notesError, "notes")}
+                              retry={retryMemory}
+                            />
+                          )}
+                          {!list.notesError && list.files.length === 0 && (
+                            <Txt color="text-muted">No notes yet</Txt>
+                          )}
+                          {list.files.map(({ path, modifiedAt }) => (
+                            <Row
+                              key={path}
+                              name={clean(path)}
+                              detail={fullDate(modifiedAt)}
+                              onPress={() => setDetail({ kind: "memory", path })}
+                            />
+                          ))}
+                          {list.truncated && (
+                            <Txt color="text-muted">Some notes couldn't fit in this list.</Txt>
+                          )}
+                        </>
+                      )}
+                    </Result>
+                  </Section>
+                  <Section name="Skills">
+                    <Result result={skills} subject="skills" retry={retrySkills}>
+                      {({ rows, truncated }) => (
+                        <>
+                          {rows.length === 0 && <Txt color="text-muted">No skills</Txt>}
+                          {rows.map((row) => {
+                            const title = cleanValue(row.name);
+                            const description = cleanValue(row.description);
+                            const status =
+                              row.enabled === null
+                                ? "Status unavailable"
+                                : row.enabled
+                                  ? "On"
+                                  : "Off";
+                            return (
+                              <Row
+                                key={row.key}
+                                name={title}
+                                detail={[status, description].filter(Boolean).join(" · ")}
+                                onPress={() => setDetail({ kind: "skill", key: row.key })}
+                              />
+                            );
+                          })}
+                          {truncated && (
+                            <Txt color="text-muted">Some skills couldn't fit in this list.</Txt>
+                          )}
+                        </>
+                      )}
+                    </Result>
+                  </Section>
+                </>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        </SwipeBack>
+      </BackLayer>
+      {detail && detailTitle && (
+        <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
+          <SafeAreaView
+            edges={edges}
+            style={{ flex: 1, backgroundColor: c.bg }}
+            testID="profile-detail"
+          >
+            <View style={{ padding: gap, alignItems: "flex-start" }}>
+              <BackButton label="Back to profile" onPress={close} />
+            </View>
+            <ScrollView key={detailTitle} contentContainerStyle={content}>
+              <Title text={detailTitle} active={visible} />
+              {at === null ? (
+                <Txt color="text-muted">Not connected to the gateway.</Txt>
+              ) : (
+                <>
+                  {detail.kind === "instruction" && (
+                    <Result
+                      result={instruction(detail.name)}
+                      subject={detail.name}
+                      retry={retryInstruction(detail.name)}
+                    >
+                      {(value) =>
+                        value ? (
+                          <Document text={cleanValue(value)} />
+                        ) : (
+                          <Txt>This file is missing.</Txt>
+                        )
+                      }
+                    </Result>
+                  )}
+                  {detail.kind === "memory" &&
+                    (isRoot ? (
+                      <Result result={roots} subject="this file" retry={retryRoots}>
+                        {() =>
+                          root && root.file ? (
+                            <Document text={clean(root.file.content)} />
+                          ) : (
+                            <Problem text="Couldn't load this file." retry={retryRoots} />
+                          )
+                        }
+                      </Result>
+                    ) : (
+                      <Result result={note} subject="this note" retry={retryNote}>
+                        {(value) => <Document text={clean(value.content)} />}
+                      </Result>
+                    ))}
+                  {detail.kind === "skill" && !skill && (
+                    <Txt color="text-muted">This skill is unavailable.</Txt>
+                  )}
+                  {skill && (
+                    <>
+                      {skill.description.text && (
+                        <Section name="Use when…">
+                          <Txt>{cleanValue(skill.description)}</Txt>
+                        </Section>
+                      )}
+                      <Section name="Instructions">
+                        {skillKey !== null ? (
+                          <Result result={card} subject="these instructions" retry={retryCard}>
+                            {(value) => <Document text={cleanValue(value)} />}
+                          </Result>
+                        ) : (
+                          <Txt color="text-muted">
+                            The gateway doesn't include instructions for this skill.
+                          </Txt>
+                        )}
+                      </Section>
+                    </>
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        </SwipeBack>
+      )}
+    </View>
+  );
+}
+
+export function ProfileUsage({
+  bot,
+  state,
+  now,
+  onBack,
+  left,
+  onPreview,
+}: {
+  bot: Bot;
+  state: ClawtrateState;
+  now: number;
+  onBack: () => void;
+  left: number;
+  onPreview: (reveal: BackReveal | null) => void;
+}) {
+  const runtime = useRuntime();
+  const { c } = useTheme();
+  const [period, setPeriod] = useState<UsagePeriod>("week");
+  return (
+    <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
+      <SafeAreaView style={{ backgroundColor: c.bg, flex: 1 }} edges={edges}>
+        <Header title="Usage" back="Back to profile" onBack={onBack} />
+        <Usage
+          state={state}
+          now={now}
+          botId={bot.id}
+          botName={profileWords(
+            { text: bot.name, cut: bot.cut?.includes("name") === true },
+            runtime,
+          )}
+          period={period}
+          onPeriod={setPeriod}
+          onBot={() => {}}
+        />
+      </SafeAreaView>
+    </SwipeBack>
+  );
+}

@@ -98,6 +98,6 @@ The repository is public, so every commit, pull request and issue is published. 
 
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes, and never in a public issue.
 
-## License
+## License and credits
 
-Clawtrate is MIT licensed, and so is everything you contribute to it.
+Clawtrate is MIT licensed, and so is everything you contribute to it. When you add or update ported code, third-party marks, embedded fonts, or runtime dependencies, update `tools/credits/manual.json` when needed and run `pnpm credits:build` to refresh [CREDITS.md](CREDITS.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the shipped app notices.

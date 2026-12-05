@@ -352,18 +352,19 @@ describe("C-01: rights come from the session's bot and its live tab list, never 
     );
   });
 
-  it("every method is on the write tier with session access and the browser tool", () => {
+  it("every method but the fixed health read is on the write tier with session access and the browser tool", () => {
     const h = load();
     expect([...h.methods.keys()].sort()).toEqual(
-      ["control.release", "control.take", "input", "tabs", "view.open", "view.renew"].map(
+      ["control.release", "control.take", "health", "input", "tabs", "view.open", "view.renew"].map(
         (m) => `clawtrate-computer.${m}`,
       ),
     );
-    for (const { opts } of h.methods.values()) {
-      expect(opts).toEqual({
-        scope: "operator.write",
-        sessionAccess: { mode: "write", requiredTool: "browser" },
-      });
+    for (const [name, { opts }] of h.methods) {
+      expect(opts, name).toEqual(
+        name === "clawtrate-computer.health"
+          ? { scope: "operator.read" }
+          : { scope: "operator.write", sessionAccess: { mode: "write", requiredTool: "browser" } },
+      );
     }
   });
 });
@@ -606,10 +607,15 @@ describe("each bot's profile resolves, as the gateway resolves it, to the endpoi
       browser: { defaultProfile: "openclaw", profiles, cdpUrl: "http://192.0.2.1:9222" },
     });
     const answer = await h.call("tabs", {});
+    // A fixed sentence for the caller, and the owner's log names the profile but no address
+    // (#1737, 3).
     expect([answer.error?.details?.reason, answer.error?.message]).toEqual([
       "browser_config_mismatch",
-      "the browser config changed: the gateway resolves browser.profiles.bot-atlas to http://192.0.2.1:19113, not the plugin's http://127.0.0.1:19113",
+      "the gateway's browser config no longer matches this plugin's",
     ]);
+    expect(h.warnings.at(-1)).toBe(
+      "clawtrate-computer: atlas's browser config no longer matches: the gateway resolves browser.profiles.bot-atlas to <address>, not the plugin's <address>",
+    );
     expect(h.state.streams.size).toBe(0);
     expect((await h.before("atlas", "r", "c1", { action: "tabs" }))?.block).toBe(true);
     await h.stop();

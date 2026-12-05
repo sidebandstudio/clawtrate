@@ -283,7 +283,8 @@ describe("a Claude plan's setup token (#932)", () => {
     expect(offered.accounts().methods.find((m) => m.id === SETUP_TOKEN_METHOD)).toMatchObject({
       provider: "anthropic",
       flow: "token",
-      group: "subscription",
+      // A typed token: never on the list.
+      billing: null,
     });
     offered.client.stop();
     const not = await accountsClient({
@@ -688,6 +689,7 @@ describe("a Claude plan's setup token (#932)", () => {
         return Promise.resolve().then(() => g.handlers[method]!(params));
       },
       readAgain: (read) => read(),
+      supersededAgain: (read) => read(),
       get: () => state,
       update: (change) => {
         state = change(state);

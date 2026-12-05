@@ -11,12 +11,12 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
-      - button "Pip, a run failed, 4 tasks, planning" [expanded]: Pip planning
+      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
       - list "Pip's tasks":
         - listitem:
-          - button "Plan the week"
+          - button "Plan the week, unread": Plan the week
         - listitem:
           - button "Trip to the coast in March, last run failed": Trip to the coast in March
         - listitem:
@@ -32,59 +32,12 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
-  - button "Pip, Plan the week. Show details.": Pip ·Plan the week
+  - button "Pip. Show details.": Pip
   - button "Hide work panel" [pressed]
-  - region "Transcript":
-    - heading "Plan the week" [level=1]
-    - paragraph: "Context: 9,870 of 128,000 tokens"
-    - text: Today 3:07 PM
-    - paragraph: Plan my week. Keep Thursday clear.
-    - paragraph: On it. Checking your calendar first.
-    - paragraph: Reading Thursday's notes now. The table is next.
-    - paragraph: Thursday is empty, so I kept it that way.
-    - paragraph: Here is the week, with Thursday kept clear.
-    - table:
-      - rowgroup:
-        - row "Mon Tue Wed Thu Fri Sat Sun":
-          - columnheader
-          - columnheader "Mon"
-          - columnheader "Tue"
-          - columnheader "Wed"
-          - columnheader "Thu"
-          - columnheader "Fri"
-          - columnheader "Sat"
-          - columnheader "Sun"
-      - rowgroup:
-        - row "Morning Dentist at 9:00 Groceries before work Gym Clear Car service at 8:30 Farmers' market Long walk":
-          - cell "Morning"
-          - cell "Dentist at 9:00"
-          - cell "Groceries before work"
-          - cell "Gym"
-          - cell "Clear"
-          - cell "Car service at 8:30"
-          - cell "Farmers' market"
-          - cell "Long walk"
-        - row "Afternoon Report draft Team review Report final Clear Pick up the car Birthday present Read":
-          - cell "Afternoon"
-          - cell "Report draft"
-          - cell "Team review"
-          - cell "Report final"
-          - cell "Clear"
-          - cell "Pick up the car"
-          - cell "Birthday present"
-          - cell "Read"
-        - row "Evening Laundry Call the plumber School play at 6:30 Clear Dinner out Birthday dinner Plan next week":
-          - cell "Evening"
-          - cell "Laundry"
-          - cell "Call the plumber"
-          - cell "School play at 6:30"
-          - cell "Clear"
-          - cell "Dinner out"
-          - cell "Birthday dinner"
-          - cell "Plan next week"
-    - group: 2 actions
-    - status
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send" [disabled]
@@ -93,19 +46,27 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Pip's picture"
-  - heading "Pip" [level=2]
-  - paragraph: planning
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
   - tablist "Work":
     - tab "Details"
     - tab "Files"
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
     - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
     - 'button "Effort: Low"': Effort Low
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
     - heading "Memory" [level=3]
     - button "Memory"
     - heading "Usage" [level=3]
@@ -113,6 +74,8 @@
     - heading "Runs on" [level=3]
     - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - alertdialog "Delete Pip?":

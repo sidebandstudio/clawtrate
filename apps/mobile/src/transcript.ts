@@ -2,26 +2,48 @@
 // centred stamps, your messages with the files they carried, the bot's with the
 // files it handed over under the row that carried them, and each
 // of the bot's actions as one line in the engine's own words (`lineOf`, `foldLineOf`, grouped by
-// `groupFeed` as the desktop groups them). Reasoning stays folded away, as the
-// design says; it is not drawn here. A run that is going on shows its streaming
+// `groupFeed` as the desktop groups them), with their calls and any shared reasoning. The chat
+// puts those rows inside the run's disclosure after it has placed questions and queued messages. A run that is going on shows its streaming
 // text and says what it does in the status line's words, in the past tense
 // while the connection is lost or closed, and the history that lands when it
-// ends replaces both. History's row of its reply, read before then, gives up
+// ends replaces both. A bot's message to another bot is its Messaged card in its call's place,
+// and a message from another bot is its "Message from" card, or line where it started no run here
+// (presentation/messaged.ts). History's row of its reply, read before then, gives up
 // the reply's text where its place ties it to the run (`replyRow`), as on the
-// desktop: the reply is drawn once, as the live text.
+// desktop: the reply is drawn once, as the live text. An ended run's reply stays
+// the live text until history holds a row at its place (`replyAwaited`), so it
+// never leaves the screen between the run's end and that read (#1284).
 // A message the engine cut or the gateway truncated, and
-// earlier messages not loaded, are said. Pure, so the unit tests cover it.
+// earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
+// turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
+// that only repeats its error is left to its card. A reply a stop or a failure cut off says
+// "Incomplete". Each
+// item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
+// while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
 import {
   activeRun,
   callFromBlock,
+  cleanFileName,
+  type Bot,
   foldLineOf,
   groupFeed,
+  isSteerRow,
   lineOf,
+  questionPending,
   readingContextOf,
+  replyAwaited,
   replyRow,
+  segmentFromStep,
+  textBlockCut,
+  type Thought,
+  type ActionCall,
   type FeedEntry,
+  type InterSessionMessage,
+  type ReadingContext,
   type ChatFile,
+  type ChatPicture,
+  type ReplyReference,
   type Run,
   type SentAttachment,
   type Step,
@@ -29,11 +51,25 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { actionWords } from "@clawtrate/core";
+import { actionWords, isTerminal } from "@clawtrate/core";
+import { redactCall } from "./presentation/action-details.ts";
+import { ENDING_WORDS, endPlaces, endingRows, type EndingRow } from "./presentation/endings.ts";
 import { CONVERSATION_WORDS, stampBefore } from "./presentation/conversation-words.ts";
+import { createKept } from "./presentation/kept.ts";
+import { isMessagedStep } from "./presentation/messaged.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
-import { statusLineFor } from "../../../packages/ui/src/live.ts";
+import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
+import { replyCutOff, statusLineFor, type AvatarState } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
+
+import {
+  modelChangeWords,
+  requestedTaskEffort,
+  type ModelChange,
+} from "./presentation/task-model.ts";
+
+/** In the transcript a gateway image keeps its description and dimensions for the inline view. */
+export type BotAttachment = ChatFile & { picture?: ChatPicture };
 
 export type ChatRow =
   | { kind: "stamp"; id: string; text: string }
@@ -45,10 +81,24 @@ export type ChatRow =
       messageKey: string | null;
       /** The files the person sent with it, in the order sent. */
       files: readonly SentAttachment[];
+      steered?: true;
+      /** The gateway's id of its row, what its actions name (`MessageActions`). */
+      messageId?: string;
+      /** The message it replies to, as the gateway's history says. */
+      replyTo?: ReplyReference;
     }
-  | { kind: "bot"; id: string; text: string }
-  /** The files a bot handed over that aren't pictures, under the message that carried them (F-115). */
-  | { kind: "files"; id: string; files: readonly ChatFile[] }
+  | {
+      kind: "bot";
+      id: string;
+      text: string;
+      messageId?: string;
+      replyToId?: string;
+      streaming?: true;
+      cut?: "local" | "gateway";
+    }
+  | { kind: "thought"; id: string; thought: Thought; revision: number }
+  /** The files a bot handed over, under the message that carried them (F-115). */
+  | { kind: "files"; id: string; files: readonly BotAttachment[] }
   | {
       kind: "action";
       id: string;
@@ -56,8 +106,16 @@ export type ChatRow =
       text: string;
       /** The accessible name. */
       spoken: string;
-      tone: "danger" | null;
+      /** Its call, or a fold's calls in order: what it opens to. */
+      calls: readonly ActionCall[];
     }
+  /** A bot's message to another bot: its Messaged card, by the call's id (F-119, F-439). */
+  | { kind: "messaged"; id: string; callId: string }
+  /**
+   * A message from another bot: the "Message from" card of the run it started, by that run's id,
+   * or a line when it started none (F-125).
+   */
+  | { kind: "received"; id: string; itemId: string; runId: string | null }
   | {
       kind: "event";
       id: string;
@@ -70,18 +128,58 @@ export type ChatRow =
     }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
-  /**
-   * A run going on now: what it is doing, in the status line's words. `tone` is
-   * the connection's: live while connected, lost while it reconnects, off when
-   * the person closed it.
-   */
-  | { kind: "running"; id: string; text: string; tone: "live" | "lost" | "off" };
+  /** A run going on now: the status line (`RunningLine`). */
+  | ({ kind: "running"; id: string } & RunningLine)
+  /** How a run ended: the stop's note or the failed turn's card, then its run line. */
+  | EndingRow;
 
-/** How the connection stands, for what a run is said to be doing. */
-export type Link = { connected: boolean; closed: boolean };
+/**
+ * The status line of a run going on now (conversation.md, section 5): what it is doing, in the
+ * status line's words, and the avatar's state and badge. `tone` is the connection's: live while
+ * connected and the task is caught up, lost while it reconnects or catches up, off when the person
+ * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
+ * or works, as the desktop's phrase. `callId` names the running call.
+ * `name` is the bot's, as the line says it to VoiceOver.
+ */
+export type RunningLine = {
+  text: string;
+  name: string;
+  tone: "live" | "lost" | "off";
+  warn?: true;
+  state: AvatarState;
+  badge: "waiting" | "blocked" | null;
+  shimmer: boolean;
+  callId: string | null;
+};
+
+/**
+ * How the connection stands, for what a run is said to be doing. `current`: what the task shows
+ * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
+ * not given.
+ */
+export type Link = { connected: boolean; closed: boolean; current?: boolean };
+
+/** A credential scrubber (`Runtime.redact`). */
+type Scrub = (text: string) => string;
+
+/**
+ * A call as this connection sees it: last seen while the connection is down, and a wait for
+ * approval in the read tier's words, as the chat's status line says it (`interactive: false`),
+ * since no approval card is drawn here.
+ */
+const seen = (call: ActionCall, link: Link): ActionCall => ({
+  ...call,
+  lastSeen: !link.connected,
+  readOnly: true,
+});
 
 /** A bubble's text, and the gateway's id of the row it came from: its files go under it. */
-type Ref = { text: string; messageId?: string | undefined };
+type Ref = {
+  text: string;
+  messageId?: string | undefined;
+  replyToId?: string | undefined;
+  cut?: "local" | "gateway";
+};
 
 /** Every tool step of the task's runs, by tool call id: history's block reads better with it. */
 function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
@@ -100,24 +198,50 @@ function entriesOf(
   item: TranscriptItem,
   index: Map<string, { step: Step; run: Run }>,
   reply: number,
+  showThinking: boolean,
+  run: Run | undefined,
 ): FeedEntry<Ref>[] {
+  const reasoning = run?.steps.filter((step) => step.kind === "reasoning");
+  const matched =
+    reasoning?.length === item.blocks.filter((block) => block.kind === "reasoning").length;
+  let ordinal = 0;
   const entries: FeedEntry<Ref>[] = [];
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
       if (block.text.trim() && i !== reply)
         entries.push({
           type: "bubble",
-          id: `${item.id}:t${i}`,
-          ref: { text: block.text, messageId: block.messageId },
+          id: messageBubbleKey(item.id, i),
+          ref: {
+            text: block.text,
+            messageId: block.messageId,
+            replyToId: block.replyToId,
+            ...(block.clipped
+              ? { cut: "gateway" as const }
+              : textBlockCut(item, i)
+                ? { cut: "local" as const }
+                : {}),
+          },
         });
     } else if (block.kind === "reasoning") {
+      const step = matched ? reasoning?.[ordinal++] : undefined;
+      if (!showThinking || !block.text.trim()) return;
       entries.push({
         type: "reasoning",
-        segment: { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
+        segment:
+          step &&
+          step.output &&
+          block.text.startsWith(step.output.text) &&
+          (block.text.length === step.output.totalChars || item.cut?.includes(`blocks[${i}].text`))
+            ? { ...segmentFromStep(step), text: block.text }
+            : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else {
       const found = index.get(block.callId);
-      entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
+      // A message to another bot is its card in the column: it never folds (7.4, section 10).
+      if (isMessagedStep(found?.step))
+        entries.push({ type: "card", id: block.callId, ref: { text: "" } });
+      else entries.push({ type: "action", call: callFromBlock(block, found?.step, found?.run) });
     }
   });
   return entries;
@@ -126,20 +250,26 @@ function entriesOf(
 /**
  * The phrase for a task that runs now, and its tone; null when nothing runs.
  * With no transcript loaded (a task opened while offline), the gateway's row
- * alone says what was last seen.
+ * alone says what was last seen. A run's call is scrubbed (`scrub`) before it
+ * is put into words or shortened.
  */
 export function runningWords(
   task: Task,
   transcript: Transcript | undefined,
   botName: string,
   link: Link,
-): { text: string; tone: "live" | "lost" | "off" } | null {
-  const tone = link.connected ? "live" : link.closed ? "off" : "lost";
+  scrub?: Scrub,
+): RunningLine | null {
+  const current = link.current ?? true;
+  const tone = link.connected ? (current ? "live" : "lost") : link.closed ? "off" : "lost";
   const run = transcript ? activeRun(transcript) : null;
   if (run && transcript) {
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
-      interactive: false,
+      current,
+      // A question card shows here and waits for you (F-292); an approval card doesn't yet.
+      interactive: questionPending(transcript, run),
+      ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     // Text that streams with no tool running is the bot writing, not thinking.
     const writing =
@@ -150,29 +280,138 @@ export function runningWords(
     const phrase = link.closed
       ? view.phrase.replace(/^Reconnecting\./, "Disconnected.")
       : view.phrase;
-    return { text: writing ? actionWords.PHRASES.writing : phrase, tone };
+    return {
+      text: writing ? actionWords.PHRASES.writing : phrase,
+      name: botName,
+      tone,
+      ...(view.tone === "warn" ? { warn: true as const } : {}),
+      state: view.state,
+      badge: view.badge,
+      // The desktop's light crosses the phrase while the bot thinks or works.
+      shimmer: view.tone === "live" && (view.state === "thinking" || view.state === "working"),
+      callId: view.callId,
+    };
   }
   if (task.status !== "running") return null;
+  // A task update can follow the end of its run. Use the run's reported start before
+  // falling back to when the task row changed.
+  if (transcript && endedSince(transcript, task.runStartedAt ?? task.updatedAt)) return null;
   // The gateway's row says it runs before this client has seen the run. That is
   // news only while connected; a row kept from before is what was last seen.
-  if (link.connected) return { text: `The gateway reports a run for ${botName}.`, tone };
+  if (link.connected)
+    return {
+      text: `The gateway reports a run for ${botName}.`,
+      name: botName,
+      tone,
+      state: "working",
+      badge: null,
+      shimmer: tone === "live",
+      callId: null,
+    };
   const phrase = link.closed ? actionWords.PHRASES.disconnected : actionWords.PHRASES.reconnecting;
-  return { text: phrase(STATE_WORDS.working), tone };
+  return {
+    text: phrase(STATE_WORDS.working),
+    name: botName,
+    tone,
+    state: "blocked",
+    badge: "blocked",
+    shimmer: false,
+    callId: null,
+  };
 }
 
-/** What to say under an item the gateway truncated when it stored it, or the engine cut a block of to its bound. */
-export function shortenedWords(item: TranscriptItem): string | null {
-  if (item.truncated === true) return CONVERSATION_WORDS.truncated;
-  return (item.cut ?? []).some((path) => path.startsWith("blocks"))
-    ? CONVERSATION_WORDS.shortened
-    : null;
+/** The face follows the gateway's run or the task's last reported state. */
+export function chatFaceState(
+  task: Task,
+  transcript: Transcript | undefined,
+  line: RunningLine | null,
+): AvatarState {
+  if (line) return line.state;
+  if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
+  switch (task.status) {
+    case "waiting":
+    case "blocked":
+    case "failed":
+      return task.status;
+    default:
+      return "idle";
+  }
 }
 
-/** The item's note; a cut only of the block the live reply draws (`reply`) is the live row's to say. */
-function noteRow(item: TranscriptItem, reply = -1): ChatRow[] {
-  const cut = (item.cut ?? []).filter((path) => !path.startsWith(`blocks[${reply}]`));
-  const text = shortenedWords({ ...item, cut });
+/** Match the live bubble and its saved copy by the reply's place in history. */
+export function chatReplyIdentity(
+  rows: readonly { kind: string; id: string }[],
+  transcript: Pick<Transcript, "items" | "runs"> | undefined,
+): string | null {
+  const latest = rows.findLast((row) => row.kind === "bot" || row.kind === "files");
+  if (!latest) return null;
+  if (latest.kind !== "bot" || latest.id.startsWith("live:") || !transcript) return latest.id;
+  const itemId = latest.id.slice(0, latest.id.lastIndexOf(":t"));
+  const item = transcript.items.findLast((item) => item.id === itemId);
+  if (item?.runId) return `live:${item.runId}`;
+  const run = transcript.runs.findLast((run) => {
+    const place = replyRow(run, transcript.items);
+    return place && messageBubbleKey(place.itemId, place.block) === latest.id;
+  });
+  return run ? `live:${run.id}` : latest.id;
+}
+
+export function chatFaceEnding(runs: readonly Run[] | undefined) {
+  const run = runs?.findLast(
+    ({ outcomeKnown, state }) =>
+      outcomeKnown && (state === "completed" || state === "failed" || state === "stopped"),
+  );
+  if (run && (run.state === "completed" || run.state === "failed" || run.state === "stopped"))
+    return { id: run.id, state: run.state };
+}
+
+/**
+ * Whether a run in `transcript` ended, as the gateway confirmed, at or after `since` (a row's
+ * time, the gateway's clock as a lifecycle end's is); any confirmed end when the row has no time.
+ */
+function endedSince(transcript: Transcript, since: number | null): boolean {
+  return transcript.runs.some(
+    (run) =>
+      isTerminal(run.state) &&
+      run.outcomeKnown &&
+      run.endedAt !== null &&
+      (since === null || run.endedAt >= since),
+  );
+}
+
+/** The note for user messages and events. Bot bubbles carry their own text block's cut. */
+function noteRow(item: TranscriptItem): ChatRow[] {
+  const text = item.truncated
+    ? CONVERSATION_WORDS.truncated
+    : item.blocks.some((_, i) => textBlockCut(item, i))
+      ? CONVERSATION_WORDS.shortened
+      : null;
   return text ? [{ kind: "note", id: `shortened:${item.id}`, text }] : [];
+}
+
+/** The file list uses the same name for a picture as the transcript. */
+function pictureFile(picture: ChatPicture): BotAttachment {
+  const mimeType = picture.mimeType?.toLowerCase() ?? null;
+  const name = cleanFileName(picture.alt ?? "Picture");
+  const extension = /^image\/(png|jpeg|gif|webp|heic|heif|avif|tiff|bmp)$/.exec(
+    mimeType ?? "",
+  )?.[1];
+  return {
+    picture,
+    artifactId: picture.artifactId,
+    name:
+      extension && !/\.[a-z0-9]+$/i.test(name)
+        ? cleanFileName(`${name}.${extension === "jpeg" ? "jpg" : extension}`)
+        : name,
+    mimeType,
+    sizeBytes: picture.sizeBytes,
+    ...(picture.sentAt === undefined ? {} : { sentAt: picture.sentAt }),
+    ...(picture.messageId === undefined ? {} : { messageId: picture.messageId }),
+  };
+}
+
+export function handedOverFiles(item: TranscriptItem): BotAttachment[] {
+  return [...(item.files ?? []), ...(item.pictures ?? []).map(pictureFile)];
 }
 
 /** A bot's turn with each of its files under the bubble of the row that carried it, the rest at its end. */
@@ -182,8 +421,8 @@ function placeFiles(
   rowOf: ReadonlyMap<string, number>,
 ): ChatRow[] {
   // By the place in the turn each goes after; `turn.length` is its end.
-  const under = new Map<number, ChatFile[]>();
-  for (const file of item.files ?? []) {
+  const under = new Map<number, BotAttachment[]>();
+  for (const file of handedOverFiles(item)) {
     const at =
       (file.messageId === undefined ? undefined : rowOf.get(file.messageId)) ?? turn.length;
     under.set(at, [...(under.get(at) ?? []), file]);
@@ -197,100 +436,277 @@ function placeFiles(
   return placed;
 }
 
+/** One item's rows: a message, a bot's turn with its actions and files, or the gateway's event. */
+function rowsOf(
+  item: TranscriptItem,
+  index: Map<string, { step: Step; run: Run }>,
+  ctx: ReadingContext,
+  link: Link,
+  given: number,
+  incoming: Incoming | undefined,
+  steered: boolean,
+  showThinking: boolean,
+  run: Run | undefined,
+): ChatRow[] {
+  const rows: ChatRow[] = [];
+  // Another bot's message is drawn as it came, never as yours or the bot's own words.
+  if (incoming) {
+    rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
+    return rows;
+  }
+  if (item.role === "system") {
+    const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
+    const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
+    const eventText = item.gatewayEvent ? texts[1] : undefined;
+    if (text) rows.push({ kind: "event", id: item.id, text, ...(eventText ? { eventText } : {}) });
+    rows.push(...noteRow(item));
+    return rows;
+  }
+  if (item.role === "user") {
+    const text = item.blocks
+      .map((block) => (block.kind === "text" ? block.text : ""))
+      .join("\n\n")
+      .trim();
+    const files = item.attachments ?? [];
+    if (text || files.length > 0)
+      rows.push({
+        kind: "user",
+        id: item.id,
+        text,
+        messageKey: item.idempotencyKey ?? item.messageId ?? null,
+        files,
+        ...(steered ? { steered: true as const } : {}),
+        ...(item.messageId ? { messageId: item.messageId } : {}),
+        ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+      });
+    rows.push(...noteRow(item));
+    return rows;
+  }
+  // Each file goes under the last bubble of the row that carried it, as on the desktop
+  // (`placeFiles`); the rest go under the turn.
+  const turn: ChatRow[] = [];
+  const rowOf = new Map<string, number>();
+  const thought = (value: Thought | null) => {
+    if (value)
+      turn.push({
+        kind: "thought",
+        id: value.id,
+        thought: value,
+        revision: run?.reasoningRevision ?? 0,
+      });
+  };
+  for (const group of groupFeed(entriesOf(item, index, given, showThinking, run), ctx)) {
+    if (group.type === "bubble") {
+      if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
+      turn.push({
+        kind: "bot",
+        id: group.key,
+        text: group.ref.text,
+        ...(group.ref.messageId ? { messageId: group.ref.messageId } : {}),
+        ...(group.ref.replyToId ? { replyToId: group.ref.replyToId } : {}),
+        ...(group.ref.cut ? { cut: group.ref.cut } : {}),
+      });
+    } else if (group.type === "thought") {
+      thought(group.thought);
+    } else if (group.type === "action") {
+      thought(group.thought);
+      const call = seen(group.call, link);
+      const line = lineOf(call, ctx);
+      turn.push({
+        kind: "action",
+        id: group.key,
+        text: line.title,
+        spoken: line.spoken,
+        calls: [call],
+      });
+    } else if (group.type === "card") {
+      thought(group.thought);
+      turn.push({ kind: "messaged", id: group.key, callId: group.key });
+    } else if (group.type === "fold") {
+      for (const member of group.members) thought(member.thought);
+      const calls = group.members.map((member) => seen(member.call, link));
+      const line = foldLineOf(calls, ctx);
+      turn.push({ kind: "action", id: group.key, text: line.title, spoken: line.spoken, calls });
+    }
+  }
+  rows.push(...placeFiles(item, turn, rowOf));
+  return rows;
+}
+
+/** A message from another session, and the run it started here, if one did. */
+type Incoming = { message: InterSessionMessage; runId: string | null };
+
+/**
+ * Each item's rows, kept while the item and what else they're read from are the same: the reply
+ * block the live row draws, the connection, the reading's context, and each call's step, its run
+ * and what the run says of it (`callFromBlock`).
+ */
+const itemRows = createKept<TranscriptItem, ChatRow[]>();
+
+/**
+ * What the chat's endings read: whether Try again is offered (the connection writes to the
+ * gateway the chat was opened on), and the bots, to name the other bots' runs a stop stopped.
+ */
+export type Ends = {
+  showThinking?: boolean;
+  writes?: boolean;
+  bots?: readonly Pick<Bot, "id" | "name">[];
+  modelChanges?: readonly ModelChange[];
+};
+
 export function chatRows(
   task: Task,
   transcript: Transcript,
   botName: string,
   now: number,
   link: Link,
+  scrub?: Scrub,
+  ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
+  const changes = ends.modelChanges ?? [];
+  const effortChanges = changes.filter(
+    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
+  );
+  let changeIndex = 0;
+  const changesBefore = (at: number) => {
+    while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
+      const change = changes[changeIndex++]!;
+      rows.push({
+        kind: "note",
+        id: `model-change:${change.id}`,
+        text: change.text ?? modelChangeWords(change.patch, scrub),
+      });
+    }
+  };
+  const places = endPlaces(transcript);
+  const ended = (runs: readonly Run[] | undefined) =>
+    (runs ?? []).flatMap((run) =>
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots).map((row) =>
+        row.kind === "run-line" && effortChanges.length > 0
+          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
+          : row,
+      ),
+    );
   if (transcript.hasMore)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
+  // Messages from other sessions by their item, each with the run it started here (`anchorItemId`).
+  const started = new Map(
+    transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
+  );
+  let previousUser: string | null = null;
+  const incoming = new Map(
+    transcript.interSession.map((message) => [
+      message.itemId,
+      { message, runId: started.get(message.itemId)?.id ?? null },
+    ]),
+  );
   const active = activeRun(transcript);
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
   const reply = active ? replyRow(active, transcript.items) : null;
   let previous: number | null = null;
   for (const item of transcript.items) {
+    // The runs whose turn this message of yours follows end first.
+    rows.push(...ended(places.before.get(item.id)));
+    // A failed run's row that only repeats its error: its card says it, once.
+    if (places.echoes.has(item.id)) continue;
+    if (places.resent.items.has(item.id)) continue;
     const at = item.timestamp;
+    if (at !== null) changesBefore(at);
     if (stampBefore(previous, at))
       rows.push({ kind: "stamp", id: `stamp:${item.id}`, text: stampTime(at!, now) });
     if (at !== null) previous = at;
-    if (item.role === "system") {
-      const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
-      const text = (item.gatewayEvent ? (texts[0] ?? "") : texts.join(" ")).trim();
-      const eventText = item.gatewayEvent ? texts[1] : undefined;
-      if (text)
-        rows.push({ kind: "event", id: item.id, text, ...(eventText ? { eventText } : {}) });
-      rows.push(...noteRow(item));
-      continue;
-    }
-    if (item.role === "user") {
-      const text = item.blocks
-        .map((block) => (block.kind === "text" ? block.text : ""))
-        .join("\n\n")
-        .trim();
-      const files = item.attachments ?? [];
-      if (text || files.length > 0)
-        rows.push({
-          kind: "user",
-          id: item.id,
-          text,
-          messageKey: item.idempotencyKey ?? item.messageId ?? null,
-          files,
-        });
-      rows.push(...noteRow(item));
-      continue;
-    }
-    // Each file goes under the last bubble of the row that carried it, as on the desktop
-    // (`placeFiles`); the rest go under the turn.
-    const turn: ChatRow[] = [];
-    const rowOf = new Map<string, number>();
     const given = reply?.itemId === item.id ? reply.block : -1;
-    for (const group of groupFeed(entriesOf(item, index, given), ctx)) {
-      if (group.type === "bubble") {
-        if (group.ref.messageId) rowOf.set(group.ref.messageId, turn.length);
-        turn.push({ kind: "bot", id: group.key, text: group.ref.text });
-      } else if (group.type === "action") {
-        const line = lineOf(group.call, ctx);
-        turn.push({
-          kind: "action",
-          id: group.key,
-          text: line.title,
-          spoken: line.spoken,
-          tone: line.problem ? "danger" : null,
+    const steps = item.blocks.flatMap((block) => {
+      if (block.kind !== "tool-call") return [];
+      const found = index.get(block.callId);
+      return [
+        found?.step,
+        found?.run.id,
+        found?.run.state,
+        found?.run.error,
+        found?.run.ending,
+        found?.run.origin,
+      ];
+    });
+    const from = incoming.get(item.id);
+    const steered = isSteerRow(item, transcript);
+    if (item.role === "user") previousUser = item.id;
+    const showThinking = ends.showThinking === true && item.role === "assistant";
+    const thoughtRun =
+      showThinking && !item.runless
+        ? (item.blocks
+            .flatMap((block) => (block.kind === "tool-call" ? [index.get(block.callId)?.run] : []))
+            .find(Boolean) ?? (previousUser ? started.get(previousUser) : undefined))
+        : undefined;
+    const read = [
+      showThinking,
+      thoughtRun,
+      given,
+      steered,
+      from?.message,
+      from?.runId,
+      link.connected,
+      transcript.mcpTools,
+      transcript.builtinTools,
+      transcript.workspaceRoot,
+      ...steps,
+    ];
+    rows.push(
+      ...itemRows(item, null, read, () =>
+        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun),
+      ),
+    );
+    if (places.incomplete.has(item.id))
+      rows.push({ kind: "note", id: `incomplete:${item.id}`, text: ENDING_WORDS.incomplete });
+  }
+  rows.push(...ended(places.before.get(null)));
+  // What a run has written, before it lands in history: the run going on, and each run that
+  // ended whose reply history holds no row for yet (`replyAwaited`), as the desktop holds them
+  // (`heldByEngine`). The row keeps its id as the run ends, so it stays where it was.
+  for (const run of transcript.runs) {
+    if (run !== active && !replyAwaited(run, transcript.items)) continue;
+    if (run.text.trim() === "") continue;
+    const streaming =
+      run === active && !run.textComplete && link.connected && link.current !== false;
+    if (
+      ends.showThinking &&
+      !run.omittedTools &&
+      run.steps.length &&
+      run.steps.every((step) => step.kind === "reasoning")
+    ) {
+      const thought = groupFeed(
+        run.steps
+          .filter((step) => step.output?.text.trim())
+          .map((step) => ({
+            type: "reasoning",
+            segment: segmentFromStep(step),
+          })),
+      )[0];
+      if (thought?.type === "thought")
+        rows.push({
+          kind: "thought",
+          id: thought.key,
+          thought: thought.thought,
+          revision: run.reasoningRevision,
         });
-      } else if (group.type === "fold") {
-        const line = foldLineOf(
-          group.members.map((member) => member.call),
-          ctx,
-        );
-        turn.push({
-          kind: "action",
-          id: group.key,
-          text: line.title,
-          spoken: line.spoken,
-          tone: line.tone === "danger" ? "danger" : null,
-        });
-      }
     }
-    rows.push(...placeFiles(item, turn, rowOf));
-    rows.push(...noteRow(item, given));
+    rows.push({
+      kind: "bot",
+      id: `live:${run.id}`,
+      text: run.text,
+      ...(streaming ? { streaming: true as const } : {}),
+      ...(run.cut?.includes("text") ? { cut: "local" as const } : {}),
+    });
+    // A reply a stop or a failure cut off keeps its text, and says so (F-433).
+    if (replyCutOff(run))
+      rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }
-  // What the run has written so far, before it lands in history.
-  if (active && active.text.trim() !== "") {
-    rows.push({ kind: "bot", id: `live:${active.id}`, text: active.text });
-    if (active.cut?.includes("text"))
-      rows.push({
-        kind: "note",
-        id: `shortened:live:${active.id}`,
-        text: CONVERSATION_WORDS.shortened,
-      });
-  }
-  const running = runningWords(task, transcript, botName, link);
+  changesBefore(Infinity);
+  const running = runningWords(task, transcript, botName, link, scrub);
   if (running) rows.push({ kind: "running", id: "running", ...running });
   return rows;
 }

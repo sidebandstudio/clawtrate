@@ -1,9 +1,9 @@
 - status
 - dialog "Settings":
-  - region "OpenClaw":
+  - region "Default model":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "OpenClaw" [level=3]
+    - button "Back to Accounts"
+    - heading "Default model" [level=3]
     - heading "For every bot" [level=4]
     - text: Default model
     - button "About Default model"

@@ -4,17 +4,26 @@
 // whose `botBrowsers` gives Marlow and Pip browsers of their own.
 //
 // Clients: two paired operators with read and write (the holder and another
-// device) and a read-only one. A further operator is opened and closed by the
-// check of a caller that leaves. Bots act through the scripted model's
-// browser directives (#browse, #browse-read, #browse-slow, #browse-download,
-// #browse-outside).
+// device), a read-only one, and an admin that only revokes. Further operators
+// are opened and closed by the checks of a caller that leaves and of a revoked
+// viewer. Bots act through the scripted model's browser directives (#browse,
+// #browse-read, #browse-slow, #browse-download, #browse-sign-in,
+// #browse-account, #browse-busy, #browse-outside).
 
 import { spawnSync } from "node:child_process";
 import { browserProcesses, listProcesses } from "./cli.ts";
 import type { OperatorSession, GatewayEvent } from "./operator.ts";
 import { drainSessions } from "./scenario-check.ts";
 import { OTHER_LOOPBACK, OUTSIDE_ADDRESS } from "./scenarios.ts";
-import { PAGES_RECORD_PATH, REFUSED_TITLE, SLOW_PAGE_MS, type Refusal } from "./scripted-pages.ts";
+import {
+  BUSY_TITLE,
+  PAGES_RECORD_PATH,
+  REFUSED_TITLE,
+  SIGNED_IN_TITLE,
+  SIGNED_OUT_TITLE,
+  SLOW_PAGE_MS,
+  type Refusal,
+} from "./scripted-pages.ts";
 
 type JsonRecord = Record<string, unknown>;
 const rec = (value: unknown): JsonRecord =>
@@ -37,6 +46,11 @@ export const COMPUTER_CLIENTS = {
   holder: { scopes: ["operator.read", "operator.write"], caps: ["tool-events"] },
   other: { scopes: ["operator.read", "operator.write"], caps: ["tool-events"] },
   reader: { scopes: ["operator.read"], caps: ["tool-events"] },
+  // Only to revoke another device, as a gateway's owner does; it calls none of the plugin's methods.
+  admin: {
+    scopes: ["operator.read", "operator.write", "operator.admin", "operator.pairing"],
+    caps: [],
+  },
 } as const;
 export type ComputerClient = keyof typeof COMPUTER_CLIENTS;
 
@@ -1112,6 +1126,238 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
       } finally {
         stream.socket.close();
       }
+    },
+  },
+  {
+    name: "a viewer of another task of the same bot is given none of this task's tabs",
+    covers: [],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const bot = ctx.bots[0]!;
+      const { key, targetId } = world.tabs.get(bot.id)!;
+      const other = `agent:${bot.id}:computer-other-${world.stamp}`;
+      await holder.request("sessions.create", { key: other, agentId: bot.id });
+      const listing = answered(
+        await call(holder, "tabs", { sessionKey: other }),
+        "the other task's tabs",
+      );
+      same([listing.browser, listing.tabs], ["running", []], "the other task's tabs");
+      const own = answered(
+        await call(holder, "view.open", { sessionKey: key, targetId }),
+        "view.open in the tab's own task",
+      );
+      const stream = await openStream(ctx, String(own.wsPath));
+      try {
+        for (const [method, params] of [
+          ["view.open", { targetId }],
+          ["view.renew", { targetId, streamId: own.streamId }],
+          ["control.take", { targetId }],
+        ] as const) {
+          refused(
+            await call(holder, method, { sessionKey: other, ...params }),
+            "FORBIDDEN",
+            "tab_not_in_task",
+            `${method} on this task's tab through another task of the same bot`,
+          );
+        }
+        expect(
+          (await tabsOf(holder, key)).some((t) => t.targetId === targetId),
+          "the tab's own task no longer lists it",
+        );
+      } finally {
+        stream.socket.close();
+      }
+      await withTimeout(stream.closed, 10_000, "the stream to close");
+    },
+  },
+  {
+    name: "a revoked viewer's stream ends at once, its unused ticket opens nothing, and another device's view goes on",
+    covers: [],
+    async run(ctx, world) {
+      const { holder, admin } = ctx.clients;
+      const { key, targetId } = world.tabs.get(ctx.bots[0]!.id)!;
+      const viewer = await ctx.openExtra("Clawtrate computer check (revoked viewer)");
+      const streams: Stream[] = [];
+      try {
+        const watched = answered(
+          await call(viewer, "view.open", { sessionKey: key, targetId }),
+          "the viewer's view.open",
+        );
+        const unused = answered(
+          await call(viewer, "view.open", { sessionKey: key, targetId }),
+          "the viewer's second view.open",
+        );
+        const stream = await openStream(ctx, String(watched.wsPath));
+        streams.push(stream);
+        const held = answered(
+          await call(holder, "view.open", { sessionKey: key, targetId }),
+          "the holder's view.open",
+        );
+        const kept = await openStream(ctx, String(held.wsPath));
+        streams.push(kept);
+        await until(
+          "both ready messages",
+          () => stream.texts.length > 0 && kept.texts.length > 0,
+          15_000,
+        );
+        await admin.request("device.token.revoke", { deviceId: viewer.deviceId, role: "operator" });
+        same(
+          (await withTimeout(stream.closed, 5_000, "the revoked viewer's stream to close")).code,
+          4006,
+          "the revoked viewer's stream's close code",
+        );
+        await openStream(ctx, String(unused.wsPath)).then(
+          (again) => {
+            again.socket.close();
+            throw new ComputerCheckFailure("the revoked viewer's unused ticket opened a stream");
+          },
+          () => {},
+        );
+        const renewed = answered(
+          await call(holder, "view.renew", { sessionKey: key, targetId, streamId: held.streamId }),
+          "the holder's renewal",
+        );
+        same(renewed.streamRenewed, true, "the holder's view after another device was revoked");
+      } finally {
+        for (const stream of streams) stream.socket.close();
+        await viewer.close().catch(() => {});
+      }
+    },
+  },
+  {
+    name: "a viewer whose device is left with read access only loses its stream at once",
+    covers: [],
+    async run(ctx, world) {
+      const { admin } = ctx.clients;
+      const { key, targetId } = world.tabs.get(ctx.bots[0]!.id)!;
+      const viewer = await ctx.openExtra("Clawtrate computer check (viewer made read-only)");
+      let stream: Stream | undefined;
+      try {
+        const watched = answered(
+          await call(viewer, "view.open", { sessionKey: key, targetId }),
+          "the viewer's view.open",
+        );
+        stream = await openStream(ctx, String(watched.wsPath));
+        await until("the viewer's ready message", () => stream!.texts.length > 0, 15_000);
+        // Only the scope changes: the device keeps its pairing, with read access alone.
+        await admin.request("device.token.rotate", {
+          deviceId: viewer.deviceId,
+          role: "operator",
+          scopes: ["operator.read"],
+        });
+        same(
+          (await withTimeout(stream.closed, 5_000, "the read-only viewer's stream to close")).code,
+          4006,
+          "the read-only viewer's stream's close code",
+        );
+      } finally {
+        stream?.socket.close();
+        await viewer.close().catch(() => {});
+      }
+    },
+  },
+  {
+    name: "a task the gateway resets lists none of its old session's tabs, which the reset closes",
+    covers: [],
+    async run(ctx, world) {
+      const { holder, admin } = ctx.clients;
+      const bot = ctx.bots[0]!;
+      const key = `agent:${bot.id}:computer-reset-${world.stamp}`;
+      await holder.request("sessions.messages.subscribe", { key });
+      const run = await botRun(holder, key, "#browse");
+      same(run.state, "final", "the #browse run");
+      const targetId = String(run.calls[0]?.details.targetId ?? "");
+      expect(
+        (await tabsOf(holder, key)).some((t) => t.targetId === targetId),
+        "the task does not list the tab it opened",
+      );
+      // The same key, a new session: the gateway's reset, which its owner's admin access does.
+      await admin.request("sessions.reset", { key });
+      expect(
+        !(await tabsOf(holder, key)).some((t) => t.targetId === targetId),
+        "the reset task still lists the old session's tab",
+      );
+      // Both versions close a reset session's tabs, so the old tab is gone from the browser: the
+      // binding to the session id (#1737, 1) is the plugin unit tests' to show, with the tab kept.
+      refused(
+        await call(holder, "view.open", { sessionKey: key, targetId }),
+        "FORBIDDEN",
+        "tab_not_in_bots_browser",
+        "view.open of the old session's tab through the reset task",
+      );
+    },
+  },
+  {
+    name: "a page that repaints without pause reaches a viewer at no more than ten frames a second",
+    covers: ["#browse-busy"],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const bot = ctx.bots[0]!;
+      const key = `agent:${bot.id}:computer-busy-${world.stamp}`;
+      await holder.request("sessions.messages.subscribe", { key });
+      const run = await botRun(holder, key, "#browse-busy");
+      same(run.state, "final", "the #browse-busy run");
+      same(run.calls[0]?.details.title, BUSY_TITLE, "the opened page's title");
+      const targetId = String(run.calls[0]!.details.targetId);
+      const opened = answered(
+        await call(holder, "view.open", { sessionKey: key, targetId }),
+        "view.open",
+      );
+      const stream = await openStream(ctx, String(opened.wsPath));
+      try {
+        await until("a first frame", () => stream.frames.length > 0, 15_000);
+        const from = stream.frames.length;
+        await sleep(3000);
+        const count = stream.frames.length - from;
+        // Ten a second, with one interval of slack at each end.
+        expect(count <= 32, `${count} frames in 3 s`);
+        expect(count >= 5, `only ${count} frames in 3 s of a page that repaints`);
+      } finally {
+        stream.socket.close();
+      }
+      await withTimeout(stream.closed, 10_000, "the stream to close");
+    },
+  },
+  {
+    name: "F-275: a site signed in by one bot is signed out for the other",
+    covers: ["#browse-sign-in", "#browse-account"],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const [first, second] = ctx.bots;
+      expect(first && second, "the check needs two bots");
+      // Tasks of its own, so it needs no tab of the checks before it.
+      const keys = new Map<string, string>();
+      for (const bot of [first, second]) {
+        const key = `agent:${bot.id}:computer-account-${world.stamp}`;
+        await holder.request("sessions.messages.subscribe", { key });
+        keys.set(bot.id, key);
+      }
+      const opened = async (bot: { id: string }, directive: string) => {
+        const key = keys.get(bot.id)!;
+        const run = await botRun(holder, key, directive);
+        same(run.state, "final", `${bot.id}'s ${directive} run`);
+        const [open] = run.calls;
+        expect(
+          open && !open.isError,
+          `${bot.id}'s ${directive} open failed: ${open?.text.slice(0, 200)}`,
+        );
+        return { key, targetId: String(open.details.targetId), title: open.details.title };
+      };
+      same(
+        (await opened(first, "#browse-sign-in")).title,
+        SIGNED_IN_TITLE,
+        `${first.id}'s sign-in`,
+      );
+      same(
+        (await opened(first, "#browse-account")).title,
+        SIGNED_IN_TITLE,
+        `${first.id}'s account after signing in`,
+      );
+      const theirs = await opened(second, "#browse-account");
+      same(theirs.title, SIGNED_OUT_TITLE, `${second.id}'s account after ${first.id} signed in`);
+      // As a person watching the second bot's task sees it.
+      const listed = (await tabsOf(holder, theirs.key)).find((t) => t.targetId === theirs.targetId);
+      same(listed?.title, SIGNED_OUT_TITLE, `${second.id}'s account tab as its task lists it`);
     },
   },
   {

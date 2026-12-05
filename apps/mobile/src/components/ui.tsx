@@ -2,7 +2,7 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import type { ReactNode } from "react";
+import type { ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
@@ -28,6 +28,7 @@ export function Txt({
   style,
   ...props
 }: TextProps & {
+  ref?: Ref<ComponentRef<typeof Text>>;
   size?: number;
   weight?: Weight;
   color?: ColorToken;
@@ -50,6 +51,52 @@ export function Txt({
   );
 }
 
+export function Choice({
+  label,
+  selected,
+  disabled = false,
+  unavailable = false,
+  onPress,
+  testID,
+}: {
+  label: string;
+  selected: boolean;
+  disabled?: boolean;
+  unavailable?: boolean;
+  onPress: () => void;
+  testID: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected, disabled }}
+      accessibilityLabel={unavailable ? `${label}, Not available` : label}
+      disabled={disabled}
+      onPress={() => onPress()}
+      testID={testID}
+      style={({ pressed }) => ({
+        backgroundColor: pressed || selected ? c["bg-selected"] : c["bg-bubble"],
+        paddingHorizontal: S["space-3"],
+        paddingVertical: S["space-2"],
+        minHeight: TOUCH.taskRow,
+        borderRadius: S["radius-md"],
+        justifyContent: "center",
+      })}
+    >
+      <Txt color={unavailable ? "text-muted" : "text"}>
+        {selected ? "✓ " : ""}
+        {label}
+      </Txt>
+      {unavailable && (
+        <Txt size={S["text-sm"]} color="text-muted">
+          Not available
+        </Txt>
+      )}
+    </Pressable>
+  );
+}
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
@@ -61,6 +108,7 @@ export function Button({
   busy = false,
   large = false,
   spoken = label,
+  labelProps,
   hint,
   testID,
   style,
@@ -74,6 +122,7 @@ export function Button({
   large?: boolean;
   /** The accessible name, when the label alone doesn't say what it acts on. */
   spoken?: string;
+  labelProps?: Pick<TextProps, "numberOfLines" | "maxFontSizeMultiplier">;
   hint?: string;
   testID?: string;
   style?: StyleProp<ViewStyle>;
@@ -101,7 +150,7 @@ export function Button({
       accessibilityState={{ disabled, busy }}
       disabled={disabled}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       style={({ pressed }) => [
         {
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
@@ -115,7 +164,7 @@ export function Button({
         style,
       ]}
     >
-      <Txt weight="medium" size={S["text-base"]} color={text}>
+      <Txt weight="medium" size={S["text-base"]} color={text} {...labelProps}>
         {label}
       </Txt>
     </Pressable>
@@ -128,19 +177,25 @@ export function RoundButton({
   onPress,
   children,
   testID,
+  ref,
+  expanded,
 }: {
   label: string;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
+  ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  expanded?: boolean;
 }) {
   const { c, scheme } = useTheme();
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
       testID={testID}
-      onPress={onPress}
+      onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
       style={({ pressed }) => ({
         width: TOUCH.roundButton,

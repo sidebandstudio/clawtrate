@@ -22,6 +22,15 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 test.use(contextFor(WIDE, "light"));
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
+
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -59,7 +68,11 @@ test("F-034: the one + menu offers New task and New bot with ⌘N; New bot opens
   await expect(plus).toHaveCount(1);
   await plus.click();
   const menu = page.getByRole("menu", { name: "New" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["New task for Otto⌥T", "New bot⌘N"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "New task for Otto⌥T",
+    "New bot⌘N",
+    "Import a bot…",
+  ]);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: /^New bot/ })).toBeFocused();
@@ -91,6 +104,10 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  // The job comes next after the name; the picture after it.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "What is it for?" })).toBeFocused();
+  await page.keyboard.type("Keeps my notes in order.");
   await page.keyboard.press("Tab");
   // A fresh dialog starts on a Clawling.
   await expect(page.getByRole("radio", { name: "Clawlings" })).toBeFocused();
@@ -139,6 +156,7 @@ test("F-472: the Account step: subscriptions first, the gateway's choice last; C
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   await expect(group.locator(".b-group")).toHaveText(["Subscriptions", "API keys"]);
@@ -172,6 +190,7 @@ test("F-472: focus a person moves into the Account step at once stays there when
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const radios = page.getByRole("radiogroup", { name: "Accounts" }).getByRole("radio");
   await radios.first().focus();
@@ -188,6 +207,7 @@ test("F-472: with focus left alone, the Account step's heading takes it as the s
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await holdFrames(page);
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await releaseFrames(page);
   await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeFocused();
@@ -198,6 +218,7 @@ test("F-472: when the gateway's default model names an account, that account is 
 }) => {
   await openFixture(page, `${ADMIN}&defacct=1`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("radio", { name: /^OpenAI · Work/ })).toHaveAttribute(
     "aria-checked",
@@ -214,6 +235,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^xAI · Personal/ }).click();
   await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: grok-4.7");
@@ -283,6 +305,7 @@ test("F-472: an approval released before the request turns pending stays approve
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&admin=grant`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const bar = page.getByTestId("admin-bar");
   // Timers stop here, so the pending step cannot fire before the release, however slow the page.
@@ -320,6 +343,7 @@ test("F-472: below admin the rows show but cannot be chosen, and the access bar 
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&admin=grant`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const work = page.getByRole("radio", { name: /^OpenAI openai:work/ });
   await expect(work).toHaveAttribute("aria-disabled", "true");
@@ -358,12 +382,12 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
-  // One tile per provider; OpenRouter's says its sign-in is billed per token.
-  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toContainText(
-    "Billed per token",
-  );
+  // One tile per provider; OpenRouter's sign-in, not a plan's, waits behind Show more.
+  await expect(newBot(page).getByRole("button", { name: /^OpenRouter/ })).toHaveCount(0);
+  await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeVisible();
   const disclosure = newBot(page).locator("details.b-disclosure");
   await expect(disclosure).not.toHaveAttribute("open", "");
   await expect(page.getByTestId("api-key")).toBeHidden();
@@ -382,36 +406,89 @@ test("F-474: a sign-in's stages: the code with its link; Back cancels; the API k
   );
 });
 
+test("F-474: a gateway that offers Google's AI Ultra plan sign-in shows Google among the plans; one that doesn't shows no Google", async ({
+  page,
+}) => {
+  for (const ultra of [true, false]) {
+    await openFixture(page, `${ADMIN}${ultra ? "&ultra=1" : ""}`, "light");
+    await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Connect another account" }).click();
+    const grid = newBot(page).getByRole("list", { name: "Providers" });
+    await expect(grid.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+    // In the app's list's order, before Show more: Google comes second, after OpenAI.
+    const names = await grid.getByRole("button").allTextContents();
+    // A provider the app has no mark for shows its initial before its name.
+    if (ultra) expect(names.findIndex((each) => each.includes("Google"))).toBe(1);
+    else expect(names.some((each) => each.includes("Google"))).toBe(false);
+    await newBot(page).getByRole("button", { name: "Show more" }).click();
+    if (!ultra) await expect(grid.getByRole("button", { name: /Google/ })).toHaveCount(0);
+  }
+});
+
+test("F-474: on a plan's ways, a sign-in the list doesn't hold waits behind Show more, and starts what it started before", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&passkey=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^OpenAI\b/ })
+    .click();
+  const ways = newBot(page).getByRole("list", { name: "Ways to sign in to OpenAI" });
+  await expect(ways.locator("[data-method]")).toHaveCount(3);
+  await expect(ways.locator('[data-method="openai/openai-passkey"]')).toHaveCount(0);
+  await newBot(page).getByRole("button", { name: "Show more" }).click();
+  const passkey = ways.locator('[data-method="openai/openai-passkey"]');
+  await expect(passkey).toBeFocused();
+  await passkey.click();
+  expect((await sent(page)).find((each) => each.type === "startSignIn")).toMatchObject({
+    methodId: "openai/openai-passkey",
+  });
+});
+
 test("F-474: Connect an account is a grid of providers, each named, reached by keyboard in reading order", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   const grid = newBot(page).getByRole("list", { name: "Providers" });
-  // The six most used first, each named by its provider; one the gateway has an account of says so.
-  await expect(grid.getByRole("button")).toHaveText([
+  // The plans' tiles first, in the app's list's order, each named by its provider; one the gateway
+  // has an account of says so, and nothing else.
+  const plans = [
     /^OpenAI\s*Connected$/,
-    /^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/,
     /^GitHub Copilot\s*Connected$/,
     /^xAI\s*Connected$/,
-    /^OpenRouter\s*Billed per token$/,
     /^MiniMax$/,
-  ]);
+    /^OpenCode Go$/,
+  ];
+  await expect(grid.getByRole("button")).toHaveText(plans);
   await grid.getByRole("button", { name: /^OpenAI\b/ }).focus();
-  for (const next of [/^Claude/, /^GitHub Copilot/, /^xAI\b/, /^OpenRouter/, /^MiniMax/]) {
+  for (const next of [/^GitHub Copilot/, /^xAI\b/, /^MiniMax/, /^OpenCode Go/]) {
     await page.keyboard.press("Tab");
     await expect(newBot(page).getByRole("button", { name: next })).toBeFocused();
   }
   await page.keyboard.press("Tab");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toBeFocused();
-  // Show more goes once pressed; focus moves to the first tile it showed.
+  // Show more goes once pressed; focus moves to the first tile it showed. Behind it, a key alone
+  // and a sign-in that isn't a plan's, in the app's order.
   await page.keyboard.press("Enter");
   await expect(newBot(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
-  await expect(grid.getByRole("button", { name: /^OpenCode Go/ })).toBeFocused();
+  await expect(grid.getByRole("button")).toHaveText([
+    ...plans,
+    /^Claude\s*Connected$/,
+    /^OpenRouter\s*Billed per token$/,
+  ]);
+  await expect(grid.getByRole("button", { name: /^Claude/ })).toBeFocused();
   // A provider with several methods shows them in the same dialog, the usual one first; nothing
   // starts until one is chosen.
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "MiniMax", level: 2 })).toBeVisible();
@@ -435,11 +512,11 @@ test("F-474 #932: the shipped Claude tile offers only the key and saves no setup
   // The shipped tile takes a key even on a gateway that supports setup.
   await openFixture(page, `${ADMIN}&version=2026.11.10`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
-  const grid = newBot(page).getByRole("list", { name: "Providers" });
-  const claude = grid.getByRole("button").nth(1);
-  await expect(claude).toHaveText(/^Claude\s*Connected\s·\sAPI key\s·\sBilled per token$/);
+  const claude = await claudeTile(page);
+  await expect(claude).toHaveText(/^Claude\s*Connected$/);
   const dormant = await page.evaluate(async () => {
     const host = (window as unknown as { clawtrateFixture: ClawtrateBridge }).clawtrateFixture;
     const value = "made-up-plan-input-for-the-disabled-path";
@@ -494,6 +571,7 @@ test("F-474: a sign-in chosen among a provider's methods and started again still
 }) => {
   await openFixture(page, `${ADMIN}&signin=failed`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page)
@@ -512,6 +590,7 @@ test("F-474: a provider the app doesn't know shows under the gateway's name, and
 }) => {
   await openFixture(page, `${ADMIN}&plugin=1`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page).getByRole("button", { name: "Show more" }).click();
@@ -534,6 +613,7 @@ test("F-474: a provider the app doesn't know shows under the gateway's name, and
 test("F-474: a pasted code is a password field, cleared as it is sent", async ({ page }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
   await newBot(page)
@@ -803,11 +883,11 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:work, / })).toBeVisible();
-  await expect(settings.getByRole("button", { name: /^OpenAI openai:home, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
+  await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
   await expect(settings.getByTestId("admin-bar")).toContainText("Read-only.");
-  await settings.getByRole("button", { name: /^OpenAI openai:work, / }).click();
+  await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
   // Escape closes Settings, and ⌘, opens it again on the section last shown.
@@ -1253,6 +1333,7 @@ test("F-472: Create and Save take only a choice the list shows now: a failed rea
 }) => {
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await expect(page.getByTestId("create")).toBeEnabled();
@@ -1311,6 +1392,7 @@ const releaseCatalog = (page: Page) =>
 async function newBotOnWork(page: Page, query: string) {
   await openFixture(page, query, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
 }
@@ -2116,6 +2198,7 @@ test("F-534: when the gateway reports a newer OpenClaw, New bot and Settings say
 }) => {
   await openFixture(page, `${ADMIN}&openclaw=behind`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
   const note = page.getByTestId("openclaw-update");
@@ -2144,6 +2227,7 @@ test("F-534: when the gateway reports a newer OpenClaw, New bot and Settings say
 /** New bot, connecting an account, on the sign-in methods. */
 async function connectFromNewBot(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Connect another account" }).click();
 }
@@ -2256,6 +2340,7 @@ test("F-034: a bot written whose first task did not land is said to exist, unfin
   await openFixture(page, `${ADMIN}&create=partial`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await page.getByTestId("create").click();
@@ -2281,6 +2366,7 @@ test("F-520: a bot whose first-run questions were not turned off is not offered 
   await openFixture(page, `${ADMIN}&create=partial-identity`, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await page.getByTestId("create").click();
@@ -2303,6 +2389,7 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
 }) => {
   await openFixture(page, `${ADMIN}&labels=none`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   const work = group.getByRole("radio", { name: /^OpenAI openai:work, / });
@@ -2313,13 +2400,16 @@ test("F-476: on admin two unlabelled accounts of one provider read differently, 
   const titles = await group.locator(".b-choice-title").allInnerTexts();
   expect(new Set(titles).size).toBe(titles.length);
   await page.keyboard.press("Escape");
-  // Settings → Accounts: the rows read differently too, and each offers a label.
+  // Settings › Accounts: the rows read differently too, by the plain end of the id, and an
+  // account's page offers a label.
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  const rows = await settings.locator(".b-choice-title").allInnerTexts();
+  const rows = await settings.locator(".settings-account-rows .b-choice-text").allInnerTexts();
   expect(new Set(rows).size).toBe(rows.length);
-  await settings.getByRole("button", { name: "Add a label to OpenAI openai:home" }).click();
+  expect(rows.join(" ")).not.toContain("openai:");
+  await settings.locator('[data-account="openai:home"]').click();
+  await settings.getByRole("button", { name: "Add a label" }).click();
   const field = settings.getByRole("textbox", { name: "Label" });
   await expect(field).toBeFocused();
   await field.fill("Home");
@@ -2332,6 +2422,7 @@ test("F-476: two accounts that share a label, whatever its case, are told apart 
 }) => {
   await openFixture(page, `${ADMIN}&labels=same`, "light");
   await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   const group = page.getByRole("radiogroup", { name: "Accounts" });
   await expect(group.getByRole("radio", { name: /^OpenAI · Work openai:work, / })).toBeVisible();
@@ -2388,7 +2479,7 @@ test("#932: a key typed for one provider is never sent as another's: the field e
   // By the Claude tile, which chooses Anthropic.
   await provider.selectOption("openai");
   await field.fill("made-up-key-for-a-check");
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await expect(provider).toHaveValue("anthropic");
   await expect(field).toHaveValue("");
   await newBot(page).getByRole("button", { name: "Save key" }).click();
@@ -2408,7 +2499,7 @@ test("#932: a key typed for one provider is never sent as another's, through Cla
   const provider = newBot(page).getByRole("combobox", { name: "Provider" });
   await expect(provider).toHaveValue("openai");
   await page.getByTestId("api-key").fill("made-up-key-for-a-check");
-  const claude = newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1);
+  const claude = await claudeTile(page);
   // Claude's ways, then Back: the key's field is empty again, still for OpenAI.
   await claude.click();
   await newBot(page).getByRole("button", { name: "Back to providers" }).click();
@@ -2432,7 +2523,7 @@ test("#932: Claude's plan by a setup token: its ways, the plain step, a refusal,
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
   // The plan first, then the key.
   const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
@@ -2488,7 +2579,7 @@ test("#932: the plan's setup sign-in is ended by Cancel, and its key way opens A
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  const claude = newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1);
+  const claude = await claudeTile(page);
   await claude.click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
@@ -2510,7 +2601,7 @@ test("#932: the plan's setup sign-in is ended by Cancel, and its key way opens A
 test("#932: closing Connect on the plan's step ends the setup sign-in", async ({ page }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2544,7 +2635,7 @@ test("#932: without admin access, the plan's way says it needs full control and 
     }));
   });
   await expect(newBot(page).getByTestId("admin-bar")).toBeVisible();
-  await newBot(page).getByRole("list", { name: "Providers" }).getByRole("button").nth(1).click();
+  await (await claudeTile(page)).click();
   const ways = newBot(page).getByRole("list", { name: "Ways to sign in to Claude" });
   await expect(ways.getByRole("button", { name: /^Paste a setup token/ })).toHaveAttribute(
     "aria-disabled",
@@ -2562,9 +2653,7 @@ test("F-474 #932: cancelling fixture setup before token entry keeps it cancelled
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
@@ -2581,9 +2670,7 @@ test("F-474 #932: cancelling while the fixture checks a setup token prevents its
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2609,9 +2696,7 @@ test("F-474 #932: a setup token answer that arrives after Cancel is ignored", as
   await page.clock.install({ time: NOW });
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await newBot(page)
     .getByRole("button", { name: /^Paste a setup token/ })
     .click();
@@ -2642,9 +2727,7 @@ test("F-474 #932: closing Connect while dismissal waits prevents the setup from 
 }) => {
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
-  await newBot(page)
-    .getByRole("button", { name: /^Claude\b/ })
-    .click();
+  await (await claudeTile(page)).click();
   await page.evaluate(() => {
     const w = window as unknown as {
       clawtrateFixture: ClawtrateBridge;
@@ -2679,9 +2762,7 @@ test("F-474 #932: each setup has its own Put back after another setup in the sam
   await openFixture(page, `${ADMIN}&plan=1`, "light");
   await connectFromNewBot(page);
   const openPlan = async () => {
-    await newBot(page)
-      .getByRole("button", { name: /^Claude\b/ })
-      .click();
+    await (await claudeTile(page)).click();
     await newBot(page)
       .getByRole("button", { name: /^Paste a setup token/ })
       .click();
@@ -2861,22 +2942,23 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "My  plan", "my plan");
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([
         { text: "openai:work", inside: true },
         { text: "openai:home", inside: true },
       ]);
-      // Settings → Accounts reads them the same way.
+      // Settings → Accounts tells them apart by the plain end of each id, never the id.
       await page.keyboard.press("Escape");
       await page.keyboard.press("ControlOrMeta+,");
       const settings = page.getByRole("dialog", { name: "Settings" });
       if (await settings.getByRole("button", { name: "Accounts", exact: true }).isVisible())
         await settings.getByRole("button", { name: "Accounts", exact: true }).click();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · My plan openai:home, / }),
+        settings.getByRole("button", { name: /^OpenAI · My plan · home, / }),
       ).toBeVisible();
       await expect(
-        settings.getByRole("button", { name: /^OpenAI · my plan openai:work, / }),
+        settings.getByRole("button", { name: /^OpenAI · my plan · work, / }),
       ).toBeVisible();
     });
 
@@ -2886,6 +2968,7 @@ for (const size of [WIDE, PHONE]) {
       await openFixture(page, ADMIN, "light");
       await labelsOf(page, "W".repeat(32), "W".repeat(32));
       await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
       await page.getByRole("button", { name: "Next" }).click();
       expect(await idsShown(page)).toEqual([
         { text: "openai:work", inside: true },

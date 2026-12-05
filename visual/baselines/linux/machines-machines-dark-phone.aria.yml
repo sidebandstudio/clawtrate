@@ -1,82 +1,14 @@
 - status
 - dialog "Settings":
-  - region "Machines":
+  - region "Computer":
     - button "Close settings"
     - button "Back to settings"
-    - heading "Machines" [level=3]
+    - heading "Computer" [level=3]
     - heading "Machines" [level=4]
-    - term: The gateway's machine
-    - definition: Connected · No matching stored host setting
-    - term: media-box
-    - definition:
-      - text: Connected · Node ID stored in the settings of Otto
-      - button "Rename"
-      - button "Remove media-box…"
-    - term: studio-mac
-    - definition:
-      - text: Not connected · Last seen Sat, Nov 14 5:40 PM (connect) · No matching stored node ID
-      - button "Rename"
-      - button "Remove studio-mac…"
-    - region "The gateway's machine's approvals file":
-      - heading "The gateway's machine's approvals file" [level=4]
-      - paragraph: File defaults
-      - radiogroup "File defaults":
-        - radio "Ask every time"
-        - radio "Ask for commands not on the allowlist"
-        - radio "Allow every command"
-        - radio "Never allow"
-      - paragraph: "Not set in this file. The gateway reports the defaults it resolved: Allow every command."
-      - paragraph: Entries
-      - term: main
-      - definition: No entry of its own
-      - term: Juniper
-      - definition: No entry of its own
-      - term: Marlow
-      - definition: No entry of its own
-      - term: Otto
-      - definition: No entry of its own
-      - term: Pip
-      - definition: No entry of its own
-      - term: Quartermaster of the Family Calendar and Errands
-      - definition: No entry of its own
-      - paragraph: The file's settings, as stored. Set on the gateway
-    - region "media-box's approvals file":
-      - heading "media-box's approvals file" [level=4]
-      - paragraph: File defaults
-      - radiogroup "File defaults":
-        - radio "Ask every time"
-        - radio "Ask for commands not on the allowlist" [checked]
-        - radio "Allow every command"
-        - radio "Never allow"
-      - paragraph: Entries
-      - term: main
-      - definition: No entry of its own
-      - term: Juniper
-      - definition: No entry of its own
-      - term: Marlow
-      - definition: No entry of its own
-      - term: Otto
-      - definition: No entry of its own
-      - term: Pip
-      - definition: No entry of its own
-      - term: Quartermaster of the Family Calendar and Errands
-      - definition: No entry of its own
-      - paragraph: "Other file entries: 1."
-      - paragraph: The file's settings, as stored. Set on the gateway
-    - region "studio-mac's approvals file":
-      - heading "studio-mac's approvals file" [level=4]
-      - paragraph: studio-mac isn't connected, so its file can't be read now.
-    - heading "Paired devices" [level=4]
-    - term: This device
-    - definition:
-      - text: Clawtrate on this Mac · Connected
-      - button "Rename"
-    - term: Clawtrate on iPhone
-    - definition:
-      - text: Last seen Today 4:57 PM (connect)
-      - button "Rename"
-      - button "Remove"
-    - paragraph: As the gateway reported them at 5:40 PM.
+    - button "The gateway's machine Connected"
+    - button "media-box Connected"
+    - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
+    - button "Paired devices 2"
   - status
 - region "Conversation":
   - button "Back to bots"
@@ -151,19 +83,27 @@
 - dialog "Work":
   - button "Close work panel"
   - button "Change Otto's picture"
-  - heading "Otto" [level=2]
-  - paragraph: home server operations
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
   - tablist "Work":
     - tab "Details"
     - tab "Files"
     - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
     - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
     - 'button "Model: gpt-5.5"': Model gpt-5.5
     - 'button "Effort: Medium"': Effort Medium
     - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
     - heading "Memory" [level=3]
     - button "Memory"
     - heading "Usage" [level=3]
@@ -171,6 +111,8 @@
     - heading "Runs on" [level=3]
     - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
     - button "Delete bot…"
   - status
 - status

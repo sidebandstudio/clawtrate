@@ -4,7 +4,16 @@
 // Account page in each state. The fixture's accounts are made up
 // (apps/desktop/src/fixture/accounts.ts).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  OTTO_DISK,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 type Scene = { name: string; query: string; ready: (page: Page) => Promise<void> };
 
@@ -12,11 +21,21 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
 const newBot = (page: Page) => page.getByTestId("new-bot");
 
+/** Claude's tile: a key, or a setup token, alone, it waits behind Show more after the plans'. */
+const claudeTile = async (page: Page) => {
+  const grid = newBot(page).getByRole("list", { name: "Providers" });
+  await expect(grid).toBeVisible();
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (await more.isVisible()) await more.click();
+  return grid.getByRole("button", { name: /^Claude\b/ });
+};
+
 /** New bot, on its Account step. */
 async function accountStep(page: Page) {
   await page.keyboard.press("ControlOrMeta+n");
   await expect(newBot(page)).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
 }
@@ -160,7 +179,8 @@ const SCENES: Scene[] = [
     ready: async (page) => {
       await connectStep(page);
       await newBot(page).getByRole("button", { name: "Show more" }).click();
-      await expect(newBot(page).getByRole("button", { name: /^OpenCode Go/ })).toBeFocused();
+      // The first tile behind it, Claude's key, takes the focus.
+      await expect(newBot(page).getByRole("button", { name: /^Claude\b/ })).toBeFocused();
     },
   },
   {
@@ -170,9 +190,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=0`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await expect(page.getByTestId("api-key")).toBeFocused();
       await expect(page.getByText(/This replaces the Anthropic key/)).toBeVisible();
     },
@@ -196,9 +214,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await expect(page.getByRole("heading", { name: "Claude", level: 2 })).toBeVisible();
       await page.mouse.move(0, 0);
     },
@@ -209,9 +225,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await newBot(page)
         .getByRole("button", { name: /^Paste a setup token/ })
         .click();
@@ -225,9 +239,7 @@ const SCENES: Scene[] = [
     query: `${ADMIN}&plan=1`,
     ready: async (page) => {
       await connectStep(page);
-      await newBot(page)
-        .getByRole("button", { name: /^Claude\b/ })
-        .click();
+      await (await claudeTile(page)).click();
       await newBot(page)
         .getByRole("button", { name: /^Paste a setup token/ })
         .click();
@@ -438,6 +450,27 @@ const SCENES: Scene[] = [
   { name: "settings-accounts-unlabelled", query: `${ADMIN}&labels=none`, ready: accounts },
   { name: "settings-accounts-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: accounts },
   { name: "settings-accounts-empty", query: `${ADMIN}&accounts=none`, ready: accounts },
+  // Marlow's and Pip's reads failed while the others answered: the note says whose (#1292).
+  {
+    name: "settings-accounts-partial",
+    query: `${ADMIN}&accounts=partial`,
+    ready: async (page) => {
+      await accounts(page);
+      await expect(page.getByTestId("accounts-partial")).toBeVisible();
+    },
+  },
+  // No account read at all: the heading's words alone, never the gateway's sentence (#1292).
+  {
+    name: "settings-accounts-failed",
+    query: `${ADMIN}&accounts=error`,
+    ready: async (page) => {
+      await accounts(page);
+      // One line with Try again; Connect an account stays below it.
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("accounts-failed")).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Connect an account" })).toBeVisible();
+    },
+  },
   {
     name: "settings-account-page",
     query: ADMIN,
@@ -565,9 +598,41 @@ for (const size of SIZES) {
           await openFixture(page, scene.query, theme);
           await scene.ready(page);
           await settle(page);
-          await expect(page).toHaveScreenshot(`${scene.name}-${theme}-${size.name}.png`);
+          await picture(page, `${scene.name}-${theme}-${size.name}.png`);
         });
       }
     });
   }
 }
+
+test.describe("1440 dark", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+  test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
+    await openFixture(page, `${ADMIN}&found=1`, "dark");
+    // Settings on another section never asks the gateway's finder; Accounts does.
+    const finds = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
+      );
+    // Settings opens on Accounts the first time; then on the Gateway, the section shown last.
+    await accounts(page);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await page.keyboard.press("Escape");
+    const before = await finds();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    expect(await finds()).toBe(before);
+    await page.keyboard.press("Escape");
+    await accounts(page);
+    expect(await finds()).toBeGreaterThan(before);
+    const found = page.getByTestId("found");
+    await expect(found.locator("[data-found]")).toHaveCount(2);
+    await found.scrollIntoViewIfNeeded();
+    await settle(page);
+    await picture(page, "settings-accounts-found-dark-1440.png");
+  });
+});

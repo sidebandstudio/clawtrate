@@ -23,10 +23,11 @@ import { describe, expect, it } from "vitest";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
 const METHOD = "models.authStatus";
-/** The calls that number a read, by file: the engine's own helper, and the machines page's way in. */
+/** The calls that number a read, by file: the engine's own helper, and the machines page's and task naming's ways in. */
 const NUMBERED: Record<string, string> = {
   "packages/core/src/accounts-engine.ts": "this.statusRead",
   "packages/core/src/machines.ts": "ctx.readStatus",
+  "packages/core/src/task-names.ts": "readStatus",
 };
 
 /** Folders that hold no source: dependencies, build output (a desktop build's `out`), tests. */
@@ -78,6 +79,9 @@ function unnumbered(dir: string, tops: string[]): string[] {
   for (const top of tops) {
     for (const file of sources(join(dir, top))) {
       const path = relative(dir, file).split(sep).join("/");
+      // The iPhone Simulator checks' harness names methods to time what its relay sees and calls
+      // its own development gateway; nothing in it reaches the app's requests.
+      if (path.startsWith("apps/mobile/simulator/")) continue;
       const text = readFileSync(file, "utf8");
       if (!text.includes(METHOD)) continue;
       const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);

@@ -16,23 +16,35 @@
 // Neither `skills.status` nor `chat.metadata` lists a library skill, on
 // OpenClaw 2026.10.6 or 2026.11.10. A library skill runs only in a task that
 // has it, by its generated command name (`/skill s_tide_tabl_…`), never by its
-// slug; a task has the library's enabled skills from when it started.
+// slug; a task has the library's enabled skills from when it started. A skill
+// saved later is in the task's `session.attachable` only: "/" offers the
+// person's own of those to a connection that holds `operator.write`, and
+// choosing one attaches it to the task first (`skills.library.activate`).
 //
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
+// Then the threads the list holds (`threadMentionRows`): one chosen is linked, as
+// a thread dragged onto the composer is.
+//
+// What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
+// its bound, so no part of one is left; a row whose inserted text carries one is left out.
 
 import { asRecord, type RawRecord } from "./mapping.ts";
+import { threadLinkMarkdown, UNTITLED_THREAD } from "./thread-link.ts";
+import type { Task } from "./types.ts";
 
 /** One row of a composer menu. */
 export type MenuRow = {
   /** `skill` is the bot's; `your-skill` and `team-skill` are from the gateway's skill library. */
-  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine";
+  kind: "your-skill" | "team-skill" | "skill" | "command" | "bot" | "routine" | "thread";
   /** What the row shows: a library skill's slug, which is not what runs it. */
   name: string;
   description: string | null;
   /** The text the row puts in the message when chosen, a space after it. */
   insert: string;
+  /** The person's own library skill the task doesn't have yet: choosing it attaches it first. */
+  attach?: { skillId: string; revision: string };
 };
 
 /** The most rows one menu answer carries, and the longest description, so it fits one frame. */
@@ -40,7 +52,7 @@ export const MAX_MENU_ROWS = 200;
 const MAX_DESCRIPTION_CHARS = 160;
 const MAX_NAME_CHARS = 120;
 /** The longest text a row inserts. */
-const MAX_INSERT_CHARS = 256;
+export const MAX_INSERT_CHARS = 256;
 /** The longest menu filter query: nothing longer can match a row's name or inserted text. */
 export const MAX_MENU_QUERY_CHARS = MAX_INSERT_CHARS;
 
@@ -48,7 +60,9 @@ export const MAX_MENU_QUERY_CHARS = MAX_INSERT_CHARS;
 export function matchesMenuQuery(row: MenuRow, query: string): boolean {
   const needle = query.toLowerCase();
   return (
-    !needle || row.name.toLowerCase().includes(needle) || row.insert.toLowerCase().includes(needle)
+    !needle ||
+    row.name.toLowerCase().includes(needle) ||
+    (row.kind !== "thread" && row.insert.toLowerCase().includes(needle))
   );
 }
 
@@ -59,40 +73,88 @@ function takeMatches(rows: MenuRow[], query: string): MenuRow[] {
 
 const cut = (text: string | null, max: number) =>
   text === null ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/** Any credential the client holds, taken out of a text the gateway sent. */
+type Scrub = (text: string) => string;
+const none: Scrub = (text) => text;
 const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+const scrubbed = (text: string | null, scrub: Scrub) => (text === null ? null : scrub(text));
 
 /** A library skill's generated command name (`s_<slug>_<id>`): one word, as `/skill` takes it. */
 const COMMAND_NAME = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * The task's library skills from a `skills.library.list {sessionKey}` answer. Whose a skill is
- * comes from the gateway alone: its `ownerProfileId` against the answer's own `profileId`, the
- * profile this connection acts for. A skill with no owner the answer can match is the team's.
+ * The task's library skills from a `skills.library.list {sessionKey}` answer, then, when
+ * `canAttach`, the person's own enabled skills the task could attach. Whose a skill is comes from
+ * the gateway alone: its `ownerProfileId` against the answer's own `profileId`, the profile this
+ * connection acts for. A skill with no owner the answer can match is the team's.
  */
-function libraryRows(libraryAnswer: unknown): MenuRow[] {
+function libraryRows(libraryAnswer: unknown, canAttach: boolean, scrub: Scrub): MenuRow[] {
   const answer = asRecord(libraryAnswer);
   const self = str(answer?.profileId);
-  const selections = asRecord(answer?.session)?.selections;
-  const rows: MenuRow[] = [];
+  const session = asRecord(answer?.session);
+  const row = (entry: unknown, attachable: boolean): MenuRow[] => {
+    const skill = asRecord(entry);
+    const command = str(skill?.name);
+    if (!skill || !command || !COMMAND_NAME.test(command) || scrub(command) !== command) return [];
+    const mine = self !== null && str(skill.ownerProfileId) === self;
+    let attach: MenuRow["attach"];
+    if (attachable) {
+      const skillId = str(skill.skillId);
+      const revision = str(skill.revision);
+      if (!mine || skill.enabled !== true || skill.removed === true || !skillId || !revision)
+        return [];
+      attach = { skillId, revision };
+    }
+    return [
+      {
+        kind: mine ? "your-skill" : "team-skill",
+        name: cut(scrub(str(skill.slug) ?? command), MAX_NAME_CHARS)!,
+        description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
+        insert: `/skill ${command}`,
+        ...(attach ? { attach } : {}),
+      },
+    ];
+  };
+  const list = (value: unknown) => (Array.isArray(value) ? value : []);
+  return [
+    ...list(session?.selections).flatMap((entry) => row(entry, false)),
+    ...(canAttach ? list(session?.attachable).flatMap((entry) => row(entry, true)) : []),
+  ];
+}
+
+/**
+ * The command that runs a skill `skills.library.activate` attached, from its answer: the task's
+ * selections now, which must hold that skill at that revision. Null when they don't.
+ */
+export function attachedCommand(answer: unknown, skillId: string, revision: string): string | null {
+  const selections = asRecord(answer)?.selections;
   for (const entry of Array.isArray(selections) ? selections : []) {
     const skill = asRecord(entry);
     const command = str(skill?.name);
-    if (!skill || !command || !COMMAND_NAME.test(command)) continue;
-    rows.push({
-      kind: self !== null && str(skill.ownerProfileId) === self ? "your-skill" : "team-skill",
-      name: cut(str(skill.slug) ?? command, MAX_NAME_CHARS)!,
-      description: cut(str(skill.description), MAX_DESCRIPTION_CHARS),
-      insert: `/skill ${command}`,
-    });
+    if (skill?.skillId === skillId && skill.revision === revision && command)
+      return COMMAND_NAME.test(command) ? command : null;
   }
-  return rows;
+  return null;
 }
 
-/** The "/" menu from `skills.library.list`, `skills.status` and `chat.metadata` answers. */
+/** Whether a `skills.library.activate` detach answer's selections leave that skill out. */
+export function detached(answer: unknown, skillId: string): boolean {
+  const selections = asRecord(answer)?.selections;
+  return (
+    Array.isArray(selections) && !selections.some((entry) => asRecord(entry)?.skillId === skillId)
+  );
+}
+
+/**
+ * The "/" menu from `skills.library.list`, `skills.status` and `chat.metadata` answers.
+ * `canAttach`: the connection may attach a library skill to the task (`operator.write`).
+ */
 export function slashRows(
   skillsAnswer: unknown,
   metadataAnswer: unknown,
   libraryAnswer: unknown = null,
+  canAttach = false,
+  scrub: Scrub = none,
   query = "",
 ): MenuRow[] {
   const commands = (
@@ -108,7 +170,7 @@ export function slashRows(
     const aliases = Array.isArray(command?.textAliases) ? command.textAliases : [];
     return aliases.map(str).find((each): each is string => each?.startsWith("/") === true) ?? null;
   };
-  const rows = libraryRows(libraryAnswer);
+  const rows = libraryRows(libraryAnswer, canAttach, scrub);
   // A library skill's command, should the gateway list it, is that skill's row, not a Command.
   const skillCommands = new Set(rows.map((row) => row.insert.slice("/skill ".length)));
   const skills = (
@@ -124,22 +186,22 @@ export function slashRows(
     skillCommands.add(commandName);
     const insert = alias(commandOf.get(commandName)) ?? `/skill ${name}`;
     // A row is chosen by its text: one too long to keep whole is left out, never cut.
-    if (insert.length > MAX_INSERT_CHARS) continue;
+    if (insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "skill",
-      name: cut(name, MAX_NAME_CHARS)!,
-      description: cut(str(skill.description), MAX_DESCRIPTION_CHARS),
+      name: cut(scrub(name), MAX_NAME_CHARS)!,
+      description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
     });
   }
   for (const [name, command] of commandOf) {
     if (skillCommands.has(name)) continue;
     const insert = alias(command);
-    if (!insert || insert.length > MAX_INSERT_CHARS) continue;
+    if (!insert || insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "command",
       name: cut(insert.slice(1), MAX_NAME_CHARS)!,
-      description: cut(str(command.description), MAX_DESCRIPTION_CHARS),
+      description: cut(scrubbed(str(command.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
     });
   }
@@ -150,14 +212,18 @@ export function slashRows(
 export function mentionRows(
   bots: Array<{ id: string; name: string }>,
   cronAnswer: unknown,
+  scrub: Scrub = none,
   query = "",
 ): MenuRow[] {
-  const rows: MenuRow[] = bots.map((bot) => ({
-    kind: "bot",
-    name: cut(bot.name, MAX_NAME_CHARS)!,
-    description: null,
-    insert: `@${bot.name}`,
-  }));
+  // A row whose inserted text carries a credential is left out.
+  const rows: MenuRow[] = bots
+    .filter((bot) => scrub(bot.name) === bot.name)
+    .map((bot) => ({
+      kind: "bot",
+      name: cut(bot.name, MAX_NAME_CHARS)!,
+      description: null,
+      insert: `@${bot.name}`,
+    }));
   const jobs = (
     Array.isArray(asRecord(cronAnswer)?.jobs) ? asRecord(cronAnswer)!.jobs : []
   ) as unknown[];
@@ -166,7 +232,7 @@ export function mentionRows(
     // The gateway's own heartbeat is not a routine anyone made.
     if (!job || asRecord(job.payload)?.kind === "heartbeat") continue;
     const name = str(job.displayName) ?? str(job.name);
-    if (!name || name.length + 1 > MAX_INSERT_CHARS) continue;
+    if (!name || name.length + 1 > MAX_INSERT_CHARS || scrub(name) !== name) continue;
     rows.push({
       kind: "routine",
       name: cut(name, MAX_NAME_CHARS)!,
@@ -175,4 +241,36 @@ export function mentionRows(
     });
   }
   return takeMatches(rows, query);
+}
+
+/**
+ * The "@" menu's threads: each task the list holds on the gateway of `gatewayId`, but the one the
+ * message goes to, most recent first, with its bot's name. None while the identity isn't known; a
+ * task whose title carries a credential the client holds is left out, as its link would carry it.
+ */
+export function threadMentionRows(
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+  scrub: Scrub = none,
+): MenuRow[] {
+  if (gatewayId === null) return [];
+  return [...tasks]
+    .filter((task) => task.key !== current && scrub(task.title) === task.title)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    .flatMap((task) => {
+      const thread = { link: { gateway: gatewayId, key: task.key }, title: task.title };
+      const insert = threadLinkMarkdown(thread.link, thread.title);
+      if (insert === null) return [];
+      return [
+        {
+          kind: "thread" as const,
+          name: cut(task.title || UNTITLED_THREAD, MAX_NAME_CHARS)!,
+          description: botName(task.botId),
+          insert,
+          thread,
+        },
+      ];
+    });
 }

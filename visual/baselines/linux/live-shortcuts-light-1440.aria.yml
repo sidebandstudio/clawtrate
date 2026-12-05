@@ -30,7 +30,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -38,6 +38,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
@@ -120,6 +121,8 @@
   - definition: Send from anywhere in the window
   - term: ⌘.
   - definition: Stop
+  - term: Esc
+  - definition: Stop, from the message field
   - term: ⌘J
   - definition: Go to what needs you
   - term: ⌘I
@@ -140,6 +143,10 @@
   - definition: The bot above or below
   - term: ⌃Tab
   - definition: The next bot; ⇧⌃Tab, the one before
+  - term: ⌘[ ⌘]
+  - definition: Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux
+  - term: ⌘B
+  - definition: Fold the sidebar to its pictures, and back
   - term: ⌘\
   - definition: Show or hide the work panel
   - term: ⌘N

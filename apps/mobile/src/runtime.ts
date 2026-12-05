@@ -4,83 +4,236 @@
 // hosts do, and act only through the session's validated commands.
 
 import {
+  AttachmentStore,
   batchSnapshots,
   ClawtrateClient,
   createBridgeSession,
+  createStore,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
   type ClawtrateState,
+  type Store,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { createArrangements, type Arrangements } from "./arrangements.ts";
+import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
 import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
-import { createIosHost } from "./host/index.ts";
+import { manageGateways, type Gateways } from "./gateways.ts";
+import { createInlinePictures } from "./inline-pictures.ts";
+import { countedHolds } from "./holds.ts";
+import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
+import { createIosHost, type IosHost } from "./host/index.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
+import type { Pickers } from "./host/pickers.ts";
+import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
-import { READS_STORE } from "./reads-store.ts";
-import { hasRead } from "./reads.ts";
+import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
+import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
+import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
+import { createT3Return, type T3ReturnNavigation } from "./host/t3-return.ts";
+
+export type ProfilePictureSave = {
+  gatewayId: string;
+  botId: string;
+  before: string | null;
+  avatar: string;
+  sending: boolean;
+};
 
 export type Runtime = {
+  /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
+  threadReads: Store<readonly string[]>;
+  profilePictures: Store<readonly ProfilePictureSave[]>;
   client: ClawtrateClient;
+  gateways: Gateways;
   session: BridgeSession;
   devGateway: DevGatewayHint | null;
-  send: <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+  t3Return: () => T3ReturnNavigation | null;
+  send: <C extends BridgeCommand>(
+    command: C,
+    current?: () => boolean,
+  ) => Promise<BridgeResultFor<C>>;
+  /** Give a screen's hold on a task to the next screen that opens it (`holds.ts`). */
+  handOver: (key: string) => () => void;
   /** Any credential this host holds, scrubbed from a string about to be shown. */
   redact: (text: string) => string;
+  /** The same for an excerpt another text was cut to, and a credential's piece at its edges. */
+  redactExcerpt: (text: string) => string;
   /** Where a task's history shown now was read (`historyStamps`): its rows' writes carry it. */
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  previews: DocumentPreviews;
+  inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
   saves: SwitchSaves;
   /** Unsent drafts, per task on each gateway, kept across launches (`drafts.ts`). */
   drafts: Drafts;
+  /** The system's pickers for "+" (`host/pickers.ts`). */
+  pickers: Pickers;
+  prepareScan: IosHost["prepareScan"];
+  /** The phone's entry to core's external setup-code flow. */
+  setupCodes?: SetupCodes;
+  /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
+  attached: Attached;
+  /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
+  questions: QuestionDrafts;
+  /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
+  arrangements: Arrangements;
+  /** Forgetting a gateway lets go of what this phone read on it (`reads.ts`). */
+  reads: ReadsForget;
 };
+
+export async function eraseLocalGateway(
+  id: string,
+  local: {
+    drafts: Pick<Drafts, "forgetGateway">;
+    attached: Pick<Attached, "forgetGateway">;
+    questions: Pick<QuestionDrafts, "forgetGateway">;
+    arrangements: Pick<Arrangements, "forget">;
+    reads: Pick<ReadsForget, "forget">;
+    profilePictures: Runtime["profilePictures"];
+  },
+) {
+  await local.drafts.forgetGateway(id);
+  local.attached.forgetGateway(id);
+  local.questions.forgetGateway(id);
+  local.arrangements.forget(id);
+  local.reads.forget(id);
+  local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
+}
 
 let runtime: Runtime | null = null;
 
 /**
- * The app's one client, with the phone's options (`PHONE_CLIENT`): it asks for the
- * interactive tier at most, at a first pairing or when the person asks for it.
+ * The app's one client, with the phone's pairing and access options (`PHONE_CLIENT`).
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
-  const { host, devGateway, secrets, installedBefore, markInstalled, shareFile } = createIosHost();
+  removeLegacyConversationSettings();
+  const {
+    host,
+    createSetupSocket,
+    gateways: gatewayStore,
+    devGateway,
+    secrets,
+    installedBefore,
+    markInstalled,
+    shareFile,
+    previews,
+    pickers,
+    prepareScan,
+  } = createIosHost();
   // A gateway saved by an earlier install of the app is kept, not reopened: the
   // welcome screen offers it as a choice.
+  const t3Return = createT3Return();
   const client = new ClawtrateClient(host, {
     ...PHONE_CLIENT,
+    devBuild: __DEV__ || devGateway !== null,
+    catchT3Return: t3Return.catchReturn,
     readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
   });
-  const session = createBridgeSession(client);
+  // Files a message is about to take, read into core's store as it is sent (`attached.ts`).
+  const attachments = new AttachmentStore({ newId: host.randomId! });
+  const session = createBridgeSession(client, { attachments });
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
-  const send: Runtime["send"] = async (command) => {
-    const result = await session.apply(command);
+  // A chat and Search can hold one task at once (`holds.ts`).
+  const holds = countedHolds((command) => session.apply(command));
+  const send: Runtime["send"] = async <C extends BridgeCommand>(
+    command: C,
+    current?: () => boolean,
+  ): Promise<BridgeResultFor<C>> => {
+    if (command.type === "readUsage" && current)
+      return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
+    if (
+      gateways.status().busy &&
+      (command.type === "connect" ||
+        ((command.type === "retry" ||
+          command.type === "suspend" ||
+          command.type === "requestAccess") &&
+          command.stamp !== undefined) ||
+        command.type === "sendMessage" ||
+        command.type === "sendSetupMessage" ||
+        command.type === "createTask" ||
+        command.type === "retryMessage" ||
+        command.type === "sendAgain" ||
+        command.type === "retryNotRun")
+    )
+      throw new Error("Wait for the current gateway change, then try again.");
+    const result = await holds.apply(command);
     if (command.type === "connect" || command.type === "retry") markInstalled();
     return result;
   };
-  runtime = {
+  const drafts = createDrafts(host.storage, client.store);
+  const attached = createAttached(attachments, pickers);
+  const questions = createQuestionDrafts(client.store);
+  const arrangements = createArrangements(READS_STORE);
+  const phoneReads = createReadsForget(READS_STORE);
+  const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
+  const gateways = manageGateways(
+    gatewayStore,
     client,
+    installedBefore,
+    markInstalled,
+    (id) =>
+      eraseLocalGateway(id, {
+        drafts,
+        attached,
+        questions,
+        arrangements,
+        reads: phoneReads,
+        profilePictures,
+      }),
+    drafts.reload,
+  );
+  client.store.subscribe(gateways.observe);
+  const inlinePictures = createInlinePictures();
+  let previous = client.store.get().connection;
+  client.store.subscribe(() => {
+    const connection = client.store.get().connection;
+    if (
+      previous.target !== connection.target ||
+      previous.gatewayId !== connection.gatewayId ||
+      previous.connectedAt !== connection.connectedAt ||
+      previous.status !== connection.status
+    )
+      inlinePictures.clear();
+    previous = connection;
+  });
+  runtime = {
+    threadReads: createStore<readonly string[]>([]),
+    inlinePictures,
+    profilePictures,
+    client,
+    gateways,
     session,
     devGateway,
+    t3Return: t3Return.navigation,
     send,
+    handOver: holds.handOver,
     redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
+    previews,
     saves: createSwitchSaves(send, secrets.redact),
-    drafts: createDrafts(host.storage, client.store),
+    drafts,
+    pickers,
+    prepareScan,
+    setupCodes: createSetupCodes(client, createSetupSocket, markInstalled, gateways.prepareSetup),
+    attached,
+    questions,
+    arrangements,
+    reads: phoneReads,
   };
-  void client.start({ resume: installedBefore ? true : "disconnected" }).catch((error: unknown) => {
-    console.error(
-      `[core] could not start: ${secrets.redact(error instanceof Error ? error.message : String(error))}`,
-    );
-  });
+  void gateways.start();
   return runtime;
 }
 

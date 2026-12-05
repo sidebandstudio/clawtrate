@@ -63,7 +63,7 @@ function limit(args: string[]): number {
 
 /**
  * How long the whole boot may take, from its first step to the command's last run. The install
- * runs after it, outside it. A job that recovers must still end within the iPhone job's 150-minute
+ * runs after it, outside it. A job that recovers must still end within the iPhone job's 180-minute
  * limit, and job 4 took 107 to 116 minutes on recent runs. The boot and the wait together took at
  * most 7 min 34 s on main and 3 minutes in run 46161865658. So the longest recovery on the figures
  * above boots for 7 min 30 s, waits 6 minutes until the wait is stopped, shuts down for

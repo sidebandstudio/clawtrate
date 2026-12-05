@@ -1,10 +1,10 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - button "main, Main. Show details.": main
+  - button "main. Show details.": main
   - button "Show work panel"
   - region "Transcript":
-    - heading "Main" [level=1]
+    - heading "main" [level=1]
     - paragraph: "Context: 3,388 of 128,000 tokens"
     - text: Today 5:38 PM
     - paragraph: How much space is left on the disk?

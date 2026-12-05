@@ -1,0 +1,110 @@
+name: Computer on a Mac
+
+# A bot's computer tool on a clean GitHub-hosted Mac, through this computer's node: a development
+# gateway offers the `computer` tool to its scripted bot, the node pairs with a node-only setup
+# code on a key of its own, and the bot takes a screenshot of the runner's desktop, then clicks,
+# types, scrolls and drags in a test window that records what reached it. A second run is stopped
+# part way. The runner's image grants its job processes Screen Recording and Accessibility, which
+# the native helper inherits; nothing on a person's computer is driven. Only the check's lines,
+# the test window's record and a picture of the runner's desktop afterwards are uploaded.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/computer.yml"
+      - "e2e-packaged/computer/**"
+      - "apps/desktop/packaging/mac/computer.swift"
+      - "packages/core/src/computer-node.ts"
+      - "packages/core/src/this-mac.ts"
+      - "packages/core/src/node/computer-hands.ts"
+      - "tools/dev-gateway/src/cli.ts"
+      - "tools/dev-gateway/src/scenarios.ts"
+      - "tools/dev-gateway/src/scripts.ts"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/computer.yml"
+      - "e2e-packaged/computer/**"
+      - "apps/desktop/packaging/mac/computer.swift"
+      - "packages/core/src/computer-node.ts"
+      - "packages/core/src/this-mac.ts"
+      - "packages/core/src/node/computer-hands.ts"
+      - "tools/dev-gateway/src/cli.ts"
+      - "tools/dev-gateway/src/scenarios.ts"
+      - "tools/dev-gateway/src/scripts.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: computer-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  computer:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # Nothing here posts input or takes a picture on anything but a throwaway GitHub-hosted runner,
+      # whatever runner carries this label; the steps that do are skipped elsewhere too.
+      - name: Refuse anything but a GitHub-hosted runner
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = github-hosted ] && [ "$GITHUB_ACTIONS" = true ]
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The gateway version the project tests against, which the development gateway runs.
+      - run: npm install --global openclaw@2026.10.6
+      - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
+      # The shipping build serves only the signed app, so the proof drives a build of its own: the
+      # proof flag makes the helper serve a parent with the app's identifier alone, and the launcher,
+      # signed ad hoc with that identifier, starts it as the app does. Both live only in this job's
+      # temporary folder; packaging builds the helper with fixed arguments that never set the flag.
+      - name: Build the native helper, its proof build, the launcher and the test window
+        run: |
+          xcrun swiftc -O -warnings-as-errors apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputer"
+          xcrun swiftc -O -warnings-as-errors -D CLAWTRATE_COMPUTER_PROOF apps/desktop/packaging/mac/computer.swift -o "$RUNNER_TEMP/ClawtrateComputerProof"
+          xcrun clang -Wall -Werror -O2 e2e-packaged/computer/launcher.c -o "$RUNNER_TEMP/launcher"
+          codesign --force --sign - --identifier dev.clawtrate.desktop "$RUNNER_TEMP/launcher"
+          xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
+      - name: Open the test window
+        if: runner.environment == 'github-hosted'
+        run: |
+          "$RUNNER_TEMP/test-window" "$RUNNER_TEMP/window.log" > /dev/null 2>&1 &
+          echo "TEST_WINDOW_PID=$!" >> "$GITHUB_ENV"
+          for _ in $(seq 1 50); do grep -q ready "$RUNNER_TEMP/window.log" 2> /dev/null && break; sleep 0.2; done
+          grep -q ready "$RUNNER_TEMP/window.log"
+      - run: pnpm dev-gateway start --instance computer --with-computer --no-seed
+      - name: A scripted bot uses this Mac through the node
+        if: runner.environment == 'github-hosted'
+        run: >-
+          node e2e-packaged/computer/check.ts --instance computer
+          --hands "$RUNNER_TEMP/launcher" --helper "$RUNNER_TEMP/ClawtrateComputerProof"
+          --shipping "$RUNNER_TEMP/ClawtrateComputer" --window-log "$RUNNER_TEMP/window.log"
+          --own-pid "$TEST_WINDOW_PID"
+          | tee "$RUNNER_TEMP/computer-check.txt"
+      - name: A picture of the runner's desktop afterwards
+        if: always() && runner.environment == 'github-hosted'
+        run: /usr/sbin/screencapture -x "$RUNNER_TEMP/after.png" || true
+      - if: always() && runner.environment == 'github-hosted'
+        run: pnpm dev-gateway stop --instance computer || true
+      - uses: actions/upload-artifact@v7
+        if: always() && runner.environment == 'github-hosted'
+        with:
+          name: computer-on-a-mac
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/computer-check.txt
+            ${{ runner.temp }}/window.log
+            ${{ runner.temp }}/after.png

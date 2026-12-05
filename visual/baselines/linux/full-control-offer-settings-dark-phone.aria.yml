@@ -1,13 +1,11 @@
 - status
 - dialog "Settings":
-  - region "Gateway":
+  - region "Details":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Gateway" [level=3]
+    - button "Back to Gateway"
+    - heading "Details" [level=3]
     - term: Address
     - definition: wss://gateway.example
-    - term: State
-    - definition: Connected
     - term: This device
     - definition: Clawtrate Web · a41c9e02
     - term: Granted scopes
@@ -20,8 +18,6 @@
       - text: Full control lets Clawtrate change gateway settings, approve devices and, when the gateway allows it, open a terminal on the computer running OpenClaw.
       - button "What this means"
     - button "Give this device full control"
-    - button "Disconnect"
-    - button "Use another gateway"
     - button "Re-pair"
     - paragraph: gateway.example keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
   - status

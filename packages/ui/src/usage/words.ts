@@ -11,6 +11,7 @@ import {
   type BudgetInput,
   type BudgetPeriod,
   type DateRange,
+  type LimitWindow,
   type TaskContext,
   type UsageCost,
   type UsageFigure,
@@ -47,6 +48,56 @@ export const kindWord = (period: BudgetPeriod): string => (period === "daily" ? 
 /** When the gateway's figure is from. */
 export function asOf(at: number | null): string {
   return at === null ? "at a time the gateway didn't give" : `as of ${clock(at)}`;
+}
+
+/** The text and bar for one provider window. Colour follows the rounded number on screen. */
+export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
+  const percent = Math.round(window.usedPercent);
+  const when = updatedAt === null ? "" : asOf(updatedAt);
+  const share = `${percent}% used`;
+  const day = window.resetAt
+    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
+    : null;
+  return {
+    // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
+    heading: `${provider} · ${window.label}`,
+    share,
+    // The share alone, the figure the card shows large; "used" follows it.
+    percent: `${percent}%`,
+    // Inside a sentence, as the phone's spoken label has it: "…, resets Nov 17."
+    reset: day ? `resets ${day}` : null,
+    // By itself, the card's grey line: a sentence like every other.
+    resetLine: day ? `Resets ${day}.` : null,
+    width: Math.min(100, window.usedPercent),
+    tone: meterTone(percent, 100),
+    spoken: `${provider}'s ${window.label} limit: ${share}${when ? `, ${when}` : ""}`,
+  };
+}
+
+export const LIMITS_LOADING = "Reading the providers' limits…";
+export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
+export const limitsNone = (updatedAt: number | null) =>
+  `No limits reported${updatedAt === null ? "" : `, ${asOf(updatedAt)}`}.`;
+export const silentLimit = (provider: string, error: string | null) =>
+  `${provider}: no limits reported${error ? ` (${error})` : ""}.`;
+export const USAGE_COUNTING = "Some of the gateway's records are still being counted.";
+export const USAGE_LOADING = "Loading usage";
+export const botUsageLoading = (name: string) => `Loading ${name}'s usage`;
+export const botUsageError = (name: string) => `Couldn't load ${name}'s usage`;
+export const TOKEN_PARTS = [
+  ["input", "Input"],
+  ["output", "Output"],
+  ["cacheRead", "Cache read"],
+  ["cacheWrite", "Cache write"],
+] as const;
+export const usageError = (error: string) => `Couldn't load usage: ${error}`;
+
+export function stillCounted(report: UsageReport): boolean {
+  return (
+    report.figure.counting ||
+    report.detailCounting ||
+    (report.bots ?? []).some((each) => each.figure?.counting === true)
+  );
 }
 
 /** A time zone in words: "your time" when it is the device's, its name otherwise. */
@@ -94,6 +145,11 @@ export function budgetInput(
 
 /** " so far" after a figure the gateway is still counting. */
 const soFar = (counting: boolean) => (counting ? " so far" : "");
+
+/** The tokens as the Tokens tile's figure: the number, and whether it is still counting. */
+export function tokensFigure(figure: UsageFigure): string {
+  return `${full(figure.tokens.total)}${soFar(figure.counting)}`;
+}
 
 /** A figure's total: "1,800 tokens", or "1,800 tokens so far" while the gateway is still counting. */
 export function tokensText(figure: UsageFigure): string {
@@ -150,21 +206,42 @@ export type BarRow = {
   name: string;
   tokens: number | null;
   note?: string;
+  /** When its figure is from: shown on its row only when it isn't the group's. */
+  age?: string;
 };
+
+/** A bar's width, relative to the largest figure shown in the same group. */
+export function barRows(rows: readonly BarRow[]) {
+  const max = Math.max(1, ...rows.map((row) => row.tokens ?? 0));
+  return rows.map((row) => ({
+    ...row,
+    width: row.tokens === null ? null : (row.tokens / max) * 100,
+  }));
+}
 
 /** A bar's figure in words: "1,800 tokens", "1,800 tokens so far", or "Unavailable". */
 export function barText(row: BarRow): string {
-  return row.tokens === null ? "Unavailable" : `${full(row.tokens)} tokens${row.note ?? ""}`;
+  return row.tokens === null
+    ? "Unavailable"
+    : `${full(row.tokens)} tokens${row.note ?? ""}${row.age ? `, ${row.age}` : ""}`;
 }
 
-/** Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. */
+/**
+ * Every bot's bar, each its own figure: "Unavailable" when its read failed, never a zero. The
+ * largest first; a bot with nothing, or no figure, after the rest.
+ */
 export function botBars(report: UsageReport, nameOf: (botId: string) => string): BarRow[] {
-  return (report.bots ?? []).map((each) => ({
-    id: each.botId,
-    name: nameOf(each.botId),
-    tokens: each.figure ? each.figure.tokens.total : null,
-    note: each.figure ? `${soFar(each.figure.counting)}, ${figureAge(each.figure)}` : "",
-  }));
+  const tokens = (each: NonNullable<UsageReport["bots"]>[number]) => each.figure?.tokens.total ?? 0;
+  // A stable sort: bots with the same figure keep the gateway's order between reads.
+  return [...(report.bots ?? [])]
+    .sort((a, b) => tokens(b) - tokens(a))
+    .map((each) => ({
+      id: each.botId,
+      name: nameOf(each.botId),
+      tokens: each.figure ? each.figure.tokens.total : null,
+      note: each.figure ? soFar(each.figure.counting) : "",
+      ...(each.figure ? { age: figureAge(each.figure) } : {}),
+    }));
 }
 
 const SOURCE_NAMES: Array<[keyof Omit<UsageSources, "partial">, string]> = [
@@ -206,9 +283,13 @@ export function contextValue(context: TaskContext): string {
   return `${context.fresh ? "" : "about "}${full(context.used)} tokens in the latest prompt, of the model's ${full(context.window)}`;
 }
 
+export const BREAKDOWN_UNAVAILABLE =
+  "Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+
 /** Said under the context. */
 export const CONTEXT_HINT =
-  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. Breakdown unavailable: what fills it, history, memory or tools, isn't reported.";
+  "The latest prompt the gateway reported for this task, against the model's context window; a reply's output isn't part of it. " +
+  BREAKDOWN_UNAVAILABLE;
 
 /** While the host is busy reading other usage: the page waits, it hasn't failed. */
 export const USAGE_WAITING =

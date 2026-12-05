@@ -274,3 +274,34 @@
   font-size: var(--text-sm);
   color: var(--text-faint);
 }
+
+/* A pasted setup code (CodeScreens.tsx, §13): its label, the mono field of three lines, and the
+   line saying what the host found in it. */
+.s-code {
+  display: grid;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.s-code label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* Over `.input` wherever the two stylesheets land in the bundle. */
+.input.s-code-field {
+  height: auto;
+  min-height: 0;
+  padding-block: var(--space-2);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  resize: none;
+  word-break: break-all;
+}
+
+.s-code .s-code-line {
+  min-height: 1.5em;
+  margin: 0;
+}

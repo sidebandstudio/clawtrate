@@ -1,0 +1,12 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Wren. Show details.": Wren
+  - button "Show work panel"
+  - heading "Wren hasn't been asked to set itself up yet." [level=1]
+  - button "Ask Wren to set up"
+  - button "Attach files"
+  - textbox "Message Wren"
+  - button "Send" [disabled]
+  - status
+- status

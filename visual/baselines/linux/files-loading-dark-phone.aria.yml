@@ -71,6 +71,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -80,6 +81,7 @@
   - tabpanel "Files":
     - text: Checking…
     - button "Refresh the file list" [disabled]
+    - heading "Workspace" [level=3]
     - list:
       - listitem:
         - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder

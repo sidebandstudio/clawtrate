@@ -1,13 +1,11 @@
 - status
 - dialog "Settings":
-  - region "Gateway":
+  - region "Details":
     - button "Close settings"
-    - button "Back to settings"
-    - heading "Gateway" [level=3]
+    - button "Back to Gateway"
+    - heading "Details" [level=3]
     - term: Address
     - definition: ws://127.0.0.1:18789
-    - term: State
-    - definition: Pairing pending
     - term: This device
     - definition: Clawtrate Web · a41c9e02
     - term: Granted scopes
@@ -20,8 +18,6 @@
     - status
     - text: Request 7c41d09e
     - button "Copy request id"
-    - button "Disconnect"
-    - button "Use another gateway"
     - paragraph: 127.0.0.1:18789 keeps this device's pairing while it is disconnected. This device reads. Re-pair to ask for sending, stopping and answering.
   - status
 - region "Conversation":

@@ -55,7 +55,7 @@ import {
   until,
 } from "./fake-gateway.ts";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { readAgain } from "../src/read-again.ts";
+import { readAgain, SUPERSEDED_TRIES } from "../src/read-again.ts";
 
 const binding = (state: ClawtrateState["accounts"], botId: string) =>
   state.bindings.find((each) => each.botId === botId)!;
@@ -260,6 +260,7 @@ describe("the Model menu's lists", () => {
       request: (method, params) =>
         Promise.resolve().then(() => fake.gateway.handlers[method]!(params)),
       readAgain: options.readAgain ?? ((read) => read()),
+      supersededAgain: (read) => read(),
       get: () => state,
       update: (change) => {
         state = change(state);
@@ -584,10 +585,11 @@ describe("the accounts as each bot sees them", () => {
     expect(accounts().labels).toBe(true);
     expect(accounts().mainShared).toBe(true);
     expect(accounts().defaultModel).toBe("acme/dev-1");
-    expect(accounts().methods.map((m) => [m.id, m.flow, m.group])).toEqual([
-      [CHOICES.device, "code", "subscription"],
-      [CHOICES.browser, "paste", "subscription"],
-      [CHOICES.key, "key", "subscription"],
+    // None of acme's sign-ins is on the list: nothing is known of how it is paid for.
+    expect(accounts().methods.map((m) => [m.id, m.flow, m.billing])).toEqual([
+      [CHOICES.device, "code", null],
+      [CHOICES.browser, "paste", null],
+      [CHOICES.key, "key", null],
     ]);
     expect(accounts().keyProviders).toEqual([
       { provider: "acme", hasKey: true, method: CHOICES.key },
@@ -2565,13 +2567,14 @@ describe("sign-ins, through the gateway's own methods", () => {
   it("a sign-in's read afterwards that fails for a bot is that bot's newest attempt, as a failed Check now", async () => {
     const { client, fake, accounts } = await accountsClient();
     await client.startSignIn(CHOICES.device, null);
-    // Otto's next status read fails (the sign-in's second read); the load after it is held.
+    // Otto's next status read is refused (the sign-in's second read); the load after it is held.
+    // A refusal, not an `UNAVAILABLE` with no reason, which is asked again (#1008).
     const status = fake.gateway.handlers["models.authStatus"]!;
     let failOnce = true;
     fake.gateway.handlers["models.authStatus"] = (params) => {
       if ((params as { agentId: string }).agentId === "otto" && failOnce) {
         failOnce = false;
-        throw new GatewayError({ code: "UNAVAILABLE", message: "otto's status down" });
+        throw new GatewayError({ code: "INVALID_REQUEST", message: "otto's status down" });
       }
       return status(params);
     };
@@ -2584,8 +2587,7 @@ describe("sign-ins, through the gateway's own methods", () => {
     };
     const before = binding(accounts(), "otto").evidence;
     fake.answerDevice();
-    await until(() => accounts().signIn?.result != null);
-    expect(accounts().signIn?.result?.readFailed).toBe(true);
+    await until(() => binding(accounts(), "otto").evidence.status === "failed");
     expect(binding(accounts(), "otto").evidence).toMatchObject({
       status: "failed",
       error: "otto's status down",
@@ -2593,6 +2595,12 @@ describe("sign-ins, through the gateway's own methods", () => {
     });
     expect(binding(accounts(), "otto").evidence.attemptSeq).toBeGreaterThan(before.readSeq!);
     held.resolve();
+    // Main's own read showed the new account: confirmed, with where it landed unsaid (#1008).
+    await until(() => accounts().signIn?.result != null);
+    expect(accounts().signIn).toMatchObject({
+      stage: "connected",
+      result: { readFailed: false, added: ["acme:travel"], landed: "unknown" },
+    });
     client.stop();
   });
 
@@ -3350,6 +3358,117 @@ describe("the bounds", () => {
     const { client } = await accountsClient({ gateway: fake });
     const engine = (client as unknown as { accounts: { kinds: Map<string, unknown> } }).accounts;
     expect(engine.kinds.size).toBeLessThanOrEqual(MAX_ACCOUNTS);
+    client.stop();
+  });
+});
+
+describe("#1631: an account read OpenClaw refuses while it rebuilds its catalogue is asked again", () => {
+  /** How many `models.authStatus` reads the fake took for `agentId`. */
+  const reads = (fake: AccountsGateway, agentId: string) =>
+    (fake.gateway.calls("models.authStatus") as Array<{ agentId?: string }>).filter(
+      (each) => each.agentId === agentId,
+    ).length;
+
+  it("a bot's read refused once is asked again: its accounts are listed and no read failed", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const before = reads(fake, "otto");
+    fake.supersede = { otto: 1 };
+    await client.refreshAccounts();
+    expect(reads(fake, "otto") - before).toBe(2);
+    expect(binding(accounts(), "otto").evidence.status).not.toBe("failed");
+    expect(accounts().accounts.find((each) => each.id === "acme:studio")?.keptBy).toBe("otto");
+    client.stop();
+  });
+
+  it("Check now refused once is asked again, and confirms the lock", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    fake.supersede = { otto: 1 };
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto").evidence.status).toBe("matched");
+    client.stop();
+  });
+
+  it("a sign-in's lock check refused once is asked again: the lock is kept, never unchecked", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.pip = { acme: ["acme:home"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    await client.startSignIn(CHOICES.device, null);
+    fake.supersede = { pip: 1 };
+    fake.answerDevice();
+    await until(() => accounts().signIn?.stage === "connected");
+    expect(accounts().signIn?.result?.locks).toEqual([
+      { botId: "pip", account: "acme:home", outcome: "kept" },
+    ]);
+    client.stop();
+  });
+
+  it(`refused ${1 + SUPERSEDED_TRIES} times, the read fails with the gateway's words, as any failed read`, async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const before = reads(fake, "otto");
+    fake.supersede = { otto: 1 + SUPERSEDED_TRIES };
+    await client.checkLock("otto");
+    expect(reads(fake, "otto") - before).toBe(1 + SUPERSEDED_TRIES);
+    const evidence = binding(accounts(), "otto").evidence;
+    expect(evidence.status).toBe("failed");
+    expect(evidence.error).toMatch(/catalog generation was superseded/);
+    client.stop();
+  });
+
+  it("any other refusal is not asked again", async () => {
+    const fake = new AccountsGateway();
+    fake.orders.otto = { acme: ["acme:work"] };
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const before = reads(fake, "otto");
+    fake.failStatusFor = "otto";
+    await client.checkLock("otto");
+    expect(reads(fake, "otto") - before).toBe(1);
+    expect(binding(accounts(), "otto").evidence.status).toBe("failed");
+    client.stop();
+  });
+});
+
+describe("#1648: a create refused because a bot of the same id is still being removed", () => {
+  const create = (client: Awaited<ReturnType<typeof accountsClient>>["client"]) =>
+    client
+      .createBot({
+        name: "Pip",
+        account: null,
+        provider: "acme",
+        model: "dev-1",
+        effort: null,
+        avatar: null,
+      })
+      .catch(() => {});
+
+  it("keeps that id, for Finish removing; the refusal is certain, so nothing is looked for", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({
+        code: "INVALID_REQUEST",
+        message: 'agent "pip" deletion cleanup is still pending',
+      });
+    };
+    await create(client);
+    expect(accounts().creation).toMatchObject({
+      status: "failed",
+      uncertain: false,
+      pendingRemoval: "pip",
+    });
+    client.stop();
+  });
+
+  it("any other refusal keeps none", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "name is taken" });
+    };
+    await create(client);
+    expect(accounts().creation?.status).toBe("failed");
+    expect(accounts().creation?.pendingRemoval).toBeUndefined();
     client.stop();
   });
 });

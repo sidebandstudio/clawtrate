@@ -104,6 +104,6 @@
     - paragraph: "Viral exists, and isn't finished. Viral was created, but its first task was not made: the gateway did not answer."
     - button "Finish Viral"
     - button "Open Viral as it is"
-    - button "Create" [disabled]
+    - button "Create and set up" [disabled]
   - status: Created Viral, not finished
 - status

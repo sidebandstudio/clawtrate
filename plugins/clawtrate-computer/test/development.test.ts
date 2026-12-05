@@ -1,7 +1,7 @@
-// The plugin registers only on a named development instance the dev-gateway
+// Taking control registers only on a named development instance the dev-gateway
 // tool started. A gateway configured as the README describes, with a valid
-// managed profile for each bot, gets nothing: no method, route, hook or
-// service. Each instance here is built in a temporary home, as the tool leaves
+// managed profile for each bot, gets watching only: no take, input or release
+// method. Each instance here is built in a temporary home, as the tool leaves
 // one: the state folder, its marker naming this process, and the plugin's copy
 // inside the folder.
 
@@ -33,14 +33,20 @@ async function load(dir: string): Promise<Plugin> {
 function gateway() {
   const registered: string[] = [];
   const warnings: string[] = [];
+  const notes: string[] = [];
   return {
     registered,
     warnings,
+    notes,
     api: {
       pluginConfig: BASE_CONFIG,
       config: BROWSER_CONFIG,
       runtime: { config: { current: () => BROWSER_CONFIG } },
-      logger: { info() {}, warn: (m: string) => warnings.push(m), error() {} },
+      logger: {
+        info: (m: string) => notes.push(m),
+        warn: (m: string) => warnings.push(m),
+        error() {},
+      },
       registerGatewayMethod: (name: string) => registered.push(`method ${name}`),
       registerHttpRoute: (route: { path: string }) => registered.push(`route ${route.path}`),
       registerService: () => registered.push("service"),
@@ -74,8 +80,28 @@ function instance(name = "computer") {
   return { home, stateDir, copy };
 }
 
-describe("development gateways only (issue #29)", () => {
-  it("a gateway configured normally gets no method, route, hook or service, and the log says why", async () => {
+/** What a gateway that is not a development instance gets: watching, and no way to take control. */
+const WATCHING = [
+  "method clawtrate-computer.tabs",
+  "method clawtrate-computer.view.open",
+  "method clawtrate-computer.view.renew",
+  "method clawtrate-computer.health",
+  "route /clawtrate-computer/stream",
+  "hook before_tool_call",
+  "hook agent_end",
+  "hook after_tool_call",
+  "service",
+];
+const WATCHING_NOTE =
+  "clawtrate-computer: watching only; taking control is on development instances alone";
+const CONTROL = [
+  "method clawtrate-computer.control.take",
+  "method clawtrate-computer.control.release",
+  "method clawtrate-computer.input",
+];
+
+describe("taking control on development gateways only (issue #29)", () => {
+  it("a gateway configured normally gets watching only, with no take, input or release, and the log says why", async () => {
     // An ordinary gateway: its own state folder and profile, and a valid configuration.
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-computer-home-")));
     temps.push(home);
@@ -85,22 +111,18 @@ describe("development gateways only (issue #29)", () => {
     vi.stubEnv("OPENCLAW_PROFILE", "");
     const g = gateway();
     (await load(PLUGIN_DIR)).register(g.api);
-    expect(g.registered).toEqual([]);
-    expect(g.warnings).toEqual([
-      expect.stringMatching(
-        /^clawtrate-computer registers nothing here: .* is not a named development instance's/,
-      ),
-    ]);
+    expect([...g.registered].sort()).toEqual([...WATCHING].sort());
+    // A fixed line, naming none of this machine's folders (#1737, 3).
+    expect(g.notes).toEqual([WATCHING_NOTE]);
+    expect(g.warnings).toEqual([]);
   });
 
-  it("nor does the checkout's own copy inside a development instance, or one with another gateway's marker", async () => {
+  it("so does the checkout's own copy inside a development instance, or one with another gateway's marker", async () => {
     instance();
     const outside = gateway();
     (await load(PLUGIN_DIR)).register(outside.api);
-    expect(outside.registered).toEqual([]);
-    expect(outside.warnings).toEqual([
-      expect.stringMatching(/outside the instance's state folder/),
-    ]);
+    expect([...outside.registered].sort()).toEqual([...WATCHING].sort());
+    expect(outside.notes).toEqual([WATCHING_NOTE]);
     vi.unstubAllEnvs();
     const { stateDir, copy } = instance("other");
     writeFileSync(
@@ -113,23 +135,16 @@ describe("development gateways only (issue #29)", () => {
     );
     const other = gateway();
     (await load(copy)).register(other.api);
-    expect(other.registered).toEqual([]);
-    expect(other.warnings).toEqual([expect.stringMatching(/is not the gateway the tool started/)]);
+    expect([...other.registered].sort()).toEqual([...WATCHING].sort());
+    expect(other.notes).toEqual([WATCHING_NOTE]);
   });
 
-  it("registers its methods, route, hooks and service in an instance the tool started", async () => {
+  it("registers taking control too in an instance the tool started", async () => {
     const { copy } = instance();
     const g = gateway();
     (await load(copy)).register(g.api);
-    expect(g.warnings).toEqual([]);
-    expect(g.registered).toEqual(
-      expect.arrayContaining([
-        "method clawtrate-computer.tabs",
-        "route /clawtrate-computer/stream",
-        "hook before_tool_call",
-        "service",
-      ]),
-    );
+    expect([g.notes, g.warnings]).toEqual([[], []]);
+    expect([...g.registered].sort()).toEqual([...WATCHING, ...CONTROL].sort());
   });
 
   it("checks exactly as the development sign-in plugin does", () => {

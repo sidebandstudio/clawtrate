@@ -241,6 +241,15 @@
   color: var(--warn);
 }
 
+/* How long the run has sent nothing (F-642): plain, after the phrase, which gives way first. */
+.status-nothing-new {
+  flex: none;
+  margin-left: -6px;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
 .status-elapsed {
   flex: none;
   font-size: var(--text-xs);
@@ -674,6 +683,8 @@ div.status-line:hover {
 .chips {
   display: flex;
   flex-wrap: wrap;
+  /* A chip beside a tile sits on the tile's middle line. */
+  align-items: center;
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -690,6 +701,48 @@ div.status-line:hover {
   border-radius: var(--radius-pill);
   background: var(--bg-selected);
   font-size: var(--text-sm);
+}
+
+/* A picture is a tile: its thumbnail, 56px (the size scale's step between 48 and 64, as
+   --avatar-pin), with a corner concentric with the composer's (24px less its padding: --radius-md)
+   and the composer's own hairline, drawn over the picture. Remove sits on its top corner. */
+.chip[data-preview] {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.chip-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bg-hover);
+  object-fit: cover;
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+}
+
+/* The thumbnail opens the picture larger, as a picture in the conversation does (#1369). */
+.chip[data-preview] .picture-open {
+  border-radius: inherit;
+}
+
+.chip[data-preview] .chip-remove {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-button);
+}
+
+.chip[data-preview] .chip-remove:hover {
+  background: var(--bg-raised);
+  color: var(--text);
 }
 
 .chip b {
@@ -730,9 +783,160 @@ div.status-line:hover {
   color: var(--text);
 }
 
+/* A thread the message links, in the row with its files, as the message will show it (ThreadLink.tsx). */
+.attachments .thread-link {
+  padding-right: 2px;
+  animation: thread-in 140ms ease-out;
+}
+
+/* A thread's row held over the field: the field shows it takes it. */
+.composer-box[data-drop="thread"] {
+  box-shadow:
+    inset 0 0 0 2px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+}
+
+@keyframes thread-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attachments .thread-link {
+    animation: none;
+  }
+}
+
 .chip-remove .icon {
   width: 11px;
   height: 11px;
+}
+
+/* Passages from "Ask about this" (#1370), above the words they are sent with: the item, where in
+   it, and the passage's first words. Where they don't fit one line, the first words take a line
+   of their own: what was quoted matters more than where. The item's name keeps at least about
+   eight characters, enough to tell two files apart; the place takes at most two lines, then "…"
+   (its whole text stays in the chip's title, its text for a screen reader and Remove's name).
+   Where one item is quoted more than once, the place is drawn as strongly as the name. Remove
+   stands in the chip's corner, in its own room. */
+.composer-quotes {
+  padding: 3px 4px 8px;
+}
+
+.quote-chip {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  height: auto;
+  min-height: 28px;
+  padding: 3px 28px 3px 10px;
+}
+
+.quote-chip b {
+  flex: 0 1 auto;
+  min-width: min(9ch, 100%);
+  max-width: 45%;
+}
+
+/* Never wider than what the name leaves on its line, so the two share the first one. */
+.quote-chip span {
+  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(55% - 6px);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  /* An unbroken word (a long name, an identifier) breaks too, so the two lines end in "…". */
+  overflow-wrap: anywhere;
+}
+
+/* Over the touch rule that gives every Remove its wider touch area (`position: relative`). */
+.chip.quote-chip .chip-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+.quote-chip[data-repeated] span {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.quote-chip q {
+  flex: 1 1 6em;
+  overflow: hidden;
+  min-width: 6em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.quote-note {
+  margin: 6px 6px 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.quote-note[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* The passages a sent message quoted: one group above the words, on their side, as wide as its
+   widest, so every passage starts at one left edge. */
+.sent-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: fit-content;
+  max-width: min(78%, 560px);
+  margin: 4px 0 2px auto;
+}
+
+/* One passage: a quiet block. */
+.sent-quote {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border-strong);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.sent-quote-from {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+}
+
+/* A quote whose first line the gateway's shortened copy ends inside: its text as it came. */
+.cut-quote {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sent-quote-text {
+  display: -webkit-box;
+  margin: 2px 0 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* From the code view: the code font, its leading spaces kept; a long line wraps in the block. */
+.sent-quote-text[data-code] {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
 .attachments-note {
@@ -875,6 +1079,20 @@ div.status-line:hover {
   width: max(100%, 44px);
   height: 44px;
   transform: translate(-50%, -50%);
+}
+
+/* On a tile, a tap on the picture opens it and never removes it (#1369): Remove's touch area
+   lies under the picture, so it takes the disc and the touch area past the tile's corner. */
+[data-input="touch"] .chip[data-preview] {
+  isolation: isolate;
+}
+
+[data-input="touch"] .chip[data-preview] .chip-remove {
+  z-index: auto;
+}
+
+[data-input="touch"] .chip[data-preview] .chip-remove::after {
+  z-index: -1;
 }
 
 /* On a narrow column the composer's row stays one row. */
@@ -1602,7 +1820,7 @@ button.reaction {
   display: none;
 }
 
-/* Settings, Conversation: the turn time limit, a number of minutes (F-100). */
+/* Settings › General: the turn time limit, a number of minutes on its row (F-100). */
 .turn-limit-field {
   display: flex;
   align-items: center;
@@ -1615,21 +1833,6 @@ button.reaction {
 
 .turn-limit-field > span {
   color: var(--text-muted);
-}
-
-/* Settings, Advanced: "Show external channel chats", a switch beside its name (F-519). */
-.b-field.channel-chats-field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 22px;
-  /* In line with the other switches of Advanced, whose rows inset theirs by 4px. */
-  padding-right: 4px;
-}
-
-.b-field.channel-chats-field + .b-hint {
-  margin-inline: 0;
 }
 
 /* A picture the bot handed over, under its turn (F-535): at most its own size, never wider than a
@@ -1728,6 +1931,37 @@ button.reaction {
   cursor: zoom-in;
 }
 
+/* A picture's More (#1385; work-pane.md, "Pictures"): a 28 px button on a dark disc at its top
+   right, shown on hover or keyboard focus, and always on touch. It opens the picture's menu. */
+.picture-more {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  /* Dark in both themes, so it reads over any picture. */
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.picture:hover .picture-more,
+.picture:focus-within .picture-more,
+[data-input="touch"] .picture-more {
+  opacity: 1;
+}
+
+/* Its menu sits over everything, the picture's view included. */
+.picture-menu {
+  z-index: 60;
+}
+
 /* The files you sent, under your message and on its side (#451). */
 .sent-files {
   display: flex;
@@ -1798,8 +2032,24 @@ button.reaction {
   inset: 0;
   z-index: 50;
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  padding: 64px 16px 16px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 16px;
+  padding: 12px 16px 16px;
+}
+
+/* The zoom at the left, More and Close at the right; at 320 pixels More and Close go to a
+   second row, at the right, and the picture starts under both. */
+.picture-viewer-bar {
+  position: relative;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.picture-viewer > .picture-zoom-frame {
+  grid-row: 2;
 }
 
 .picture-viewer-scrim {
@@ -1809,21 +2059,27 @@ button.reaction {
   cursor: zoom-out;
 }
 
-/* At its own size, never larger, and within the window, in its own proportions; the backdrop
-   around it closes the view. */
-.picture-viewer > img {
-  position: relative;
-  place-self: center;
-  max-width: 100%;
-  max-height: 100%;
-  min-height: 0;
-  object-fit: contain;
+/* More and Close, at the view's top right. */
+.picture-viewer-controls {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.picture-viewer-more {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
 }
 
 .picture-viewer-close {
-  position: absolute;
-  top: 12px;
-  right: 16px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1942,5 +2198,83 @@ button.reaction {
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  color: var(--text-muted);
+}
+
+/* A message shown only in part (#1257): its notice sits under its bubble, on its side. */
+.turn[data-role="user"] .cut-notice,
+.thread-msg[data-role="user"] .cut-notice {
+  justify-content: flex-end;
+}
+
+.cut-text:focus {
+  outline: none;
+}
+
+/* A page or code a bot handed over, under its file's row (#1370). */
+.handed {
+  width: min(100%, 640px);
+}
+
+/* A page's frame: a fixed, modest height with its own scroll. The page is drawn on white, as
+   pages expect, in either theme. */
+.handed-stage {
+  height: 320px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+}
+
+.page-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+  color-scheme: light;
+}
+
+.handed-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.handed-code-wait {
+  height: 120px;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+/* Code with its highlighting (`CodeBlock`, `.code-card`), in the conversation: the pane's code view, with its
+   colours, and its numbers only past a few lines. */
+.code-card .code-view {
+  max-height: none;
+}
+
+.code-card .code-view[data-numbered="false"] .code-line {
+  padding-left: 12px;
+}
+
+.code-card-foot,
+.handed-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+}
+
+.handed-foot:empty {
+  display: none;
+}
+
+.code-card-said {
   color: var(--text-muted);
 }

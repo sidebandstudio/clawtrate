@@ -201,13 +201,25 @@ it("on Windows, a process is its creation time, read by Windows' own PowerShell 
   expect(program).toBe(POWERSHELL);
   expect(argv.slice(0, 4)).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
   const script = argv[4]!;
-  // This PID alone, opened only to read its times; nothing else of the system is called.
-  expect(script).toContain("OpenProcess(0x1000, $false, 4343)");
+  // This PID alone, opened only to read its times and wait on it; nothing else of the system is called.
+  expect(script).toContain("OpenProcess(0x101000, $false, 4343)");
   expect([...script.matchAll(/DefinePInvokeMethod\('(\w+)'/g)].map(([, name]) => name)).toEqual([
     "OpenProcess",
     "GetProcessTimes",
+    "WaitForSingleObject",
     "CloseHandle",
   ]);
+  // The time is printed only when a zero-time wait on the same handle, after the read, times out.
+  const steps = [
+    "$kernel::GetProcessTimes($handle,",
+    "$wait = $kernel::WaitForSingleObject($handle, 0)",
+    "$kernel::CloseHandle($handle)",
+    "if ($wait -eq 0) { exit 4 }",
+    "if ($wait -ne 0x102) { exit 5 }",
+    "[Console]::Out.Write(",
+  ].map((step) => script.indexOf(step));
+  expect(steps).not.toContain(-1);
+  expect(steps).toEqual([...steps].sort((a, b) => a - b));
   expect(options.env).toEqual({ SystemRoot: "C:\\Windows" });
   expect(options.windowsHide).toBe(true);
   expect(options.timeout).toBeGreaterThan(0);
@@ -259,6 +271,12 @@ it("on Windows, a PID reused even within the same second is another process", ()
 
 it.each([
   ["it may not be opened", { error: undefined, status: 2, stdout: "" }],
+  ["it had exited on the handle PowerShell opened", { error: undefined, status: 4, stdout: "" }],
+  [
+    "it had exited, whatever PowerShell printed",
+    { error: undefined, status: 4, stdout: String(CREATED) },
+  ],
+  ["the wait on its handle fails", { error: undefined, status: 5, stdout: "" }],
   ["PowerShell fails", { error: undefined, status: 1, stdout: "" }],
   ["PowerShell prints nothing", { error: undefined, status: 0, stdout: "" }],
   [
@@ -313,6 +331,23 @@ it("on Windows, only the kernel establishes that a process is gone", () => {
   kernel(null, "ESRCH");
   launch.mockReturnValue({ error: undefined, status: 2, stdout: "" });
   expect(windowsIdentity()(4343)).toEqual({ state: "exited", how: "absent" });
+  // It exited before PowerShell's wait on its handle: its time was read but not printed, and the
+  // kernel no longer has it.
+  kernel(null, "ESRCH");
+  launch.mockReturnValue({ error: undefined, status: 4, stdout: "" });
+  expect(windowsIdentity()(4343)).toEqual({ state: "exited", how: "absent" });
+});
+
+it("on Windows, a failed wait on the process's handle stays unknown, even once the kernel no longer has it", () => {
+  windowsIn("C:\\Windows");
+  launch.mockReturnValue({ error: undefined, status: 5, stdout: "" });
+  for (const later of [null, "ESRCH"]) {
+    kernel(null, later);
+    expect(windowsIdentity()(4343)).toEqual({
+      state: "unknown",
+      reason: "PowerShell for pid 4343 exited with 5",
+    });
+  }
 });
 
 const LIVE = "2026-11-16T21:27:01.1234567Z";

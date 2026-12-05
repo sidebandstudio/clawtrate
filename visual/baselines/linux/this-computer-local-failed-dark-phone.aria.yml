@@ -11,4 +11,5 @@
     - paragraph: Clawtrate couldn't match what is listening at port 18789 to this account's OpenClaw profile. No credential was sent to it. Use Advanced, or look again.
   - button "Use Advanced"
   - button "Look again"
+  - button "Get help"
   - paragraph: Connecting

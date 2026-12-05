@@ -40,6 +40,16 @@ textarea {
   background: var(--accent-soft);
 }
 
+/* While anything is open over the window (a dialog, a menu, a popover, a modal drawer, or a view
+   marked data-covers-window), nothing in the window drags it: open-over-window.ts marks the root,
+   and every element then has no region at all. Electron lays its drag regions over the no-drag
+   ones in its own order, so a drag band under an overlay could otherwise take a press meant for
+   the overlay. No region rather than no-drag, so the page does not count every element as a
+   region on each layout. */
+:root[data-covered] * {
+  -webkit-app-region: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -230,7 +240,7 @@ textarea {
   --rail: var(--rail-width);
   position: relative;
   display: grid;
-  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-columns: var(--rail-live, var(--rail)) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100%;
   background: var(--bg);
@@ -552,6 +562,19 @@ textarea {
   color: var(--text);
 }
 
+/* A name being made again ("Regenerate name"): the title breathes until the answer comes, and
+   stays dimmed, still, under reduced motion. */
+.task[data-naming] .task-title {
+  opacity: 0.6;
+  animation: task-naming 1.6s ease-in-out infinite;
+}
+
+@keyframes task-naming {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 /* The last rows of a task list: show all, show fewer, new task. */
 .task-more {
   color: var(--text-faint);
@@ -757,6 +780,9 @@ textarea {
   position: fixed;
   z-index: 30;
   width: 232px;
+  /* A list longer than a short window scrolls inside it rather than past its foot. */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 
 .rail-menu[hidden] {
@@ -963,6 +989,13 @@ textarea {
   margin-top: 0;
 }
 
+/* A time is never drawn with nothing under it (#1670): over a bot's item that draws nothing (each
+   of its actions is in its run's line), or over another time. */
+.stamp:has(+ .turn:empty),
+.stamp:has(+ .stamp) {
+  display: none;
+}
+
 /* new: a message is a bubble. Yours on the right in the accent, the bot's on
    the left in grey. No name, avatar or time beside it. */
 .msg {
@@ -1108,6 +1141,60 @@ textarea {
 .md a {
   color: var(--accent);
   text-underline-offset: 2px;
+}
+
+/* A thread's link: the thread, inline in the sentence, its title now (ThreadLink.tsx). */
+.thread-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-selected);
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  vertical-align: bottom;
+}
+
+button.thread-link {
+  cursor: pointer;
+}
+
+button.thread-link:hover {
+  background: var(--bg-hover);
+}
+
+.thread-link .icon,
+.thread-link .thread-link-face {
+  width: 14px;
+  height: 14px;
+}
+
+/* Short of room, the title gives way and the words saying why it can't open stay whole. */
+.thread-link b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.thread-link span {
+  flex: none;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.msg[data-role="user"] .thread-link {
+  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .thread-link span {
+  color: inherit;
+  opacity: 0.8;
 }
 
 .md blockquote {
@@ -1475,9 +1562,13 @@ textarea {
   z-index: 11;
   display: flex;
   flex-direction: column;
-  width: min(var(--panel-width), calc(100% - 56px));
+  width: min(var(--panel-width-live, var(--panel-width)), calc(100% - 56px));
   min-height: 0;
-  overflow: hidden;
+  /* Clipped, never scrolled: only its sections scroll. A text kept for a screen reader lies
+     against the drawer, deep in a long file, past its bottom; a jump that brings something into
+     view (Find, the outline, reopening at a place) would scroll a hidden overflow to it and take
+     the pane's header and the reader's head off the top (#1370). */
+  overflow: clip;
   border-radius: var(--radius-lg) 0 0 var(--radius-lg);
   background: var(--bg-pane);
   box-shadow: var(--shadow-pop);
@@ -1508,7 +1599,12 @@ textarea {
   .work-panel {
     position: relative;
     flex: none;
-    width: var(--panel-width);
+    /* Never more than leaves the conversation its minimum, a drag held while the window shrinks
+       included (#1370). */
+    width: min(
+      var(--panel-width-live, var(--panel-width)),
+      max(360px, calc(100% - var(--conversation-min)))
+    );
     border-left: 1px solid var(--border); /* the one hairline in the window */
     border-radius: 0;
     box-shadow: none;
@@ -1565,6 +1661,80 @@ textarea {
   color: var(--text-faint);
 }
 
+/* new: on admin the name and the label are buttons that turn into a field in place (bots.md
+   section 25). They look like the text they are until hovered or focused. */
+/* Below admin: the name, and the "i" that says why it isn't a button, side by side. */
+.work-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.work-name-row h2 {
+  margin: 0;
+}
+
+.work-name,
+.work-label {
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.work-name:hover,
+.work-label:hover {
+  background: var(--bg-hover);
+}
+
+.work-label {
+  margin: 1px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.work-name-field,
+.work-label-field {
+  margin: 6px auto 0;
+  max-width: 320px;
+}
+
+.work-name-field .in-place-input {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  text-align: center;
+}
+
+.work-label-field .in-place-input {
+  height: 28px;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.work-hero .info-tip-card {
+  margin: 6px auto 6px;
+  max-width: 320px;
+  text-align: left;
+}
+
+/* The hero's own text rule is for its label line: a field's lines keep their own colour, centred
+   under the centred field. */
+.work-hero .in-place-error {
+  color: var(--danger);
+  text-align: center;
+}
+
+.work-hero .in-place-note {
+  text-align: center;
+}
+
 /* new: tabs are plain words; the chosen one gets a soft pill. */
 .tabs {
   display: flex;
@@ -1608,6 +1778,27 @@ textarea {
   font-weight: var(--weight-medium);
   line-height: 1.35;
   text-wrap: balance;
+}
+
+/* The Details tab (#1443): its groups one under the other, apart, none touching the next. */
+.work-details {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.work-details > .work-task {
+  margin: 4px 2px 0;
+}
+
+.work-details-group > .work-group:first-child {
+  margin-top: 0;
+}
+
+/* Model and effort keep apart, and go one under the other when the pane is too narrow for both. */
+.work-details .b-pair {
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+  gap: 10px;
 }
 
 /* new: label and value rows in one soft block. */
@@ -2384,10 +2575,13 @@ textarea {
   list-style: none;
 }
 
-/* Manual order: where a dragged bot will land. */
-.bot-group[data-drop]::before {
+/* Your order (F-624): where a dragged bot will land. */
+.bot-group[data-drop]::before,
+.pin-grid > li[data-drop]::before {
   content: "";
   position: absolute;
+  /* Over the row being dragged (z-index 2), which can cover the place it will land. */
+  z-index: 3;
   right: 12px;
   left: 12px;
   height: 2px;
@@ -2403,8 +2597,57 @@ textarea {
   bottom: -2px;
 }
 
-.bot[draggable="true"] {
-  cursor: grab;
+/* Beside a pinned picture in the grid; between the pictures in the rail of pictures. */
+.pin-grid > li {
+  position: relative;
+}
+
+.pin-grid > li[data-drop]::before {
+  top: 8px;
+  right: auto;
+  bottom: 8px;
+  left: auto;
+  width: 2px;
+  height: auto;
+}
+
+.pin-grid > li[data-drop="before"]::before {
+  left: -2px;
+}
+
+.pin-grid > li[data-drop="after"]::before {
+  right: -2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop]::before {
+  top: auto;
+  right: 12px;
+  bottom: auto;
+  left: 12px;
+  width: auto;
+  height: 2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop="before"]::before {
+  top: -2px;
+}
+
+.rail[data-width="pictures"] .pin-grid > li[data-drop="after"]::before {
+  bottom: -2px;
+}
+
+/* The row being dragged follows the pointer, raised over the others. */
+[data-drag-item][data-dragged] {
+  z-index: 2;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  pointer-events: none;
+}
+
+.bot-list[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
 }
 
 .menu-item-text {
@@ -2798,6 +3041,307 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+/* A section's rows: cards with room between them. */
+.settings-rows > * + * {
+  margin-top: var(--space-4);
+}
+
+.settings-lead-rows {
+  margin-bottom: var(--space-4);
+}
+
+.settings-more-rows {
+  margin-top: var(--space-6);
+}
+
+/* A card's "i" opens inside it, under its row; the row after it keeps its hairline. */
+.b-settings .facts > .info-tip-card,
+.b-settings .facts > .form-error {
+  margin: 0 0 10px;
+}
+
+.b-settings .facts > .info-tip-card + div,
+.b-settings .facts > .form-error + div {
+  border-top: 1px solid var(--border);
+}
+
+.b-settings .facts > .quiet-hours-times {
+  margin: 0;
+  padding: 10px 0;
+}
+
+/* Settings' rows: one height, one size for names, whatever the row holds at its right. */
+.b-settings .facts > div:not(.info-tip-card, .form-error, .quiet-hours-times) {
+  min-height: 48px;
+}
+
+.b-settings .turn-limit-field .input {
+  width: 88px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-account-rows .b-choice {
+  min-height: 48px;
+  padding-block: 6px;
+}
+
+.b-settings .settings-account-rows .b-choice-title {
+  font-size: var(--text-md);
+}
+
+.b-settings .settings-account-rows .b-choice-name {
+  font-weight: var(--weight-regular);
+}
+
+/* A row's name that opens its page, beside the switch at the row's right. */
+.settings-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.settings-row-name .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
+/* Settings pages as cards: a small grey label, then a card of rows. A row says what it is on the
+   left (a title, and at most one grey line) and has one control on the right; its state is a dot
+   and words at the right end of the card's first row. */
+.settings-cards > .b-group:first-child {
+  margin-top: 0;
+}
+
+.b-settings .settings-card {
+  padding: 0 18px;
+}
+
+.b-settings .settings-card > div,
+.settings-card-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+}
+
+.b-settings .settings-card button.b-open {
+  width: calc(100% + 36px);
+  margin: -14px -18px;
+  padding: 14px 18px;
+}
+
+.settings-card > div:first-child button.b-open {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.settings-card > div:last-child button.b-open {
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.settings-card > div:only-child button.b-open {
+  border-radius: var(--radius-lg);
+}
+
+.settings-card-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.settings-card-title {
+  overflow: hidden;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.settings-card-text > small {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.settings-card-row > .settings-state,
+.settings-card-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sm);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.settings-card-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.settings-card-dot[data-tone="ok"] {
+  background: var(--accent-line);
+}
+
+.settings-card-dot[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.settings-card-row > .settings-actions {
+  flex: none;
+  margin: 0;
+}
+
+.settings-card-row > .button {
+  flex: none;
+}
+
+/* A card's buttons are pills a step lighter than the card; the page's one filled button stays
+   white. */
+.settings-card .button {
+  height: 34px;
+  padding: 0 16px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.settings-card .button:not([data-variant]) {
+  background: color-mix(in srgb, var(--bg-bubble) 88%, var(--text));
+}
+
+.settings-card .button:not([data-variant]):hover {
+  background: color-mix(in srgb, var(--bg-bubble) 80%, var(--text));
+}
+
+.settings-card .button:not([data-variant]):disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+}
+
+/* A connected service's row: its mark, its name and line, its state, and "Open ›", the line kept
+   to one where the card allows it. On a card too narrow for the line to stay within two lines
+   beside them, the state goes under the line, left-aligned, and only "Open" stays on the right. */
+.settings-card {
+  container-type: inline-size;
+}
+
+.b-settings .settings-card button.settings-service-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "mark text state open";
+  column-gap: 10px;
+}
+
+.settings-service-row > .t3-mark {
+  grid-area: mark;
+}
+
+.settings-service-row > .settings-card-text {
+  grid-area: text;
+}
+
+.settings-service-row > .settings-service-state {
+  grid-area: state;
+}
+
+.settings-service-row > .settings-card-open {
+  grid-area: open;
+  margin-left: -2px;
+}
+
+@container (max-width: 400px) {
+  .b-settings .settings-card button.settings-service-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      "mark text open"
+      "mark state open";
+    row-gap: 6px;
+    align-items: center;
+  }
+
+  .settings-service-row > .settings-service-state {
+    justify-self: start;
+  }
+
+  .settings-service-row > .t3-mark {
+    align-self: start;
+  }
+}
+
+/* General's cards: a row's name is its title, with its grey line under it; a field's error and the
+   quiet hours' times sit inside the card under their row. */
+.settings-general .settings-card > .b-row > span:first-child,
+.settings-general .settings-card button.b-open > span:first-child {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+}
+
+.settings-general .settings-card small {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.settings-general .settings-card > .form-error {
+  display: block;
+  padding: 0;
+}
+
+.settings-general .settings-card > .quiet-hours-times {
+  gap: 8px 20px;
+}
+
+/* "Details ›" and "Open ›": a quiet word with its chevron, never a pill. */
+.settings-card-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+button.settings-card-open {
+  margin: -8px -6px -8px 0;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+button.settings-card-open:hover {
+  color: var(--text);
+}
+
+.settings-card-open .icon {
+  width: 13px;
+  height: 13px;
+  color: var(--text-faint);
+}
+
 .settings-actions > .form-error {
   order: 1;
   flex-basis: 100%;
@@ -2808,6 +3352,98 @@ textarea {
   margin: 12px 0 0;
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+/* T3 Code's card: its mark, name, line and state; the field with its label; a foot with one line
+   and one action. Each change of state comes in with a short, quiet fade. */
+.t3-mark,
+.t3-mark .agent-mark,
+.t3-mark svg {
+  display: block;
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+
+.t3-mark svg {
+  border-radius: 9px;
+}
+
+.b-settings .t3-card > .t3-card-body {
+  display: block;
+}
+
+.t3-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.t3-card-body .input {
+  width: 100%;
+}
+
+.t3-field-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 9px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.b-settings .t3-card > .t3-card-foot {
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0 14px;
+  border-top: 0;
+}
+
+.t3-card-foot > .settings-note {
+  margin: 0;
+}
+
+/* While T3 Code waits for the sign-in, a light crosses its line, as the working phrase does. */
+.t3-line[data-waiting] {
+  background: linear-gradient(
+      100deg,
+      var(--text-muted) 0 40%,
+      var(--text) 50%,
+      var(--text-muted) 60% 100%
+    )
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer var(--loop-shimmer) linear infinite;
+}
+
+[data-motion="reduce"] .t3-line[data-waiting] {
+  animation: none;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t3-line[data-waiting] {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+.t3-connect-words {
+  display: inline-block;
+  animation: t3-state-in 180ms ease-out;
+}
+
+@keyframes t3-state-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -2829,6 +3465,60 @@ textarea {
   width: 12px;
   height: 12px;
   color: var(--text-faint);
+}
+
+/* A bot's name or label as a field where it is shown (bots.md section 25). */
+.in-place-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  font: inherit;
+  font-size: var(--text-base);
+  color: var(--text);
+}
+
+.in-place-input:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 0;
+}
+
+.in-place-input::placeholder {
+  color: var(--text-faint);
+}
+
+.in-place-note {
+  margin: 4px 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.in-place-error {
+  margin: 4px 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--danger);
+  text-align: left;
+}
+
+/* A bot's row while its name is a field: the picture stays, the field takes the name's place. */
+.bot.bot-renaming {
+  cursor: default;
+}
+
+.bot.bot-renaming:hover {
+  background: transparent;
+}
+
+.bot-rename {
+  min-width: 0;
+}
+
+[data-input="touch"] .in-place-input {
+  height: 40px;
 }
 
 /* Rename in place: the row's title as a field, the same height as the row. */
@@ -3187,6 +3877,13 @@ textarea {
   font-size: var(--text-sm);
 }
 
+/* A device already paired: what it holds beside what it asks to add, stacked when narrow. */
+.device-more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11em, 1fr));
+  gap: 0 var(--space-4);
+}
+
 .device-pick {
   margin: 0 0 var(--space-5);
   padding: 0;
@@ -3235,6 +3932,62 @@ textarea {
   color: var(--text);
 }
 
+/* Connect a phone (ConnectPhone.tsx): the QR drawn on the device, dark modules on a light
+   square in either theme so a phone's camera reads it. */
+.b-dialog[data-kind="confirm"]:has(.phone-code) {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.phone-code {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.phone-code h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.phone-qr {
+  display: block;
+  width: min(200px, 100%);
+  margin: 0 auto var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-inverse);
+  color: var(--text-inverse);
+}
+
+:root[data-theme="light"] .phone-qr {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"] .phone-qr {
+    background: var(--bg);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+}
+
+.phone-code-text .command code {
+  word-break: break-all;
+}
+
+.phone-facts {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.phone-holding {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+}
+
 /* Where focus returns when a sheet's own row was decided and left the list: not a control. */
 .device-requests-place:focus {
   outline: none;
@@ -3279,4 +4032,400 @@ textarea {
 
 .settings-full {
   margin-top: var(--space-4);
+}
+
+/* A fenced block in a reply (`ReplyCodeBlock`): the block keeps the reply's margins, and Copy
+   shows over its corner on hover or focus. */
+.md .reply-code {
+  position: relative;
+  margin: 0 0 0.6em;
+}
+
+.md > .reply-code:last-child {
+  margin-bottom: 0;
+}
+
+.md .reply-code > pre {
+  margin: 0;
+}
+
+.md .reply-code .code-line {
+  display: flex;
+  min-width: max-content;
+}
+
+.md .reply-code .ln {
+  flex: none;
+  width: 28px;
+  margin-right: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+.reply-code-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+}
+
+.reply-code:hover .reply-code-copy,
+.reply-code:focus-within .reply-code-copy {
+  opacity: 1;
+}
+
+/* The pane's code colours (`work/files.css`), on a reply's block. */
+.md .reply-code .hljs-comment,
+.md .reply-code .hljs-quote {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.md .reply-code .hljs-keyword,
+.md .reply-code .hljs-selector-tag,
+.md .reply-code .hljs-built_in,
+.md .reply-code .hljs-meta,
+.md .reply-code .hljs-section {
+  color: var(--accent);
+}
+
+.md .reply-code .hljs-string,
+.md .reply-code .hljs-regexp,
+.md .reply-code .hljs-symbol,
+.md .reply-code .hljs-template-variable,
+.md .reply-code .hljs-addition {
+  color: var(--warn);
+}
+
+.md .reply-code .hljs-number,
+.md .reply-code .hljs-literal,
+.md .reply-code .hljs-deletion,
+.md .reply-code .hljs-variable {
+  color: var(--danger);
+}
+
+.md .reply-code .hljs-title,
+.md .reply-code .hljs-name,
+.md .reply-code .hljs-attr,
+.md .reply-code .hljs-attribute,
+.md .reply-code .hljs-type,
+.md .reply-code .hljs-property {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+/* The sidebar's width (#792) ------------------------------------------------ */
+
+/* Its edge: 8 px to grab, a 2 px line while hovered, dragged or focused. It sits over the
+   seam, above the title bar's drag region. */
+.rail-edge {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--rail-live, var(--rail)) - 4px);
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.rail-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.rail-edge:hover::after,
+.shell[data-resizing] > .rail-edge::after {
+  background: var(--border-strong);
+}
+
+.rail-edge:focus-visible {
+  outline: none;
+}
+
+.rail-edge:focus-visible::after {
+  background: var(--accent-line);
+}
+
+/* The Work pane's inner edge (#1370), as the sidebar's: a strip over the pane's left side that
+   shows a line on hover, while dragged, and with keyboard focus. It keeps the pointer during a
+   drag even though the main pane takes none then. */
+.panel-edge {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.panel-edge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background var(--dur-quick) var(--ease-out);
+}
+
+.panel-edge:hover::after,
+.shell[data-resizing] .panel-edge::after {
+  background: var(--border-strong);
+}
+
+.panel-edge:focus-visible {
+  outline: none;
+}
+
+.panel-edge:focus-visible::after {
+  background: var(--accent-line);
+}
+
+/* While an edge is dragged: no text is selected, the cursor stays, the conversation and the Work
+   pane take no pointer events, and an overlay over the window keeps a framed page from taking the
+   pointer (the edge holds it anyway). */
+.shell[data-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  cursor: col-resize;
+}
+
+.shell[data-resizing] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.shell[data-resizing] > .main-pane {
+  pointer-events: none;
+}
+
+/* Narrower than its default, a bot's name has the room first: its label never shrinks, and one
+   that doesn't fit whole is taken out of view (useNamesFirst, rail-width.ts). */
+.rail[data-names-first] .bot-label {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+
+.rail[data-names-first] .bot-label[data-out] {
+  display: none;
+}
+
+/* The rail of pictures: each bot is its picture, with its state on it and the unread dot at its
+   top left; the buttons stack at the bottom, above the gateway's dot and Settings. */
+.rail[data-width="pictures"] .bot-list {
+  order: 0;
+  padding: 8px 8px 4px;
+}
+
+.rail[data-width="pictures"] .rail-top {
+  order: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  height: auto;
+  padding: 8px 0;
+  -webkit-app-region: no-drag;
+}
+
+.rail[data-width="pictures"] .rail-footer {
+  order: 2;
+  flex-direction: column;
+  padding: 0 0 12px;
+}
+
+.rail[data-width="pictures"] .bot,
+.rail[data-width="pictures"] .pin {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--avatar-row);
+  justify-content: center;
+  min-height: 56px;
+  padding: 4px;
+}
+
+.rail[data-width="pictures"] .pin .presence {
+  --size: var(--avatar-bot);
+}
+
+.rail[data-width="pictures"] .bot-line,
+.rail[data-width="pictures"] .pin-name,
+.rail[data-width="pictures"] .bot-toggle,
+.rail[data-width="pictures"] .row-more,
+.rail[data-width="pictures"] .gateway-pill-text {
+  display: none;
+}
+
+.rail[data-width="pictures"] .rail-unread {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  box-shadow: 0 0 0 2px var(--bg-rail);
+}
+
+.rail[data-width="pictures"] .pin-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* A section's name stays for screen readers and becomes a hairline between its pictures. */
+.rail[data-width="pictures"] .rail-section {
+  height: 1px;
+  margin: 8px 6px;
+  padding: 0;
+  background: var(--border);
+  color: transparent;
+}
+
+.rail[data-width="pictures"] .hidden-toggle {
+  justify-content: center;
+  padding: 0;
+  font-size: 0;
+}
+
+.rail[data-width="pictures"] .hidden-count {
+  font-size: var(--text-xs);
+}
+
+.rail[data-width="pictures"] .gateway-pill {
+  flex: none;
+  justify-content: center;
+  width: 40px;
+  padding: 0;
+}
+
+/* Words that don't fit 72 px stay for screen readers; the conversation says them too. */
+.rail[data-width="pictures"] .rail-empty,
+.rail[data-width="pictures"] .list-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* A notice floats beside the rail, over the conversation's edge: its tone's tint on a solid card. */
+.rail[data-width="pictures"] .rail-notice {
+  --tint: var(--danger-soft);
+  position: absolute;
+  z-index: 4;
+  bottom: 64px;
+  left: calc(100% + 8px);
+  width: 280px;
+  margin: 0;
+  background: linear-gradient(var(--tint), var(--tint)), var(--bg-raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.rail[data-width="pictures"] .rail-notice[data-tone="wait"] {
+  --tint: var(--warn-soft);
+}
+
+.rail[data-width="pictures"] .rail-notice[data-tone="info"] {
+  --tint: var(--bg-hover);
+}
+
+/* Get help (GetHelp.tsx, #1649): one line per check, its reason behind its "i". */
+.b-dialog[data-kind="confirm"]:has(.get-help) {
+  width: min(520px, calc(100vw - 32px));
+}
+
+.get-help .b-body {
+  max-height: calc(100dvh - 200px);
+  overflow-y: auto;
+}
+
+.help-lead {
+  margin: 0 0 var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-checks {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.help-check {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  column-gap: var(--space-3);
+  align-items: baseline;
+}
+
+.help-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transform: translateY(-1px);
+}
+
+.help-check[data-outcome="ok"] .help-mark {
+  background: var(--accent);
+}
+
+.help-check[data-outcome="note"] .help-mark,
+.help-check[data-outcome="waiting"] .help-mark {
+  background: var(--warn);
+}
+
+.help-check[data-outcome="problem"] .help-mark {
+  background: var(--danger);
+}
+
+.help-line {
+  overflow-wrap: anywhere;
+}
+
+.help-check .info-tip-card {
+  grid-column: 2;
+  margin-top: var(--space-2);
+}
+
+.help-check .info-tip-card p {
+  margin: 0 0 var(--space-2);
+}
+
+.help-source,
+.help-words {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.help-words {
+  overflow-wrap: anywhere;
+}
+
+.help-status {
+  min-height: 1.4em;
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+}
+
+/* A check's repair (GetHelp.tsx, F-654): under its line, the app's own picker. */
+.help-fix {
+  grid-column: 2;
+  margin-top: var(--space-2);
 }

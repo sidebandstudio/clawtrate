@@ -1,0 +1,13 @@
+- 'region "Otto asks: How long should I keep the old cache?"':
+  - heading "How long should I keep the old cache?" [level=3]
+  - button "Skip Otto's question"
+  - radiogroup "How long should I keep the old cache?":
+    - listitem:
+      - radio "A week"
+    - listitem:
+      - radio "Two weeks"
+  - text: Type your own answer
+  - textbox "Type your own answer Send this answer":
+    - /placeholder: Type your own answer
+  - button "Send this answer" [disabled]
+  - text: No answer in 40 seconds, so Otto was free to carry on without one.

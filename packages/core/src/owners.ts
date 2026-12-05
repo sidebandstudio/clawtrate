@@ -25,30 +25,43 @@ import {
 } from "./accounts.ts";
 import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import { jsonLength, worstCase } from "./bounds.ts";
+import { MAX_HELD, MAX_STOPPED_USES } from "./computer-node.ts";
+import { MAX_WANTED_GATEWAYS } from "./this-mac.ts";
+import { MAX_HELD_HISTORY_CHARS } from "./earlier-history.ts";
+import { MAX_DESKTOP_BUFFER, MAX_DESKTOP_PENDING, MAX_SIGN_IN_BYTES } from "./desktop.ts";
+import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import {
   MAX_GATEWAY_NAME_CHARS,
   MAX_GATEWAY_NAMES,
   MAX_NAMED_ADDRESS_CHARS,
 } from "./gateway-names.ts";
+import { COPY_ROWS, MAX_COPY_SHOWN_CHARS } from "./bot-copy.ts";
+import { MAX_SHOWN_NAME_CHARS } from "./bot-delete.ts";
 import {
   FOREIGN_RUNS_PER_SESSION,
   FOREIGN_SESSIONS,
   MAX_ACCESS_WAITERS,
   MAX_FOREIGN_READ_SESSIONS,
   MAX_OPENED_READS,
+  MAX_BOT_COPIES,
   MAX_BOT_DELETES,
+  MAX_COPIES_MADE,
   MAX_APPROVAL_ATTEMPTS,
   MAX_APPROVAL_OUTCOMES,
   MAX_APPROVAL_READERS,
   MAX_DEFERRED_STOPS,
+  MAX_ENDS_SEEN,
   MAX_NAMED_TASKS,
+  MAX_REPAIR_GATEWAYS,
   MAX_TEXTLESS_SENDS,
+  MAX_NAMING_TRIED,
   MAX_FIRST_MESSAGE_TITLES,
   MAX_FOLLOW_UPS,
   MAX_OUTCOME_LOOKUPS,
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_SENT_PICTURE_MESSAGES,
+  MAX_SKILL_VERDICTS,
   MAX_SPAWN_LINKS,
   MAX_STREAMS_PER_TASK,
 } from "./client.ts";
@@ -62,6 +75,12 @@ import {
   MAX_SAVE_BYTES,
   MAX_TRANSFER_BYTES,
 } from "./files.ts";
+import { MAX_OPENED_PICTURES, MAX_PICTURE_BYTES, MAX_WAITING_PICTURE_OPENS } from "./pictures.ts";
+import {
+  CLAUDE_CODE_SELECTOR,
+  MAX_CLAUDE_CODE_MOVES,
+  MAX_CLAUDE_CODE_UNDO_CHARS,
+} from "./claude-code.ts";
 import { MAX_ROUTINE_READS, MAX_ROUTINE_UPDATES } from "./routines.ts";
 import { MAX_NOT_RUN_FILE_EVIDENCE, MAX_NOT_RUN_FILE_MESSAGES } from "./not-run.ts";
 import { emptyActivity, MAX_QUEUE_ALIASES } from "./runs.ts";
@@ -72,6 +91,14 @@ import {
   MAX_QUEUED_INPUTS,
 } from "./computer.ts";
 import { MAX_STORE_LISTENERS } from "./store.ts";
+import { MAX_INDEXED_SETTINGS, MAX_SCHEMA_SETTING_CHARS } from "./gateway-schema.ts";
+import {
+  MAX_CHOICES,
+  MAX_EDITS_UNDER_WAY,
+  MAX_KEPT_CONTROLS,
+  MAX_SETTING_LABEL_CHARS,
+  MAX_SETTING_PATH_CHARS,
+} from "./gateway-settings.ts";
 import {
   MAX_CHECKED_RUN_CHARS,
   MAX_CHECKED_RUNS,
@@ -105,6 +132,7 @@ import {
   MAX_PENDING_APPROVAL_COUNT,
   MAX_RUN_LIST,
   MAX_RUN_TEXT_CHARS,
+  MAX_STEERS_PER_RUN,
   MAX_STEPS_PER_TASK,
   MAX_TITLE_CHARS,
   MAX_TRACKED_TASKS,
@@ -139,6 +167,8 @@ const ID = MAX_ID_CHARS;
 const N = 24;
 /** A scope name, a resync reason, a list kind. */
 const SHORT = 32;
+/** A skill note's verdict key: a SHA-256 in hex. */
+const VERDICT_KEY = 64;
 /** A digest key (`digestKey`): three base-36 numbers. */
 const DIGEST = 32;
 const runWithoutSteps = worstCase(RUN, new Map([["steps", 0]]));
@@ -165,16 +195,30 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   guidesMissing: { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   retained: { max: T, each: ID, row: "bookkeeping" },
   incarnations: { max: T, each: ID + N, row: "bookkeeping" },
+  // `needs_` questions seen asked, by the gateway's id: their task's key and hint id (`open-questions.ts`).
+  needsQuestions: { max: 64, each: 3 * ID, row: "bookkeeping" },
   loads: { max: T, each: ID + SHORT, row: "bookkeeping" },
   deliveries: { max: T, each: ID, row: "bookkeeping" },
   historyTimers: { max: T, each: ID, row: "bookkeeping" },
-  resyncReasons: { max: T, each: ID + SHORT, row: "bookkeeping" },
   expiryTimers: { max: T, each: ID, row: "bookkeeping" },
   afterRunning: { max: T, each: ID, row: "bookkeeping" },
   afterAgain: { max: T, each: ID, row: "bookkeeping" },
   // A task's `agent.wait` check in flight, and the ids of the active runs it last checked.
   endChecking: { max: T, each: ID, row: "bookkeeping" },
   endChecked: { max: T, each: ID + MAX_RUN_LIST * (ID + 1), row: "bookkeeping" },
+  // Runs of tasks let go whose completion or steers this client saw: task and run ids, the flag,
+  // the gateway's id, the run's end, and the steers' ids (#1244).
+  endsSeen: {
+    max: MAX_ENDS_SEEN,
+    each: 3 * ID + 2 * N + MAX_STEERS_PER_RUN * (ID + 1),
+    row: "bookkeeping",
+  },
+  "endsSeen.*.steers": {
+    max: MAX_STEERS_PER_RUN,
+    each: ID + 1,
+    row: null,
+    opaque: "counted in `endsSeen`",
+  },
   // Computer Stops whose first abort waits for the gateway to name the run: task and run ids, and
   // the task's opening that asked (an empty object); gone once sent, settled or withdrawn.
   unsentStops: { max: T * MAX_RUN_LIST, each: 2 * ID + 1, row: "bookkeeping" },
@@ -221,9 +265,20 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // Tasks the engine follows, as their runs describe them.
   // A task's read on opening, while it is on its way.
   openedReads: { max: MAX_OPENED_READS, each: ID, row: "bookkeeping" },
+  taskModelWrites: { max: MAX_OPENED_READS, each: ID, row: "bookkeeping" },
   // Bot deletes under way, by gateway and bot: two ids, each within `ID` as JSON, and the
   // separator between them, which JSON escapes to six characters (`\u0000`).
   botDeletes: { max: MAX_BOT_DELETES, each: 2 * ID + 4, row: "bookkeeping" },
+  // Bot copies under way, by gateway and the copy's name, measured as the delete's key is.
+  botCopies: { max: MAX_BOT_COPIES, each: 2 * ID + 4, row: "bookkeeping" },
+  // The copies this host made, with their key, ids, name, ticks, account and rows: each row's
+  // words are cut for display (`MAX_COPY_SHOWN_CHARS`), its values compared as SHA-256s.
+  copiesMade: {
+    max: MAX_COPIES_MADE,
+    each:
+      6 * ID + COPY_ROWS.length * (2 * MAX_COPY_SHOWN_CHARS + MAX_SHOWN_NAME_CHARS + 512) + 2_048,
+    row: "bookkeeping",
+  },
   "waiting.held": { max: MAX_WAITING_SESSIONS, each: WAITING_HELD_CHARS, row: "bookkeeping" },
   // What history said of a marked failure of a task not followed (#680): its key, run and verdict.
   "quietChecks.checks": { max: MAX_QUIET_CHECKS, each: quietCheckChars(ID), row: "bookkeeping" },
@@ -356,9 +411,26 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "sentSources.*": { max: MAX_SENT_SOURCES, each: 2 * MAX_INBOUND_REF_CHARS + N, row: null },
-  // Each followed task's last history read, by key: the session it was read in and the
-  // connection's count, with the names and marks of its two fields and its place in the map.
-  historyReads: { max: T, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
+  // Each followed task's skill notes, by review id, and whether the gateway's skill changes confirm it.
+  skillVerdicts: {
+    max: T,
+    each: ID + MAX_SKILL_VERDICTS * (VERDICT_KEY + N),
+    row: "bookkeeping",
+  },
+  "skillVerdicts.*": { max: MAX_SKILL_VERDICTS, each: VERDICT_KEY + N, row: null },
+  // Each followed task's rows from its last history read, when they hold rows read before its
+  // latest page (#1670): raw rows of the gateway's, and whether it keeps no more before them.
+  heldHistory: {
+    max: T,
+    each: ID + MAX_HELD_HISTORY_CHARS + SHORT,
+    row: "rawPayloads",
+  },
+  // The followed tasks whose reader reached the conversation's top, for their next read.
+  earlierAsked: { max: T, each: ID, row: "bookkeeping" },
+  // Each followed task's last history read, by key: the session it was read in, the connection's
+  // count, the gateway that connection named and whether a title asked for it again, with the
+  // names and marks of its fields and its place in the map.
+  historyReads: { max: T, each: 3 * ID + SHORT + 5 * N, row: "bookkeeping" },
   // Each outgoing message's session and connection when it entered the outbox, by message id.
   outboxOrigins: { max: T * MAX_OUTBOX, each: 2 * ID + SHORT + 2 * N, row: "bookkeeping" },
   // Tasks this client names, or waits to name from their first message with text, by key: the stage,
@@ -382,6 +454,14 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: null,
     opaque: "counted in `taskNames`",
   },
+  // The tasks this device asked a model to name, by gateway, key and session, with when.
+  namingTried: { max: MAX_NAMING_TRIED, each: 3 * ID + 2 + N, row: "bookkeeping" },
+  // The gateways step 2 of naming was written on in this run.
+  repairsTried: { max: MAX_REPAIR_GATEWAYS, each: ID, row: "bookkeeping" },
+  // The tasks a row event queued for naming on the current connection, by key and session, and
+  // those of them not reached yet, by key.
+  unnamedQueued: { max: MAX_FIRST_MESSAGE_TITLES, each: 2 * ID + 1, row: "bookkeeping" },
+  unnamedWaiting: { max: MAX_FIRST_MESSAGE_TITLES, each: ID, row: "bookkeeping" },
   // The title each task's first message makes, by task key, with the outgoing message it was
   // made from until history holds it, the session it was made in and the connection's count: two
   // Ns for the names and marks of its four fields and its place in the map.
@@ -415,6 +495,38 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
   // What the person typed into the one sign-in under way, in the forms it may come back in, while
   // that sign-in lasts, to scrub the gateway's answers: never in the state, forgotten at its end.
   "accounts.secrets": { max: MAX_SIGNIN_SECRETS, each: MAX_SECRET_JSON_CHARS, row: "bookkeeping" },
+  // The gateway computer's sign-in, on a host without secure storage: the current gateway's
+  // alone, in this process only (`desktop.ts`).
+  sessionSignIns: {
+    max: 1,
+    each: MAX_GATEWAY_URL_CHARS * 3 + ID + SHORT + 2 * 6 * MAX_SIGN_IN_BYTES,
+    row: "bookkeeping",
+  },
+  // OpenClaw's settings (`gateway-settings.ts`): each listed setting's reload kind, looked up when
+  // it is first shown on a connection, and the settings read from the gateway's schema (`gateway-schema.ts`),
+  // both let go on another connection or gateway.
+  "gatewaySettings.reloads": {
+    max: MAX_INDEXED_SETTINGS,
+    each: MAX_SETTING_PATH_CHARS + SHORT,
+    row: "bookkeeping",
+  },
+  "gatewaySettings.latest": {
+    max: MAX_EDITS_UNDER_WAY,
+    each: MAX_SETTING_PATH_CHARS + SHORT,
+    row: "bookkeeping",
+  },
+  "gatewaySettings.schemaSettings": {
+    max: MAX_INDEXED_SETTINGS,
+    each: MAX_SCHEMA_SETTING_CHARS,
+    row: "bookkeeping",
+  },
+  // The control of each setting with an edit waiting, written or under way: a switch, or a choice
+  // of at most `MAX_CHOICES` values no longer than a label, to say its value in the foot.
+  "gatewaySettings.controls": {
+    max: MAX_KEPT_CONTROLS,
+    each: MAX_SETTING_PATH_CHARS + MAX_CHOICES * (MAX_SETTING_LABEL_CHARS + 3) + SHORT,
+    row: "bookkeeping",
+  },
   // Names bots wrote for themselves (`bot-names.ts`): one line per listed bot, the reads under
   // way (one per bot, within the file reads), the bots whose file is too long to read, and the
   // runs this device started with the first characters of what it sent, to judge whose ask a
@@ -527,6 +639,8 @@ export const CLIENT_NOT_WALKED: Record<string, string> = {
   "accounts.signInAbort": "a handle that ends the one sign-in request that waits",
   "routines.ctx": "the client's own functions, handed to the routines engine",
   "usage.ctx": "the client's own functions, handed to the usage engine",
+  "gatewaySettings.ctx":
+    "the client's own functions, handed to OpenClaw's settings engine, which keeps its edits in the state",
   "quietTails.ctx":
     "the client's own functions, handed to the reads of tasks' last rows, which keep their results in the state",
   "botNames.ctx": "the client's own functions, handed to the bot names engine",
@@ -552,6 +666,8 @@ export const CLIENT_PARTS: Record<string, string> = {
   accounts: "AccountsEngine",
   routines: "RoutinesEngine",
   usage: "UsageEngine",
+  gatewaySettings: "GatewaySettingsEngine",
+  t3: "T3SignInEngine",
   botNames: "BotNames",
   openclawUpdates: "OpenClawUpdates",
   deviceApprovals: "DeviceApprovals",
@@ -633,9 +749,70 @@ export const SSH_TRANSPORT_OWNERS: Record<string, Owner> = {
 export const SSH_PROCESS_OWNERS: Record<string, Owner> = {
   running: { max: MAX_SSH_PROCESSES, each: N, row: null },
 };
+/**
+ * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): the folders
+ * of those it opened, each a path in the app's own data folder whose bytes are on disk, not
+ * held; and the requests waiting their turn, each a PNG the page drew, kept as bytes.
+ */
+export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
+  folders: { max: MAX_OPENED_PICTURES, each: 4096, row: null },
+  waiting: {
+    max: MAX_WAITING_PICTURE_OPENS,
+    each: N + MAX_PICTURE_BYTES,
+    row: "openingPictures",
+    opaque: "PNG bytes, at most `MAX_PICTURE_BYTES` each",
+  },
+};
+/**
+ * The gateway's computer in each viewer's Computer tab (`DesktopView`, `desktop.ts`): the stream's
+ * bytes the viewer hasn't read, and the viewer's bytes until the stream opens, each counted as
+ * one value of its whole bound, in base64, as a read carries it.
+ */
+export const DESKTOP_VIEW_OWNERS: Record<string, Owner> = {
+  chunks: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_BUFFER / 3) * 4,
+    row: "computer",
+    opaque: "the stream's unread bytes, at most `MAX_DESKTOP_BUFFER` in all",
+  },
+  pending: {
+    max: 1,
+    each: Math.ceil(MAX_DESKTOP_PENDING / 3) * 4,
+    row: "computer",
+    opaque: "the viewer's bytes before the stream opens, at most `MAX_DESKTOP_PENDING` in all",
+  },
+};
 /** A forward's state listeners (`ForwardSupervisor`): functions. */
 export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
   listeners: { max: MAX_FORWARD_LISTENERS, each: N, row: null },
+};
+
+/**
+ * The moves the desktop host keeps for Undo (`ClaudeCodeMoves`), by the host's own id: each its
+ * bot, the model ref and key it wrote, what was there before (at most
+ * `MAX_CLAUDE_CODE_UNDO_CHARS` encoded), the gateway it was made on, and what the page is told of
+ * it (whether it applied, and the plan found).
+ */
+const MODEL_KEY = `anthropic/${"m".repeat(128)}`;
+export const CLAUDE_CODE_MOVE_OWNERS: Record<string, Owner> = {
+  moves: {
+    max: MAX_CLAUDE_CODE_MOVES,
+    each:
+      jsonLength({
+        id: "0".repeat(36),
+        change: {
+          botId: "b".repeat(64),
+          ref: `${MODEL_KEY}@${CLAUDE_CODE_SELECTOR}`,
+          key: MODEL_KEY,
+          before: null,
+        },
+        gatewayId: "g".repeat(ID),
+        move: { id: "0".repeat(36), botId: "b".repeat(64), applied: "unknown", plan: "enterprise" },
+      }) +
+      MAX_CLAUDE_CODE_UNDO_CHARS -
+      jsonLength(null),
+    row: "claudeCodeMoves",
+  },
 };
 
 /**
@@ -646,12 +823,17 @@ export const SSH_FORWARD_OWNERS: Record<string, Owner> = {
 export function ownerClassFields(): Record<string, string[]> {
   const fields: Record<string, Set<string>> = {
     ClawtrateClient: new Set(),
+    ThisComputer: new Set(Object.keys(COMPUTER_OWNERS)),
+    ThisMac: new Set(Object.keys(THIS_MAC_OWNERS)),
     ViewerSession: new Set(Object.keys(VIEWER_OWNERS)),
     AttachmentStore: new Set(Object.keys(ATTACHMENT_OWNERS)),
     PendingSaves: new Set(Object.keys(SAVE_OWNERS)),
     SshTransport: new Set(Object.keys(SSH_TRANSPORT_OWNERS)),
     ProcessTable: new Set(Object.keys(SSH_PROCESS_OWNERS)),
     ForwardSupervisor: new Set(Object.keys(SSH_FORWARD_OWNERS)),
+    OpenedPictures: new Set(Object.keys(OPENED_PICTURE_OWNERS)),
+    ClaudeCodeMoves: new Set(Object.keys(CLAUDE_CODE_MOVE_OWNERS)),
+    DesktopView: new Set(Object.keys(DESKTOP_VIEW_OWNERS)),
   };
   for (const path of Object.keys(CLIENT_OWNERS)) {
     const parts = path.split(".");
@@ -685,6 +867,24 @@ export const UPDATE_PREFERENCE_OWNERS: Record<string, Owner> = {
   },
 };
 
+/**
+ * This computer as a bot's computer (`ThisComputer`, computer-node.ts): the uses a person stopped,
+ * refused from then on, and what the current use holds pressed, as the events that let it go. Not
+ * held by a bridge session, so counted in no row of the host's worst case.
+ */
+export const COMPUTER_OWNERS: Record<string, Owner> = {
+  stopped: { max: MAX_STOPPED_USES, each: ID, row: null },
+  held: { max: MAX_HELD, each: SHORT + 4 * N, row: null },
+};
+
+/**
+ * This Mac's set-up (`ThisMac`, this-mac.ts): the gateways the person said yes to in this run, by
+ * id or address. Not held by a bridge session, so counted in no row of the host's worst case.
+ */
+export const THIS_MAC_OWNERS: Record<string, Owner> = {
+  wanted: { max: MAX_WANTED_GATEWAYS, each: MAX_GATEWAY_URL_CHARS, row: null },
+};
+
 /** JSON characters each registry row adds to the host's worst case, with `viewers` bridge sessions. */
 export function ownerRows(viewers: number): Record<string, number> {
   const rows: Record<string, number> = {};
@@ -698,6 +898,9 @@ export function ownerRows(viewers: number): Record<string, number> {
   add(VIEWER_OWNERS, viewers);
   add(ATTACHMENT_OWNERS, 1);
   add(SAVE_OWNERS, 1);
+  add(OPENED_PICTURE_OWNERS, 1);
+  add(CLAUDE_CODE_MOVE_OWNERS, 1);
+  add(DESKTOP_VIEW_OWNERS, MAX_COMPUTER_PANES);
   add(UPDATE_PREFERENCE_OWNERS, 1);
   return rows;
 }

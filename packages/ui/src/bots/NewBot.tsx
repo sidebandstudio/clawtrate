@@ -6,27 +6,50 @@
 import type {
   AccountsState,
   Bot,
+  ClaudePlanName,
   ConnectionState,
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
-import { firstChoice } from "@clawtrate/core";
+import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { BackIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AccountChoices, GATEWAY_CHOICE, gatewayLine } from "./AccountChoices.tsx";
+import { AccountChoices, GATEWAY_CHOICE } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
+import { ClaudePlanOffer, PlanMadeCard } from "./ClaudePlanOffer.tsx";
+import { errorText } from "./claude-plan-parts.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
+import { requestBotSettings } from "./settings-request.ts";
 import { Connect } from "./Connect.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { useFindAccounts } from "./FoundAccounts.tsx";
 import { AdminBar, GrantedBar, Note, useAnnouncer, useGranted } from "./parts.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
+import {
+  FINISH_AND_CREATE,
+  removalAgainLine,
+  removalPendingLead,
+  removalPendingLine,
+} from "./delete-words.ts";
 import { recall, remember } from "./memory.ts";
+import {
+  CREATE_AND_SET_UP,
+  JOB_EXAMPLE,
+  jobGiven,
+  JOB_PROMPT,
+  setupAskFor as setupFor,
+  type SetupAsk,
+} from "./setup-ask.ts";
 import {
   accountName,
   defaultAccount,
   defaultRef,
   effortFor,
+  firstNewBotAccount,
+  gatewayLine,
+  sharedAccounts,
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
   FIRST_BOT_REREAD_SLOW_MS,
@@ -39,6 +62,8 @@ import {
 
 type Draft = {
   name: string;
+  /** What the person says the bot is for (New bot alone): required, kept as their text. */
+  job: string;
   /** Null until the person changes the picture: the new bot then gets the Clawling its id gives. */
   picture: PictureDraft | null;
   /** An account id, `GATEWAY_CHOICE`, or null: nothing chosen. */
@@ -53,6 +78,7 @@ const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose a
 
 const freshDraft = (): Draft => ({
   name: "",
+  job: "",
   picture: null,
   account: null,
   model: null,
@@ -98,6 +124,7 @@ export function NewBot({
   info,
   first = false,
   onClose,
+  onDeleteBot = null,
   onCreated,
 }: {
   accounts: AccountsState;
@@ -106,17 +133,25 @@ export function NewBot({
   info: HostInfo;
   first?: boolean;
   onClose: () => void;
-  onCreated: (botId: string, taskKey?: string) => void;
+  /** Opens Delete bot… (with its own confirmation) for a bot this dialog made; absent where none. */
+  onDeleteBot?: ((bot: { id: string; name: string; isDefault: boolean }) => void) | null;
+  /** `setup`: the first message for a bot made here, to send in its main conversation, or say isn't sent. */
+  onCreated: (botId: string, taskKey?: string, setup?: SetupAsk) => void;
 }) {
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
     first
       ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? "Juniper" }
-      : (recall<Kept>(KEPT)?.draft ?? freshDraft()),
+      : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
-  const [step, setStepState] = useState<"look" | "account" | "connect">(
-    () => recall<Kept>(KEPT)?.step ?? "look",
+  // A kept draft without a job (from an earlier build) starts where the job is asked.
+  const [step, setStepState] = useState<"look" | "account" | "connect">(() =>
+    first || jobGiven(recall<Kept>(KEPT)?.draft.job ?? "")
+      ? (recall<Kept>(KEPT)?.step ?? "look")
+      : "look",
   );
+  const [jobMissing, setJobMissing] = useState(false);
+  const jobRef = useRef<HTMLTextAreaElement>(null);
   const [announcer, announce] = useAnnouncer();
   const [pictureFailed, setPictureFailed] = useState(false);
   const [pictureBusy, setPictureBusy] = useState(false);
@@ -191,7 +226,16 @@ export function NewBot({
       ...(kept.length > 0 ? { unsure: kept } : {}),
     });
   };
+  // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
+  /** The person's Claude plan chosen as the account (#1657), with its name when recognised. */
+  const [onPlan, setOnPlan] = useState<{ plan: ClaudePlanName | null } | null>(null);
+  // The bot Create made on the plan: the host's card for it takes the sheet's place.
+  const [madeOnPlan, setMadeOnPlan] = useState<{ botId: string; notMoved: string | null } | null>(
+    null,
+  );
+  const [planError, setPlanError] = useState<string | null>(null);
   const chooseFirstAccount = (account: string) => {
+    setOnPlan(null);
     setSignedIn(account);
     keepFirstDraft(draft.name, account);
   };
@@ -227,6 +271,17 @@ export function NewBot({
     focusStep();
   };
 
+  // Past the look only with a job: the bot is never made without one by this path.
+  const toAccount = () => {
+    if (pictureBusy) return;
+    if (!jobGiven(draft.job)) {
+      setJobMissing(true);
+      jobRef.current?.focus();
+      return;
+    }
+    setStep("account");
+  };
+
   // The accounts are read when the dialog opens.
   const refresh = () => void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   const firstConnectionRead = first ? connection.connectedAt : null;
@@ -234,6 +289,8 @@ export function NewBot({
   useEffect(() => {
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, firstConnectionRead, firstGatewayRead]);
+  // First setup opens on its account step: the gateway's finder is asked as it opens.
+  useFindAccounts(connection, first);
 
   const ready =
     accounts.status === "ready" &&
@@ -531,8 +588,8 @@ export function NewBot({
   };
 
   // The gateway's default model names an account: it is chosen at first (section 4).
-  const named = defaultAccount(accounts);
-  const shared = accounts.accounts.filter((a) => a.keptBy === null);
+  const shared = sharedAccounts(accounts);
+  const named = firstNewBotAccount(accounts, shared);
   const creation = accounts.creation;
   const name =
     first && creation?.status === "failed" && creation.uncertain
@@ -554,6 +611,7 @@ export function NewBot({
     value === GATEWAY_CHOICE && gw ? gw.model : firstModel(accounts, forProvider);
 
   function choose(value: string) {
+    setOnPlan(null);
     const nextProvider = providerOf(value);
     setDraft((was) => {
       const keepModel = nextProvider && providerOf(was.account) === nextProvider ? was.model : null;
@@ -584,13 +642,7 @@ export function NewBot({
 
   // Once, when the accounts arrive and nothing is chosen yet.
   const [autoChosen, setAutoChosen] = useState(false);
-  if (
-    !first &&
-    !autoChosen &&
-    draft.account === null &&
-    named &&
-    shared.some((a) => a.id === named)
-  ) {
+  if (!first && !autoChosen && draft.account === null && named) {
     setAutoChosen(true);
     choose(named);
   }
@@ -629,6 +681,7 @@ export function NewBot({
         }
       : { ...draft, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
+    if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
     if (pending.current) return;
     pending.current = true;
@@ -667,7 +720,7 @@ export function NewBot({
         provider,
         model: sent.model,
         effort: sent.effort,
-        ...(first ? { verifyAccountModel: true } : {}),
+        ...(first ? { verifyAccountModel: true } : { job: cleanJob(sent.job) }),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
@@ -683,12 +736,56 @@ export function NewBot({
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${name}`);
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      // The first message goes on the connection this dialog was read on, or not at all.
+      else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
     } catch {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
         announce("Could not create the bot");
       }
+    }
+  };
+  // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
+  // removing asks it to end that removal, once, and then Create runs again for what was chosen.
+  const pendingRemoval =
+    creation?.status === "failed" && creation.pendingRemoval ? creation.pendingRemoval : null;
+  const [removal, setRemoval] = useState<
+    | { for: string; at: "finishing" }
+    | { for: string; at: "again" }
+    | { for: string; at: "failed"; error: string }
+    | null
+  >(null);
+  const shownRemoval = removal && removal.for === pendingRemoval ? removal : null;
+  const finishRemoval = async () => {
+    if (!pendingRemoval || shownRemoval?.at === "finishing" || !stands()) return;
+    setRemoval({ for: pendingRemoval, at: "finishing" });
+    announce(`Finishing the removal of the earlier ${name}`);
+    try {
+      const outcome = await bridge.invoke({
+        type: "finishBotDelete",
+        botId: pendingRemoval,
+        stamp: { gatewayId: now$.current.gatewayId, target },
+      });
+      if (!stands()) return;
+      if (outcome.kind === "finished") {
+        setRemoval(null);
+        await create();
+        return;
+      }
+      if (outcome.kind === "unfinished") {
+        setRemoval({ for: pendingRemoval, at: "again" });
+        announce(removalAgainLine(name));
+        return;
+      }
+      const error = "message" in outcome ? outcome.message : "Nothing was sent.";
+      setRemoval({ for: pendingRemoval, at: "failed", error });
+      announce(`Couldn't finish removing it: ${error}`);
+    } catch (error) {
+      if (!stands()) return;
+      const words = error instanceof Error ? error.message : String(error);
+      setRemoval({ for: pendingRemoval, at: "failed", error: words });
+      announce(`Couldn't finish removing it: ${words}`);
     }
   };
   const partial = creation?.status === "partial" ? creation : null;
@@ -707,14 +804,145 @@ export function NewBot({
       if (!stands() || missing.length > 0) return;
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
+      // Made on the plan (the engine's record of the creation): whole now, it is moved onto the
+      // plan as the Create it finishes would have, and the made bot's card says how that went.
+      if (partial.onPlan) {
+        let notMoved: string | null = null;
+        try {
+          await bridge.invoke({
+            type: "useClaudeCode",
+            botId,
+            stamp: { gatewayId: now$.current.gatewayId, target },
+          });
+        } catch (error) {
+          notMoved = errorText(error);
+        }
+        if (stands()) setMadeOnPlan({ botId, notMoved });
+        return;
+      }
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      onCreated(botId);
+      if (first) onCreated(botId);
+      else onCreated(botId, undefined, setupFor(botId, draft.job, null));
     } catch {
       if (stands()) announce(`Could not finish ${partial.name}`);
     } finally {
       if (open.current) setFinishing(false);
     }
   };
+
+  // Create, with the person's Claude plan chosen as the account (#1657): the bot's name, picture
+  // and job as Create sends them, made by the host on a Claude model the gateway lists and then
+  // moved onto the plan. Not whole, it is the engine's partial creation, finished by the same
+  // Finish as any.
+  const createOnPlan = async () => {
+    if (busy || pending.current) return;
+    if (!first && !jobGiven(draft.job)) return;
+    pending.current = true;
+    setPreparing(true);
+    setPlanError(null);
+    try {
+      const avatar = draft.picture
+        ? await pictureFor(draft.picture, previewRef.current?.querySelector("svg"))
+        : null;
+      if (!stands()) return;
+      if (draft.picture && !avatar) {
+        setPictureFailed(true);
+        announce(PICTURE_FAILED);
+        return;
+      }
+      setPictureFailed(false);
+      announce("Creating the bot");
+      const made = await bridge.invoke({
+        type: "createClaudeCodeBot",
+        name: name.trim(),
+        avatar,
+        ...(first ? {} : { job: cleanJob(draft.job) }),
+        stamp: { gatewayId: now$.current.gatewayId, target },
+      });
+      if (!stands()) return;
+      if (!first) remember(KEPT, null);
+      if (made.missing.length > 0) {
+        announce(`Created ${name}, not finished`);
+        return;
+      }
+      if (first) remember(FIRST_KEPT, null);
+      setMadeOnPlan({ botId: made.botId, notMoved: made.notMoved });
+    } catch (error) {
+      if (stands()) {
+        setPlanError(errorText(error));
+        announce("Could not create the bot");
+      }
+    } finally {
+      pending.current = false;
+      if (open.current) setPreparing(false);
+    }
+  };
+  const openMade = (botId: string) => {
+    void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+    onCreated(botId);
+  };
+  /** The plan offered as the account, where none is ready. */
+  // Found, the plan comes first on the page, and Connect an account turns quiet beside it.
+  const [planFound, setPlanFound] = useState(false);
+  const planOffer = (
+    placing: Omit<Parameters<typeof ClaudePlanOffer>[0], "target" | "connection" | "announce"> = {},
+  ) => (
+    <ClaudePlanOffer
+      {...placing}
+      onFound={setPlanFound}
+      target={{
+        kind: "choose",
+        onChoose: (plan) => {
+          setOnPlan({ plan });
+          setPlanError(null);
+          if (first) setFirstConnect(false);
+          focusStep();
+        },
+      }}
+      connection={connection}
+      announce={announce}
+    />
+  );
+  /** The plan as the chosen account, before Create. */
+  const planChosen = onPlan && (
+    <ul className="b-choices" data-testid="claude-plan-chosen">
+      <li>
+        <div className="b-choice" role="radio" aria-checked="true">
+          <span className="b-choice-text">
+            <span className="b-choice-title">{CLAUDE_PLAN_WORDS.planChosen(onPlan.plan)}</span>
+            <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.planChosenLine}</span>
+          </span>
+          <CheckIcon className="b-tick" />
+        </div>
+      </li>
+    </ul>
+  );
+  const planFailed = planError !== null && (
+    <Note tone="danger" testId="create-failed">
+      <p role="alert">{planError}</p>
+    </Note>
+  );
+  /** The bot made on the plan: what the host says of it, from its own list. */
+  const madeCard = madeOnPlan && (
+    <PlanMadeCard
+      botId={madeOnPlan.botId}
+      name={name}
+      notMoved={madeOnPlan.notMoved}
+      connection={connection}
+      announce={announce}
+      onMessage={() => openMade(madeOnPlan.botId)}
+      // Off the plan: the app's own next steps for the bot made here, its Connect page or Delete.
+      onConnect={() => {
+        openMade(madeOnPlan.botId);
+        requestBotSettings(madeOnPlan.botId, "connect");
+      }}
+      onDelete={
+        onDeleteBot
+          ? () => onDeleteBot({ id: madeOnPlan.botId, name: name.trim(), isDefault: false })
+          : null
+      }
+    />
+  );
 
   let head: ReactNode;
   let body: ReactNode;
@@ -787,9 +1015,25 @@ export function NewBot({
         {close}
       </header>
     );
+    const nameField = (
+      <label className="b-field">
+        Name
+        <input
+          className="input"
+          autoComplete="off"
+          maxLength={40}
+          placeholder="Juniper"
+          value={creation?.uncertain ? creation.name : draft.name}
+          disabled={busy || preparing || creation?.uncertain}
+          onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
+        />
+      </label>
+    );
     body = (
       <>
-        {partial ? (
+        {madeOnPlan ? (
+          madeCard
+        ) : partial ? (
           <Note tone="warn" testId="create-partial">
             <p>
               {refused !== null && !replacement
@@ -830,20 +1074,14 @@ export function NewBot({
               ))}
             </select>
           </label>
+        ) : onPlan ? (
+          <>
+            {nameField}
+            {planChosen}
+          </>
         ) : firstChoice ? (
           <>
-            <label className="b-field">
-              Name
-              <input
-                className="input"
-                autoComplete="off"
-                maxLength={40}
-                placeholder="Juniper"
-                value={creation?.uncertain ? creation.name : draft.name}
-                disabled={busy || preparing || creation?.uncertain}
-                onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
-              />
-            </label>
+            {nameField}
             <p className="b-hint">
               Uses{" "}
               {foundForThem ||
@@ -862,7 +1100,7 @@ export function NewBot({
               can be noted on the account.
             </InfoCard>
           </>
-        ) : (
+        ) : planFound && !keptAccount && attempt === null && !signedInAccount ? null : (
           <Note tone="warn">
             <p>
               {keptAccount && !accounts.mainShared
@@ -875,6 +1113,16 @@ export function NewBot({
             </p>
           </Note>
         )}
+        {!partial &&
+          !onPlan &&
+          !madeOnPlan &&
+          ready &&
+          canSubmitHere &&
+          admin &&
+          !firstChoice &&
+          !nameIt &&
+          planOffer()}
+        {!madeOnPlan && planFailed}
         {checking && <p role="status">Checking this account…</p>}
         {(problem === "unusable" || problem === "unchecked") && (
           <Note tone="warn" testId="first-account-check">
@@ -959,26 +1207,29 @@ export function NewBot({
               Start a conversation with this bot
             </button>
           )}
-        {!partial && firstChoice && problem !== "unusable" && (
+        {!madeOnPlan && !partial && (onPlan || (firstChoice && problem !== "unusable")) && (
           <button
             type="button"
             className="button"
             data-variant="primary"
             data-size="lg"
-            disabled={busy || preparing || !canSubmitHere || !admin}
-            onClick={() => void create()}
+            // Refused while a bot of the same id is still being removed: Finish removing and create
+            // is the press that can help.
+            disabled={busy || preparing || !canSubmitHere || !admin || pendingRemoval !== null}
+            onClick={() => void (onPlan ? createOnPlan() : create())}
             data-testid="create"
           >
             {checking
               ? "Checking…"
               : busy || preparing
                 ? "Creating…"
-                : problem === "unchecked"
+                : problem === "unchecked" && !onPlan
                   ? "Try again"
                   : "Create bot"}
           </button>
         )}
         {ready &&
+          !madeOnPlan &&
           canSubmitHere &&
           admin &&
           !busy &&
@@ -990,7 +1241,7 @@ export function NewBot({
             <button
               type="button"
               className="button"
-              data-variant={firstChoice ? "quiet" : "primary"}
+              data-variant={firstChoice || onPlan || planFound ? "quiet" : "primary"}
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();
@@ -1028,11 +1279,38 @@ export function NewBot({
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              // Not while a chosen picture is still being read.
-              if (!pictureBusy) setStep("account");
+              // On to the job while it's empty; else on, but not while a picture is being read.
+              if (!jobGiven(draft.job)) jobRef.current?.focus();
+              else toAccount();
             }
           }}
         />
+        <label className="b-label b-job-label" htmlFor="b-job">
+          {JOB_PROMPT}
+        </label>
+        <textarea
+          ref={jobRef}
+          className="input b-job"
+          id="b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={draft.job}
+          aria-invalid={jobMissing && !jobGiven(draft.job) ? true : undefined}
+          aria-describedby={jobMissing && !jobGiven(draft.job) ? "b-job-error" : undefined}
+          onChange={(event) => setDraft((was) => ({ ...was, job: event.target.value }))}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              toAccount();
+            }
+          }}
+        />
+        {jobMissing && !jobGiven(draft.job) && (
+          <p className="b-field-error" id="b-job-error" role="alert">
+            {NEEDS_A_JOB}
+          </p>
+        )}
         <AvatarPicker
           draft={shown}
           onChange={(picture) => setDraft((was) => ({ ...was, picture }))}
@@ -1047,11 +1325,23 @@ export function NewBot({
         data-variant="primary"
         data-size="lg"
         disabled={pictureBusy}
-        onClick={() => setStep("account")}
+        onClick={toAccount}
       >
         {pictureBusy ? "Reading the picture…" : "Next"}
       </button>
     );
+  } else if (!first && step === "account" && madeCard) {
+    // The bot made on the plan: the host's card for it is the whole sheet.
+    head = (
+      <header className="b-head">
+        <h2 id="create-title" tabIndex={-1}>
+          {name}
+        </h2>
+        {close}
+      </header>
+    );
+    body = madeCard;
+    foot = null;
   } else if (!first && step === "account") {
     head = (
       <header className="b-head">
@@ -1066,6 +1356,27 @@ export function NewBot({
     const failed = accounts.status === "error";
     const line = gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null);
     const who = provider ? providerName(provider) : null;
+    const noAccounts = (
+      <div className="work-empty">
+        <span className="empty-mark">
+          <LockIcon />
+        </span>
+        <h4>No accounts yet</h4>
+        <p>Sign in with a subscription you already have, and {name} runs on it.</p>
+        {admin && (
+          <div style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              onClick={() => setStep("connect")}
+            >
+              Connect an account
+            </button>
+          </div>
+        )}
+      </div>
+    );
     body = (
       <>
         <PicturePreview draft={shown} label={null} previewRef={previewRef} small />
@@ -1116,27 +1427,29 @@ export function NewBot({
             </div>
           </Note>
         )}
-        {!loading && !failed && shared.length === 0 && (
-          <div className="work-empty">
-            <span className="empty-mark">
-              <LockIcon />
-            </span>
-            <h4>No accounts yet</h4>
-            <p>Sign in with a subscription you already have, and {name} runs on it.</p>
-            {admin && (
-              <div style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="primary"
-                  onClick={() => setStep("connect")}
-                >
-                  Connect an account
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+        {!loading &&
+          !failed &&
+          shared.length === 0 &&
+          !onPlan &&
+          (partial
+            ? noAccounts
+            : planOffer({
+                instead: noAccounts,
+                whenFound: admin && (
+                  <div className="b-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      data-variant="quiet"
+                      onClick={() => setStep("connect")}
+                    >
+                      Connect an account
+                    </button>
+                  </div>
+                ),
+              }))}
+        {onPlan && planChosen}
+        {planFailed}
         <AccountChoices
           label="Accounts"
           list={loading || failed ? [] : shared}
@@ -1167,7 +1480,7 @@ export function NewBot({
             </li>
           </ul>
         )}
-        {named && draft.account === named && (
+        {draft.account !== null && draft.account === defaultAccount(accounts) && (
           <p className="b-hint">Chosen because the gateway's default model names it.</p>
         )}
         {provider && who && (
@@ -1207,7 +1520,35 @@ export function NewBot({
       />
     ) : (
       <>
-        {creation?.status === "failed" && (
+        {creation?.status === "failed" && pendingRemoval !== null && (
+          <Note tone="warn" testId="create-removal-pending">
+            {shownRemoval?.at === "again" ? (
+              <p>{removalAgainLine(name)}</p>
+            ) : (
+              <>
+                <p>
+                  <b>{removalPendingLead(name)}</b> {removalPendingLine(name)}
+                </p>
+                {shownRemoval?.at === "failed" && (
+                  <p>Couldn&apos;t finish removing it: {shownRemoval.error}</p>
+                )}
+                <div className="b-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    data-size="sm"
+                    disabled={!canSubmitHere || shownRemoval?.at === "finishing" || busy}
+                    onClick={() => void finishRemoval()}
+                  >
+                    {FINISH_AND_CREATE}
+                  </button>
+                </div>
+              </>
+            )}
+          </Note>
+        )}
+        {creation?.status === "failed" && pendingRemoval === null && (
           <Note tone="danger" testId="create-failed">
             <p>
               <b>Could not create the bot.</b>{" "}
@@ -1242,7 +1583,7 @@ export function NewBot({
                   data-size="sm"
                   onClick={() => {
                     void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-                    onCreated(partial.botId!);
+                    onCreated(partial.botId!, undefined, setupFor(partial.botId!, draft.job, null));
                   }}
                 >
                   Open {partial.name} as it is
@@ -1260,15 +1601,16 @@ export function NewBot({
             busy ||
             preparing ||
             partial !== null ||
-            !draft.account ||
-            !listedChoice ||
-            !draft.model ||
+            pendingRemoval !== null ||
+            (!onPlan && (!draft.account || !listedChoice || !draft.model)) ||
+            !jobGiven(draft.job) ||
             !canSubmitHere
           }
-          onClick={() => void create()}
+          onClick={() => void (onPlan ? createOnPlan() : create())}
           data-testid="create"
         >
-          {busy || preparing ? "Creating…" : "Create"}
+          {/* On the plan nothing is sent to the bot to set it up: the plain Create. */}
+          {busy || preparing ? "Creating…" : onPlan ? "Create bot" : CREATE_AND_SET_UP}
         </button>
         {!canSubmitHere && (
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
@@ -1278,7 +1620,7 @@ export function NewBot({
               : "Waiting for the gateway to say which gateway it is."}
           </p>
         )}
-        {!draft.account && !busy && (
+        {!draft.account && !onPlan && !busy && (
           <p className="b-hint" style={{ textAlign: "center", margin: 0 }}>
             Choose an account, or let the gateway choose.
           </p>
@@ -1351,7 +1693,9 @@ export function NewBot({
                 </h2>
                 {close}
               </header>
-              <div className="b-body">{view.body}</div>
+              <div className="b-body">
+                {first && view.top ? planOffer({ before: view.body }) : view.body}
+              </div>
               {view.foot && <footer className="b-foot">{view.foot}</footer>}
               {announcer}
             </div>
@@ -1371,9 +1715,4 @@ export function NewBot({
       </div>
     </Dialog>
   );
-}
-
-/** Forget what New bot kept, for a test that starts afresh. */
-export function forgetNewBotDraft(): void {
-  remember(KEPT, null);
 }

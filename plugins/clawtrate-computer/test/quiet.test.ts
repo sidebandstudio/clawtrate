@@ -322,13 +322,16 @@ describe("what the plugin can see in the bot's browser, a take does not grant ov
 
   it("refuses when the plugin cannot watch the bot's browser", async () => {
     const h = load();
+    // A browser that gives no debugger address of its own can't be watched, and its tabs can't be
+    // bound to it either (#1737, 1): the take is refused at admission, before any lease.
     h.browser.noBrowserEndpoint = true;
     const answer = await h.call("control.take", tab);
-    expect(answer.payload).toMatchObject({
-      state: "busy",
-      reason: "the plugin cannot see what the bot's browser is doing",
-    });
-    expect(h.events.find((e) => e.state === "busy")?.reason).toBe("browser-not-watched");
+    expect([answer.error?.code, answer.error?.details?.reason]).toEqual([
+      "UNAVAILABLE",
+      "discovery_failed",
+    ]);
+    expect(h.state.leases.size).toBe(0);
+    expect(h.events).toEqual([]);
     await h.stop();
   });
 
@@ -534,6 +537,16 @@ describe("a download belongs to the browser, not to the tab that started it", ()
     h.browser.watchSocket(ATLAS)!.close();
     await until(() => h.state.watches.size === 0);
     h.browser.browserId = "fake-browser-0002";
+    // Its tabs were the old browser's: the bot opens its tab again in this one (#1737, 1).
+    h.state.taskTabs.set(
+      "atlas\nagent:atlas:main",
+      new Map([
+        [
+          ATLAS_TAB,
+          { sessionId: "sid-agent:atlas:main", browser: "fake-browser-0002", at: ++h.state.order },
+        ],
+      ]),
+    );
     expect((await h.call("control.take", tab)).payload?.state).toBe("granted");
     await h.stop();
   });

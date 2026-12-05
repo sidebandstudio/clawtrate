@@ -3,8 +3,7 @@
 
 import type { ConnectionState } from "@clawtrate/core";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
-import { failureTitle } from "./connect-words.ts";
+import { failureTitle, pairingGateway } from "./connect-words.ts";
 
 export const GATEWAY_APPEARANCE = {
   connected: { label: "Connected", dot: "connected" },
@@ -14,6 +13,17 @@ export const GATEWAY_APPEARANCE = {
   offline: { label: "Offline", dot: "error" },
   connecting: { label: "Connecting", dot: "connecting" },
 } as const;
+
+/** The first-level row uses the saved name or hostname. The full address has its own detail. */
+export function settingsGatewayName({ gatewayName, gatewayUrl }: ConnectionState): string {
+  if (gatewayName) return gatewayName;
+  if (!gatewayUrl) return "No gateway";
+  try {
+    return new URL(gatewayUrl).hostname || "Gateway";
+  } catch {
+    return "Gateway";
+  }
+}
 
 /** The connection's state as understood by the Gateway pane. */
 export function gatewayState(connection: ConnectionState): keyof typeof GATEWAY_APPEARANCE {
@@ -57,7 +67,7 @@ export function gatewayProblem(
   };
 }
 
-/** The Gateway, Conversation and Advanced sections' words. */
+/** The words used in Gateway and Conversation settings. */
 export const SETTINGS_WORDS = {
   title: "Settings",
   close: "Close settings",
@@ -69,40 +79,27 @@ export const SETTINGS_WORDS = {
   scopes: "Scopes in use",
   noScopes: "None while not connected",
   noneGranted: "None granted",
-  server: "Gateway",
   reconnect: "Reconnect",
   disconnect: "Disconnect",
   useAnother: "Use another gateway",
-  conversation: "Conversation",
+  conversation: "Home and chats",
   channelChats: "Show external channel chats",
-  advanced: "Advanced",
   gatewayBot: "Show the gateway's own bot",
 } as const;
-
-/** The desktop's note under the switch, in three parts; the middle one names a gateway setting. */
-export const CHANNEL_CHATS_NOTE = [
-  "Off by default. Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or another channel stay out of the task list, its previews and its unread marks. A bot's main conversation always shows. If the gateway sends a channel's direct messages to it, which it does unless its ",
-  "session.dmScope",
-  " setting gives each channel conversation its own session, those messages still appear there.",
-] as const;
 
 /** Settings binds these device preferences to core state and bridge commands. */
 export const DEVICE_SWITCHES = [
   {
     id: "channel-chats",
-    heading: SETTINGS_WORDS.conversation,
-    headingId: "settings-conversation",
     label: SETTINGS_WORDS.channelChats,
-    note: CHANNEL_CHATS_NOTE,
+    note: "Discord, Slack, and other channels.",
     stateKey: "showChannelChats",
     command: "setShowChannelChats",
   },
   {
     id: "gateway-bot",
-    heading: SETTINGS_WORDS.advanced,
-    headingId: "settings-advanced",
     label: SETTINGS_WORDS.gatewayBot,
-    note: "The gateway's own bot handles channel messages, other tools' calls and scheduled runs that name no bot. While the switch is off and you have another bot, the gateway's own bot stays off Home unless it is waiting on you.",
+    note: "Include it on Home.",
     stateKey: "showGatewayBot",
     command: "setShowGatewayBot",
   },
@@ -161,5 +158,5 @@ export function addressWords(url: string | null): string {
 /** The pairing note, once the gateway has confirmed the pairing: what it keeps, and the access held. */
 export function pairingNote(connection: ConnectionState): string | null {
   if (!connection.paired || connection.gatewayUrl === null) return null;
-  return `${gatewayLabel(connection.gatewayUrl)} keeps this device's pairing while it is disconnected. This device ${canWrite(connection) ? "can read and send" : "can read"}.`;
+  return `${pairingGateway(connection)} keeps this device's pairing while it is disconnected. This device ${canWrite(connection) ? "can read and send" : "can read"}.`;
 }

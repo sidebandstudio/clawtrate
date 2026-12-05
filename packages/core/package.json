@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./avatar": "./src/avatar.ts",
-    "./node": "./src/node/index.ts"
+    "./node": "./src/node/index.ts",
+    "./computer-node": "./src/computer-node.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json"
@@ -16,6 +17,6 @@
     "@openclaw/gateway-protocol": "2026.10.6"
   },
   "devDependencies": {
-    "@types/node": "26.6.6"
+    "@types/node": "26.6.11"
   }
 }

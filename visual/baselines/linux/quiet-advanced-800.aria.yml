@@ -3,33 +3,35 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Gateway"
     - button "Accounts"
-    - button "OpenClaw"
-    - button "Conversation"
+    - button "General"
+    - button "Computer"
     - button "Usage"
-    - button "Machines"
-    - button "Check-ins"
+    - button "Gateway"
     - button "Updates"
-    - button "Advanced"
-  - region "Advanced":
+    - paragraph: Clawtrate 0.1.0
+  - region "General":
     - button "Close settings"
-    - heading "Advanced" [level=3]
-    - text: Show commands
-    - button "About Show commands"
-    - switch "Show commands"
+    - heading "General" [level=3]
+    - heading "Conversation" [level=4]
     - text: Show thinking
     - button "About Show thinking"
+    - text: A bot's reasoning, when its model shares it.
     - switch "Show thinking"
-    - text: Show external channel chats
-    - button "About Show external channel chats"
-    - switch "Show external channel chats"
-    - text: Show sessions from other tools
-    - button "About Show sessions from other tools"
-    - switch "Show sessions from other tools"
-    - text: Show the gateway's own bot
-    - button "About Show the gateway's own bot"
-    - switch "Show the gateway's own bot"
+    - text: Show commands
+    - button "About Show commands"
+    - text: Each action a bot takes, as its own card.
+    - switch "Show commands"
+    - text: Turn time limit
+    - button "About Turn time limit"
+    - text: Stops a turn started on this device when it runs this long.
+    - spinbutton "Turn time limit minutes": "50"
+    - heading "Bots" [level=4]
+    - button "Other chats": Other chats Chats from channels and from other tools.
+    - button "Bot voice details": Bot voice
+    - text: Changing it needs write access
+    - switch "Bot voice" [checked] [disabled]
+    - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
   - status
 - navigation "Bots":
   - button "Routines"
@@ -56,7 +58,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -64,6 +66,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - region "Conversation":
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"

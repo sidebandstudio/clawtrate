@@ -15,9 +15,13 @@
 // whose bots Marlow and Pip have browsers of their own; and the rules checks
 // (rules-checks.ts) on a third, `e2e-<run>-rules`, started with
 // `--with-plugin clawtrate-tool-rules`; the image check on a fourth,
-// `e2e-<run>-images`, started with `--with-images`; and the bots checks
+// `e2e-<run>-images`, started with `--with-images` (with the message tool and the T3 Code
+// stand-in, whose checks run there too); and the bots checks
 // (bots-checks.ts) on a fifth, `e2e-<run>-bots`, started with
-// `--with-plugin clawtrate-bots`. Each is recorded and reset the same way.
+// `--with-plugin clawtrate-bots`; and the computer node's check
+// (e2e-packaged/computer/check.ts), whose hands are a double that captures and
+// posts nothing, on a sixth, `e2e-<run>-node`, started with `--with-computer`.
+// Each is recorded and reset the same way.
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -60,6 +64,7 @@ import {
   IMAGE_CHECK,
   SEND_KEYED_CHECK,
   SEND_PICTURE_CHECK,
+  T3_CODE_CHECKS,
   ownerAgent,
   runScenarioChecks,
   SEQ_GAP_NOTES,
@@ -89,6 +94,8 @@ async function main(): Promise<number> {
   const imagesRunId = newRunId();
   const botsName = `${name}-bots`;
   const botsRunId = newRunId();
+  const nodeName = `${name}-node`;
+  const nodeRunId = newRunId();
   const self = ownIdentity();
   const record: RunRecord = {
     run,
@@ -99,6 +106,7 @@ async function main(): Promise<number> {
       { name: rulesName, runId: rulesRunId },
       { name: imagesName, runId: imagesRunId },
       { name: botsName, runId: botsRunId },
+      { name: nodeName, runId: nodeRunId },
     ],
     host: null,
     dirs: [],
@@ -153,7 +161,8 @@ async function main(): Promise<number> {
       const { passed, failed, notes } = await runScenarioChecks(clients, {
         ownerAgent: (botId, key, message) => ownerAgent(inst, botId, key, message),
         providerUrl,
-        only: (check) => !MESSAGE_TOOL_CHECKS.includes(check.name),
+        only: (check) =>
+          !MESSAGE_TOOL_CHECKS.includes(check.name) && !T3_CODE_CHECKS.includes(check.name),
         gatewayLog: join(inst.runDir, "gateway.log"),
       });
       for (const row of FAMILY_ROWS) console.log(`family ${JSON.stringify(row)}`);
@@ -223,6 +232,7 @@ async function main(): Promise<number> {
     const rules = await rulesChecks(rulesName, rulesRunId, startInstance);
     const images = await imageChecks(imagesName, imagesRunId, startInstance);
     const bots = await botsChecks(botsName, botsRunId, startInstance);
+    const node = await nodeCheck(nodeName, nodeRunId, startInstance);
     return [
       pairingFailed,
       scenariosFailed,
@@ -232,6 +242,7 @@ async function main(): Promise<number> {
       rules,
       images,
       bots,
+      node,
     ].every((n) => n === 0)
       ? 0
       : 1;
@@ -324,7 +335,7 @@ async function imageChecks(
   startInstance: (instance: string, id: string, extra: string[]) => Promise<void>,
 ): Promise<number> {
   console.log(`Starting instance ${name} for the image checks`);
-  await startInstance(name, runId, ["--with-images", "--with-message-tool"]);
+  await startInstance(name, runId, ["--with-images", "--with-message-tool", "--with-t3-code"]);
   const inst = openInstance(name);
   const ports = instancePorts(inst);
   for (const port of [ports.gatewayPort, ports.providerPort]) {
@@ -337,9 +348,11 @@ async function imageChecks(
   );
   try {
     const { passed, failed } = await runScenarioChecks(clients, {
-      only: (check) => MESSAGE_TOOL_CHECKS.includes(check.name),
+      only: (check) =>
+        MESSAGE_TOOL_CHECKS.includes(check.name) || T3_CODE_CHECKS.includes(check.name),
       images: true,
       messageTool: true,
+      t3Code: true,
       gatewayLog: join(inst.runDir, "gateway.log"),
     });
     console.log(`${passed} of ${passed + failed} image checks passed`);
@@ -421,6 +434,34 @@ async function botsChecks(
   } finally {
     for (const op of Object.values(clients)) await op.close();
   }
+}
+
+/** Start the node instance, run the computer node's check on it with a double for its hands, and return 1 if it failed. */
+async function nodeCheck(
+  name: string,
+  runId: string,
+  startInstance: (instance: string, id: string, extra: string[]) => Promise<void>,
+): Promise<number> {
+  console.log(`Starting instance ${name} for the computer node's check`);
+  await startInstance(name, runId, ["--with-computer"]);
+  const ports = instancePorts(openInstance(name));
+  for (const port of [ports.gatewayPort, ports.providerPort]) {
+    if (FORBIDDEN_PORTS.includes(port)) {
+      throw new Error(`instance ${name} is on port ${port}, which the check never uses`);
+    }
+  }
+  const env = { ...process.env };
+  delete env.CLAWTRATE_DEV_INSTANCE;
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [join(ROOT, "e2e-packaged/computer/check.ts"), "--instance", name, "--hands", "double"],
+      { cwd: ROOT, env, stdio: ["ignore", "inherit", "inherit"] },
+    );
+    child.once("error", reject);
+    child.once("exit", resolve);
+  });
+  return code === 0 ? 0 : 1;
 }
 
 main().then(

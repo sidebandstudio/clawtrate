@@ -1,0 +1,110 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning" [expanded]: Pip planning
+      - list "Pip's tasks":
+        - listitem:
+          - button "Plan the week, unread": Plan the week
+        - listitem:
+          - button "Trip to the coast in March, last run failed": Trip to the coast in March
+        - listitem:
+          - button "Birthday dinner"
+        - listitem:
+          - button "Reading list for the spring"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+    - listitem:
+      - button "Pip copy, planning": Pip copy planning
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Pip anything, or to put work in a task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files"
+    - tab "Computer"
+    - tab "Settings" [selected]
+  - tabpanel "Settings":
+    - heading "About" [level=3]
+    - button "Instructions How it works, 4 lines · Personality, 1 line"
+    - term: What it's for
+    - definition:
+      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
+    - heading "Model" [level=3]
+    - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
+    - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
+    - 'button "Effort: Low"': Effort Low
+    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
+    - text: "Fast mode Fast mode is quicker and costs more: on a plan it uses your limit faster."
+    - switch "Fast mode"
+    - heading "Memory" [level=3]
+    - button "Memory"
+    - heading "Usage" [level=3]
+    - 'button "Usage: This week: 379,000 tokens · about $0.74, as of 5:39 PM. Open."': "Usage This week: 379,000 tokens · about $0.74, as of 5:39 PM"
+    - heading "Runs on" [level=3]
+    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Some settings still need attention":
+  - banner:
+    - heading "Some settings still need attention" [level=2]
+    - button "Close"
+  - paragraph: Pip copy has the gateway's default permissions, not Pip's, until that row is written.
+  - paragraph: Pip copy is listed. 3 settings don't read back as chosen.
+  - paragraph: Each row is what the gateway returned when Clawtrate read it back.
+  - list:
+    - listitem: Made Pip copy Listed
+    - listitem: Its name, in IDENTITY.md Written
+    - listitem: Label Written
+    - listitem: Model Written
+    - listitem: "Fallback list: none Written"
+    - listitem: Effort Still has the gateway's default, medium
+    - listitem: Tool permissions Couldn't check
+    - listitem: Skills Written
+    - listitem: AGENTS.md Written
+    - listitem:
+      - text: SOUL.md Changed on the gateway
+      - button "Review change" [expanded]
+      - text: "On the gateway: another text Chosen: Pip's SOUL.md"
+  - contentinfo:
+    - button "Leave it as it is"
+    - button "Check again"
+    - button "Try again"
+    - button "Open Pip copy"
+  - status: Some settings still need attention
+- status

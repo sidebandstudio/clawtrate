@@ -1,0 +1,8 @@
+- list:
+  - listitem:
+    - button "Open harbour.png larger"
+    - text: harbour.png 1 KB
+    - button "Remove harbour.png"
+- button "Attach files"
+- textbox "Message Otto"
+- button "Send"

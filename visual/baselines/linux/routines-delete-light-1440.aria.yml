@@ -30,7 +30,7 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, 1 task, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
       - list "Marlow's tasks":
         - listitem:
           - button "Morning digest, routine run": Morning digest
@@ -41,6 +41,7 @@
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
+- separator "Sidebar width"
 - main "Routines":
   - button "Back to routines"
   - heading "Morning digest" [level=1]
@@ -80,7 +81,7 @@
         - button "Nov 12 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 12 8:00 AM Succeeded · 2.6 s · 200 tokens
       - listitem:
         - button "Nov 11 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 11 8:00 AM Succeeded · 2.6 s · 200 tokens
-    - paragraph: Clawtrate shows the 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
+    - paragraph: The list starts with up to 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
   - status
   - alertdialog "Delete Morning digest?":
     - heading "Delete Morning digest?" [level=2]

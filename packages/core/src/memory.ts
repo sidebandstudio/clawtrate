@@ -34,6 +34,9 @@ export async function readMemory(
       : request("clawtrate-memory.read", { agentId, path })),
   );
   const file = root ? asRecord(response?.file) : response;
+  const another = (value: unknown, asked: string) => typeof value === "string" && value !== asked;
+  if (another(response?.agentId, agentId) || another(root ? file?.name : file?.path, path))
+    throw new Error("The gateway returned another file.");
   if (root && file?.missing === true) return { path, hash: null, modifiedAt: null, content: "" };
   if (typeof file?.content !== "string") throw new Error("The gateway did not return the file.");
   if (utf8Length(file.content) > MAX_MEMORY_BYTES)

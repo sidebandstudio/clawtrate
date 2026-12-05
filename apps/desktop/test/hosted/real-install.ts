@@ -62,6 +62,11 @@ function check(ok: boolean, what: string): void {
   say(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) failures.push(what);
 }
+// The installer's runner waits for a stopped command's process group on a timer that holds no
+// process open, as suits the app, whose own loop never empties. Here Node can end mid-install
+// with "unsettled top-level await" (exit 13) and no step's failure said. This holds the check open
+// until it ends itself below; the job's own time limit bounds an install that never returns.
+setInterval(() => {}, 60_000);
 
 const platform = process.platform;
 if (platform !== "darwin") throw new Error("This check runs on a hosted Mac only.");

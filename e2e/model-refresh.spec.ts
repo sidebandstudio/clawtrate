@@ -116,7 +116,13 @@ async function acmeMenu() {
   const next = page.getByRole("dialog", { name: "New bot" }).getByRole("button", { name: "Next" });
   const account = page.getByRole("dialog", { name: "Account" });
   await expect(next.or(account)).toBeVisible();
-  if (await next.isVisible()) await next.click();
+  if (await next.isVisible()) {
+    await page
+      .getByRole("dialog", { name: "New bot" })
+      .getByRole("textbox", { name: "What is it for?" })
+      .fill("Keeps my notes in order.");
+    await next.click();
+  }
   await account.getByRole("radio", { name: /^Acme · Work/ }).click();
   await account.getByTestId("model-select").click();
   const menu = page.getByRole("menu", { name: "Model" });
@@ -183,6 +189,7 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
 
 test.afterAll(async () => {
   await admin?.close();
+  await page?.context().close();
   if (host) {
     await stopChild(host.child);
     rmSync(host.data, { recursive: true, force: true });
