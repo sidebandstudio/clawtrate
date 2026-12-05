@@ -178,12 +178,14 @@ export function RoundButton({
   children,
   testID,
   ref,
+  expanded,
 }: {
   label: string;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
   ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
+  expanded?: boolean;
 }) {
   const { c, scheme } = useTheme();
   return (
@@ -191,6 +193,7 @@ export function RoundButton({
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
       testID={testID}
       onPress={() => onPress()}
       hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}

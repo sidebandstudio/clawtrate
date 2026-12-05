@@ -41,6 +41,11 @@ export type Panes =
       atFold: boolean;
     };
 
+/** The chat can use the whole display while the conversation list is tucked away. */
+export function chatPane(layout: Extract<Panes, { kind: "split" }>, listHidden: boolean): Pane {
+  return listHidden ? { x: 0, width: layout.chat.x + layout.chat.width } : layout.chat;
+}
+
 /** The narrowest the list's content may be: a bot row's avatar, name and time. */
 export const LIST_MIN = 280;
 /** The widest the list column grows beside the chat. */

@@ -145,7 +145,7 @@ function fakeFiles(
 describe("the section", () => {
   it("is the two guides between Clawtrate's markers, says changes inside it are replaced, and is bounded", () => {
     const lines = GUIDES_SECTION.split("\n");
-    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v5 sha256=[a-f0-9]{64} -->$/);
+    expect(lines[0]).toMatch(/^<!-- clawtrate:guides begin v6 sha256=[a-f0-9]{64} -->$/);
     expect(lines[1]).toBe(GUIDES_NOTICE);
     expect(GUIDES_NOTICE).toBe(
       "<!-- Added by Clawtrate, which keeps it current. Changes inside this section are replaced, so edit outside it. -->",
@@ -157,9 +157,10 @@ describe("the section", () => {
     expect(GUIDES_SECTION.split(VOICE_GUIDE)).toHaveLength(2);
     expect(GUIDES_SECTION.split(WHERE_GUIDE)).toHaveLength(2);
     // It is in every run's prompt: bounded.
-    expect(GUIDES_SIZE).toBe(4_456);
-    // Version 5's paragraph on making a bot took it past 4,100 (#1444).
-    expect(GUIDES_SIZE).toBeLessThanOrEqual(4_600);
+    expect(GUIDES_SIZE).toBe(4_924);
+    // Version 5's paragraph on making a bot took it past 4,100 (#1444), version 6's on drafts
+    // past 4,900.
+    expect(GUIDES_SIZE).toBeLessThanOrEqual(5_000);
   });
 
   it("is added at the top, and every other byte of the file stays as it was", () => {
@@ -291,7 +292,7 @@ describe("the section", () => {
         `^<!-- clawtrate:guides begin v${GUIDES_VERSION} sha256=${GUIDES_PINNED_SHA256}[a-f0-9]{48} -->$`,
       ),
     );
-    expect(GUIDES_VERSION).toBe(5);
+    expect(GUIDES_VERSION).toBe(6);
   });
 });
 
@@ -1496,7 +1497,7 @@ describe("the guides in the client", () => {
 // so it is brought up to date by itself under the same rules as any write.
 describe("the sections earlier builds wrote", () => {
   it("each is pinned, of a lower version, and reads as Clawtrate's own, unedited and older", () => {
-    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4]);
+    expect(PUBLISHED_SECTIONS.map((each) => each.version)).toEqual([1, 2, 3, 4, 5]);
     for (const { version, pin, section } of PUBLISHED_SECTIONS) {
       expect(section.split("\n")[0]).toMatch(
         new RegExp(`^<!-- clawtrate:guides begin v${version} sha256=${pin}[a-f0-9]{48} -->$`),
@@ -1537,7 +1538,17 @@ describe("the sections earlier builds wrote", () => {
       "**Making a bot.** When your person asks you for a new bot, ask what to call it, then what it's for, each with its own question (`ask_user`). Then write `NEW-BOT.md` at the top of your folder with exactly two lines, `Name: ` and the name, then `Job: ` and what it's for in their words, and nothing else. Clawtrate makes the bot and says so here. Don't make a bot any other way.\n\n";
     expect(WHERE_GUIDE).toContain(paragraph);
     const inner = (section: string) => section.split("\n").slice(1).join("\n");
-    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v4));
+    const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
+    expect(inner(v5).replace(paragraph, "")).toBe(inner(v4));
+  });
+
+  it("version 6 adds only the paragraph on marking a draft, before the last line", () => {
+    const v5 = PUBLISHED_SECTIONS.find((each) => each.version === 5)!.section;
+    const paragraph =
+      "**Drafts.** When you draft something for your person to send elsewhere, put one draft in a reply, as a block: a line `Draft post for <place>` (or `reply`, `email`, `message`; the place is optional), then for a reply `In reply to <name> (@handle)` and the text it answers as `> ` lines, for an email `To: ` and `Subject: ` lines, for a message a `To: ` line, then the exact text and a line `End draft`, with blank lines between. Keep your own words outside the block.\n\n";
+    expect(WHERE_GUIDE).toContain(`${paragraph}Only a message your person sent`);
+    const inner = (section: string) => section.split("\n").slice(1).join("\n");
+    expect(inner(GUIDES_SECTION).replace(paragraph, "")).toBe(inner(v5));
   });
 
   it("an unedited one is brought up to date, and nothing else in the file changes", async () => {

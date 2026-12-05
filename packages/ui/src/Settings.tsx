@@ -38,7 +38,7 @@ import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
-import { ConnectPhoneButton } from "./ConnectPhone.tsx";
+import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -59,7 +59,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
 import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
-import { T3CodeConnect, useT3CodeWord } from "./bots/T3CodeConnect.tsx";
+import { T3CodeConnect, T3CodeRow, useT3CodeWord } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
 import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
@@ -550,9 +550,13 @@ function useBotVoice({
   // A failed read, with the read it answered: a newer read, a retry or a switch, hides it.
   const [failedRead, setReadError] = useState<{ message: string; key: string } | null>(null);
   // A refused or lost save, with where its setting was read: shown only on that same connection.
-  const [failedSave, setSaveError] = useState<{ message: string; stamp: GatewayStamp } | null>(
-    null,
-  );
+  // `wanted`: what the save asked for. A lost answer may still have been stored, so "Not changed"
+  // waits for a read after it that shows the old value.
+  const [failedSave, setSaveError] = useState<{
+    message: string;
+    stamp: GatewayStamp;
+    wanted: boolean;
+  } | null>(null);
   const saveError = failedSave !== null && here(failedSave.stamp) ? failedSave.message : null;
   // The save on its way, with where its setting was read: it holds back only that same
   // connection's switch, and only its own answer clears it.
@@ -632,6 +636,7 @@ function useBotVoice({
   const fresh = readsDone === readKey;
   const confirmed = connected && fresh;
   const change = (on: boolean, stamp: GatewayStamp) => {
+    const wanted = on;
     // Bound to the gateway whose setting is on screen: the host refuses it for any other.
     const asked = { key: readKey, stamp };
     setPending(asked);
@@ -667,6 +672,7 @@ function useBotVoice({
         setSaveError({
           message: failure instanceof Error ? failure.message : String(failure),
           stamp: asked.stamp,
+          wanted,
         });
         setReads((n) => n + 1);
       },
@@ -792,18 +798,24 @@ function useBotVoice({
     if (part === "row") {
       // One grey line at most: what keeps the switch from mattering, or from being pressed.
       // A refused change: the switch stays as the gateway holds it, and the row says so.
-      if (saveError === null && error && connected) return readFailedRow("Couldn't check it again");
-      const line = saveError
+      if (error && connected) return readFailedRow("Couldn't check it again");
+      // A failed save: "Not changed" once a read after it shows the old value; nothing if it shows
+      // the new one, which the gateway stored; until then, what any unconfirmed value says.
+      const notChanged =
+        saveError !== null && confirmed && failedSave !== null && voice.on !== failedSave.wanted;
+      const line = notChanged
         ? `Not changed. ${saveError}`
-        : !confirmed
-          ? connected
-            ? "Checking with the gateway…"
-            : "Not connected"
-          : voice.hook !== "allowed"
-            ? "The gateway's config blocks it"
-            : !canWrite
-              ? "Changing it needs write access"
-              : null;
+        : saveError !== null && confirmed
+          ? null
+          : !confirmed
+            ? connected
+              ? "Checking with the gateway…"
+              : "Not connected"
+            : voice.hook !== "allowed"
+              ? "The gateway's config blocks it"
+              : !canWrite
+                ? "Changing it needs write access"
+                : null;
       return (
         <div className="b-row" data-testid="bot-voice-row">
           <span className="b-row-main">
@@ -818,7 +830,7 @@ function useBotVoice({
               <ChevronIcon />
             </button>
             {line && (
-              <small data-testid="bot-voice-line" role={saveError ? "alert" : undefined}>
+              <small data-testid="bot-voice-line" role={notChanged ? "alert" : undefined}>
                 {line}
               </small>
             )}
@@ -1218,9 +1230,20 @@ export function Settings({
   const botVoice = useBotVoice({
     canWrite: connection.canWrite && !info.readOnly,
     announce,
-    shown: section === "general" && (page === null || page === "voice"),
+    // Only while General or its page is on screen: on a phone, the section list ends the visit.
+    shown: sectionShown && section === "general" && (page === null || page === "voice"),
     onOpen: () => openPage("voice"),
   });
+  // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
+  // it goes back to General, where the row is gone too.
+  const [wentBack, setWentBack] = useState(0);
+  if (section === "general" && page === "voice" && botVoice.page === null) {
+    setPageState(null);
+    setWentBack((n) => n + 1);
+  }
+  useEffect(() => {
+    if (wentBack > 0) dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  }, [wentBack]);
   const t3Word = useT3CodeWord(connection, section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
@@ -1264,29 +1287,88 @@ export function Settings({
     <OpenRow name={SETTINGS_PAGES[id][1]} value={value} page={id} onOpen={() => openPage(id)} />
   );
 
-  // The Gateway's first level: the gateway, its state and its one action; a device asking and a
-  // failed connection, which are tasks; then the rows that open what the gateway holds.
+  // The Gateway's first level as cards under their labels: this gateway (its state, Details, and
+  // its actions), a phone, the services it connects, and its own settings; a device asking and a
+  // failed connection, which are tasks, under the first card.
+  const gatewayName = gatewayRowName(connection);
   const gatewayPane = (
-    <div className="settings-rows">
-      <dl className="facts">
-        <div className="b-row settings-gateway-row">
-          <dt>{gatewayRowName(connection)}</dt>
-          <dd className="settings-state" data-testid="gateway-state">
+    <div className="settings-cards">
+      <h4 className="b-group">This gateway</h4>
+      <div className="facts settings-card">
+        <div className="settings-card-row settings-gateway-row">
+          <span className="settings-card-text">
+            <span className="settings-card-title" title={gatewayName}>
+              {gatewayName}
+            </span>
+          </span>
+          <span className="settings-state" data-testid="gateway-state">
             <span className="status-dot" data-status={dot} aria-hidden="true" />
             {rowState}
-          </dd>
-          {rowAction && (
-            <dd className="settings-actions">
+          </span>
+          <button
+            type="button"
+            className="settings-card-open settings-card-more"
+            data-page="details"
+            onClick={() => openPage("details")}
+          >
+            Details
+            <ChevronIcon />
+          </button>
+        </div>
+        {gatewayUrl && (
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="use-another-title">
+                Use another gateway
+              </span>
+              <small>The gateway keeps this device&apos;s pairing while you are away.</small>
+            </span>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-describedby="use-another-title"
+              onClick={() => {
+                // Settings stays open until the gateway is forgotten, to say if it was not.
+                void forget(gatewayUrl).then((forgotten) => {
+                  if (forgotten) onClose();
+                });
+              }}
+            >
+              Switch
+            </button>
+          </div>
+        )}
+        {gatewayUrl && thisComputerWayOn(connection, info) && (
+          <OpenRow
+            name="Use This computer"
+            onOpen={() => {
+              // A staged look on this computer, on the connection screen: this gateway stays
+              // saved and selected until a Connect there replaces it, and Back returns here.
+              onClose();
+              void thisComputer(send, stageThisComputer ?? (() => {}));
+            }}
+          />
+        )}
+        {rowAction && (
+          <div className="settings-card-row">
+            <span className="settings-card-text">
+              <span className="settings-card-title">
+                {rowAction === "retry" ? "Reconnect" : "Disconnect"}
+              </span>
+              {rowAction === "suspend" && <small>Stop using this gateway on this device.</small>}
+            </span>
+            <span className="settings-actions">
               <GatewayConnectionButton
                 action={rowAction}
                 onFailed={(text) =>
                   setConnectionFailure(text === null ? null : { url: gatewayUrl, text })
                 }
               />
-            </dd>
-          )}
-        </div>
-      </dl>
+            </span>
+          </div>
+        )}
+      </div>
       {connectionFailure?.url === gatewayUrl && (
         <div className="form-error" role="alert">
           {connectionFailure.text}
@@ -1298,45 +1380,57 @@ export function Settings({
           {problem.message}
         </div>
       )}
-      {/* Devices waiting for approval (setup-effortless.md §5). */}
-      <DeviceRequestsList />
-      <dl className="facts">
-        {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
-        <ConnectPhoneButton />
-        {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
-        {t3Word !== null && pageRow("t3", t3Word)}
-        {pageRow("openclaw")}
-        {pageRow("details")}
-      </dl>
-      {gatewayUrl && (
-        <dl className="facts">
-          <OpenRow
-            name="Use another gateway"
-            onOpen={() => {
-              // Settings stays open until the gateway is forgotten, to say if it was not.
-              void forget(gatewayUrl).then((forgotten) => {
-                if (forgotten) onClose();
-              });
-            }}
-          />
-          {thisComputerWayOn(connection, info) && (
-            <OpenRow
-              name="Use This computer"
-              onOpen={() => {
-                // A staged look on this computer, on the connection screen: this gateway stays
-                // saved and selected until a Connect there replaces it, and Back returns here.
-                onClose();
-                void thisComputer(send, stageThisComputer ?? (() => {}));
-              }}
-            />
-          )}
-        </dl>
-      )}
       {forgetProblem && (
         <div className="form-error" role="alert" data-testid="forget-problem">
           {forgetProblem}
         </div>
       )}
+      {/* Devices waiting for approval (setup-effortless.md §5). */}
+      <DeviceRequestsList />
+      {/* Connect a phone (F-506): only on a host that makes codes, for a device with admin. */}
+      {phoneOffered(info, connection) && (
+        <>
+          <h4 className="b-group">Phone</h4>
+          <div className="facts settings-card">
+            <ConnectPhoneButton />
+          </div>
+        </>
+      )}
+      {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
+      {t3Word !== null && (
+        <>
+          <h4 className="b-group">Connected services</h4>
+          <div className="facts settings-card">
+            <T3CodeRow state={t3Word} onOpen={() => openPage("t3")} />
+          </div>
+        </>
+      )}
+      <h4 className="b-group">Advanced</h4>
+      <div className="facts settings-card">
+        <div>
+          <button
+            type="button"
+            className="b-open settings-card-row"
+            data-page="openclaw"
+            aria-labelledby="openclaw-row-title"
+            aria-describedby="openclaw-row-line"
+            onClick={() => openPage("openclaw")}
+          >
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="openclaw-row-title">
+                {OPENCLAW_SETTINGS_NAME}
+              </span>
+              <small id="openclaw-row-line">
+                Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
+              </small>
+            </span>
+            <span className="settings-card-open" aria-hidden="true">
+              Open
+              <ChevronIcon />
+            </span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 

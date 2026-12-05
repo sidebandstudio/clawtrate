@@ -13,11 +13,16 @@
   - region "Gateway":
     - button "Close settings"
     - heading "Gateway" [level=3]
-    - term: This computer
-    - definition: Connected
-    - definition:
-      - button "Disconnect"
-    - button "Connect a phone"
+    - heading "This gateway" [level=4]
+    - text: This computer Connected
+    - button "Details"
+    - text: Use another gateway The gateway keeps this device's pairing while you are away.
+    - button "Switch"
+    - text: Disconnect Stop using this gateway on this device.
+    - button "Disconnect"
+    - heading "Phone" [level=4]
+    - text: Connect a phone Scan a code with Clawtrate on your iPhone.
+    - button "Show code"
     - dialog "Connect a phone":
       - heading "Connect a phone" [level=2]
       - img "QR code of the setup code"
@@ -28,10 +33,10 @@
       - paragraph: Anyone who has this code in the next 10 minutes can connect as one of your devices without your approval, read your bots, tasks and conversations, send messages and stop runs, approve what a bot asks to run, answer its questions and read your voice settings with their keys. Show it only to your own phone. A setup code stays valid until it is used or expires, even after you close where it was shown.
       - paragraph: Waiting for the phone to ask.
       - button "Done"
-    - button "T3 Code Not connected"
-    - button "OpenClaw settings"
-    - button "Details"
-    - button "Use another gateway"
+    - heading "Connected services" [level=4]
+    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
+    - heading "Advanced" [level=4]
+    - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
   - status
 - navigation "Bots":
   - button "Routines"

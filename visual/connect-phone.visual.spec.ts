@@ -27,7 +27,8 @@ async function openPhone(page: Page, phone: string, theme: Theme) {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-  await settings.getByRole("button", { name: "Connect a phone" }).click();
+  // The Gateway's Phone card: its one button, Show code.
+  await settings.getByRole("button", { name: "Show code" }).click();
   const dialog = phoneDialog(page);
   await expect(dialog.getByRole("heading", { name: "Connect a phone" })).toBeFocused();
   return dialog;
@@ -179,7 +180,7 @@ test.describe("what a person meets", () => {
     await dialog.getByRole("button", { name: "Done" }).click();
     await expect(phoneDialog(page)).toHaveCount(0);
     // Focus returns to the button that opened it; opening again starts with no code.
-    const button = page.getByRole("button", { name: "Connect a phone" });
+    const button = page.getByRole("button", { name: "Show code" });
     await expect(button).toBeFocused();
     await button.click();
     await expect(phoneDialog(page).getByText(CODE)).toHaveCount(0);

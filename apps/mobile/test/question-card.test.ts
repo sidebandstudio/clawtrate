@@ -43,6 +43,7 @@ import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
+import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -1197,8 +1198,14 @@ describe("opening a task that waits for an answer", () => {
     scroll.scrollTo.mockClear();
     const { client } = await asked([ROUTE]);
     const drawn = await draw(client, { task: WAITING });
+    const headerHeight = 124;
+    await act(async () => {
+      one(drawn, "chat-header-overlay").props.onLayout(layout(0, headerHeight));
+    });
     const { scroller, row } = await laidOut(drawn);
-    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
+    expect(moves()).toEqual([
+      { y: 60 + 1_500 - headerHeight - CHAT_HEADER_FADE - S["space-2"], animated: false },
+    ]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
       row.props.onLayout(layout(1_520, 340));

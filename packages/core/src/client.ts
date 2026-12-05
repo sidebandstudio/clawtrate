@@ -481,6 +481,7 @@ import {
   SESSION_ROW,
   WORST_STATE_CHARS,
 } from "./state-bounds.ts";
+import { DRAFT_DISCARD_EMOJI } from "./drafts.ts";
 import type { SetupState } from "./setup.ts";
 import { createStore, type Store } from "./store.ts";
 import {
@@ -10149,6 +10150,13 @@ export class ClawtrateClient {
     return this.accounts.setEffort(botId, shown, effort, this.sameConnection(stamp));
   }
 
+  /** The bot's fast mode switch (`fast-mode.ts`). With `stamp`, as for `changeBotAccount`. */
+  async setBotFastMode(botId: string, on: boolean, stamp?: GatewayStamp): Promise<void> {
+    if (stamp === undefined) return this.accounts.setFastMode(botId, on);
+    await this.requireSameGateway(stamp);
+    return this.accounts.setFastMode(botId, on, this.sameConnection(stamp));
+  }
+
   /**
    * "Allow <model>" (#799): the model the button names (`shown`) onto the model list that refuses
    * it, while the bot still runs on it. With `stamp`, as for `changeBotAccount`.
@@ -15315,6 +15323,9 @@ export class ClawtrateClient {
       merged.modelProvider = row.modelProvider;
       merged.modelOverrideSource = row.modelOverrideSource;
       merged.thinkingLevel = row.thinkingLevel;
+      merged.fastMode = row.fastMode;
+      merged.effectiveFastMode = row.effectiveFastMode;
+      merged.effectiveFastModeSource = row.effectiveFastModeSource;
     }
     if (isTaskSession(merged))
       this.rows.set(key, SESSION_ROW(merged, this.options.taskModelSettings));
@@ -18387,7 +18398,11 @@ function reactionsOf(summary: unknown, selfId: string | null): MessageReaction[]
       selfId !== null && identities.some((each: unknown) => asRecord(each)?.id === selfId);
     out.push({ emoji, count, mine });
   }
-  return out.sort((a, b) => b.count - a.count).slice(0, MAX_REACTIONS_PER_MESSAGE);
+  const kept = out.sort((a, b) => b.count - a.count).slice(0, MAX_REACTIONS_PER_MESSAGE);
+  // The person's own discard of a draft is the card's state, not only a badge: never cut off.
+  const discard = out.find((each) => each.emoji === DRAFT_DISCARD_EMOJI && each.mine);
+  if (discard && !kept.includes(discard)) kept[kept.length - 1] = discard;
+  return kept;
 }
 
 function validTurnLimit(minutes: number): boolean {

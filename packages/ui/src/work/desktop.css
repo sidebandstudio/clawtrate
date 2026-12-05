@@ -18,7 +18,7 @@
 .desktop-row-press {
   grid-column: 2;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
   padding: 0;
@@ -51,6 +51,20 @@
 
 .desktop-row-press:focus-visible::after {
   box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+/* The name, and one grey line: what a press will do, or what the card is for. */
+.desktop-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-line {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .desktop-name {
@@ -188,29 +202,46 @@
   transform: translateX(100%);
 }
 
+/* The sign-in card's body: why the computer asks and where the login goes, each field under its
+   label, the refusal under the fields, and Not now beside Sign in. */
 .desktop-sign-in {
   position: relative;
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
   gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.desktop-sign-in-why {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .desktop-sign-in .field {
+  display: grid;
+  gap: 6px;
   margin: 0;
 }
 
-/* The account name on a row of its own; the password beside Sign in. */
-.desktop-sign-in .field:has([name="desktop-account"]) {
-  grid-column: 1 / -1;
+.desktop-field-label {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 .desktop-sign-in-note {
-  grid-column: 1 / -1;
   margin: 0;
   font-size: var(--text-sm);
   color: var(--danger);
+}
+
+.desktop-sign-in-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 /* This Mac's row (ThisMacRow.tsx): the few words before set-up, and a note while one is needed. */

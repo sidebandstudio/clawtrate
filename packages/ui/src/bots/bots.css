@@ -2080,7 +2080,7 @@ button.b-open > .icon {
   }
 
   .b-found,
-  .b-view {
+  .b-view[data-move] {
     animation: none;
   }
 }
@@ -2579,6 +2579,25 @@ button.b-open > .icon {
 
 .b-notify-warn {
   color: var(--warn);
+}
+
+/* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
+.b-fast {
+  margin-top: 8px;
+}
+
+.b-fast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.b-fast-line {
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-faint);
 }
 
 /* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,

@@ -228,6 +228,58 @@ test.describe("settings sections, how they move and where they open", () => {
       }
     });
 
+  // The Gateway as cards: four labels in order, at most one filled button (Show code), and T3
+  // Code a row of Connected services that opens its card, its state a dot and words.
+  test("the Gateway is cards under their labels, with one filled button, and T3 Code opens its card", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    const body = settings.locator(".b-section-body");
+    await expect(body.locator("h4.b-group")).toHaveText([
+      "This gateway",
+      "Phone",
+      "Connected services",
+      "Advanced",
+    ]);
+    const filled = body.locator('.button[data-variant="primary"]');
+    await expect(filled).toHaveCount(1);
+    await expect(filled).toHaveText("Show code");
+    await settings.getByRole("button", { name: /^T3 Code/ }).click();
+    await expect(heading(page)).toHaveText("T3 Code");
+    const card = settings.getByTestId("t3-connect");
+    await expect(card.getByTestId("t3-state")).toHaveText("Not connected");
+    await expect(card.locator(".settings-card-dot")).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
+    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
+  });
+
+  // One rule for every page one level down: Back returns focus to the row that opened it.
+  test("Back from a machine, Paired devices and an account returns focus to its row", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const settings = await open(page);
+    await settings.getByRole("button", { name: "Computer", exact: true }).click();
+    const machine = settings.locator('[data-machine="media-box"] button');
+    await machine.click();
+    await expect(heading(page)).toHaveText("media-box");
+    await settings.getByRole("button", { name: "Back to Computer" }).click();
+    await expect(machine).toBeFocused();
+    const devices = settings.getByTestId("paired-devices");
+    await devices.click();
+    await expect(heading(page)).toHaveText("Paired devices");
+    await settings.getByRole("button", { name: "Back to Computer" }).click();
+    await expect(devices).toBeFocused();
+    await settings.getByRole("button", { name: "Accounts", exact: true }).click();
+    const account = settings.locator("[data-account]").first();
+    await account.click();
+    await settings.getByRole("button", { name: "Back to accounts" }).click();
+    await expect(account).toBeFocused();
+  });
+
   test("a device asking opens the Gateway, where it is", async ({ page }) => {
     await openFixture(page, "scene=devices-asking", "dark");
     await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();

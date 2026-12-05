@@ -61,6 +61,7 @@ import {
   HAND_OFF_HIDDEN,
   HAND_OFF_PARTNER,
 } from "./scenarios.ts";
+import { DRAFT_REPLY } from "./scenarios.ts";
 import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
 import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
@@ -1660,6 +1661,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectCalls([]);
       view.expectEnd("error", null);
       same(view.terminal.errorMessage, shape().emptyReplyError, "the error message");
+    },
+  },
+  {
+    name: "a draft for somewhere else, kept whole",
+    covers: ["#draft-reply"],
+    run: async (h) => {
+      const view = await h.run("plain", await h.session("main", "draft-reply"), "#draft-reply");
+      view.expectCalls([]);
+      view.expectEnd("final", DRAFT_REPLY);
     },
   },
   {
@@ -5134,14 +5144,15 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
 /** Directives of the scripted model that no scenario check claims to send. */
 export function uncoveredDirectives(): string[] {
   // The browser directives are sent by the computer checks, #message-read
-  // by the rules checks, the bots plugin's by the bots checks, and #computer by
-  // the computer node's check (e2e-packaged/computer/check.ts), each on an
-  // instance of their own.
+  // by the rules checks, the bots plugin's by the bots checks, and #computer and
+  // #computer-hold by the computer node's check (e2e-packaged/computer/check.ts),
+  // each on an instance of their own.
   const covered = new Set([
     ...[...SCENARIO_CHECKS, ...COMPUTER_CHECKS, ...RULES_CHECKS, ...BOTS_CHECKS].flatMap(
       (check) => check.covers,
     ),
     "#computer",
+    "#computer-hold",
   ]);
   return SCENARIOS.map((s) => `#${s.name}`).filter((directive) => !covered.has(directive));
 }

@@ -97,7 +97,7 @@ describe("the iOS job lists", () => {
   });
 
   it(
-    "runs both F-622 checks only in the iPhone Duo job",
+    "runs the folded checks only on Duo and lists the open checks on both kinds of job",
     async () => {
       const { stdout } = await promisify(execFile)(
         join(ROOT, "node_modules/.bin/vitest"),
@@ -107,12 +107,16 @@ describe("the iOS job lists", () => {
       const titles = (JSON.parse(stdout) as { name: string }[]).map(({ name }) =>
         name.slice(`${SUITE} > `.length),
       );
+      const open = [expect.stringMatching(/^F-666:/), expect.stringMatching(/^F-667:/)];
       expect(selected(duoPattern(), titles)).toEqual([
+        ...open,
+        expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
         expect.stringMatching(/^F-622 F-665:/),
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
-      expect(selected(duoPattern(), phoneTitles)).toEqual([]);
+      expect(selected(duoPattern(), phoneTitles)).toEqual(open);
+      expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
       expect(
         selected(jobPattern(2), phoneTitles).filter((title) => title.startsWith("F-665:")),
       ).toHaveLength(1);

@@ -1,0 +1,95 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:30 PM
+    - paragraph: Draft me a reply to Rin's post. Friendly, no link.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Here's one that agrees with her and names what you build on.
+    - button "Draft discarded reply to @rin"
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Shorter, please.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'group "Draft: Reply on X"':
+      - text: Draft Reply on X Not sent
+      - paragraph: Rin Okabe @rin
+      - paragraph: Most apps are a chat box glued to someone else's work. Prove me wrong.
+      - paragraph: You replying to @rin
+      - text: Fair. Mine sits on two open projects and says so in the readme. Build on it, credit it. 87 of 280 characters
+      - button "Discard"
+      - button "Copy the reply": Copy
+    - paragraph: Want it warmer?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Now an email to Dana moving Thursday's review to 3 PM.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'group "Draft: Email"':
+      - text: Draft Email Not sent
+      - term: To
+      - definition: Dana Whitfield
+      - term: Subject
+      - definition: Moving Thursday's review to 3 PM
+      - paragraph: You
+      - text: Hi Dana, Could we move Thursday's review to 3 PM? The build won't be ready before lunch. Same room. Thanks
+      - button "Discard"
+      - button "Copy the email": Copy
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Text Sam that I'm running late.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'group "Draft: Message on WhatsApp"':
+      - text: Draft Message on WhatsApp Not sent
+      - term: To
+      - definition: Sam Ortiz
+      - paragraph: You
+      - text: Running about 15 minutes late, sorry! Order for me if you're hungry.
+      - button "Discard"
+      - button "Copy the message": Copy
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: And a post for Bluesky about the release.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'group "Draft: Post on Bluesky"':
+      - text: Draft Post on Bluesky Not sent
+      - paragraph: You
+      - text: "The media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full. 102 of 300 characters"
+      - button "Discard"
+      - button "Copy the post": Copy
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status
