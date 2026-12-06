@@ -1025,7 +1025,7 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
         borderWidth: state === "pending" ? 1.6 : 0,
         borderColor: c["text-faint"],
         backgroundColor:
-          state === "done" ? c["accent-line"] : state === "current" ? c.warn : "transparent",
+          state === "done" ? c["accent-line"] : state === "current" ? c.text : "transparent",
       }}
     />
   );
