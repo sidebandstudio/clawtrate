@@ -121,6 +121,13 @@ async function phoneWith(code: PhoneCode, name: string): Promise<ClawtrateClient
   return client;
 }
 
+/**
+ * Admin on a connection that has named its gateway, as the screen offers a code (`phoneOffered`):
+ * each hello reads the gateway's identity anew, and a code asked for before it is refused (#1746).
+ */
+const offered = () =>
+  desktop.state.connection.canAdmin && desktop.state.connection.gatewayId !== null;
+
 /** The desktop's connection as a screen reads it: gateway, target and hello. */
 const stampNow = (): PhoneStamp => ({
   ...gatewayStamp(desktop.state.connection),
@@ -202,7 +209,7 @@ async function dropAndReconnect() {
   const before = desktop.state.connection.hello;
   proxy.drop();
   await expect
-    .poll(() => desktop.state.connection.canAdmin && desktop.state.connection.hello > before, {
+    .poll(() => offered() && desktop.state.connection.hello > before, {
       timeout: 60_000,
     })
     .toBe(true);
@@ -225,7 +232,7 @@ async function answerOf(kind: Answer["kind"]): Promise<Answer> {
   await expect
     .poll(
       async () => {
-        if (!desktop.state.connection.canAdmin) return "waiting";
+        if (!offered()) return "waiting";
         const answer = await setup.phoneCode(stampNow()).catch(() => null);
         if (answer?.kind === kind) last = answer;
         return last ? kind : (answer?.kind ?? "waiting");
@@ -277,7 +284,7 @@ test.beforeAll(async () => {
         for (const row of (await devices()).pending)
           if (row.deviceId === id && row.requestId)
             await openInstance(PHONE).runner.run(["devices", "approve", row.requestId]);
-        return desktop.state.connection.canAdmin;
+        return offered();
       },
       { timeout: 90_000, intervals: [1000] },
     )

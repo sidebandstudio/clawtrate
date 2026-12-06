@@ -201,10 +201,10 @@ describe("the rows", () => {
   it("show messages newest first, each with its task, sender and time, and its snippet as text", () => {
     const hits = [hit(3), hit(1), hit(2, { role: "user", snippet: "<em>Borrow</em>\n\n  this" })];
     const messages = view({ messages: done({ hits }) }).groups.find((g) => g.id === "messages")!;
-    expect(rows(messages).map((row) => [row.first, row.second])).toEqual([
-      [`Disk almost full on the media box · Otto · ${ago(1)}`, "disk 1"],
-      [`Disk almost full on the media box · User · ${ago(2)}`, "<em>Borrow</em> this"],
-      [`Disk almost full on the media box · Otto · ${ago(3)}`, "disk 3"],
+    expect(rows(messages).map((row) => [row.first, row.sender, row.time, row.second])).toEqual([
+      ["Disk almost full on the media box", "Otto", ago(1), "disk 1"],
+      ["Disk almost full on the media box", "User", ago(2), "<em>Borrow</em> this"],
+      ["Disk almost full on the media box", "Otto", ago(3), "disk 3"],
     ]);
   });
 

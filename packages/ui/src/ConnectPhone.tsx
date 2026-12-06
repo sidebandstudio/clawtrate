@@ -123,16 +123,21 @@ const phoneStampOf = (connection: {
 });
 
 /** Settings › Gateway: the row, on a host that makes codes, for a device with admin. */
-/** Whether Connect a phone is offered: on a host that makes codes, for a connected device with admin. */
+/**
+ * Whether Connect a phone is offered: on a host that makes codes, for a connected device with
+ * admin, once the connection has named its gateway. Each hello reads the gateway's identity anew,
+ * and a code asked for before that answer is refused (#1746).
+ */
 export function phoneOffered(
   info: { setup?: { phone?: boolean } | null; readOnly?: boolean },
-  connection: { status: string; canAdmin: boolean },
+  connection: { status: string; canAdmin: boolean; gatewayId: string | null },
 ): boolean {
   return (
     !!info.setup?.phone &&
     !info.readOnly &&
     connection.status === "connected" &&
-    connection.canAdmin
+    connection.canAdmin &&
+    connection.gatewayId !== null
   );
 }
 

@@ -135,7 +135,7 @@ export class InstallRunner {
   private readonly keeperAsks: number;
   private readonly keeperChecks: number;
   /** Keepers whose group has ended, until each has let go: at most one per command just run. */
-  private readonly lettingGo = new Set<Promise<void>>();
+  private readonly lettingGo = new Set<Promise<boolean>>();
   /** Keepers whose count ran out with their group still there, since the last wait said so. */
   private notLetGo = 0;
   private closed = false;
@@ -282,7 +282,7 @@ export class InstallRunner {
         return;
       }
       let keeper: ChildProcess | null = null;
-      let keeperExit: Promise<void> | null = null;
+      let keeperExit: Promise<boolean> | null = null;
       let told = false;
       /** Says once that no keeper holds the lock for this command: it runs unwatched. */
       const noKeeper = () => {
@@ -302,7 +302,7 @@ export class InstallRunner {
             handOver();
           });
           const started = keeper;
-          keeperExit = new Promise<void>((done) => {
+          keeperExit = new Promise<boolean>((done) => {
             // Let go once none of its group is left: a keeper ended on purpose (below) can exit a
             // moment before what it started (its pause, its ask), which shares its descriptor.
             started.once("exit", () => {
@@ -314,14 +314,13 @@ export class InstallRunner {
                   checks += 1
                 )
                   await pause(KEEPER_GONE_CHECK_MS);
-                // Its count spent with its group still there: the next wait says so.
-                if (id !== undefined && groupAlive(id)) this.notLetGo += 1;
-                done();
+                // False with its count spent and its group still there.
+                done(id === undefined || !groupAlive(id));
               })();
             });
             started.once("error", () => {
               noKeeper();
-              done();
+              done(true);
             });
           });
         } catch {
@@ -364,7 +363,10 @@ export class InstallRunner {
           const exit = keeperExit;
           if (exit) {
             this.lettingGo.add(exit);
-            void exit.then(() => this.lettingGo.delete(exit));
+            // Not let go: the next wait says so, unless one already has (`keepersLetGo`).
+            void exit.then((letGo) => {
+              if (this.lettingGo.delete(exit) && !letGo) this.notLetGo += 1;
+            });
           }
         }
         return gone;
@@ -504,6 +506,8 @@ export class InstallRunner {
       await pause(KEEPER_GONE_CHECK_MS);
     const all = this.lettingGo.size === 0 && this.notLetGo === 0;
     this.notLetGo = 0;
+    // A keeper still letting go is said by this answer, not again when its own count runs out.
+    this.lettingGo.clear();
     return all;
   }
 

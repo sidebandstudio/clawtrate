@@ -68,26 +68,27 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Sign in to ChatGPT":
+- dialog "Sign in to OpenAI":
   - banner:
     - button "Back to sign-in methods"
-    - heading "Sign in to ChatGPT" [level=2]
+    - heading "Sign in to OpenAI" [level=2]
     - button "Close"
+  - text: OpenAI Open a page and enter a code
   - list:
     - listitem:
-      - paragraph: Open OpenAI's sign-in page.
-      - link "Open OpenAI's page":
+      - paragraph: Open OpenAI's sign-in page
+      - link "Open browser":
         - /url: https://sign-in.example/device
+      - button "Copy the sign-in link"
+      - button "Saving…" [disabled]
       - paragraph: sign-in.example
     - listitem:
-      - paragraph: Enter this code there, and approve.
+      - paragraph: Enter this code there and approve
       - group "Code QK4F 7PZD":
         - code: QK4F-7PZD
         - button "Copy code"
   - status: Waiting for OpenAI. The code works for 15 minutes.
   - paragraph: Keep this open until it finishes. Closing Clawtrate or losing the connection to the gateway ends the sign-in.
   - paragraph: "Too late to cancel: the gateway is saving the sign-in."
-  - contentinfo:
-    - button "Saving…" [disabled]
   - status
 - status

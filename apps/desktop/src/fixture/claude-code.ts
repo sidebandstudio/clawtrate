@@ -6,7 +6,9 @@
 // refused), `viadefault` (after Undo the gateway's own default still runs the bot's model through
 // Claude Code) and `moverefused` (the move refused: the plan gone right before it). The move and
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
-// which stand, the latest for each bot.
+// which stand, the latest for each bot. Sign in waits, as the host's does, until the test ends it
+// (`endSignIn`: found turns the check to the plan) or the page cancels it; a press while one waits
+// joins it.
 
 import {
   gatewayStamp,
@@ -14,6 +16,7 @@ import {
   type BridgeCommand,
   type ClaudeCodeCheck,
   type ClaudeCodeMove,
+  type ClaudeCodeSignInEnd,
   type ClaudeCodeStatus,
   type ClaudeCodeUndo,
   type ClawtrateState,
@@ -31,17 +34,47 @@ const STATUSES: ClaudeCodeStatus[] = [
 /** The route's commands, answered as the host does; undefined for any other command. */
 export function claudeCodeFixture(param: string | null) {
   const moves: ClaudeCodeMove[] = [];
-  const status: ClaudeCodeStatus =
+  let status: ClaudeCodeStatus =
     param === "pro"
       ? "plan"
       : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
-  const plan = status !== "plan" ? null : param === "pro" ? "pro" : "max";
+  let plan: ClaudeCodeMove["plan"] = status !== "plan" ? null : param === "pro" ? "pro" : "max";
+  /** The sign-in waiting, and how many the host was asked to start. */
+  let signIn: {
+    end: (end: ClaudeCodeSignInEnd) => void;
+    ended: Promise<ClaudeCodeSignInEnd>;
+  } | null = null;
+  let started = 0;
+  /** Ends the sign-in waiting: found signs Claude Code in to the plan first. */
+  const endSignIn = (ended: ClaudeCodeSignInEnd["ended"]) => {
+    if (ended === "found") {
+      status = "plan";
+      plan = "max";
+    }
+    signIn?.end({ ended });
+    signIn = null;
+  };
   const here = (state: ClawtrateState, stamp: Parameters<typeof sameStamp>[0]) => {
     if (!sameStamp(stamp, gatewayStamp(state.connection)))
       throw new Error("This change was made for another gateway, so nothing was sent.");
   };
-  return (command: BridgeCommand, state: ClawtrateState): unknown => {
+  const answer = (command: BridgeCommand, state: ClawtrateState): unknown => {
     switch (command.type) {
+      case "signInClaudeCode": {
+        here(state, command.stamp);
+        if (status !== "signed-out" && !signIn) return Promise.resolve({ ended: "not-started" });
+        if (!signIn) {
+          started++;
+          let end!: (end: ClaudeCodeSignInEnd) => void;
+          const ended = new Promise<ClaudeCodeSignInEnd>((done) => (end = done));
+          signIn = { end, ended };
+        }
+        return signIn.ended;
+      }
+      case "cancelClaudeCodeSignIn":
+        if (signIn && sameStamp(command.stamp, gatewayStamp(state.connection)))
+          endSignIn("cancelled");
+        return null;
       case "checkClaudeCode":
         return {
           status,
@@ -87,4 +120,9 @@ export function claudeCodeFixture(param: string | null) {
         return undefined;
     }
   };
+  return Object.assign(answer, {
+    endSignIn,
+    /** How many sign-ins the host started, and whether one waits. */
+    signIns: () => ({ started, waiting: signIn !== null }),
+  });
 }

@@ -69,28 +69,42 @@ export function settingsButtonLabel(state: ClawtrateState): string {
 }
 
 /** Home's round Settings button, with the gateway's presence on it as the dot. */
-export function SettingsButton({ state, onPress }: { state: ClawtrateState; onPress: () => void }) {
+export function SettingsButton({
+  state,
+  onPress,
+  showConnection = true,
+}: {
+  state: ClawtrateState;
+  onPress: () => void;
+  showConnection?: boolean;
+}) {
   const { c } = useTheme();
   const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   return (
     <View>
-      <RoundButton label={settingsButtonLabel(state)} onPress={onPress} testID="settings-button">
+      <RoundButton
+        label={showConnection ? settingsButtonLabel(state) : "Settings"}
+        onPress={onPress}
+        testID="settings-button"
+      >
         <SettingsIcon color={c.text} />
       </RoundButton>
-      <View
-        testID={`connection-dot-${dot}`}
-        pointerEvents="none"
-        style={{
-          position: "absolute",
-          top: 1,
-          right: 1,
-          padding: 2,
-          borderRadius: 7,
-          backgroundColor: c.bg,
-        }}
-      >
-        <Dot tone={dot === "disconnected" ? "off" : dot} />
-      </View>
+      {showConnection && (
+        <View
+          testID={`connection-dot-${dot}`}
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 1,
+            right: 1,
+            padding: 2,
+            borderRadius: 7,
+            backgroundColor: c.bg,
+          }}
+        >
+          <Dot tone={dot === "disconnected" ? "off" : dot} />
+        </View>
+      )}
     </View>
   );
 }
@@ -179,7 +193,10 @@ function TitlePill({
       accessibilityLabel={name}
       accessibilityHint={TASK_INFO_HINT}
       onPress={() => onPress()}
-      style={style}
+      style={({ pressed }) => [
+        style,
+        { backgroundColor: c[pressed ? "bg-selected" : "button-fill"] },
+      ]}
     >
       {title}
     </Pressable>
