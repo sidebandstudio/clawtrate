@@ -139,7 +139,7 @@ import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
@@ -722,13 +722,8 @@ function RowView({
 export function NoChat() {
   const { c } = useTheme();
   return (
-    <View
-      testID="no-chat"
-      style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: c.bg }}
-    >
-      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {W.noChat}
-      </Txt>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <EmptyPane testID="no-chat" title={W.noChat} body={W.noChatBody} />
     </View>
   );
 }

@@ -47,7 +47,15 @@ jobs:
             ];
             const size = limits.find(([limit]) => lines < limit)?.[1] ?? "XXL";
             const wanted = `size: ${size}`;
-            const current = pr.labels.map((label) => label.name);
+            // Read the labels now, not from the event: a rerun replays the event's labels, and an
+            // earlier attempt may already have removed one of them, which makes removeLabel a 404.
+            const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const current = labels.map((label) => label.name);
             for (const name of current) {
               if (name.startsWith("size: ") && name !== wanted) {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name });

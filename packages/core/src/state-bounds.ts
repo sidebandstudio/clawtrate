@@ -1897,11 +1897,17 @@ export const HELP: Bound = object<HelpState>()({
   }),
 });
 
+/**
+ * An address `t3Address` accepts, whole: a text bound counts the JSON quotes, and an accepted
+ * address has nothing JSON escapes (the URL parser encodes it).
+ */
+const T3_ADDRESS = text(MAX_T3_ADDRESS_CHARS + 2);
+
 /** T3 Code as the gateway holds it, and this run's sign-in window (`t3-sign-in.ts`). */
 const T3_CODE = object<T3CodeState>()({
   view: object<T3CodeView>()({
     entry: ENUM,
-    url: text(MAX_T3_ADDRESS_CHARS),
+    url: T3_ADDRESS,
     applied: FLAG,
     receipts: FLAG,
     on: FLAG,
@@ -1912,10 +1918,10 @@ const T3_CODE = object<T3CodeState>()({
   readFailed: text(MAX_ERROR_JSON_CHARS),
   waiting: FLAG,
   ended: ENUM,
-  tried: text(MAX_T3_ADDRESS_CHARS),
+  tried: T3_ADDRESS,
   away: FLAG,
-  planned: text(MAX_T3_ADDRESS_CHARS),
-  started: FLAG,
+  planned: T3_ADDRESS,
+  started: T3_ADDRESS,
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */

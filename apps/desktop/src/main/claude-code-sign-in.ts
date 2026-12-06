@@ -49,12 +49,19 @@ export const SIGN_IN_LIMIT_MS = 10 * 60_000;
  */
 export const SIGN_IN_DEADLINE_MS = SIGN_IN_LIMIT_MS - 2 * STOP_GRACE_MS;
 
+/** The refusal of a look whose context went while it waited for its turn (F-681). */
+export const LOOK_STALE = "The look was no longer wanted when its turn came.";
+
 /** Every look at Claude Code, one at a time, in the order asked. */
 export class ClaudeCodeLooks {
   private last: Promise<unknown> = Promise.resolve();
 
-  run<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.last.then(work);
+  /** `still`, asked when its turn comes: false, and `work` doesn't start (nothing is probed). */
+  run<T>(work: () => Promise<T>, still?: () => boolean): Promise<T> {
+    const next = this.last.then(() => {
+      if (still && !still()) throw new Error(LOOK_STALE);
+      return work();
+    });
     // Settled to nothing: the next look waits for this one, whatever it answered.
     this.last = next.catch(() => {});
     return next;

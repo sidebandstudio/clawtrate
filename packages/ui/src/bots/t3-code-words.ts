@@ -58,8 +58,7 @@ export type T3Shown =
   | "theirs";
 
 /**
- * The part's one state. Whenever the gateway has the server on, the state says it is on for every
- * bot: as this screen's own window while it runs, otherwise as it is, whoever switched it on.
+ * The part's one state. An open sign-in window has its own state while the server is on.
  */
 export function t3Shown(
   view: T3CodeView,
@@ -78,8 +77,8 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "Open to every bot only while you sign in",
-  on: "On for every bot",
+  approving: "On at this gateway for the sign-in",
+  on: "On",
   connected: "Connected",
   expired: "Sign-in expired",
   "not-completed": "Sign-in wasn't completed",

@@ -7,6 +7,7 @@ import { toBase64, type ChatPicture } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { ChevronIcon } from "./icons.tsx";
+import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { collectBytes } from "./work/content.ts";
 
@@ -96,11 +97,6 @@ function Picture({
       )}
     </figure>
   );
-}
-
-/** "Looked at 4 pictures", "Looked at 1 picture". */
-export function lookedAtWords(count: number): string {
-  return `Looked at ${count} ${count === 1 ? "picture" : "pictures"}`;
 }
 
 /**

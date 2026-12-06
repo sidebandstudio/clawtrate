@@ -1564,7 +1564,7 @@ export function useConnect({
     foot = cancelButton;
   } else if (current.stage === "busy") {
     body = (
-      <Result tone="warn" mark="clock" title="The gateway is busy">
+      <Result tone="" mark="clock" title="The gateway is busy">
         It is already running a sign-in or a setup, and does one at a time. Try again when that one
         finishes.
       </Result>
