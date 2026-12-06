@@ -13,7 +13,7 @@
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { useState } from "react";
 import { KeyboardAvoidingView, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -62,10 +62,7 @@ export function NewTask({
   const dismiss = (creationId: string) =>
     void send({ type: "dismissCreation", creationId }).catch(() => {});
   return (
-    <SafeAreaView
-      edges={["top", "bottom", "left", "right"]}
-      style={{ flex: 1, backgroundColor: c.bg }}
-    >
+    <ScreenFrame rail={vertical} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {vertical && <VerticalBar actions={[barBack(back, onBack)]} />}
         <Top
@@ -161,6 +158,6 @@ export function NewTask({
           />
         )}
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }

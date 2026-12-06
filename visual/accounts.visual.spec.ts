@@ -302,10 +302,11 @@ const SCENES: Scene[] = [
     name: "signin-saving",
     query: `${ADMIN}&signin=saving`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
-      await expect(page.locator(".b-code")).toBeVisible();
-      await expect(
-        page.getByText("Too late to cancel: the gateway is saving the sign-in."),
-      ).toBeVisible();
+      // Saving: the steps are done, and the waiting line says so.
+      await expect(page.locator(".b-card-steps > li[data-done]")).toHaveCount(2);
+      await expect(page.locator(".b-connect-wait")).toHaveText(
+        "The gateway is saving the sign-in. It's too late to cancel.",
+      );
     }),
   },
   {

@@ -796,6 +796,7 @@ const picture = object<ChatPicture>()({
   sizeBytes: NUMBER,
   sentAt: NUMBER,
   messageId: ID,
+  lookedAt: FLAG,
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
@@ -1926,6 +1927,8 @@ const T3_CODE = object<T3CodeState>()({
   ended: ENUM,
   tried: text(MAX_T3_ADDRESS_CHARS),
   away: FLAG,
+  planned: text(MAX_T3_ADDRESS_CHARS),
+  started: FLAG,
 });
 
 /** Every part of the state but the transcripts, and the transcripts as one map. */

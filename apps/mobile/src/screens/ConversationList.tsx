@@ -1,7 +1,7 @@
 import type { ClawtrateState } from "@clawtrate/core";
 import { memo, useCallback, useState } from "react";
 import { FlatList, Pressable, useWindowDimensions, View, type ListRenderItem } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
@@ -144,7 +144,7 @@ export function ConversationList({
     [onOpen, stack],
   );
   return (
-    <SafeAreaView edges={["left", "top", "bottom"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame rail pane="list" style={{ flex: 1, backgroundColor: c.bg }}>
       <View
         style={{
           flexDirection: "row",
@@ -180,6 +180,6 @@ export function ConversationList({
           ) : undefined
         }
       />
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
