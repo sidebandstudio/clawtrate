@@ -199,7 +199,7 @@ export function helpPrompt(facts: HelpPromptFacts): string {
     : "Get help was opened from a connection or setup screen, or from the gateway menu.";
 
   return [
-    "I need help troubleshooting Clawtrate, an open-source desktop client for an OpenClaw gateway. Below is what Clawtrate's Get help panel found. Addresses, names, ids and credentials were taken out before I copied it.",
+    "I need help troubleshooting Clawtrate, an open-source desktop client for an OpenClaw gateway. Below is what Clawtrate's Get help panel found. Clawtrate took out the addresses, names, ids and credentials it recognised before I copied this.",
     "",
     "Please:",
     "- Separate causes the evidence confirms from ones you are guessing, and say which is which.",

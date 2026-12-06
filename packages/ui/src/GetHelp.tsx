@@ -340,7 +340,8 @@ function PromptSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          Exactly what Copy prompt copies, with addresses, names, ids and credentials taken out.
+          This is exactly what Copy prompt copies; Clawtrate took out the addresses, names, ids and
+          credentials it recognised, so read it before you share it.
         </p>
         <pre
           ref={text}
