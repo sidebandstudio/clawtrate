@@ -1084,7 +1084,7 @@ export function Composer({
               borderRadius: TOUCH.roundButton / 2,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: c[pressed ? "bg-selected" : "bg-bubble"],
+              backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
             })}
           >
             {/* One line in its pill at every text size, so the composer stays one row. */}
