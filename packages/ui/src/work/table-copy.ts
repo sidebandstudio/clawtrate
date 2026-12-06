@@ -58,15 +58,18 @@ export const TOO_MANY_CELLS = `Too many cells to copy: at most ${MAX_COPY_CELLS.
 export const tsvField = (cell: string) =>
   /[\t\n\r"]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
 
-/** The cells of `range` in `rows` (the rows shown, in their order), tab-separated, a line a row. */
+/**
+ * The cells of `range` in `rows` (the rows shown, in their order), tab-separated, a line a row.
+ * In a range one column wide an empty cell is written `""`: as an empty line it would be read as
+ * no row at all, alone or last.
+ */
 export function rangeText(rows: string[][], range: CellRange): string {
   const { top, bottom, left, right } = rectOf(range);
+  const field = (cell: string) => (cell === "" && left === right ? '""' : tsvField(cell));
   return rows
     .slice(top, bottom + 1)
     .map((row) =>
-      Array.from({ length: right - left + 1 }, (_, at) => tsvField(row[left + at] ?? "")).join(
-        "\t",
-      ),
+      Array.from({ length: right - left + 1 }, (_, at) => field(row[left + at] ?? "")).join("\t"),
     )
     .join("\n");
 }
