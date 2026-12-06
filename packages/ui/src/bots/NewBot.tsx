@@ -6,6 +6,7 @@
 import type {
   AccountsState,
   Bot,
+  ClaudeCodeShown,
   ClaudePlanName,
   ConnectionState,
   CreatedBot,
@@ -13,6 +14,7 @@ import type {
   HostInfo,
 } from "@clawtrate/core";
 import {
+  CLAUDE_CODE_ELSEWHERE,
   cleanJob,
   firstChoice,
   MAX_BOT_JOB_CHARS,
@@ -275,11 +277,18 @@ export function NewBot({
   };
   // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
   /** The person's Claude plan chosen as the account (#1657), with its name when recognised. */
-  const [onPlan, setOnPlan] = useState<{ plan: ClaudePlanName | null } | null>(null);
+  /** With what its card showed (F-681), which Create carries to the host. */
+  const [onPlan, setOnPlan] = useState<{
+    plan: ClaudePlanName | null;
+    shown: ClaudeCodeShown;
+  } | null>(null);
   // The bot Create made on the plan: the host's card for it takes the sheet's place.
-  const [madeOnPlan, setMadeOnPlan] = useState<{ botId: string; notMoved: string | null } | null>(
-    null,
-  );
+  /** With the mode the plan was chosen in at Create (F-681), which its words are held to. */
+  const [madeOnPlan, setMadeOnPlan] = useState<{
+    botId: string;
+    notMoved: string | null;
+    chosen: ClaudeCodeShown["mode"];
+  } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const chooseFirstAccount = (account: string) => {
     setOnPlan(null);
@@ -1023,17 +1032,23 @@ export function NewBot({
       // Made on the plan (the engine's record of the creation): whole now, it is moved onto the
       // plan as the Create it finishes would have, and the made bot's card says how that went.
       if (partial.onPlan) {
+        // Finish carries the choice made at Create (F-681), never a fresh one: where that no longer
+        // holds (another mode or connection since), the host writes nothing for the plan, and the
+        // card says the bot isn't on it, with Connect an account to choose again.
+        const chosen = onPlan?.shown ?? null;
         let notMoved: string | null = null;
         try {
+          if (!chosen) throw new Error(CLAUDE_CODE_ELSEWHERE);
           await bridge.invoke({
             type: "useClaudeCode",
             botId,
             stamp: { gatewayId: now$.current.gatewayId, target },
+            shown: chosen,
           });
         } catch (error) {
           notMoved = errorText(error);
         }
-        if (stands()) setMadeOnPlan({ botId, notMoved });
+        if (stands()) setMadeOnPlan({ botId, notMoved, chosen: chosen?.mode ?? "elsewhere" });
         return;
       }
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
@@ -1051,7 +1066,7 @@ export function NewBot({
   // moved onto the plan. Not whole, it is the engine's partial creation, finished by the same
   // Finish as any.
   const createOnPlan = async () => {
-    if (busy || pending.current) return;
+    if (busy || pending.current || !onPlan) return;
     if (!first && !jobGiven(draft.job)) return;
     pending.current = true;
     setPreparing(true);
@@ -1074,6 +1089,7 @@ export function NewBot({
         avatar,
         ...(first ? {} : { job: cleanJob(draft.job) }),
         stamp: { gatewayId: now$.current.gatewayId, target },
+        shown: onPlan.shown,
       });
       if (!stands()) return;
       if (!first) remember(KEPT, null);
@@ -1082,7 +1098,7 @@ export function NewBot({
         return;
       }
       if (first) remember(FIRST_KEPT, null);
-      setMadeOnPlan({ botId: made.botId, notMoved: made.notMoved });
+      setMadeOnPlan({ botId: made.botId, notMoved: made.notMoved, chosen: onPlan.shown.mode });
     } catch (error) {
       if (stands()) {
         setPlanError(errorText(error));
@@ -1108,8 +1124,8 @@ export function NewBot({
       onFound={setPlanFound}
       target={{
         kind: "choose",
-        onChoose: (plan) => {
-          setOnPlan({ plan });
+        onChoose: (plan, shown) => {
+          setOnPlan({ plan, shown });
           setPlanError(null);
           // Chosen from New bot's own Connect an account: back to the Account step, with it.
           if (first) setFirstConnect(false);
@@ -1128,7 +1144,11 @@ export function NewBot({
         <div className="b-choice" role="radio" aria-checked="true">
           <span className="b-choice-text">
             <span className="b-choice-title">{CLAUDE_PLAN_WORDS.planChosen(onPlan.plan)}</span>
-            <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.planChosenLine}</span>
+            <span className="b-choice-sub b-wrap">
+              {onPlan.shown.mode === "elsewhere"
+                ? CLAUDE_PLAN_WORDS.elsewhere.chosenLine
+                : CLAUDE_PLAN_WORDS.planChosenLine}
+            </span>
           </span>
           <CheckIcon className="b-tick" />
         </div>
@@ -1145,6 +1165,7 @@ export function NewBot({
     <PlanMadeCard
       botId={madeOnPlan.botId}
       name={name}
+      chosen={madeOnPlan.chosen}
       notMoved={madeOnPlan.notMoved}
       connection={connection}
       announce={announce}
@@ -1446,7 +1467,8 @@ export function NewBot({
         {existingBotError && <p role="alert">Couldn’t open a conversation. Try again.</p>}
       </>
     );
-    foot = (
+    // The bot made on the plan: its card ends the sheet, with no empty foot under it.
+    foot = madeOnPlan ? null : (
       <>
         {waitingForGateway && waitExpired && (
           <button type="button" className="button" onClick={retryGateway}>
