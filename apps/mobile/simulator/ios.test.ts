@@ -9870,7 +9870,7 @@ describe("the iOS app", () => {
 
       const { key } = await gatewayTask("pip", "Screen frame check");
       const answer = "The backup finished at noon.";
-      await inject(key, `${Array(5).fill(passage).join("\n\n")}\n\n${answer}`);
+      await inject(key, [answer, ...Array(4).fill(passage)].join("\n\n"));
       const task = { id: `task-${lit(key)}` };
       onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
       // Also capture the other screens that use the frame when pictures were requested.
@@ -9986,9 +9986,9 @@ describe("the iOS app", () => {
       ]);
       await steps("frame-select-text", [
         tap({ id: "rename-cancel" }),
-        tap(task),
-        waitFor(lit(answer)),
-        { longPressOn: { text: lit(answer) } },
+        ...tapUntilShown(task, { id: "transcript" }, "Open the frame check task"),
+        waitFor({ id: "turn-bot" }),
+        { longPressOn: { id: "turn-bot" } },
         tap("Select Text"),
         waitFor({ id: "select-text-field" }),
       ]);
@@ -10026,15 +10026,19 @@ describe("the iOS app", () => {
           waitFor({ id: "chat-more" }),
         ]);
       }
-      await inject(key, [passage, LONG_MESSAGE, "The long report ends here."].join("\n\n"));
+      const long = await gatewayTask("pip", "Full note check");
+      onTestFinished(() =>
+        gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true }),
+      );
+      await inject(long.key, [passage, LONG_MESSAGE, "The long report ends here."].join("\n\n"));
+      const longTask = { id: `task-${lit(long.key)}` };
       await steps("frame-select-whole-text", [
-        {
-          runFlow: {
-            when: { visible: { id: "jump-to-latest" } },
-            commands: [tap({ id: "jump-to-latest" })],
-          },
-        },
-        scrollTo({ id: "reply-show-all" }, "DOWN"),
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        waitFor(longTask),
+        ...tapUntilShown(longTask, { id: "transcript" }, "Open the full note"),
+        waitFor({ id: "jump-to-latest" }),
+        tap({ id: "jump-to-latest" }),
         waitFor({ id: "reply-show-all" }),
         tap({ id: "reply-show-all" }),
         waitFor({ id: "select-text-field" }),
