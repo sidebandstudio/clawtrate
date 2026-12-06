@@ -26,6 +26,7 @@
   - status
   - contentinfo:
     - button "Check again"
+    - button "Copy AI prompt…"
 - navigation "Bots":
   - text: Clawtrate
   - button "Routines"

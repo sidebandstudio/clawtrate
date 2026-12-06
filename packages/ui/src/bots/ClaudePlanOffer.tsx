@@ -1,5 +1,5 @@
 // The person's Claude plan, offered where someone with no account that can answer is stuck
-// (#1657), as the same choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx),
+// (#1657), as the same choice as Settings → Accounts → "Your Claude plan" (ClaudePlan.tsx),
 // in its words. In first-bot setup and New bot it is the bot's account: "Use this sign-in" chooses
 // it and makes nothing, and the bot is made by the sheet's own Create, on the plan
 // (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run
@@ -35,7 +35,9 @@ import {
   SIGN_IN_PAGE,
   SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSetUp,
   useClaudeCodeSignIn,
+  NotFoundNote,
   useFocusStays,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
@@ -93,6 +95,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   const { check, last, again: checkAgain } = checked;
   const [openedOn] = useState(() => shownStamp(connection));
   const signIn = useClaudeCodeSignIn(openedOn, checked);
+  const setUp = useClaudeCodeSetUp(openedOn, checked);
   const { standing, ask, live } = useStandingMoves(openedOn);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -277,14 +280,18 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         link={link(SIGN_IN_PAGE, W.offerSignInLink)}
       />
     );
+  else if (check.status === "not-found")
+    body = (
+      <NotFoundNote
+        setUp={setUp}
+        checkAgain={checkAgain}
+        link={link(SETUP_PAGE, W.offerSetupLink)}
+      />
+    );
   else {
-    // Not found and another sign-in are states, not warnings: the plain card, no icon.
+    // Another sign-in is a state, not a warning: the plain card, no icon.
     const [line, hint] =
-      check.status === "not-found"
-        ? [W.offerNotFound, W.offerNotFoundHint]
-        : check.status === "other"
-          ? [W.otherSignIn, W.offerOtherHint]
-          : [W.unknown, null];
+      check.status === "other" ? [W.otherSignIn, W.offerOtherHint] : [W.unknown, null];
     body = (
       <Note
         tone={check.status === "unknown" ? "warn" : undefined}
@@ -294,11 +301,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         <p>{line}</p>
         {hint && <p className="b-hint">{hint}</p>}
         <div className="b-actions">
-          {check.status === "not-found"
-            ? link(SETUP_PAGE, W.offerSetupLink)
-            : check.status === "unknown"
-              ? null
-              : link(SIGN_IN_PAGE, W.offerSignInLink)}
+          {check.status === "unknown" ? null : link(SIGN_IN_PAGE, W.offerSignInLink)}
           {again}
         </div>
       </Note>

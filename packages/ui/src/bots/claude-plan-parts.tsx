@@ -1,9 +1,15 @@
-// What "Use an existing sign-in" (ClaudePlan.tsx) and its offer where a person is stuck
+// What "Your Claude plan" (ClaudePlan.tsx) and its offer where a person is stuck
 // (ClaudePlanOffer.tsx) share (#1657): the host's check of Claude Code, the moves the host says
 // stand on the gateway the page was opened on (Undo's only source), the card a confirmed move ends
-// in, Sign in where Claude Code is signed out, and the links to Anthropic's own pages.
+// in, Set up where Claude Code isn't found, Sign in where it is signed out, and the links to
+// Anthropic's own pages.
 
-import type { ClaudeCodeCheck, ClaudeCodeMove, ClaudeCodeSignInEnd } from "@clawtrate/core";
+import type {
+  ClaudeCodeCheck,
+  ClaudeCodeMove,
+  ClaudeCodeSetUpState,
+  ClaudeCodeSignInEnd,
+} from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
@@ -46,10 +52,12 @@ export function PlanLink({ href, children }: { href: string; children: ReactNode
  * answers, so Check again shows the look until its own answer comes (`last` is the answer before
  * it). `refresh` asks again and keeps the last answer shown until the new one comes (after Sign
  * in); `drop` throws away the answer of the ask out now when it comes, and the last stays shown.
+ * `pending`: an ask is out and its answer hasn't come.
  */
 export function useClaudeCodeCheck(): {
   check: ClaudeCodeCheck | null;
   last: ClaudeCodeCheck | null;
+  pending: boolean;
   again: () => void;
   refresh: () => void;
   drop: () => void;
@@ -77,6 +85,7 @@ export function useClaudeCodeCheck(): {
   return {
     check: answer && (answer.asked === asked || ask.quiet) ? answer.check : null,
     last: answer?.check ?? null,
+    pending: answer?.asked !== asked,
     again: () => setAsk((was) => ({ asked: was.asked + 1, quiet: false })),
     refresh: () => setAsk((was) => ({ asked: was.asked + 1, quiet: true })),
     drop: () => void (dropped.current = askedNow.current),
@@ -181,6 +190,154 @@ export function useClaudeCodeSignIn(
   };
 }
 
+/** How often a card with an install under way asks the host and the check again. */
+export const SET_UP_POLL_MS = 5_000;
+
+/**
+ * Set up, from a card opened on `openedOn` where the check finds no Claude Code: what the host says
+ * of an install (`claudeCodeSetUp`), asked as the card opens and after a press, and while one is
+ * under way every `SET_UP_POLL_MS`, together with the check, which alone moves the card on when it
+ * finds Claude Code. The install outlives the card: leaving it ends nothing.
+ */
+export function useClaudeCodeSetUp(
+  openedOn: ShownStamp,
+  { refresh, pending }: Pick<ReturnType<typeof useClaudeCodeCheck>, "refresh" | "pending">,
+) {
+  const bridge = useBridge();
+  const [state, setState] = useState<ClaudeCodeSetUpState | null>(null);
+  const live = useRef(true);
+  const read = useCallback(async () => {
+    let now: ClaudeCodeSetUpState;
+    try {
+      now = await bridge.invoke({ type: "claudeCodeSetUp" });
+    } catch {
+      now = { phase: "none", available: false };
+    }
+    if (live.current) setState(now);
+    return now;
+  }, [bridge]);
+  useEffect(() => {
+    live.current = true;
+    void read();
+    return () => void (live.current = false);
+  }, [read]);
+  const installing = state?.phase === "installing";
+  // Five seconds after the last answer, never while a check is still out: a look slower than the
+  // tick is waited for, and its answer is shown, so the card moves on once Claude Code is there.
+  useEffect(() => {
+    if (!installing || pending) return;
+    const timer = setTimeout(() => {
+      void read();
+      refresh();
+    }, SET_UP_POLL_MS);
+    return () => clearTimeout(timer);
+    // `refresh` is the check's own and changes with each render; the timer takes the latest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installing, pending, read]);
+  const [pressing, setPressing] = useState(false);
+  const start = async () => {
+    setPressing(true);
+    try {
+      const stamp = await screenStamp(bridge, openedOn);
+      await bridge.invoke({ type: "setUpClaudeCode", stamp });
+    } catch {
+      // Refused here: what the host says next is what the card shows.
+    }
+    if (!live.current) return;
+    await read();
+    if (live.current) setPressing(false);
+    refresh();
+  };
+  return {
+    state: pressing ? ({ phase: "installing" } as const) : state,
+    start: () => void start(),
+  };
+}
+
+/**
+ * Claude Code not found on this Mac (the product desk's rule 10). Where Set up may be offered: the
+ * state and Set up, filled where Sign in is; under way, the shimmering line, which takes focus, and
+ * nothing to press; not found at the end, a cause only when it says more than the title, Try again
+ * (filled) only when the app saw the installer end, Check again (a grey pill) and Claude Code's
+ * setup page. Where it may not (no lock, or not the Mac app): today's words and the link. One live
+ * region, there from the start, so each change is said once; focus goes to each face's action.
+ */
+export function NotFoundNote({
+  setUp,
+  checkAgain,
+  link,
+}: {
+  setUp: ReturnType<typeof useClaudeCodeSetUp>;
+  checkAgain: () => void;
+  /** Claude Code's own setup page, as the card draws its links. */
+  link: ReactNode;
+}) {
+  const { state } = setUp;
+  const button = (
+    label: string,
+    onClick: () => void,
+    variant: "primary" | "pill",
+    focus: boolean,
+  ) => (
+    <button
+      type="button"
+      className="button"
+      data-variant={variant}
+      data-size="sm"
+      data-plan-focus={focus ? "" : undefined}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+  const installing = state?.phase === "installing";
+  const unfinished = state?.phase === "unfinished" ? state : null;
+  const offered = state?.phase === "none" && state.available;
+  return (
+    <Note icon={false} testId="claude-plan-status">
+      <div role="status">
+        {installing ? (
+          <>
+            <p className="b-plan-wait" data-waiting="" tabIndex={-1} data-plan-focus="">
+              {W.installing}
+            </p>
+            <p className="b-hint">{W.installingHint}</p>
+          </>
+        ) : unfinished ? (
+          <>
+            <p>{W.setUpUnfinished}</p>
+            {unfinished.cause && <p className="b-hint">{W.setUpCause(unfinished.cause)}</p>}
+            <p className="b-hint">{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+          </>
+        ) : (
+          <>
+            <p>{W.offerNotFound}</p>
+            <p className="b-hint">{offered ? W.setUpHint : W.offerNotFoundHint}</p>
+          </>
+        )}
+      </div>
+      {!installing && (
+        <div className="b-actions">
+          {unfinished ? (
+            <>
+              {unfinished.retry && button(W.tryAgain, setUp.start, "primary", true)}
+              {button(W.checkAgain, checkAgain, "pill", !unfinished.retry)}
+              {link}
+            </>
+          ) : offered ? (
+            button(W.setUp, setUp.start, "primary", true)
+          ) : (
+            <>
+              {link}
+              {button(W.checkAgain, checkAgain, "pill", true)}
+            </>
+          )}
+        </div>
+      )}
+    </Note>
+  );
+}
+
 /**
  * Focus inside a card (`box`, marked `data-plan-box`) whose control goes away (Sign in pressed, a
  * plan found, Check again) is put back in it after each render: on its `[data-plan-focus]`, else
@@ -204,8 +361,9 @@ export function useFocusStays(box: RefObject<HTMLElement | null>) {
   }, []);
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (!inside.current || (active && active !== document.body)) return;
     const at = box.current;
+    // Focus left on the card's own wrapper counts as lost, so the face's action can take it.
+    if (!inside.current || (active && active !== document.body && active !== at)) return;
     (at?.querySelector<HTMLElement>("[data-plan-focus]") ?? at)?.focus();
   });
 }
