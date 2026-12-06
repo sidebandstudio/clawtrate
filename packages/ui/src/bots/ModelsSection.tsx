@@ -302,7 +302,6 @@ export function useModelsSection({
               <button
                 type="button"
                 className="button"
-                data-variant="quiet"
                 data-size="sm"
                 disabled={!admin || busy}
                 onClick={() => void putBack()}
@@ -437,7 +436,6 @@ export function useModelsSection({
                       <button
                         type="button"
                         className="button"
-                        data-variant="quiet"
                         data-size="sm"
                         disabled={disabled}
                         aria-label={`Remove ${modelWords(ref, accounts, true)} from the backups`}

@@ -426,7 +426,7 @@ test("F-235: provider limits carry their window, reset, the gateway's time and n
     settings.getByRole("button", { name: "About Provider limits" }),
   ).toHaveAccessibleDescription(/The gateway doesn't say which of your accounts a limit is about/);
   await expect(
-    settings.getByRole("meter", { name: "OpenAI's Weekly limit: 62% used, as of 5:38 PM" }),
+    settings.getByRole("meter", { name: "OpenAI's weekly limit: 62% used, as of 5:38 PM" }),
   ).toHaveCount(1);
 });
 
@@ -661,13 +661,13 @@ test("F-236: near a provider's limit the note names no account, closes, and at t
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=near`, "light");
   const note = page.getByTestId("limit-note");
   await expect(note).toHaveText(
-    "OpenAI reports 92% of a weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.",
+    "OpenAI reports 92% of its weekly limit used, as of 5:38 PM. It doesn't say which of your OpenAI accounts.",
   );
   await note.getByRole("button", { name: "Close" }).click();
   await expect(page.getByTestId("limit-note")).toHaveCount(0);
   await openFixture(page, `scene=main&${OTTO_DISK}&access=write&plimit=reached`, "light");
   await expect(page.getByTestId("limit-note")).toHaveText(
-    "OpenAI reports a weekly limit reached, as of 5:38 PM. It resets Nov 17.",
+    "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 17.",
   );
   // Closed at 100%, then the provider reports the next window, still at 100%: a new note.
   await page.getByTestId("limit-note").getByRole("button", { name: "Close" }).click();
@@ -703,7 +703,7 @@ test("F-236: near a provider's limit the note names no account, closes, and at t
     })),
   );
   await expect(page.getByTestId("limit-note")).toHaveText(
-    "OpenAI reports a weekly limit reached, as of 5:38 PM. It resets Nov 24.",
+    "OpenAI reports its weekly limit reached, as of 5:38 PM. It resets Nov 24.",
   );
   // A bot on another provider gets no note.
   await openFixture(page, `scene=main&bot=quartermaster&access=write&plimit=near`, "light");
