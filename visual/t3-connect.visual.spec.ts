@@ -430,6 +430,10 @@ test.describe("the card", () => {
       "If T3 Code asks for a pairing code, it is in T3 Code's Settings, Sharing & access.",
     );
     await expect(part.getByRole("button", { name: "Open browser" })).toBeFocused();
+    // Not connected, the line says what connecting gives, never that it works now.
+    await expect(part.locator(".t3-line")).toHaveText(
+      "Your bots can send work to your T3 Code threads once it is connected.",
+    );
     // What Clawtrate keeps is behind the "i".
     await part.getByRole("button", { name: "About T3 Code" }).click();
     await expect(part.locator("#t3-keeps-note")).toHaveText(
@@ -489,5 +493,24 @@ test.describe("the card", () => {
     await expect(part.getByTestId("t3-state")).toHaveText("Connected");
     await expect(part.locator(".b-connect-key")).toContainText(/^Signed in /);
     await expect(part.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
+  });
+});
+
+test.describe("the card's dot", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("F-482: On is the ordinary connected dot; Waiting for you stays amber", async ({ page }) => {
+    await keepOpened(page);
+    await openFixture(page, `${ADMIN}&t3=on`, "dark");
+    const part = await t3Part(page);
+    await expect(part.getByTestId("t3-state")).toHaveText("On");
+    await expect(part.locator(".b-connect-head .settings-card-dot")).toHaveAttribute(
+      "data-tone",
+      "ok",
+    );
   });
 });

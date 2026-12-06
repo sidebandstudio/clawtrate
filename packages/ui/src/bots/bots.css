@@ -1009,6 +1009,13 @@ button.b-choice:hover {
   color: var(--text);
 }
 
+/* What a step asks, under its title: ordinary text, since the step is the next thing to do. */
+.b-card-steps .b-step-line {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text);
+}
+
 .b-card-steps > li[data-done]::before {
   content: "✓";
   background: var(--accent-line);

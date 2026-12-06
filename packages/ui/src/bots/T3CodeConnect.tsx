@@ -55,7 +55,7 @@ type T3Tone = "ok" | "warn" | "off";
 const T3_TONES: Record<T3Shown, T3Tone> = {
   "not-connected": "off",
   approving: "warn",
-  on: "warn",
+  on: "ok",
   connected: "ok",
   expired: "warn",
   "not-completed": "warn",
@@ -67,6 +67,8 @@ const T3_TONES: Record<T3Shown, T3Tone> = {
 
 /** What T3 Code is for: the line under its name while nothing more is to be said. */
 const T3_FOR = "Your bots can send work to your T3 Code threads.";
+/** The same, before it is connected: what connecting gives, and nothing the app can't know. */
+const T3_FOR_ONCE = "Your bots can send work to your T3 Code threads once it is connected.";
 
 /** T3 Code's mark: its own logo, as the chat's cards draw it (`AgentMark`). */
 export function T3Mark() {
@@ -376,7 +378,7 @@ export function T3CodeConnect({
         shown === "unreachable") ? (
       <small className="t3-line">{T3_STATE_WORDS[shown]}</small>
     ) : (
-      <small className="t3-line">{T3_FOR}</small>
+      <small className="t3-line">{shown === "connected" ? T3_FOR : T3_FOR_ONCE}</small>
     );
   // Where Connect goes: what the person typed, else the gateway's own entry, else the address the
   // host offers. Step one shows it and "Change" opens the field with it.
@@ -450,7 +452,7 @@ export function T3CodeConnect({
   );
   // Where T3 Code's page may ask for a code: T3 Code's own setting (its public docs).
   const codeLine = (
-    <p className="b-hint">
+    <p className="b-step-line">
       If T3 Code asks for a pairing code, it is in T3 Code&apos;s Settings, Sharing &amp; access.
     </p>
   );
@@ -504,7 +506,7 @@ export function T3CodeConnect({
         {whereStep(true)}
         <li>
           <p>Sign in with your browser</p>
-          <p className="b-hint" data-testid="t3-window">
+          <p className="b-step-line" data-testid="t3-window">
             Choose Full access in T3 Code, then approve.
           </p>
           {codeLine}

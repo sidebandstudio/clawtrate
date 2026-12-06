@@ -1308,12 +1308,17 @@ export function useConnect({
   // Once it has been opened it says so, and the cursor goes to the code's field.
   // Without an address from the gateway, the step still says to open the page; only its button,
   // the copied link and the host need the address.
-  const browserStep = (sign: SignInState, url: string | null, showHost = false) => {
-    const done = opened === sign.id;
+  const browserStep = (
+    sign: SignInState,
+    url: string | null,
+    showHost = false,
+    finished = false,
+  ) => {
+    const done = finished || opened === sign.id;
     return (
       <li data-done={done || undefined}>
         <p>{done ? `Opened ${who}'s sign-in page` : `Open ${who}'s sign-in page`}</p>
-        {url && (
+        {url && !finished && (
           <div className="b-connect-actions">
             <a
               className="button"
@@ -1349,7 +1354,7 @@ export function useConnect({
             {cancelButton}
           </div>
         )}
-        {url && showHost && <p className="b-hint">{hostOf(url)}</p>}
+        {url && showHost && !finished && <p className="b-hint">{hostOf(url)}</p>}
       </li>
     );
   };
@@ -1383,9 +1388,10 @@ export function useConnect({
     );
   } else if (current.stage === "waiting" && current.step) {
     const step = current.step;
-    const saving = current.saving ? (
-      <p className="b-hint">Too late to cancel: the gateway is saving the sign-in.</p>
-    ) : null;
+    // The gateway refused a cancel because it is saving the sign-in: the steps are done, and the
+    // waiting line says that and nothing more.
+    const saving = current.saving;
+    const savingLine = "Too late to cancel: the gateway is saving the sign-in.";
     if (current.flow === "host" || !step.code) {
       body = card(
         <>
@@ -1394,32 +1400,41 @@ export function useConnect({
             address there. The gateway says:
           </p>
           {step.message && <p className="b-step b-wrap">{step.message}</p>}
-          {step.url && <ol className="b-steps b-card-steps">{browserStep(current, step.url)}</ol>}
+          {step.url && (
+            <ol className="b-steps b-card-steps">
+              {browserStep(current, step.url, false, saving)}
+            </ol>
+          )}
           <CardWait bot={waitBot}>
-            Waiting for {who} to send your browser back to the gateway…
+            {saving ? savingLine : `Waiting for ${who} to send your browser back to the gateway…`}
           </CardWait>
-          {saving}
         </>,
       );
     } else {
       body = card(
         <>
           <ol className="b-steps b-card-steps">
-            {browserStep(current, step.url ?? null, true)}
-            <li>
-              <p>Enter this code there and approve</p>
-              <CodeBlock code={step.code} />
-            </li>
+            {browserStep(current, step.url ?? null, true, saving)}
+            {saving ? (
+              <li data-done>
+                <p>Entered the code there and approved</p>
+              </li>
+            ) : (
+              <li>
+                <p>Enter this code there and approve</p>
+                <CodeBlock code={step.code} />
+              </li>
+            )}
           </ol>
           <CardWait bot={waitBot}>
-            Waiting for {who}.
-            {step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}
+            {saving
+              ? savingLine
+              : `Waiting for ${who}.${step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}`}
           </CardWait>
           <p className="b-hint">
             Keep this open until it finishes. Closing Clawtrate or losing the connection to the
             gateway ends the sign-in.
           </p>
-          {saving}
         </>,
       );
     }
