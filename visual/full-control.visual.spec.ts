@@ -114,6 +114,32 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(about).toBeFocused();
       });
 
+      test("F-002: the card behind the i stays while the pointer copies from it, and until a press below it ends", async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=connect-full", theme);
+        await page
+          .getByPlaceholder("Gateway address")
+          .fill("ws://openclaw-box.tail1234.ts.net:18789");
+        await page.getByRole("button", { name: "About read access" }).hover();
+        const way = page.getByTestId("tailscale-way");
+        const copy = way.getByRole("button", { name: "Copy command" });
+        await copy.click();
+        // Focus in the card holds it once the pointer has gone.
+        await page.mouse.move(0, 0);
+        await page.waitForTimeout(500);
+        await expect(way).toBeVisible();
+        await expect(copy).toBeFocused();
+        // A press on the button under the card: the card stays until the press ends.
+        const box = (await page.getByRole("button", { name: "Connect a gateway" }).boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(500);
+        await expect(way).toBeVisible();
+        await page.mouse.up();
+        await expect(way).toBeHidden();
+      });
+
       for (const [scene, way] of [
         ["access-plain", false],
         ["access-plain-tailscale", true],

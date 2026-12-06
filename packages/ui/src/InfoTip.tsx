@@ -36,7 +36,8 @@ const subscribe = (listener: () => void) => {
 // in it holds it the way focus on the "i" does, so a copy button in it can be reached and pressed.
 const hovers = new Map<
   string,
-  Record<"enter" | "exit", (event: ReactPointerEvent) => void> & { blur: () => void }
+  Record<"enter" | "exit", (event: ReactPointerEvent) => void> &
+    Record<"focus" | "blur", () => void>
 >();
 const useOpenId = () =>
   useSyncExternalStore(
@@ -69,6 +70,7 @@ export function InfoTip({
   const [dismissed, setDismissed] = useState(false);
   const root = useRef<HTMLButtonElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressing = useRef(false);
   const wanted = !dismissed && (pinned || hovered || focused);
   const current = useOpenId();
   const open = current === id;
@@ -104,11 +106,22 @@ export function InfoTip({
       if (!root.current?.contains(target) && !document.getElementById(id)?.contains(target))
         putAway();
     };
+    const down = () => {
+      pressing.current = true;
+    };
+    const up = () =>
+      setTimeout(() => {
+        pressing.current = false;
+      });
     document.addEventListener("keydown", key, true);
     document.addEventListener("click", away);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
     return () => {
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("click", away);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
     };
   }, [open, id]);
   useEffect(
@@ -132,12 +145,18 @@ export function InfoTip({
     leave.current = setTimeout(() => setHovered(false), LEAVE_MS);
   };
   const blur = () => {
-    setFocused(false);
-    setPinned(false);
-    setDismissed(false);
+    const end = () => {
+      setFocused(false);
+      setPinned(false);
+      setDismissed(false);
+    };
+    // A press elsewhere takes focus as it begins: the card waits for it to end, as above.
+    if (pressing.current)
+      document.addEventListener("pointerup", () => setTimeout(end), { once: true });
+    else end();
   };
   useEffect(() => {
-    hovers.set(id, { enter, exit, blur });
+    hovers.set(id, { enter, exit, focus: () => setFocused(true), blur });
     return () => {
       hovers.delete(id);
     };
@@ -201,6 +220,7 @@ export function InfoCard({
       hidden={!open}
       onPointerEnter={(event) => hovers.get(id)?.enter(event)}
       onPointerLeave={(event) => hovers.get(id)?.exit(event)}
+      onFocus={() => hovers.get(id)?.focus()}
       onBlur={(event) => {
         const card = event.currentTarget;
         // Checked once focus settles: a copy in the card passes focus through a helper and back.
