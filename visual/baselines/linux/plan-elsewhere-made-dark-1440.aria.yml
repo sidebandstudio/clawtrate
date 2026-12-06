@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Juniper"
+  - status
+  - button "New gateway, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Juniper anything, or to put work in a task.
+  - region "What Juniper is for":
+    - paragraph: Juniper has no job yet.
+    - button "Set what it's for"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - status: Juniper is set to run through Claude Code on the computer that runs your gateway.
+  - paragraph: It uses whatever Claude Code is signed in with there. A Claude plan uses the plan's limits; an API key is billed per token.
+  - paragraph: Send a message to try it.
+  - button "Message Juniper"
+  - button "Undo"
+  - contentinfo
+  - status: Creating the bot
+- status

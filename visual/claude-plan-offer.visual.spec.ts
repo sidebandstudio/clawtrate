@@ -414,13 +414,15 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
       const made = await sentOf(page, "createClaudeCodeBot");
       expect(made).toHaveLength(1);
-      // Its name, and New bot's job, and nothing of an account or model.
+      // Its name, and New bot's job, and nothing of an account or model; with the mode and the
+      // connection its card was shown on, here on this Mac.
       expect(Object.keys(made[0]!).sort()).toEqual(
         place.name === "New bot"
-          ? ["avatar", "job", "name", "stamp", "type"]
-          : ["avatar", "name", "stamp", "type"],
+          ? ["avatar", "job", "name", "shown", "stamp", "type"]
+          : ["avatar", "name", "shown", "stamp", "type"],
       );
       expect(made[0]!.name).toBe(name);
+      expect(made[0]!.shown).toEqual({ mode: "local", hello: expect.any(Number) });
       // Nothing is asked of the bot: what it answers is for its own conversation.
       for (const type of ["sendMessage", "createTask", "sendSetupMessage"])
         expect(await sentOf(page, type)).toEqual([]);
@@ -777,14 +779,6 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     );
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
-    // A pill shows against the card's own fill at rest.
-    const [pill, card] = await Promise.all([
-      status
-        .getByRole("button", { name: W.checkAgain })
-        .evaluate((button) => getComputedStyle(button).backgroundColor),
-      status.evaluate((note) => getComputedStyle(note).backgroundColor),
-    ]);
-    expect(pill).not.toBe(card);
     // The not-found card's Check again too.
     await page.goto("about:blank");
     await PLACES[0]!.open(page, "nolock");

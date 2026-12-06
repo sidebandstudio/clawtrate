@@ -12,6 +12,7 @@
     - button "Check again"
     - link "Signing in to Claude Code":
       - /url: https://code.claude.com/docs/en/authentication
+    - text: (code.claude.com, opens in your browser)
   - status
 - region "Conversation":
   - button "Back to bots"

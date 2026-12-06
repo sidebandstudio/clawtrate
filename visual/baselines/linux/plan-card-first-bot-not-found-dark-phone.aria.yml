@@ -12,7 +12,7 @@
     - heading "Your Claude plan" [level=2]
     - button "Close"
   - region "Your Claude plan":
-    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - paragraph: Runs Claude Code on the Mac that runs your gateway.
     - status:
       - paragraph: Claude Code wasn't found on this Mac.
       - paragraph: Set up installs it from Anthropic, to use your Claude plan.

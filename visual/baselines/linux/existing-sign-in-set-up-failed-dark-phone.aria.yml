@@ -12,6 +12,7 @@
     - button "Check again"
     - link "Claude Code's setup page":
       - /url: https://code.claude.com/docs/en/setup
+    - text: (code.claude.com, opens in your browser)
   - status
 - region "Conversation":
   - button "Back to bots"
