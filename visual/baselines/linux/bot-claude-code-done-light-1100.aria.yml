@@ -124,7 +124,7 @@
     - heading "Claude Code's sign-in" [level=3]
     - heading "Switched to Claude Code" [level=3]
     - paragraph: Claude Code on this computer answered the gateway's test, so Otto now runs on its sign-in.
-    - status: Otto now uses Claude Opus 5.5 instead of GPT-5.5.
+    - status: Otto now uses Claude Opus 5.5. Before the switch, Clawtrate last saw Otto on GPT-5.5.
     - button "Done"
   - status: Switched to Claude Code
 - status
