@@ -1818,6 +1818,73 @@ button.b-open > .icon {
   margin: 8px 0 0;
 }
 
+/* First setup's starter bots (#1879): the box, a small creature, the name over its line, and,
+   once Create is pressed, the starter's progress at the end of its row. */
+.b-starters .b-copy-checks > li > .b-starter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.b-starters .b-copy-checks > li:first-child > .b-starter {
+  margin-top: 0;
+}
+
+.b-starter input {
+  margin: 0;
+}
+
+.b-starter-pic {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.b-starter-pic svg {
+  width: 100%;
+  height: 100%;
+}
+
+.b-starter-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-starter-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.b-starter-state[data-tone="ok"] {
+  color: var(--text);
+}
+
+.b-starter-state[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.b-starter-state svg {
+  width: 14px;
+  height: 14px;
+}
+
+.b-starter-failed {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 0 0 42px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 .b-copy-rows {
   margin: 12px 0 0;
   padding: 0;

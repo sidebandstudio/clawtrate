@@ -30,7 +30,7 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
-import { PictureSaveRefused } from "./accounts-engine.ts";
+import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
   ClaudeCodeCheck,
@@ -95,7 +95,6 @@ import type {
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
-import type { MissingStep } from "./accounts.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type InstallAction,
@@ -616,7 +615,11 @@ export type BridgeCommand =
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
-  | { type: "dismissBotCreation" }
+  /**
+   * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
+   * whose record may have landed after the caller's answer.
+   */
+  | { type: "dismissBotCreation"; failedOnly?: true }
   /**
    * New bot's first message, in the new bot's open main conversation: sent only while the host
    * still has the gateway and target `stamp` names, and the connection may write.
@@ -1165,14 +1168,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   saveApiKey: { profileId: string | null };
   setAccountLabel: void;
   disconnectAccount: void;
-  createBot: { botId: string; missing: MissingStep[] };
+  createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };
   setBotJob: { job: string };
-  finishBot: { botId: string; missing: MissingStep[] };
+  finishBot: CreatedBot;
   changeBotAccount: void;
   setBotModel: void;
   removeBotFallbacks: void;
@@ -2167,8 +2170,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "refreshAccounts":
     case "findAccounts":
     case "recheckSignIn":
-    case "dismissBotCreation":
       return { type: command.type };
+    case "dismissBotCreation":
+      return command.failedOnly === true
+        ? { type: "dismissBotCreation", failedOnly: true }
+        : { type: "dismissBotCreation" };
     case "loadModelCatalog":
       return { type: "loadModelCatalog", provider: providerId(command.provider) };
     case "refreshModels":
@@ -3788,7 +3794,7 @@ class ViewerSession implements BridgeSession {
       case "setBotJob":
         return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
       case "dismissBotCreation":
-        return client.dismissBotCreation();
+        return client.dismissBotCreation(command.failedOnly);
       case "finishBot":
         return client.finishBot(command.botId, command.stamp, command.account);
       case "changeBotAccount":
