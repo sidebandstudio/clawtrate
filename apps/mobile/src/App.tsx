@@ -145,7 +145,7 @@ function Screens({
   }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
   const verticalBar = useVerticalBar();
-  const settingsInBar = settingsOpen && verticalBar;
+  const settingsInline = settingsOpen && (verticalBar || shape?.hasHinge === true);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, sample?.readsStore ?? READS_STORE, reads);
@@ -862,8 +862,8 @@ function Screens({
           <View
             key="list"
             style={place("list")}
-            pointerEvents={settingsInBar || hidden ? "none" : "auto"}
-            accessibilityElementsHidden={settingsInBar || hidden}
+            pointerEvents={settingsInline || hidden ? "none" : "auto"}
+            accessibilityElementsHidden={settingsInline || hidden}
           >
             <VerticalBarScope active={listBarActive}>{list}</VerticalBarScope>
           </View>

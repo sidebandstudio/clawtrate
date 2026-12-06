@@ -876,7 +876,7 @@ async function usageSettings(
             now,
             layout,
             visible,
-            fullScreen: layout.kind === "split",
+            fullScreen: shape?.hasHinge === true,
             onClose,
             onForget: () => {},
             onAddGateway: () => {},
@@ -1314,9 +1314,28 @@ describe("Usage in iPhone Settings", () => {
       return readUsage(command);
     });
     try {
+      const folded = {
+        width: 390,
+        height: 844,
+        hasHinge: true,
+        sizeClass: "compact",
+        verticalBarEdge: "right",
+        nativeBar: true,
+        safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+        regions: [],
+      } as const satisfies WindowShape;
+      await screen.render({ shape: { ...folded, regions: [] } });
       await screen.button("usage-open");
       await screen.button("usage-bot-pip");
       await screen.render({
+        shape: {
+          ...folded,
+          width: 775,
+          sizeClass: "regular",
+          verticalBarEdge: "none",
+          safeArea: { ...folded.safeArea, right: 0 },
+          regions: [],
+        },
         layout: {
           kind: "split",
           atFold: true,

@@ -375,6 +375,7 @@ export function Settings({
   const [direction, setDirection] = useState(1);
   const reduceMotion = useReduceMotion(visible);
   const vertical = useVerticalBar();
+  const inline = fullScreen || vertical;
   const indexUsesBar = vertical && layout?.kind !== "split";
   const railActions = vertical && (indexUsesBar || usage !== null);
   if (!visible && (usage || page)) {
@@ -651,8 +652,8 @@ export function Settings({
   const content = (
     <View
       style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]}
-      accessibilityViewIsModal={vertical}
-      onAccessibilityEscape={vertical ? close : undefined}
+      accessibilityViewIsModal={inline}
+      onAccessibilityEscape={inline ? close : undefined}
     >
       {railActions && (
         <VerticalBar
@@ -831,13 +832,14 @@ export function Settings({
       )}
     </View>
   );
-  if (vertical) return visible ? content : null;
+  // Keep the same Settings tree while the Duo moves its controls into or out of the rail.
+  if (inline) return visible ? content : null;
   return (
     <Modal
       visible={visible}
       animationType={reduceMotion ? "none" : "slide"}
-      presentationStyle={fullScreen ? "fullScreen" : "pageSheet"}
-      allowSwipeDismissal={!fullScreen}
+      presentationStyle="pageSheet"
+      allowSwipeDismissal
       onRequestClose={close}
     >
       {content}
