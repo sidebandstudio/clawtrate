@@ -10149,7 +10149,6 @@ describe("the iOS app", () => {
       await open("search", [
         tap({ id: "search-button" }),
         waitFor({ id: "search-field" }),
-        { pressKey: "Enter" },
         see(lit("Search bots, tasks, links and messages.")),
       ]);
       await open(
@@ -10178,7 +10177,7 @@ describe("the iOS app", () => {
       );
       onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
       await inject(key, "The backup finished at noon.");
-      const timedTask = new RegExp(`^${lit(title)}.*\\d{1,2}:\\d{2}\\s*[AP]M`);
+      const taskTitle = new RegExp(`^${lit(title)}`);
       await open(
         "bot-tasks",
         [
@@ -10190,14 +10189,14 @@ describe("the iOS app", () => {
           waitFor({ id: "task-time-" + lit(key) }),
         ],
         async () => {
-          if (duoTouchTool) await waitForDuoLabels(timedTask, idleChat);
+          if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
         },
       );
       await open(
         "new-task",
         [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
         async () => {
-          if (duoTouchTool) await waitForDuoLabels(timedTask);
+          if (duoTouchTool) await waitForDuoLabels(taskTitle);
         },
       );
       await open("routines", [

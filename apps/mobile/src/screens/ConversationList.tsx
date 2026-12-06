@@ -35,7 +35,6 @@ const ConversationCell = memo(function ConversationCell({
   );
   const time = item.time ? (
     <Txt
-      testID={item.nested ? `pane-task-time-${redact(item.key)}` : undefined}
       size={S["text-xs"]}
       color="text-faint"
       numberOfLines={stack ? undefined : 1}

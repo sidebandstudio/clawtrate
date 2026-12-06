@@ -333,6 +333,10 @@ describe("the search screen", () => {
     const hint = one(renderer, "search-empty");
     expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
     expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
+    const visibleResults = renderer.root.find(
+      (node) => String(node.type) === "KeyboardAvoidingView",
+    );
+    expect(visibleResults.props).toMatchObject({ behavior: "padding", enabled: true });
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
   });
