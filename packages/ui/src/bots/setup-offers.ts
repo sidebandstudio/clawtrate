@@ -30,7 +30,7 @@ type Offer = { bot: string; job: string; id?: string; made?: number };
 type OfferBot = Pick<Bot, "id" | "createdAt">;
 const sameBot = (offer: Offer, bot: OfferBot) =>
   offer.bot === bot.id && offer.made === bot.createdAt;
-/** Where an ask stands while the app runs: going, or refused (the offer is kept again then). */
+/** Where an ask stands while the app runs: going, or refused (the offer is still kept then). */
 type Asking = "sending" | "failed";
 export type OfferState = "offered" | Asking;
 
