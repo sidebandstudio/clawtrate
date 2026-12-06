@@ -3095,6 +3095,10 @@ export class Installer {
         return "profile";
       owner = file.stat;
     }
+    const program = removing ? own.programIdentity : removalIdentity(dir!);
+    const profileId = removing ? own.profileIdentity : removalIdentity(profile!);
+    // Before anything is written or run: the removal deletes, and a stopped one is taken up, by these.
+    if (!removing && (program === null || profileId === null)) return "unreadable";
     const written = await this.writtenService(own.port);
     if (written === "unreadable") return written;
     if (written === "other") return "service";
@@ -3110,10 +3114,10 @@ export class Installer {
       port: own.port,
       removing,
       dir,
-      program: removing ? own.programIdentity : removalIdentity(dir!),
+      program,
       profile,
       owner,
-      profileId: removing ? own.profileIdentity : removalIdentity(profile!),
+      profileId,
       service: written === "ours",
     };
   }
@@ -3239,7 +3243,8 @@ export class Installer {
         if (owned.dir) failure = (await this.removeProfile(id, owned.profileId)) ? null : "profile";
         else if ((await presence(place.stateDir)) !== "absent") failure = "data";
       // Kept now: a profile an earlier removal set aside to delete goes back where it was.
-      if (!failure && keepData) await this.profileBack(id, owned.profileId);
+      if (!failure && keepData && !(await this.profileBack(id, owned.profileId)))
+        failure = "restore";
     }
     if (!failure) {
       progress(2);
@@ -3302,13 +3307,20 @@ export class Installer {
     return (await presence(stateDir)) === "absent" && (await presence(aside)) === "absent";
   }
 
-  /** The profile an earlier removal set aside, put back while its place is free and it is the one. */
-  private async profileBack(id: string, expected: string | null): Promise<void> {
+  /**
+   * The profile an earlier removal set aside, put back while its place is free and it is the one.
+   * Resolves false while it is still set aside, or that can't be read.
+   */
+  private async profileBack(id: string, expected: string | null): Promise<boolean> {
     const aside = this.profileAside(id);
-    const held = await lstat(aside).catch(() => null);
-    if (!held?.isDirectory() || !isRecorded(held, expected)) return;
+    const held = await lstat(aside).catch((error: unknown) =>
+      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
+    );
+    if (held === "unreadable") return false;
+    if (!held?.isDirectory() || !isRecorded(held, expected)) return true;
     if ((await presence(this.options.place.stateDir)) === "absent")
       await rename(aside, this.options.place.stateDir).catch(() => {});
+    return (await presence(aside)) === "absent";
   }
 
   /**
@@ -3325,7 +3337,7 @@ export class Installer {
     const held = await lstat(aside).catch((error: unknown) =>
       errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
     );
-    if (held === "unreadable" || (dir && program === null)) return "program";
+    if (held === "unreadable") return "program";
     if (held && (!held.isDirectory() || !isRecorded(held, program))) return "aside";
     if (dir) {
       try {

@@ -57,6 +57,8 @@ const FAILED: Record<RemovalFailure, string> = {
   aside:
     "Where Clawtrate sets the program aside to delete it, there is a folder it can't prove is the program. Clawtrate left it alone.",
   data: "OpenClaw's program is already removed, so its uninstall can't delete the gateway's settings, bots and conversations.",
+  restore:
+    "Clawtrate couldn't put the .openclaw-clawtrate folder back. It is in your home folder, under a name that starts with .openclaw-clawtrate-removing.",
 };
 
 const ITEM: Record<RemovalItem, string> = {
@@ -158,7 +160,6 @@ function ForgetAgain({ url }: { url: string }) {
       <button
         type="button"
         className="button"
-        data-variant="quiet"
         data-size="sm"
         aria-label="Forget this gateway"
         onClick={() => void forget(url).then(setForgotten)}

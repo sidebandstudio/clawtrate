@@ -55,7 +55,8 @@ vi.mock("node:fs/promises", async (original) => {
       between.rm?.(String(args[0]));
       return real.rm(...args);
     },
-    rename: (...args: Parameters<typeof real.rename>) => {
+    // A failed move rejects, as the real one does.
+    rename: async (...args: Parameters<typeof real.rename>) => {
       between.rename?.(String(args[0]));
       return real.rename(...args);
     },
@@ -253,11 +254,9 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(json(stand.place.recordFile).stage).toBe("removing");
   });
 
-  it("F-514: a profile set aside by a removal that stopped there goes back when the next one keeps it", async () => {
-    const stand = await installed();
-    const notes = workspace(stand);
+  /** A removal without Keep that stops with the profile set aside, not yet deleted. */
+  const stopSetAside = async (stand: StandIn) => {
     between.rm = (path) => {
-      // The app stops here, with the profile set aside and not yet deleted.
       if (path.includes(".openclaw-clawtrate-removing-")) throw new Error("stopped");
     };
     await expect(installer(stand).remove(recordId(stand), false, () => {})).rejects.toThrow(
@@ -265,10 +264,37 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     );
     between.rm = null;
     expect(existsSync(stand.place.stateDir)).toBe(false);
+  };
+
+  it("F-514: a profile set aside by a removal that stopped there goes back when the next one keeps it", async () => {
+    const stand = await installed();
+    const notes = workspace(stand);
+    await stopSetAside(stand);
     const { outcome } = await remove(stand, true);
     expect(outcome).toMatchObject({ phase: "done", failure: null });
     expect(states(outcome).profile).toBe("left");
     expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
+  });
+
+  it("F-514: a kept profile that can't be put back keeps the record, and the next Keep puts it back", async () => {
+    const stand = await installed();
+    const notes = workspace(stand);
+    await stopSetAside(stand);
+    between.rename = (from) => {
+      if (from.includes(".openclaw-clawtrate-removing-"))
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    const blocked = (await remove(stand, true)).outcome;
+    between.rename = null;
+    expect(blocked).toMatchObject({ phase: "failed", failure: "restore" });
+    expect(states(blocked)).toMatchObject({ profile: "left", program: "left", record: "left" });
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+    expect(existsSync(stand.place.stateDir)).toBe(false);
+
+    const { outcome } = await remove(stand, true);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
+    expect(existsSync(stand.place.recordFile)).toBe(false);
   });
 
   it("F-514: a record write stopped before it was put in place leaves its file, and the next removal goes ahead", async () => {
@@ -486,19 +512,26 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(json(stand.place.recordFile).stage).toBe("removing");
   });
 
-  it("F-514: where the computer reports no birth time, no folder is deleted and the record stays", async () => {
+  it("F-514: where the computer reports no birth time, the removal refuses before anything changes", async () => {
     for (const keepData of [false, true]) {
       const stand = await installed();
-      const notes = workspace(stand);
       between.lstat = (_path, stat) => {
         stat.birthtimeMs = 0;
       };
-      const { outcome } = await remove(stand, keepData);
+      const before = inventory(stand.root);
+      const { outcome, steps } = await remove(stand, keepData);
       between.lstat = null;
-      expect(outcome).toMatchObject({ phase: "failed", failure: keepData ? "program" : "profile" });
-      expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
-      expect(existsSync(stand.place.programDir)).toBe(true);
-      expect(json(stand.place.recordFile).stage).toBe("removing");
+      expect(outcome).toEqual({
+        phase: "refused",
+        refusal: "unreadable",
+        failure: null,
+        report: [],
+        port: null,
+      });
+      expect(steps).toEqual([]);
+      expect(inventory(stand.root)).toBe(before);
+      expect(uninstalls(stand)).toEqual([]);
+      expect(json(stand.place.recordFile).stage).toBe("installed");
     }
   });
 

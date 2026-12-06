@@ -4,7 +4,8 @@
 // folder, and Try again finishes it; `unfinished` is an earlier removal that stopped part way after
 // the program went, so a press without Keep can't delete the data, and Finish removing finishes;
 // `profile` can't delete the profile's folder without Keep; `gateway` removes it but can't forget
-// the gateway, and the report's Forget does.
+// the gateway, and the report's Forget does; `restore` is an earlier removal that stopped with the
+// profile's folder set aside, which Keep can't put back until Try again.
 // Every value is made up.
 
 import {
@@ -16,7 +17,16 @@ import {
   type SetupRemoval,
 } from "@clawtrate/core";
 
-const PARAMS = ["ok", "refused", "lock", "logs", "unfinished", "profile", "gateway"] as const;
+const PARAMS = [
+  "ok",
+  "refused",
+  "lock",
+  "logs",
+  "unfinished",
+  "profile",
+  "gateway",
+  "restore",
+] as const;
 export type RemovalParam = (typeof PARAMS)[number];
 
 export function removalParam(params: URLSearchParams): RemovalParam | null {
@@ -43,7 +53,7 @@ export function removalFixture(
         ? null
         : {
             version: INSTALL_OPENCLAW_VERSION,
-            unfinished: param === "unfinished",
+            unfinished: param === "unfinished" || param === "restore",
             profileLeft: param === "unfinished",
           },
     /** Answers the removal's commands; false for any other. */
@@ -85,6 +95,22 @@ export function removalFixture(
             report: [
               { item: "service", state: "removed" },
               { item: "service-file", state: "trash" },
+              { item: "profile", state: "left" },
+              { item: "program", state: "left" },
+              { item: "record", state: "left" },
+            ],
+          }),
+        );
+        return true;
+      }
+      if (param === "restore" && keepData && presses === 1) {
+        later(300, () =>
+          publish({
+            ...at(1),
+            phase: "failed",
+            failure: "restore",
+            report: [
+              { item: "service", state: "removed" },
               { item: "profile", state: "left" },
               { item: "program", state: "left" },
               { item: "record", state: "left" },
@@ -138,7 +164,11 @@ export function removalFixture(
             { item: "service-file", state: "trash" },
             {
               item: "profile",
-              state: !keepData ? "removed" : param === "unfinished" ? "left" : "kept",
+              state: !keepData
+                ? "removed"
+                : param === "unfinished" || param === "restore"
+                  ? "left"
+                  : "kept",
             },
             { item: "program", state: "removed" },
             { item: "record", state: "removed" },

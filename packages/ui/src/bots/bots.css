@@ -1366,6 +1366,20 @@ button.b-open > .icon {
   margin-right: -10px;
 }
 
+/* A filled button keeps its whole pill inside the value's clip: the label beside it wraps instead. */
+.facts dd.b-label-value > .button:not([data-variant="quiet"]) {
+  margin-right: 0;
+}
+
+.facts dd.b-label-value:has(> .button:not([data-variant="quiet"])) {
+  flex: none;
+}
+
+.facts > div:has(> dd.b-label-value > .button:not([data-variant="quiet"])) > dt {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .facts > .b-edit-row {
   flex-wrap: wrap;
 }
