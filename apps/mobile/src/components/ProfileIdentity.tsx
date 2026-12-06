@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
@@ -254,8 +254,8 @@ function Editor({
         if (!pending.current) close();
       }}
     >
-      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-        <View style={{ padding: S["space-3"], gap: S["space-2"] }}>
+      <ScreenFrame style={{ flex: 1, backgroundColor: c.bg }}>
+        <ClockRow style={{ padding: S["space-3"], gap: S["space-2"] }}>
           {stackTitle && title}
           <View
             style={{
@@ -283,7 +283,7 @@ function Editor({
               onPress={() => void save()}
             />
           </View>
-        </View>
+        </ClockRow>
         {problem && (
           <Txt
             accessibilityRole="alert"
@@ -356,7 +356,7 @@ function Editor({
             </>
           )}
         </ScrollView>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

@@ -9,7 +9,7 @@ import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CloseIcon } from "../components/icons.tsx";
 import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
@@ -102,8 +102,8 @@ export function SelectText({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
+      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+        <ClockRow
           style={{
             flexDirection: "row",
             alignItems: "center",
@@ -117,7 +117,7 @@ export function SelectText({
           <RoundButton label={W.done} onPress={onClose} testID="select-text-done">
             <CloseIcon color={c.text} />
           </RoundButton>
-        </View>
+        </ClockRow>
         {result === null ? (
           <Txt
             testID="select-reading"
@@ -198,7 +198,7 @@ export function SelectText({
             />
           </View>
         )}
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

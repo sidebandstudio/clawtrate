@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
@@ -44,7 +44,6 @@ type Detail =
   | { kind: "memory"; path: string }
   | { kind: "skill"; key: string };
 
-const edges = ["top", "left", "right", "bottom"] as const;
 const gap = S["space-3"];
 
 function Header({
@@ -59,12 +58,12 @@ function Header({
   active?: boolean;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
+    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
       <BackButton label={back} onPress={onBack} />
       <View style={{ flex: 1 }}>
         <Title text={title} active={active} />
       </View>
-    </View>
+    </ClockRow>
   );
 }
 
@@ -380,8 +379,8 @@ export function BotProfile({
           preview={preview}
           onPreview={onPreview}
         >
-          <SafeAreaView
-            edges={edges}
+          <ScreenFrame
+            pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
           >
@@ -603,19 +602,19 @@ export function BotProfile({
                 </>
               )}
             </ScrollView>
-          </SafeAreaView>
+          </ScreenFrame>
         </SwipeBack>
       </BackLayer>
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
-          <SafeAreaView
-            edges={edges}
+          <ScreenFrame
+            pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
           >
-            <View style={{ padding: gap, alignItems: "flex-start" }}>
+            <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
               <BackButton label="Back to profile" onPress={close} />
-            </View>
+            </ClockRow>
             <ScrollView key={detailTitle} contentContainerStyle={content}>
               <Title text={detailTitle} active={visible} />
               {at === null ? (
@@ -679,7 +678,7 @@ export function BotProfile({
                 </>
               )}
             </ScrollView>
-          </SafeAreaView>
+          </ScreenFrame>
         </SwipeBack>
       )}
     </View>
@@ -706,7 +705,10 @@ export function ProfileUsage({
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
-      <SafeAreaView style={{ backgroundColor: c.bg, flex: 1 }} edges={edges}>
+      <ScreenFrame
+        style={{ backgroundColor: c.bg, flex: 1 }}
+        pane={left > 0 ? "detail" : undefined}
+      >
         <Header title="Usage" back="Back to profile" onBack={onBack} />
         <Usage
           state={state}
@@ -720,7 +722,7 @@ export function ProfileUsage({
           onPeriod={setPeriod}
           onBot={() => {}}
         />
-      </SafeAreaView>
+      </ScreenFrame>
     </SwipeBack>
   );
 }

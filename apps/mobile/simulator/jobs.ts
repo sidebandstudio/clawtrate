@@ -134,6 +134,7 @@ export const PAIRING = "F-002 F-003 F-009:";
  * pairing check pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
+  "F-622: the iPhone screen frame", // opens setup before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
   "F-662:", // pairs with write to check activity and a pending question

@@ -607,6 +607,7 @@ function Screens({
       </View>
       {paneSearching && (
         <Search
+          besideChat
           state={state}
           kept={keptBot}
           now={now}
@@ -814,7 +815,7 @@ function Screens({
                 ? { backLabel: `Back to ${beneathBot.name}` }
                 : {})}
       />
-    ) : show.chat === "none" ? (
+    ) : show.chat === "none" && show.list !== "search" ? (
       <NoChat />
     ) : null;
   const chatStyle: ViewStyle = {
@@ -831,15 +832,14 @@ function Screens({
         search && (
           <BackLayer
             key="search"
-            style={place("list")}
+            style={StyleSheet.absoluteFill}
             shown={show.list === "search" && !conversations}
             reveal={revealOf("search")}
           >
             <SwipeBack
               page="search"
-              left={listLeft}
               onBack={show.list === "search" ? closeSearch : undefined}
-              preview={home}
+              preview={<View style={place("list")}>{home}</View>}
             >
               {search}
             </SwipeBack>

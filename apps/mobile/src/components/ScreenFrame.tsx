@@ -1,0 +1,104 @@
+import { createContext, useContext, type ComponentProps } from "react";
+import { View, type ViewProps } from "react-native";
+import { SafeAreaView, useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
+import { panes } from "../presentation/panes.ts";
+import { VerticalBarHost } from "./VerticalBar.tsx";
+
+export type ScreenPane = "list" | "detail";
+
+const Frame = createContext({ margin: 0, clockWidth: undefined as number | undefined });
+
+/** Window measurements are read once, alongside the native rail's shape. */
+export function useScreenInsets() {
+  return useSafeAreaInsets();
+}
+
+export function useScreenBottomInset() {
+  return useContext(VerticalBarHost)?.insets?.bottom ?? 0;
+}
+
+type FrameProps = Omit<
+  ComponentProps<typeof SafeAreaView>,
+  "edges" | "mode" | "cornerAdaptation"
+> & {
+  /** The screen or the split it belongs to supplies controls to the system rail. */
+  rail?: boolean | undefined;
+  pane?: ScreenPane | undefined;
+  top?: boolean | undefined;
+  bottom?: boolean | undefined;
+  /** Use ScreenContent around the content when decoration and content share a scroll view. */
+  edgeToEdge?: boolean | undefined;
+};
+
+export function ScreenFrame({
+  rail = false,
+  pane,
+  top = true,
+  bottom = true,
+  edgeToEdge = false,
+  style,
+  children,
+  ...props
+}: FrameProps) {
+  const host = useContext(VerticalBarHost);
+  const shape = host?.shape;
+  const insets = host?.insets ?? shape?.safeArea;
+  const edges: Edge[] = [];
+  if (top) edges.push("top");
+  if (bottom) edges.push("bottom");
+  const left = pane !== "detail";
+  const right = pane !== "list";
+  const leftInset = left ? (insets?.left ?? 0) : 0;
+  const rightInset = right ? (insets?.right ?? 0) : 0;
+  const bar = shape?.verticalBarEdge;
+  const clockInset = bar === "left" ? leftInset : bar === "right" ? rightInset : 0;
+  const useNativeSides = rail || (!edgeToEdge && clockInset === 0 && leftInset === rightInset);
+  const margin = useNativeSides
+    ? 0
+    : Math.max(bar === "left" ? 0 : leftInset, bar === "right" ? 0 : rightInset);
+  const split = pane && shape ? panes(shape) : null;
+  const width =
+    split?.kind === "split" ? (pane === "list" ? split.list : split.chat).width : shape?.width;
+  const clockWidth =
+    !rail && clockInset > 0 && width
+      ? Math.max(0, width - 2 * Math.max(clockInset, margin))
+      : undefined;
+  if (useNativeSides) {
+    if (left) edges.push("left");
+    if (right) edges.push("right");
+  }
+  return (
+    <SafeAreaView
+      {...props}
+      edges={edges}
+      style={
+        margin > 0 && !edgeToEdge
+          ? [style ?? { flex: 1 }, { paddingHorizontal: margin }]
+          : (style ?? { flex: 1 })
+      }
+    >
+      <Frame.Provider value={{ margin, clockWidth }}>{children}</Frame.Provider>
+    </SafeAreaView>
+  );
+}
+
+/** Inset the content while leaving siblings such as the creature row at full width. */
+export function ScreenContent({ style, ...props }: ViewProps) {
+  const { margin } = useContext(Frame);
+  return <View {...props} style={margin > 0 ? [style, { marginHorizontal: margin }] : style} />;
+}
+
+/** Keep a row at the height of the clock and connection mark centred as it gets narrower. */
+export function ClockRow({ style, ...props }: ViewProps) {
+  const { clockWidth } = useContext(Frame);
+  return (
+    <View
+      {...props}
+      style={
+        clockWidth === undefined
+          ? style
+          : [style, { width: "100%", maxWidth: clockWidth, alignSelf: "center" }]
+      }
+    />
+  );
+}

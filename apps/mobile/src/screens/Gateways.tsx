@@ -8,7 +8,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { GatewayNameDialog } from "../components/GatewayNameDialog.tsx";
 import { BackIcon, ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
@@ -119,14 +119,13 @@ export function GatewaysPage({
     );
   };
   return (
-    <SafeAreaView
-      edges={
-        inSettings && !fullScreen ? ["left", "right", "bottom"] : ["top", "left", "right", "bottom"]
-      }
+    <ScreenFrame
+      rail={vertical}
+      top={!inSettings || fullScreen}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onBack}
     >
-      <View
+      <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -146,7 +145,7 @@ export function GatewaysPage({
         <Txt accessibilityRole="header" size={22} weight="strong" style={{ flex: 1 }}>
           Gateways
         </Txt>
-      </View>
+      </ClockRow>
       <ScrollView
         testID="gateways"
         contentContainerStyle={{ gap: S["space-3"], padding: S["space-4"] }}
@@ -285,6 +284,6 @@ export function GatewaysPage({
           }}
         />
       )}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }

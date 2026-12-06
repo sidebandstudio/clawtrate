@@ -6,7 +6,7 @@ import {
 } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { Modal, ScrollView, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { BOT_ACTION_WORDS as W } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -49,13 +49,13 @@ export function BotSectionSheet({
       animationType={reduce ? "none" : "slide"}
       onRequestClose={onCancel}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
           contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
         >
-          <View
+          <ClockRow
             style={{
               flexDirection: "row",
               alignItems: "center",
@@ -72,7 +72,7 @@ export function BotSectionSheet({
               Move {redact(bot.name)} to
             </Txt>
             <Button label={W.cancel} variant="quiet" onPress={onCancel} />
-          </View>
+          </ClockRow>
           {local && <Txt color="text-faint">{W.deviceOnly}</Txt>}
           {sections
             .filter((s) => s !== current)
@@ -125,7 +125,7 @@ export function BotSectionSheet({
             onPress={create}
           />
         </ScrollView>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

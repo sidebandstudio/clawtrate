@@ -43,7 +43,7 @@ import {
   View,
   type Text,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
 import { Access } from "../components/Access.tsx";
@@ -419,7 +419,7 @@ export function Settings({
     titleId?: string,
     heading?: ReactNode,
   ) => (
-    <View
+    <ClockRow
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -438,14 +438,16 @@ export function Settings({
           <CloseIcon color={c.text} />
         </RoundButton>
       )}
-    </View>
+    </ClockRow>
   );
   const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
-  const outerEdges = fullScreen
-    ? (["top", "bottom", "left", "right"] as const)
-    : (["bottom", "left", "right"] as const);
   const settingsPage = (
-    <SafeAreaView edges={split ? ["top", "bottom", "left"] : outerEdges} style={{ flex: 1 }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={split ? "list" : undefined}
+      top={fullScreen || !!split}
+      style={{ flex: 1 }}
+    >
       {header(W.title, vertical, undefined, !split)}
       <ScrollView
         testID="settings"
@@ -558,10 +560,15 @@ export function Settings({
           </Txt>
         </View>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const usagePage = (selection: NonNullable<typeof usage>, preview?: UsageSnapshot) => (
-    <SafeAreaView edges={split ? ["top", "bottom", "right"] : outerEdges} style={{ flex: 1 }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={split ? "detail" : undefined}
+      top={fullScreen || !!split}
+      style={{ flex: 1 }}
+    >
       {header(USAGE_TITLE, vertical, {
         label: selection.botId === null ? W.title : USAGE_TITLE,
         id: "usage-back",
@@ -577,7 +584,7 @@ export function Settings({
         onPeriod={(period) => setUsage({ ...selection, period })}
         onBot={(botId, botName, overview) => setUsage({ ...selection, botId, botName, overview })}
       />
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const detail =
     page &&
@@ -589,7 +596,7 @@ export function Settings({
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
     }[page];
   const gatewayPage = (heading?: ReactNode) => (
-    <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
+    <ScreenFrame rail={vertical} top={fullScreen} style={{ flex: 1 }}>
       {header(
         W.gateway,
         leftPageUsesBar,
@@ -604,7 +611,7 @@ export function Settings({
         onForget={onForget}
         busy={busy}
       />
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const backAction = usage
     ? barBack(usage.botId === null ? W.title : USAGE_TITLE, backFromUsage, "usage-back")
@@ -685,7 +692,7 @@ export function Settings({
                 />,
               )
             ) : (
-              <SafeAreaView edges={outerEdges} style={{ flex: 1 }}>
+              <ScreenFrame rail={vertical} top={fullScreen} style={{ flex: 1 }}>
                 {header(
                   detail.title,
                   leftPageUsesBar,
@@ -757,7 +764,7 @@ export function Settings({
                     )}
                   </ScrollView>
                 )}
-              </SafeAreaView>
+              </ScreenFrame>
             )}
           </SwipeBack>
         )}

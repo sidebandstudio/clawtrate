@@ -1,7 +1,7 @@
 import { cleanGatewayName, MAX_GATEWAY_NAME_CHARS } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Modal, ScrollView, TextInput } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { Button, Txt } from "./ui.tsx";
 
@@ -46,24 +46,26 @@ export function GatewayNameDialog({
   };
   return (
     <Modal visible presentationStyle="pageSheet" onRequestClose={close}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+      <ScreenFrame style={{ flex: 1, backgroundColor: c.bg }}>
         <ScrollView
           automaticallyAdjustKeyboardInsets
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
           onAccessibilityEscape={close}
         >
-          <Txt accessibilityRole="header" size={22} weight="strong">
-            Rename gateway
-          </Txt>
-          <Txt
-            selectable
-            size={S["text-sm"]}
-            style={{ fontFamily: FONTS.mono }}
-            testID="gateway-name-address"
-          >
-            {address}
-          </Txt>
+          <ClockRow style={{ gap: S["space-3"] }}>
+            <Txt accessibilityRole="header" size={22} weight="strong">
+              Rename gateway
+            </Txt>
+            <Txt
+              selectable
+              size={S["text-sm"]}
+              style={{ fontFamily: FONTS.mono }}
+              testID="gateway-name-address"
+            >
+              {address}
+            </Txt>
+          </ClockRow>
           <Txt color="text-muted">
             The name stays on this iPhone. Leave it empty to show the address.
           </Txt>
@@ -112,7 +114,7 @@ export function GatewayNameDialog({
           />
           <Button label="Cancel" variant="quiet" large onPress={close} />
         </ScrollView>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

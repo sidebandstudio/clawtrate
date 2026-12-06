@@ -83,7 +83,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
@@ -1782,11 +1782,12 @@ export function Chat({
     </View>
   );
   const conversation = (
-    <SafeAreaView
+    <ScreenFrame
+      rail={vertical}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}
       importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
-      edges={["top", "bottom", "left", "right"]}
+
       style={{ flex: 1, backgroundColor: c.bg }}
     >
       <View
@@ -2087,7 +2088,7 @@ export function Chat({
       )}
       {actions.sheet}
       {actions.renderThread(shownRows)}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 
   return (

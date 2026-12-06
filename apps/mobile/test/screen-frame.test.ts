@@ -1,0 +1,73 @@
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { expect, it, vi } from "vitest";
+import { ClockRow, ScreenContent, ScreenFrame } from "../src/components/ScreenFrame.tsx";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
+
+vi.mock("react-native", () => ({ View: "View" }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const duo: WindowShape = {
+  width: 466,
+  height: 678,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+  regions: [],
+};
+
+it.each(["left", "right"] as const)(
+  "F-622: a %s system rail without controls narrows only the clock row",
+  async (edge) => {
+    const shape: WindowShape = {
+      ...duo,
+      verticalBarEdge: edge,
+      safeArea: {
+        ...duo.safeArea,
+        left: edge === "left" ? 84 : 8,
+        right: edge === "right" ? 84 : 8,
+      },
+    };
+    let screen!: ReactTestRenderer;
+    const frame = (rail: boolean, edgeToEdge = false) =>
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape, BarView: () => null } },
+        createElement(
+          ScreenFrame,
+          { rail, edgeToEdge },
+          createElement(
+            ScreenContent,
+            { testID: "body" },
+            createElement(ClockRow, { testID: "heading" }),
+          ),
+        ),
+      );
+    const native = (type: string, id?: string) =>
+      screen.root.find((node) => String(node.type) === type && node.props.testID === id);
+    await act(async () => {
+      screen = create(frame(false));
+    });
+    expect(native("SafeAreaView").props).toMatchObject({
+      edges: ["top", "bottom"],
+      style: [{ flex: 1 }, { paddingHorizontal: 8 }],
+    });
+    expect(native("View", "heading").props.style).toContainEqual({
+      width: "100%",
+      maxWidth: 298,
+      alignSelf: "center",
+    });
+    await act(async () => screen.update(frame(false, true)));
+    expect(native("SafeAreaView").props.style).toEqual({ flex: 1 });
+    expect(native("View", "body").props.style).toContainEqual({ marginHorizontal: 8 });
+    await act(async () => screen.update(frame(true)));
+    expect(native("SafeAreaView").props.edges).toEqual(["top", "bottom", "left", "right"]);
+    expect(native("View", "heading").props.style).toBeUndefined();
+    await act(async () => screen.unmount());
+  },
+);

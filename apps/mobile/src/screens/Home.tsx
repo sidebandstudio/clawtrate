@@ -20,7 +20,7 @@ import {
   View,
   type FlatListProps,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
@@ -414,7 +414,7 @@ export function Home({
   );
   if (actions.orderEditor) return actions.orderEditor;
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame rail={vertical} bottom={false} style={{ flex: 1, backgroundColor: c.bg }}>
       {vertical && (
         <VerticalBar
           actions={[
@@ -606,6 +606,6 @@ export function Home({
         }
       />
       {actions.sectionSheet}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }

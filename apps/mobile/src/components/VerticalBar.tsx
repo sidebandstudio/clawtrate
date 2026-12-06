@@ -12,6 +12,7 @@ export type BarProps = ViewProps & {
 
 export const VerticalBarHost = createContext<{
   shape: WindowShape | null;
+  insets?: WindowShape["safeArea"];
   BarView: ComponentType<BarProps>;
 } | null>(null);
 

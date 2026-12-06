@@ -39,7 +39,7 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
 import {
@@ -835,8 +835,8 @@ function RenameSheet({
       presentationStyle="pageSheet"
       onRequestClose={onCancel}
     >
-      <SafeAreaView edges={["bottom", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-        <View
+      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+        <ClockRow
           testID="rename-header"
           style={{
             flexDirection: "row",
@@ -864,7 +864,7 @@ function RenameSheet({
             style={{ minHeight: TOUCH.taskRow }}
             onPress={save}
           />
-        </View>
+        </ClockRow>
         <View testID="rename-sheet" style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-faint">
             {W.name}
@@ -912,7 +912,7 @@ function RenameSheet({
             </Txt>
           )}
         </View>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

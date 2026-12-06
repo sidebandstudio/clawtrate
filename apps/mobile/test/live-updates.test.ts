@@ -96,7 +96,10 @@ vi.mock("react", async (load) => {
     useLayoutEffect: (effect: () => void) => effect(),
   };
 });
-vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
+vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
+  ...(await load<typeof import("../src/components/VerticalBar.tsx")>()),
+  useVerticalBar: () => false,
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./animated-native.ts")).animatedNative(),
   AccessibilityInfo: {

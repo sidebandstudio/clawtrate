@@ -9620,6 +9620,145 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-622: the iPhone screen frame centers Search and gives its body the whole display", async () => {
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const take = async (name: string) => {
+      if (!pictures) return;
+      await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
+      if (!canUnfold) return;
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await pause(1200);
+          await shoot(`frame-${name}-${posture}`, "dark");
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    };
+    const open = async (name: string, flow: Step[]) => {
+      await steps(`frame-${name}`, flow);
+      await take(name);
+    };
+    if (canUnfold) await duoPosture("folded");
+    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+    try {
+      launch({ fresh: true, devGateway: gateway });
+      const welcome = { id: "welcome" };
+      await open("welcome", [waitFor(welcome)]);
+      await open("paste-code", [
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+      ]);
+      await open("address", [
+        tap({ id: "setup-code-back" }),
+        waitFor(welcome),
+        tap({ id: "connect-a-gateway" }),
+        waitFor({ id: "address-field" }),
+      ]);
+      const front = await protectedFront(Number(new URL(env.gateway).port));
+      onTestFinished(() => front.close());
+      await open("pairing", [
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await steps("frame-search", [
+        waitFor({ id: "home" }, 120_000),
+        tap({ id: "search-button" }),
+        waitFor({ id: "search-field" }),
+        { pressKey: "Enter" },
+      ]);
+      const boxes = await layout();
+      const body = boxes.get("search-results")?.[0];
+      const row = boxes.get("search-controls")?.[0];
+      expect(body).toBeDefined();
+      expect(row).toBeDefined();
+      const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+      expect(shape).toBeDefined();
+      for (const box of [body!, row!])
+        expect(Math.abs(box.x1 + box.x2 - shape.width)).toBeLessThanOrEqual(2);
+      const rail = shape.bar === "none" ? 0 : shape.safe[shape.bar];
+      if (rail > 0) {
+        expect(row!.x1).toBeGreaterThanOrEqual(rail - 2);
+        expect(body!.x1).toBeLessThan(row!.x1);
+      }
+      await take("search");
+
+      // With screenshots enabled, visit the other pages and sheets that use the frame.
+      if (!pictures) return;
+      await open("gateways", [tap({ id: "search-cancel" }), ...openSavedGateways]);
+      await open("gateway-name", [
+        tap({ id: "saved-gateway-0" }),
+        tap(lit("Rename gateway…")),
+        waitFor({ id: "gateway-name-field" }),
+      ]);
+      await open("add-gateway", [
+        tap("Cancel"),
+        waitFor({ id: "gateways" }),
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+      ]);
+      await steps("frame-return-home", [
+        tap({ id: "add-gateway-back" }),
+        waitFor({ id: "gateways" }),
+        tap({ id: "gateways-back" }),
+        waitFor({ id: "home" }, 120_000),
+      ]);
+      await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
+      await open("bot-order", [
+        tap({ id: "new-bot-close" }),
+        tap({ id: "home-sort" }),
+        tap("Edit order"),
+        waitFor({ id: "order-editor" }),
+      ]);
+      await open("bot-section", [
+        tap("Cancel"),
+        waitFor({ id: "bot-pip" }),
+        { longPressOn: { id: "bot-pip" } },
+        tap(lit("Move to…")),
+        waitFor({ id: "section-name" }),
+      ]);
+      await open("bot-tasks", [
+        tap("Cancel"),
+        ...openBotTasks("pip"),
+        waitFor({ id: "bot-tasks-pip" }),
+      ]);
+      await open("new-task", [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })]);
+      await open("bot-profile", [
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "bot-name" }),
+        waitFor({ id: "bot-profile" }),
+      ]);
+      await open("profile-detail", [
+        scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
+        tap({ id: "profile-AGENTS.md" }),
+        waitFor({ id: "profile-detail" }),
+      ]);
+      await open("routines", [
+        tap({ id: "back", text: "Back to profile" }),
+        tap({ id: "back", text: lit("Back to Pip's tasks") }),
+        scrollTo({ id: "bot-routines" }, "DOWN"),
+        tap({ id: "bot-routines" }),
+        waitFor({ id: "routines-screen" }),
+      ]);
+      await open("task-info", [
+        tap({ id: "back" }),
+        tap({ id: "back" }),
+        waitFor({ id: "chat-more" }),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }),
+      ]);
+    } finally {
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+    }
+  });
+
   it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
     const entry = { id: "try-sample-bots", text: "Try sample bots" };
     const hint = lit("Made-up bots to look around with. No gateway needed.");

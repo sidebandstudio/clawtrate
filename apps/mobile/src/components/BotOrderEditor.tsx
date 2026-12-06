@@ -1,7 +1,7 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { botActionWords, BOT_ACTION_WORDS, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -58,12 +58,12 @@ export function BotOrderEditor({
     onDone(changes);
   };
   return (
-    <SafeAreaView
+    <ScreenFrame
       testID="order-editor"
       onAccessibilityEscape={onCancel}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View
+      <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -77,7 +77,7 @@ export function BotOrderEditor({
           Edit order
         </Txt>
         <Button testID="order-done" label="Done" variant="primary" onPress={done} />
-      </View>
+      </ClockRow>
       <ScrollView
         scrollEnabled={drag === null}
         contentContainerStyle={{ padding: S["space-3"], gap: S["space-4"] }}
@@ -201,6 +201,6 @@ export function BotOrderEditor({
           </View>
         ))}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }

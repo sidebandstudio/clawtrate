@@ -11,7 +11,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, ScrollView, Switch, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   notSentNote,
@@ -136,12 +136,12 @@ export function Routines({
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   const page = (id: string | null, content: ReactNode) => (
-    <SafeAreaView
-      edges={["top", "left", "right", "bottom"]}
+    <ScreenFrame
+      pane={backSwipe?.left ? "detail" : undefined}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
-      <View
+      <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -166,7 +166,7 @@ export function Routines({
           </Txt>
           <Txt color="text-muted">{redact(bot.name)}</Txt>
         </View>
-      </View>
+      </ClockRow>
       <ScrollView
         key={id ?? "list"}
         contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
@@ -187,7 +187,7 @@ export function Routines({
         )}
         {content}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const rows = () => (
     <>
