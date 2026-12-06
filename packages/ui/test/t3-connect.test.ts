@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   T3_ADDRESS_WORDS,
+  T3_CARD_WAITING,
   T3_DESKTOP_ADDRESS_WORDS,
   T3_STATE_WORDS,
   t3Refusal,
@@ -77,6 +78,8 @@ describe("T3 Code in Settings", () => {
           }
     expect(T3_STATE_WORDS.on).toBe("On");
     expect(T3_STATE_WORDS.approving).toBe("On at this gateway for the sign-in");
+    // The desktop card's line stands alone, so it names what is on; the phone's row name already does.
+    expect(T3_CARD_WAITING).toBe("T3 Code is on at this gateway for the sign-in.");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
