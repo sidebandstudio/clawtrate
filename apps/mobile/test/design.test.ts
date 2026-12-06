@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ICON_PATHS } from "../src/components/icon-paths.ts";
-import { COLOR_TOKENS, DARK, LIGHT, SIZE_TOKENS } from "../src/theme/tokens.ts";
+import { SHARED_COLOR_TOKENS, DARK, LIGHT, SIZE_TOKENS } from "../src/theme/tokens.ts";
 import { stacked, themeFor } from "../src/theme/index.ts";
 
 const UI = join(import.meta.dirname, "../../../packages/ui/src");
@@ -18,17 +18,44 @@ function block(selector: string): Record<string, string> {
   );
 }
 
+function luminance(hex: string): number {
+  const channel = (start: number) => {
+    const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+}
+
+function contrast(first: string, second: string): number {
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 describe("the iOS app's design tokens", () => {
   it("are the values of packages/ui/src/styles/tokens.css, light and dark", () => {
     const light = block(':root[data-theme="light"]');
     const dark = block(':root[data-theme="dark"]');
-    for (const token of COLOR_TOKENS) {
+    for (const token of SHARED_COLOR_TOKENS) {
       expect(LIGHT[token], `light --${token}`).toBe(light[token]);
       expect(DARK[token], `dark --${token}`).toBe(dark[token]);
     }
     const sizes = block(":root");
     for (const [token, value] of Object.entries(SIZE_TOKENS))
       expect(`${value}px`, `--${token}`).toBe(sizes[token]);
+  });
+
+  it.each([
+    ["light", LIGHT],
+    ["dark", DARK],
+  ] as const)("keeps ordinary buttons visible on every %s surface", (_scheme, palette) => {
+    const fill = palette["button-fill"];
+    const surfaces = ["bg", "bg-rail", "bg-raised", "bg-bubble", "bg-inset"] as const;
+    for (const surface of surfaces) {
+      expect(contrast(fill, palette[surface]), surface).toBeGreaterThanOrEqual(1.35);
+    }
+    expect(contrast(fill, palette.text), "button label").toBeGreaterThanOrEqual(4.5);
+    expect(contrast(fill, palette["text-muted"]), "reaction count").toBeGreaterThanOrEqual(4.5);
   });
 
   it("defaults to dark and follows the device's appearance when it is known", () => {

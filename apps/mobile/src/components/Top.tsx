@@ -193,7 +193,10 @@ function TitlePill({
       accessibilityLabel={name}
       accessibilityHint={TASK_INFO_HINT}
       onPress={() => onPress()}
-      style={style}
+      style={({ pressed }) => [
+        style,
+        { backgroundColor: c[pressed ? "bg-selected" : "button-fill"] },
+      ]}
     >
       {title}
     </Pressable>

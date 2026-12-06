@@ -215,7 +215,7 @@ export function StatusStrip({
         borderRadius: 999,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
       })}
     >
       {/* Down while closed, up while the message shows under the strip. */}
@@ -232,13 +232,13 @@ export function StatusStrip({
       testID="status-strip-action"
       onPress={() => onAction()}
       hitSlop={ACTION_SLOP}
-      style={{
+      style={({ pressed }) => ({
         minHeight: STRIP_BUTTON_HEIGHT,
         paddingHorizontal: S["space-3"],
         borderRadius: 999,
         justifyContent: "center",
-        backgroundColor: c["bg-bubble"],
-      }}
+        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+      })}
     >
       <Txt size={S["text-sm"]} weight="medium">
         {actionWords}

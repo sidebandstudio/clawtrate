@@ -429,10 +429,34 @@ it("F-017: the bot name leads its preview and time on Home", async () => {
     fontFamily: FONTS.regular,
     color: c["text-muted"],
   });
-  expect(one(drawn, "bot-time-otto").props.style[0]).toMatchObject({
+  const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+  const row = one(drawn, "bot-otto");
+  const line = row.find(
+    (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+  );
+  const fitAt = async (width: number) => {
+    await act(async () => line.props.onLayout(layout(width)));
+    const measurements = line.findAll(
+      (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
+    );
+    expect(measurements).toHaveLength(2);
+    await act(async () => {
+      measurements[0]!.props.onLayout(layout(36));
+      measurements[1]!.props.onLayout(layout(34));
+    });
+  };
+  await fitAt(200);
+  const time = one(drawn, "bot-time-otto");
+  expect(time.props.style[0]).toMatchObject({
     fontSize: S["text-xs"],
     color: c["text-faint"],
   });
+  const words = time.children[0];
+  expect(words).toEqual(expect.any(String));
+  await fitAt(50);
+  expect(all(drawn, "bot-time-otto")).toHaveLength(0);
+  expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
+  expect(row.props.accessibilityLabel).toContain(words);
 });
 
 describe("copying a main task from Home", () => {

@@ -44,7 +44,7 @@ export type BotRow = {
   preview: string;
   unread: boolean;
   state: RunState | null;
-  /** The row's accessible name, as the rail's: "Otto, working, 4 tasks, unread". */
+  /** The full name, label and time, including text that does not fit in the row. */
   spoken: string;
 };
 
@@ -116,12 +116,19 @@ export function botRow(
   const summary = summarize(tasks, seen, null, unreadSeen);
   // No list yet, and none to come until discovery is ready: no count to claim.
   const unknown = known === undefined && state.discovery.status !== "ready";
+  const time = botTime(tasks, summary, now);
+  const spoken = unknown
+    ? [bot.name, bot.theme].filter(Boolean).join(", ")
+    : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+        primary: bot.isDefault,
+        label: bot.theme,
+      });
   return {
     bot,
     name: bot.name,
     label: bot.theme,
     primary: bot.isDefault,
-    time: botTime(tasks, summary, now),
+    time,
     preview:
       unknown && state.discovery.status === "error"
         ? TASKS_FAILED
@@ -130,12 +137,7 @@ export function botRow(
           : botPreview(tasks, summary, state.discovery.status === "loading"),
     unread: summary.unread,
     state: summary.state,
-    spoken: unknown
-      ? bot.name
-      : botLabel(bot, tasksUnderBot(tasks).length, summary, {
-          primary: bot.isDefault,
-          label: bot.theme,
-        }),
+    spoken: time ? `${spoken}, ${time}` : spoken,
   };
 }
 
@@ -255,13 +257,15 @@ export function taskRows(
     const shown = rowTask(task, current);
     const state = taskState(shown, seen, null);
     const unread = isUnread(task, unreadSeen);
+    const time = task.updatedAt === null ? "" : taskTime(shown, now);
+    const spoken = taskLabel(task, state, unread);
     return {
       task,
       title: task.title,
-      time: task.updatedAt === null ? "" : taskTime(shown, now),
+      time,
       state,
       unread,
-      spoken: taskLabel(task, state, unread),
+      spoken: time ? `${spoken}, ${time}` : spoken,
     };
   });
 }
