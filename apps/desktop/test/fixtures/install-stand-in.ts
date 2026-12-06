@@ -283,6 +283,49 @@ case "$1" in
     version="$(cat "$HOME/stand-in-gateway-version" 2>/dev/null || cat "$HOME/stand-in-installed-version")"
     printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"%s","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$version" "$port" "$ok"
     ;;
+  uninstall)
+    # OpenClaw's uninstall for the profile, as it printed on hosted runs. A test's
+    # stand-in-uninstall says how it goes: "fails", "logs-once" (OpenClaw's logs-folder race,
+    # once) or "logs-always"; the race deletes the profile's folder but its logs.
+    shift
+    service=false
+    state=false
+    for arg in "$@"; do
+      case "$arg" in
+        --service) service=true ;;
+        --state) state=true ;;
+        --workspace|--yes|--non-interactive) ;;
+        *) exit 64 ;;
+      esac
+    done
+    how="$(cat "$HOME/stand-in-uninstall" 2>/dev/null)"
+    if [[ "$how" == "fails" ]]; then echo "Gateway uninstall failed: redacted" >&2; exit 1; fi
+    if $service && [[ -e "$SERVICE_FILE" ]]; then
+      if [[ "$PLATFORM" == "darwin" ]]; then
+        echo "Stopped LaunchAgent: gui/501/ai.openclaw.clawtrate"
+        mkdir -p "$HOME/.Trash"
+        mv "$SERVICE_FILE" "$HOME/.Trash/ai.openclaw.clawtrate-1795870323857.plist"
+        echo "Moved LaunchAgent to Trash: $HOME/.Trash/ai.openclaw.clawtrate-1795870323857.plist"
+      else
+        rm -f "$SERVICE_FILE"
+      fi
+      rm -f "$HOME/stand-in-loaded"
+    fi
+    if $state && [[ -d "$HOME/.openclaw-clawtrate" ]]; then
+      if [[ "$how" == "logs-always" || ( "$how" == "logs-once" && ! -e "$HOME/stand-in-logs-raced" ) ]]; then
+        : > "$HOME/stand-in-logs-raced"
+        mkdir -p "$HOME/.openclaw-clawtrate/logs"
+        : > "$HOME/.openclaw-clawtrate/logs/openclaw-clawtrate-2026-12-05.log"
+        find "$HOME/.openclaw-clawtrate" -mindepth 1 -maxdepth 1 ! -name logs -exec rm -rf {} +
+        echo "Failed to remove ~/.openclaw-clawtrate/logs: Error: ENOTEMPTY: directory not empty, rmdir '$HOME/.openclaw-clawtrate/logs'" >&2
+        echo "State cleanup failed: Failed to remove non-preserved OpenClaw state while ownership was held." >&2
+        echo "Workspace cleanup blocked because state cleanup could not safely complete." >&2
+        exit 1
+      fi
+      rm -rf "$HOME/.openclaw-clawtrate"
+      echo "Removed ~/.openclaw-clawtrate"
+    fi
+    ;;
   *) exit 64 ;;
 esac
 `;

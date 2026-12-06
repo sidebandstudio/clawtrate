@@ -29,18 +29,23 @@
 // - then the gateway's status until it answers.
 //
 // Every program is one of the exact commands `commands` builds for this
-// place, started without a shell for any value. The one thing it removes is
-// an attempt whose files it can prove it made, with no service left to use them.
+// place, started without a shell for any value. It removes an attempt whose files it can prove it
+// made, with no service left to use them, and, from Settings, the install it finished, once it
+// proves that install is still its own (`remove`, F-514).
 
 import type {
   InstallAction,
+  InstalledOpenClaw,
   InstallCleanup,
   InstallFailure,
   InstallFailureKind,
   InstallLocation,
   InstallRecovery,
   OnboardClassification,
+  RemovalFailure,
+  RemovalRefusal,
   SetupInstall,
+  SetupRemoval,
 } from "@clawtrate/core";
 import { INSTALL_OPENCLAW_VERSIONS } from "@clawtrate/core";
 import { createHash, randomUUID } from "node:crypto";
@@ -75,6 +80,7 @@ import {
   testLock,
   type HeldLock,
 } from "./attempt-lock.ts";
+import { onlyLogsNotEmpty } from "./uninstall-output.ts";
 
 /**
  * On Linux, a user service is reached through the session's bus: only these two, each of the
@@ -565,6 +571,21 @@ export const QUIET_DISCOVERY_ARGS = [
   ]),
 ];
 
+/**
+ * OpenClaw's own uninstall for the profile (research §6.8): its service always, and its state and
+ * workspace unless they are kept. Never another profile.
+ */
+export function uninstallArgs(keepData: boolean): string[] {
+  return [
+    ...PROFILE_ARGS,
+    "uninstall",
+    "--service",
+    ...(keepData ? [] : ["--state", "--workspace"]),
+    "--yes",
+    "--non-interactive",
+  ];
+}
+
 /** The profile's service, installed on its own, never replacing one (no `--force`). */
 export function serviceInstallArgs(port: number): string[] {
   return [...PROFILE_ARGS, "gateway", "install", "--port", String(port), "--json"];
@@ -654,6 +675,8 @@ export function commands(
       ],
     },
     { program: at.openclaw, args: [...PROFILE_ARGS, "gateway", "status", "--json"] },
+    { program: at.openclaw, args: uninstallArgs(true) },
+    { program: at.openclaw, args: uninstallArgs(false) },
   ];
   if (port !== null) {
     list.push({ program: at.openclaw, args: onboardArgs(port) });
@@ -1110,7 +1133,8 @@ export async function rmdirIfSame(path: string, made: Stats): Promise<boolean> {
   );
 }
 
-type Stage = "installing" | "onboarding" | "onboarded" | "installed";
+/** `removing`: Settings' removal of an install that was `installed` has begun (F-514). */
+type Stage = "installing" | "onboarding" | "onboarded" | "installed" | "removing";
 
 /**
  * Clawtrate's own record of an install (§10): one id, its folders, its
@@ -1186,6 +1210,36 @@ export type InstallRecoveryFound = {
 };
 
 export type InstallSite = "clear" | "leftover" | "exists" | "unreadable";
+
+/** How a removal ended (F-514), with the port of the gateway it removed once it began. */
+export type RemovalOutcome = Pick<SetupRemoval, "refusal" | "failure" | "report"> & {
+  phase: "refused" | "failed" | "done";
+  port: number | null;
+};
+
+/** The install Clawtrate finished here, proved its own before a removal (`Installer.owned`). */
+type OwnedInstall = {
+  id: string;
+  version: string;
+  port: number;
+  /** The record says a removal began and stopped part way: each item may be gone already. */
+  removing: boolean;
+  /** The program folder, or null once a removal took it. */
+  dir: Stats | null;
+  /** The profile's folder and, before a removal, its owner file; null once gone. */
+  profile: Stats | null;
+  owner: Stats | null;
+  /** The profile's service file runs this install. */
+  service: boolean;
+};
+
+/** A port an install's record may name: unprivileged, and never one OpenClaw or a dev gateway uses. */
+const ownPort = (port: unknown): port is number =>
+  typeof port === "number" &&
+  Number.isInteger(port) &&
+  port >= 1024 &&
+  port <= 65535 &&
+  !RESERVED_PORTS.has(port);
 
 export type InstallOptions = {
   place: InstallPlace;
@@ -1413,6 +1467,7 @@ export class Installer {
       if (request.args.includes("onboard")) return "onboard";
       if (request.args.includes("status")) return "status";
       if (same(QUIET_DISCOVERY_ARGS)) return "discovery";
+      if (request.args.includes("uninstall")) return "uninstall";
       if (request.args.includes("install")) return "service-install";
       return "openclaw";
     }
@@ -2240,14 +2295,7 @@ export class Installer {
     if (!proof || proof.staging) return null;
     const record = parsed(proof.record.text);
     const port = record?.port;
-    if (
-      typeof port !== "number" ||
-      !Number.isInteger(port) ||
-      port < 1024 ||
-      port > 65535 ||
-      RESERVED_PORTS.has(port)
-    )
-      return null;
+    if (!ownPort(port)) return null;
     const dir = await lstat(place.stateDir).catch(() => null);
     const owner = await readOwn(this.at.owner);
     if (
@@ -2331,7 +2379,12 @@ export class Installer {
         action: pending.canRemove ? "replace" : "continue",
         version: pending.version,
       };
-    if ((await this.prove("installed")) || (await this.leftoverProgram())) return null;
+    if (
+      (await this.prove("installed")) ||
+      (await this.prove("removing")) ||
+      (await this.leftoverProgram())
+    )
+      return null;
     const locations = [
       ["profile", place.stateDir],
       ["program", place.programDir],
@@ -2881,6 +2934,289 @@ export class Installer {
     }
     publish({ step: 2 });
     return { ok: true };
+  }
+
+  /** Clawtrate's record of an install it finished, or of that install's removal, for this place. */
+  private finished(record: Owned | null) {
+    const { place } = this.options;
+    const own = record ? parsed(record.text) : null;
+    if (
+      !own ||
+      typeof own.id !== "string" ||
+      !ATTEMPT_ID.test(own.id) ||
+      (own.stage !== "installed" && own.stage !== "removing") ||
+      !this.ownVersion(own.version) ||
+      own.profile !== INSTALL_PROFILE ||
+      own.programDir !== place.programDir ||
+      own.stateDir !== place.stateDir ||
+      own.service !== place.service ||
+      !ownPort(own.port)
+    )
+      return null;
+    return {
+      id: own.id,
+      version: own.version,
+      port: own.port,
+      removing: own.stage === "removing",
+      profileIdentity: own.profileIdentity,
+    };
+  }
+
+  /**
+   * The OpenClaw this install finished here, by Clawtrate's record alone (F-514), or null: what
+   * Settings offers to remove. Reads one file. `remove` proves the rest before it changes anything.
+   */
+  async installed(): Promise<InstalledOpenClaw | null> {
+    const own = this.finished(await readOwn(this.options.place.recordFile));
+    return own && { version: own.version, unfinished: own.removing };
+  }
+
+  /**
+   * Proves the install Clawtrate finished here is still its own (§11, F-514), reading files and
+   * asking the service manager only: its record says `installed`; the program folder's record and
+   * the profile's owner file carry the record's id; and the profile's service file runs this
+   * install's program on the recorded port. After a removal that stopped part way (`removing`),
+   * each item may be gone: the profile is proved by the identity the record wrote before anything
+   * went, and the program folder may be gone only once the service is.
+   */
+  private async owned(): Promise<OwnedInstall | RemovalRefusal> {
+    const { place } = this.options;
+    const record = await readOwn(place.recordFile);
+    const own = this.finished(record);
+    if (!own) return (await presence(place.recordFile)) === "unreadable" ? "unreadable" : "record";
+    const { removing } = own;
+    const folder = (path: string) =>
+      lstat(path).then(
+        (stat) => stat,
+        (error: unknown) => (errorCode(error) === "ENOENT" ? null : ("unreadable" as const)),
+      );
+    const dir = await folder(place.programDir);
+    if (dir === "unreadable") return dir;
+    if (dir === null && !removing) return "program";
+    if (dir !== null) {
+      const marker = parsed((await readOwn(this.at.record))?.text ?? "");
+      if (
+        !dir.isDirectory() ||
+        !marker ||
+        Object.keys(marker).sort().join(",") !== "id,profile,version" ||
+        marker.id !== own.id ||
+        marker.version !== own.version ||
+        marker.profile !== INSTALL_PROFILE
+      )
+        return "program";
+    }
+    const profile = await folder(place.stateDir);
+    if (profile === "unreadable") return profile;
+    let owner: Stats | null = null;
+    if (removing) {
+      if (profile && (!profile.isDirectory() || identity(profile) !== own.profileIdentity))
+        return "profile";
+    } else {
+      const file = await readOwn(this.at.owner);
+      if (!profile?.isDirectory() || !file || file.text !== JSON.stringify({ id: own.id }))
+        return "profile";
+      owner = file.stat;
+    }
+    const written = await this.writtenService(own.port);
+    if (written === "unreadable") return written;
+    if (written === "other") return "service";
+    if (written === "absent") {
+      // A job of the profile's loaded with no file of this install's is someone else's.
+      if (!removing) return "service";
+      const loaded = await this.supervisor();
+      if (loaded !== "absent") return loaded === "there" ? "service" : "unreadable";
+    }
+    return {
+      id: own.id,
+      version: own.version,
+      port: own.port,
+      removing,
+      dir,
+      profile,
+      owner,
+      service: written === "ours",
+    };
+  }
+
+  /** Where a removal sets the program folder aside before deleting it: named by the install's id. */
+  private programAside(id: string): string {
+    return join(dirname(this.options.place.programDir), `.openclaw-uninstalling-${id}`);
+  }
+
+  /**
+   * Removes the OpenClaw this install finished (§11, F-514), holding the attempt's lock: proves it
+   * is still Clawtrate's own, records that a removal began, runs OpenClaw's uninstall for the
+   * profile (its one logs-folder failure retried once), removes the program folder, then
+   * Clawtrate's record. A removal that stopped part way is finished by the next. Resolves what is
+   * left, item by item.
+   */
+  async remove(keepData: boolean, progress: (step: number) => void): Promise<RemovalOutcome> {
+    const { place, pins } = this.options;
+    await assertMayInstall(place, pins, {
+      personsApp: this.options.personsApp,
+      accountHome: this.options.accountHome,
+      env: this.options.env ?? process.env,
+    });
+    // Proved first without the lock, whose taking makes its file: a refusal changes nothing.
+    const owned = await this.owned();
+    if (typeof owned === "string") return this.refusedRemoval(owned);
+    const outcome = await this.withLock(() => this.removeHeld(keepData, progress));
+    return outcome === "held" ? this.refusedRemoval("busy") : outcome;
+  }
+
+  private refusedRemoval(refusal: RemovalRefusal): RemovalOutcome {
+    this.log(`removal refused: ${refusal}`);
+    return { phase: "refused", refusal, failure: null, report: [], port: null };
+  }
+
+  private async removeHeld(
+    keepData: boolean,
+    progress: (step: number) => void,
+  ): Promise<RemovalOutcome> {
+    const { place } = this.options;
+    // Proved again under the lock: nothing may have changed since.
+    const owned = await this.owned();
+    if (typeof owned === "string") return this.refusedRemoval(owned);
+    const { id, port } = owned;
+    // Written again under the version its records name, not this build's pin.
+    this.attemptVersion = owned.version;
+    let failure: RemovalFailure | null = null;
+    let trashed = false;
+    if (!owned.removing) {
+      try {
+        // Before anything goes: the next removal proves the profile by this identity.
+        await this.writeStage(id, "removing", port, { dir: owned.profile!, owner: owned.owner! });
+      } catch {
+        failure = "record";
+      }
+    }
+    if (!failure) {
+      progress(1);
+      // Without the program folder there is no uninstall to run; the service is gone by then.
+      if (owned.dir && (owned.service || (!keepData && owned.profile))) {
+        for (let tries = 1; ; tries += 1) {
+          const ran = await this.exec(
+            {
+              program: this.at.openclaw,
+              args: uninstallArgs(keepData),
+              env: this.env(),
+              cwd: place.home,
+              timeoutMs: 3 * 60_000,
+              maxBytes: 1024 * 1024,
+              withStderr: true,
+            },
+            port,
+          );
+          trashed ||= /^\s*Moved LaunchAgent to Trash: /m.test(ran.stdout);
+          if (ok(ran)) break;
+          const ended = !ran.timedOut && !ran.tooLarge && !ran.failed && !ran.lingering;
+          if (
+            tries === 1 &&
+            ended &&
+            ran.exitCode === 1 &&
+            onlyLogsNotEmpty(ran.stdout, place.stateDir, INSTALL_PROFILE)
+          ) {
+            this.log(
+              "the uninstall failed only on the profile's logs folder: running it once more",
+            );
+            continue;
+          }
+          this.log(`the uninstall failed: exit=${ran.exitCode} timedOut=${ran.timedOut}`);
+          failure =
+            tries > 1 &&
+            ran.stdout.includes(
+              `ENOTEMPTY: directory not empty, rmdir '${join(place.stateDir, "logs")}'`,
+            )
+              ? "logs"
+              : "uninstall";
+          break;
+        }
+      }
+      if (!failure && !(await this.serviceAbsent())) failure = "service";
+      // Never said removed until a pass has deleted the profile.
+      if (!failure && !keepData && owned.dir && (await presence(place.stateDir)) !== "absent")
+        failure = "uninstall";
+    }
+    if (!failure) {
+      progress(2);
+      if (!(await this.removeProgram(id, owned.dir))) failure = "program";
+    }
+    if (!failure) {
+      progress(3);
+      const record = await readOwn(place.recordFile);
+      if (
+        !record ||
+        parsed(record.text)?.id !== id ||
+        !(await unlinkIfSame(place.recordFile, record.stat))
+      )
+        failure = "record";
+    }
+    this.log(failure ? `removal stopped: ${failure}` : "removed");
+    return {
+      phase: failure ? "failed" : "done",
+      refusal: null,
+      failure,
+      report: await this.removalReport(id, keepData, trashed),
+      port,
+    };
+  }
+
+  /** The program folder, set aside by name and proved by identity, then deleted. */
+  private async removeProgram(id: string, dir: Stats | null): Promise<boolean> {
+    const { place } = this.options;
+    const aside = this.programAside(id);
+    if (dir) {
+      // What an earlier removal set aside and didn't finish deleting goes first.
+      await rm(aside, { recursive: true, force: true }).catch(() => {});
+      try {
+        await rename(place.programDir, aside);
+      } catch {
+        return false;
+      }
+      const moved = await lstat(aside).catch(() => null);
+      if (!moved || !same(moved, dir)) {
+        // Not the folder that was proved: put back, nothing of it deleted.
+        await rename(aside, place.programDir).catch(() => {});
+        return false;
+      }
+    }
+    await rm(aside, { recursive: true, force: true }).catch(() => {});
+    return (await presence(place.programDir)) === "absent" && (await presence(aside)) === "absent";
+  }
+
+  /**
+   * What is left after a removal, item by item, as checked now. macOS moves the service's file to
+   * the Trash, as the uninstall says; the service's log file belongs to nothing the removal proves.
+   */
+  private async removalReport(
+    id: string,
+    keepData: boolean,
+    trashed: boolean,
+  ): Promise<SetupRemoval["report"]> {
+    const { place } = this.options;
+    const gone = async (path: string) => (await presence(path)) === "absent";
+    const report: SetupRemoval["report"] = [
+      { item: "service", state: (await this.serviceAbsent()) ? "removed" : "left" },
+    ];
+    if (trashed) report.push({ item: "service-file", state: "trash" });
+    report.push(
+      {
+        item: "profile",
+        state: (await gone(place.stateDir)) ? "removed" : keepData ? "kept" : "left",
+      },
+      {
+        item: "program",
+        state:
+          (await gone(place.programDir)) && (await gone(this.programAside(id)))
+            ? "removed"
+            : "left",
+      },
+      { item: "record", state: (await gone(place.recordFile)) ? "removed" : "left" },
+    );
+    const log = join(place.home, "Library/Logs/openclaw", `gateway-${INSTALL_PROFILE}.log`);
+    if (place.platform === "darwin" && !(await gone(log)))
+      report.push({ item: "log", state: "left" });
+    return report;
   }
 
   /**

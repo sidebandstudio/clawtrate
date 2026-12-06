@@ -47,7 +47,9 @@ import {
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
+  type SetupRemoval,
   type SetupState,
+  type InstalledOpenClaw,
 } from "@clawtrate/core";
 import { proveFor, provedSockets, routeOf, type LocalConnect } from "./local-connect.ts";
 import {
@@ -62,7 +64,7 @@ import { anythingHere, boundedFileIdentity, LIMITS, lookHere, type FoundGateway 
 import { parseAuthMode, parseSetupCode, parseStatus } from "./parse.ts";
 import type { ProgramResult } from "./programs.ts";
 import type { Opened } from "./sandbox.ts";
-import type { InstallOutcome, Installer } from "./install.ts";
+import type { InstallOutcome, Installer, RemovalOutcome } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
 
@@ -285,10 +287,10 @@ export class SetupController implements SetupHost {
     this.options = options;
     this.now = options.now ?? Date.now;
     options.client.setSetup(this.state);
-    // Back to the first screen once a gateway set up here is let go.
+    // Back to the first screen once a gateway set up here is let go; a removal's report stays.
     options.client.store.subscribe((state) => {
       if (this.state.phase === "done" && state.connection.status === "idle")
-        this.publish(initialSetupState);
+        this.publish({ ...initialSetupState, removal: this.state.removal ?? null });
     });
   }
 
@@ -1003,6 +1005,81 @@ export class SetupController implements SetupHost {
   private async letGo(): Promise<void> {
     const status = this.options.client.state.connection.status;
     if (status !== "idle" && status !== "connected") await this.options.client.disconnect();
+  }
+
+  /** The OpenClaw Clawtrate set up on this computer, by its record (F-514); null where it sets none up. */
+  async installed(): Promise<InstalledOpenClaw | null> {
+    return this.options.installer ? this.options.installer().installed() : null;
+  }
+
+  /**
+   * Removes the OpenClaw Clawtrate set up here, after the page's confirmation (F-514), with each
+   * step in `removal`. Refused while OpenClaw is being set up. Once it is removed, the
+   * gateway it ran is forgotten when it is the one selected.
+   */
+  async remove(keepData: boolean): Promise<void> {
+    const make = this.options.installer;
+    if (!make) throw new Error("This host doesn't remove OpenClaw from its computer.");
+    const base: SetupRemoval = {
+      phase: "removing",
+      step: 0,
+      keepData,
+      refusal: null,
+      failure: null,
+      report: [],
+    };
+    // A second press while one runs changes nothing; setting OpenClaw up meanwhile refuses it.
+    if (this.state.removal?.phase === "removing" || this.closed) return;
+    if (this.busy) {
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "busy" } });
+      return;
+    }
+    this.busy = true;
+    this.publish({ ...this.state, removal: base });
+    const operation = make()
+      .remove(keepData, (step) => this.publish({ ...this.state, removal: { ...base, step } }))
+      .catch((error: unknown): RemovalOutcome => {
+        const refused = error instanceof Error && error.name === "InstallRefusedError";
+        this.log(refused ? (error as Error).message : "removing OpenClaw stopped");
+        return refused
+          ? { phase: "refused", refusal: "unreadable", failure: null, report: [], port: null }
+          : { phase: "failed", refusal: null, failure: "uninstall", report: [], port: null };
+      });
+    this.operation = operation.then(() => {});
+    let outcome: RemovalOutcome;
+    try {
+      outcome = await operation;
+    } finally {
+      this.busy = false;
+      this.operation = null;
+    }
+    const { port, ...ended } = outcome;
+    this.log(`removing OpenClaw ${outcome.phase}${outcome.refusal ? `: ${outcome.refusal}` : ""}`);
+    this.publish({
+      ...this.state,
+      removal: { ...base, step: this.state.removal?.step ?? 0, ...ended },
+    });
+    if (outcome.phase === "done" && port !== null) await this.forgetRemoved(port);
+  }
+
+  /** The gateway a removal took away, forgotten when it is the selected one. */
+  private async forgetRemoved(port: number): Promise<void> {
+    const url = this.options.client.state.connection.gatewayUrl;
+    if (url !== `ws://127.0.0.1:${port}`) return;
+    await this.options.client
+      .disconnect(url)
+      .catch(() => this.log("the removed OpenClaw's gateway couldn't be forgotten"));
+  }
+
+  /** Closes a removal's report or refusal; once removed, with no gateway left, setup looks again. */
+  closeRemoval(): void {
+    const removal = this.state.removal;
+    if (!removal || removal.phase === "removing") return;
+    this.publish({ ...this.state, removal: null });
+    if (removal.phase === "done" && this.options.client.state.connection.gatewayUrl === null) {
+      this.reset();
+      void this.lookAtStart();
+    }
   }
 
   /**

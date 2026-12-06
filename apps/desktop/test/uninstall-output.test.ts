@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onlyLogsNotEmpty, uninstallWithOneRetry, type UninstallRun } from "./uninstall-retry.ts";
+import { onlyLogsNotEmpty } from "../src/setup/uninstall-output.ts";
 
 const stateDir = "/state/.openclaw-clawtrate";
 const profile = "clawtrate";
@@ -32,7 +32,7 @@ const raced = racedLines.join("\n");
 const swap = (from: string, to: string) => racedLines.map((line) => (line === from ? to : line));
 const matches = (lines: string[]) => onlyLogsNotEmpty(lines.join("\n"), stateDir, profile);
 
-describe("what the hosted uninstall retries", () => {
+describe("F-514: what the removal retries", () => {
   it("retries the failure seen on #993, with or without the append warning", () => {
     expect(onlyLogsNotEmpty(raced, stateDir, profile)).toBe(true);
     expect(matches(racedLines.filter((line) => line !== appendWarning))).toBe(true);
@@ -90,95 +90,5 @@ describe("what the hosted uninstall retries", () => {
   it("does not retry output without the logs error", () => {
     expect(matches([stateSummary, workspaceSummary])).toBe(false);
     expect(onlyLogsNotEmpty("", stateDir, profile)).toBe(false);
-  });
-});
-
-describe("the hosted uninstall's one retry", () => {
-  const failed: UninstallRun = { status: 1, signal: null, stdout: raced, stderr: "" };
-  const passed: UninstallRun = { status: 0, signal: null, stdout: "Removed contents", stderr: "" };
-  /** A stand-in uninstall that returns the given results in order and counts its calls. */
-  const standIn = (...results: UninstallRun[]) => {
-    const calls = { count: 0 };
-    const uninstall = () => results[calls.count++]!;
-    return { uninstall, calls };
-  };
-  const said: string[] = [];
-  const say = (line: string) => said.push(line);
-
-  it("retries the exact failure once and passes when the retry does", () => {
-    const { uninstall, calls } = standIn(failed, passed);
-    const outcome = uninstallWithOneRetry(uninstall, stateDir, profile, say);
-    expect(outcome).toEqual({ run: passed, retried: true });
-    expect(calls.count).toBe(2);
-  });
-
-  it("finds the failure's lines on either stream", () => {
-    const { uninstall, calls } = standIn(
-      {
-        status: 1,
-        signal: null,
-        stdout: racedLines.slice(0, 8).join("\n"),
-        stderr: racedLines.slice(8).join("\n"),
-      },
-      passed,
-    );
-    expect(uninstallWithOneRetry(uninstall, stateDir, profile, say).run).toBe(passed);
-    expect(calls.count).toBe(2);
-  });
-
-  it("does not retry a timeout or a signal that carries the matching text", () => {
-    const timedOut: UninstallRun = {
-      status: null,
-      signal: "SIGTERM",
-      error: Object.assign(new Error("spawnSync openclaw ETIMEDOUT"), { code: "ETIMEDOUT" }),
-      stdout: raced,
-      stderr: "",
-    };
-    for (const run of [timedOut, { ...failed, status: null, signal: "SIGKILL" }]) {
-      const { uninstall, calls } = standIn(run, passed);
-      const outcome = uninstallWithOneRetry(uninstall, stateDir, profile, say);
-      expect(outcome).toEqual({ run, retried: false });
-      expect(calls.count).toBe(1);
-    }
-  });
-
-  it("does not retry another exit code or a failed start with the matching text", () => {
-    for (const run of [
-      { ...failed, status: 2 },
-      { ...failed, error: new Error("spawnSync openclaw EPIPE") },
-    ]) {
-      const { uninstall, calls } = standIn(run, passed);
-      expect(uninstallWithOneRetry(uninstall, stateDir, profile, say).retried).toBe(false);
-      expect(calls.count).toBe(1);
-    }
-  });
-
-  it("fails when the retry fails, and does not retry a second time", () => {
-    const { uninstall, calls } = standIn(failed, failed, passed);
-    const outcome = uninstallWithOneRetry(uninstall, stateDir, profile, say);
-    expect(outcome.retried).toBe(true);
-    expect(outcome.run.status).toBe(1);
-    expect(calls.count).toBe(2);
-  });
-
-  it("does not retry any other failure", () => {
-    const other: UninstallRun = {
-      status: 1,
-      signal: null,
-      stdout: `${raced}\nCleanup aborted.`,
-      stderr: "",
-    };
-    const { uninstall, calls } = standIn(other, passed);
-    expect(uninstallWithOneRetry(uninstall, stateDir, profile, say)).toEqual({
-      run: other,
-      retried: false,
-    });
-    expect(calls.count).toBe(1);
-  });
-
-  it("does not retry a passing uninstall", () => {
-    const { uninstall, calls } = standIn(passed, passed);
-    expect(uninstallWithOneRetry(uninstall, stateDir, profile, say).retried).toBe(false);
-    expect(calls.count).toBe(1);
   });
 });

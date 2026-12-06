@@ -1,18 +1,10 @@
-// The hosted install check's one retry of OpenClaw's uninstall. OpenClaw 2026.11.10's uninstall
-// logs each "Removed …" line to the profile's own log file through a background queue, so one of
-// its own appends can land in `<stateDir>/logs` while it removes that folder. It then fails with
-// ENOTEMPTY. Only that failure, with exactly the lines it prints, is retried, and only once.
+// The one failure of OpenClaw's uninstall that removing OpenClaw (F-514) retries. OpenClaw
+// 2026.11.10's uninstall logs each "Removed …" line to the profile's own log file through a
+// background queue, so one of its own appends can land in `<stateDir>/logs` while it removes that
+// folder. It then fails with ENOTEMPTY. Only that failure, with exactly the lines it prints, is
+// retried, and only once.
 
 import { join } from "node:path";
-
-/** What the check keeps of one uninstall run, as `spawnSync` returns it. */
-export interface UninstallRun {
-  status: number | null;
-  signal: string | null;
-  error?: Error | undefined;
-  stdout: string;
-  stderr: string;
-}
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -55,28 +47,4 @@ export function onlyLogsNotEmpty(output: string, stateDir: string, profile: stri
         ordinary.some((known) => known.test(line)),
     )
   );
-}
-
-/** A run that ended on its own with code 1 (not a timeout, a signal or a failed start). */
-const exitedWithOne = (run: UninstallRun) =>
-  run.status === 1 && run.signal === null && run.error === undefined;
-
-/**
- * Runs the uninstall, and runs it once more only when the first run exited with code 1 and printed
- * exactly the logs-folder failure. The second run's result is final, whatever it is.
- */
-export function uninstallWithOneRetry(
-  uninstall: () => UninstallRun,
-  stateDir: string,
-  profile: string,
-  say: (line: string) => void,
-): { run: UninstallRun; retried: boolean } {
-  const first = uninstall();
-  if (
-    !exitedWithOne(first) ||
-    !onlyLogsNotEmpty(`${first.stdout}\n${first.stderr}`, stateDir, profile)
-  )
-    return { run: first, retried: false };
-  say("the uninstall failed only on ENOTEMPTY for the profile's logs folder: retrying it once");
-  return { run: uninstall(), retried: true };
 }
