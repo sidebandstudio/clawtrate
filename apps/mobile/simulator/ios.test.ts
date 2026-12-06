@@ -7469,16 +7469,19 @@ describe("the iOS app", () => {
     /** Pip asks: the card comes, and its title is brought into view. */
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
-      tap({ id: "send" }),
       // Send leaves the keyboard up, which lifts the card above the middle of the screen. Each
       // later scroll to it then has to swipe the keyboard away first, and on a hosted runner that
-      // swipe and its settle took 21 s of the scroll's 30 s (#1954). "delete" is the keyboard's key.
+      // swipe and its settle took 21 s of the scroll's 30 s (#1954). Maestro drags from the
+      // middle of the screen to put it away, so it goes before Send: once the card is there, that
+      // drag can land in the card's own field and open the keyboard again.
       "hideKeyboard",
-      notSee({ id: "delete" }),
+      tap({ id: "send" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
       scrollTo({ id: "question-title" }, "UP"),
       still,
+      // The keyboard's own key: the card came with the keyboard down, where it stays.
+      notSee({ id: "delete" }),
     ];
     try {
       // Paired with write at a protected address of its own, as F-002 pairs.
