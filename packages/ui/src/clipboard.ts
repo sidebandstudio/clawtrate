@@ -5,6 +5,8 @@
 export type CopyResult = "copied" | "manual";
 
 function copyWithSelection(text: string): boolean {
+  // Selecting moves focus to the helper; it goes back after, so a keyboard user stays on the button.
+  const before = document.activeElement;
   const area = document.createElement("textarea");
   area.value = text;
   area.setAttribute("readonly", "");
@@ -18,6 +20,7 @@ function copyWithSelection(text: string): boolean {
     return false;
   } finally {
     area.remove();
+    if (before instanceof HTMLElement) before.focus();
   }
 }
 

@@ -482,11 +482,13 @@ export function useModelsSection({
                     <span className="b-models-bot">{bot.name}</span>
                     <span className="b-open-value">
                       <span>
-                        {binding?.mode === "default-model" && !own
-                          ? `The default: ${modelWords(defaults.primary, accounts)}`
-                          : own
-                            ? modelWords(own, accounts)
-                            : "Model unavailable"}
+                        {binding?.mode === "waiting"
+                          ? "Waiting for the gateway to apply a change"
+                          : binding?.mode === "default-model" && !own
+                            ? `The default: ${modelWords(defaults.primary, accounts)}`
+                            : own
+                              ? modelWords(own, accounts)
+                              : "Model unavailable"}
                       </span>
                     </span>
                   </li>

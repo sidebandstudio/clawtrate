@@ -1,4 +1,9 @@
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import {
+  plainRemoteGatewayUrl,
+  READ_SCOPE,
+  type ConnectionState,
+  type HostInfo,
+} from "@clawtrate/core";
 
 /**
  * May this connection write: send, stop, answer, create? It decides the
@@ -13,4 +18,23 @@ export function canWrite(connection: ConnectionState, info?: Pick<HostInfo, "rea
   if (info?.readOnly) return false;
   if (connection.status === "connected") return connection.canWrite;
   return connection.requestedScopes.includes("operator.write");
+}
+
+/**
+ * Does Clawtrate ask for read alone at this connection's plain ws:// address (#1880)? From the
+ * client's own scopes for it (`requestedScopes`), on a host that pairs with full control at a
+ * secure address. What it asks for, never why the gateway granted what it did.
+ */
+export function asksReadAtPlain(
+  connection: Pick<ConnectionState, "gatewayUrl" | "requestedScopes">,
+  info: Pick<HostInfo, "fullControl" | "readOnly">,
+): boolean {
+  return (
+    info.fullControl === true &&
+    !info.readOnly &&
+    connection.gatewayUrl !== null &&
+    plainRemoteGatewayUrl(connection.gatewayUrl) &&
+    connection.requestedScopes.length > 0 &&
+    connection.requestedScopes.every((scope) => scope === READ_SCOPE)
+  );
 }

@@ -878,6 +878,22 @@ describe("Sign in on the desktop host", () => {
     }
   });
 
+  it("F-644: a watch the client refuses (its listeners full) leaves nothing reserved: the press is answered, nothing starts, and the next press may", async () => {
+    const made = signInHost({ answers: [found("signed-out"), found("plan")] });
+    const watch = made.host.watch;
+    made.host.watch = () => {
+      throw new Error("too many listeners");
+    };
+    const signIns = new ClaudeCodeSignIns();
+    expect(await signIns.signIn(STAMP, made.host, page)).toEqual({ ended: "not-started" });
+    expect(made.started).toEqual([]);
+    expect(made.at.looks).toBe(0);
+    // Nothing is left reserved: a press with a watch that works starts.
+    made.host.watch = watch;
+    expect(await signIns.signIn(STAMP, made.host, page)).toEqual({ ended: "found" });
+    expect(made.started).toHaveLength(1);
+  });
+
   it("F-644: a program whose end failed stays this host's: its caller is answered, and nothing else starts until its exit is seen", async () => {
     const step = deferred();
     const made = signInHost({ sleep: () => step.promise });
