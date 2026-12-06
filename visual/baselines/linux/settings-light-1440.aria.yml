@@ -13,28 +13,29 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model gpt-5.5, OpenAI"
     - heading "Subscriptions About Accounts" [level=4]:
       - text: Subscriptions
       - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI · work Connected
+        - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI work · Marlow, Otto Connected
       - listitem:
-        - button "OpenAI · home, Subscription, Pip. Open.": OpenAI · home Connected
+        - button "OpenAI · home, Subscription, Pip. Open.": OpenAI home · Pip Connected
       - listitem:
-        - button "xAI, Subscription, Not used yet. Open.": xAI Connected
+        - button "xAI, Subscription, Not used yet. Open.": xAI Not used yet Connected
       - listitem:
-        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
+        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Not used yet Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · manual, API key, Not used yet. Open.": Anthropic · manual Connected
+        - button "Anthropic · manual, API key, Not used yet. Open.": Anthropic manual · Not used yet Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic · pip Connected
+        - button "Anthropic · pip, API key, Only Pip can use it. Open.": Anthropic pip · Only Pip can use it Connected
     - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - heading "New bots" [level=4]
+    - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
     - region "Access": Read-only. Connecting and changing accounts needs admin access.
   - status
 - navigation "Bots":

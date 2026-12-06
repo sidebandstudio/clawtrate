@@ -42,7 +42,7 @@ type Page =
   | { page: "list" }
   | { page: "existing" }
   | { page: "account"; id: string }
-  | { page: "connect"; startWith: string | null; found?: FoundPath };
+  | { page: "connect"; startWith: string | null; found?: FoundPath; foundKind?: string };
 
 export function useAccountsSection({
   accounts,
@@ -100,7 +100,9 @@ export function useAccountsSection({
         ? page.page === "account"
           ? `[data-account="${CSS.escape(page.id)}"]`
           : page.page === "connect"
-            ? '[data-open="connect"]'
+            ? page.foundKind
+              ? `[data-found="${CSS.escape(page.foundKind)}"]`
+              : '[data-open="connect"]'
             : page.page === "existing"
               ? '[data-open="existing"]'
               : null
@@ -452,23 +454,31 @@ export function useAccountsSection({
   const partial = failedReadsNote(accounts, bots);
   // The saved accounts couldn't be read: one line with Try again, and what still works below it.
   const failed = accounts.status === "error" && accounts.accounts.length === 0;
+  // The page's one filled button, named by its row's title.
   const connectRow = admin && (accounts.accounts.length > 0 || found.length > 0 || failed) && (
-    <div>
+    <div className="settings-card-row">
+      <span className="settings-card-text">
+        <span className="settings-card-title" id="connect-account-title">
+          Connect an account
+        </span>
+        <small>Use a plan or a key you already have.</small>
+      </span>
       <button
         type="button"
-        className="b-open"
+        className="button"
+        data-variant="primary"
         data-open="connect"
+        aria-labelledby="connect-account-title"
         onClick={() => go({ page: "connect", startWith: null })}
       >
-        <span>Connect an account</span>
-        <ChevronIcon />
+        Connect
       </button>
     </div>
   );
   // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
   // page one level down, shown also when there are no accounts.
   const moreRows = (
-    <dl className="facts settings-more-rows">
+    <dl className="facts settings-card settings-more-rows">
       {connectRow}
       <div>
         <button
@@ -488,8 +498,10 @@ export function useAccountsSection({
       </div>
     </dl>
   );
+  // The first level as cards under their labels: each group of accounts, the ones found, then
+  // Connect an account and an existing sign-in.
   const body = (
-    <>
+    <div className="settings-cards settings-accounts">
       {loading && accounts.accounts.length === 0 ? (
         <div aria-busy="true" aria-label="Loading accounts" style={{ marginTop: 16 }}>
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
@@ -543,7 +555,7 @@ export function useAccountsSection({
                       " Labels are shown to admin connections only, so accounts are named by provider and id here."}
                   </InfoCard>
                 )}
-                <ul className="b-choices settings-account-rows">
+                <ul className="b-choices settings-account-rows settings-card">
                   {group.accounts.map((each) => (
                     <AccountRow
                       key={each.id}
@@ -570,6 +582,7 @@ export function useAccountsSection({
                     type="button"
                     className="button"
                     data-variant="primary"
+                    data-open="connect"
                     onClick={() => go({ page: "connect", startWith: null })}
                   >
                     Connect an account
@@ -581,12 +594,21 @@ export function useAccountsSection({
           <FoundRows
             choices={found}
             connection={connection}
-            onChoose={(path) => go({ page: "connect", startWith: null, found: path })}
+            onChoose={(path) => {
+              // Back returns to the found row that was pressed.
+              const foundKind = found.find((each) => each.path === path)?.row.kind;
+              go({
+                page: "connect",
+                startWith: null,
+                found: path,
+                ...(foundKind ? { foundKind } : {}),
+              });
+            }}
           />
           {moreRows}
         </>
       )}
-    </>
+    </div>
   );
   return { view: { title: "Accounts", back: toNav, body, foot: adminFoot }, connect: null };
 }

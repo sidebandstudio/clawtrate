@@ -382,6 +382,17 @@ export type ClaudeCodeMade = {
  */
 export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
 
+/**
+ * How Sign in's wait ended, on the desktop host (#1657): `found`, its check found the plan;
+ * `changed`, it found Claude Code signed in another way or gone; `unfinished`, the sign-in ended
+ * with no plan, or the time ran out; `cancelled`, Cancel; `stopped`, the page or the gateway went,
+ * or the app quit; `not-started`, its check right before the start didn't find Claude Code signed
+ * out, so nothing started. The page draws what its own check says after it, never this alone.
+ */
+export type ClaudeCodeSignInEnd = {
+  ended: "found" | "changed" | "unfinished" | "cancelled" | "stopped" | "not-started";
+};
+
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */
 export type ClaudeCodeUndo = {
   restored: boolean;

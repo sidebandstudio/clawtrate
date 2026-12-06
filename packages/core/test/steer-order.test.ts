@@ -11,6 +11,7 @@ import { deferred, sleep, until } from "./fake-gateway.ts";
 import {
   applyAgentEvent,
   applyChatEvent,
+  dropSteerInFlightRuns,
   emptyActivity,
   isActive,
   newRun,
@@ -221,6 +222,9 @@ describe("#1723: history that names a steer's key as the run in flight", () => {
         state: "final",
         message: { role: "assistant", content: [{ type: "text", text: "Done." }] },
       });
+      const atEnd = transcript()
+        .runs.filter((run) => isActive(run.state))
+        .map((run) => run.id);
       const again = gateway.calls("chat.history").length;
       gateway.emit("session.message", { sessionKey: KEY });
       await until(() => gateway.calls("chat.history").length > again);
@@ -229,9 +233,108 @@ describe("#1723: history that names a steer's key as the run in flight", () => {
         .runs.filter((run) => isActive(run.state))
         .map((run) => run.id);
       client.stop();
-      expect({ during, left }).toMatchObject({ left: [] });
+      expect({ during, atEnd, left }).toEqual({
+        during: [["base", "running"]],
+        atEnd: [],
+        left: [],
+      });
     });
   }
+
+  it("three steers held during a slow tool: inFlightRun naming the newest steer, then hasActiveRun true right after the joined run ends, leaves nothing working", async () => {
+    // Reproduces the exact OpenClaw 2026.10.6 sequence: chat.history returns the newest steer's
+    // abort controller as inFlightRun (with startedAt, no events or text) while the tool runs,
+    // bare chat finals arrive when the tool finishes, the joined run ends, and the next
+    // chat.history still carries sessionInfo.hasActiveRun: true briefly.
+    const { client, gateway, transcript } = await openTask();
+    gateway.handlers["chat.send"] = (params) => ({
+      runId: String((params as { idempotencyKey: string }).idempotencyKey),
+      status: "started",
+    });
+    gateway.emit("agent", agentEvent("base", 1, "lifecycle", { phase: "start" }));
+    await until(() => transcript().runs[0]?.state === "running");
+    const steers = [
+      client.sendMessage(KEY, "Only the photos set, please."),
+      client.sendMessage(KEY, "Include the videos."),
+      client.sendMessage(KEY, "Skip duplicates."),
+    ];
+    await until(() => transcript().outbox.filter((m) => m.status === "sent").length === 3);
+    const newest = steers[2]!;
+    const reads = gateway.calls("chat.history").length;
+    gateway.handlers["chat.history"] = () => ({
+      ...historyWhile(steers, false),
+      inFlightRun: { runId: newest, startedAt: 1_700_000_003_500 },
+      sessionInfo: { hasActiveRun: true, status: "running" },
+      pendingInputs: {
+        items: steers.map((id, i) => ({ id: `p${i}`, state: "queued", runId: id })),
+      },
+    });
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => gateway.calls("chat.history").length > reads);
+    await sleep(30);
+    // While the tool runs, only base is active: no phantom run under the newest steer's key.
+    const during = transcript()
+      .runs.filter((run) => isActive(run.state))
+      .map((run) => run.id);
+    // Tool finishes: bare chat finals arrive for each steer, then base ends.
+    for (const steer of steers)
+      gateway.emit("chat", { runId: steer, sessionKey: KEY, seq: 1, state: "final" });
+    gateway.handlers["chat.history"] = () => ({
+      ...historyAfter(steers, false),
+      sessionInfo: { hasActiveRun: true, status: "running" },
+    });
+    gateway.emit("agent", agentEvent("base", 3, "lifecycle", { phase: "end" }));
+    gateway.emit("chat", {
+      runId: "base",
+      sessionKey: KEY,
+      seq: 9,
+      state: "final",
+      message: { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    });
+    const immediately = transcript()
+      .runs.filter((run) => isActive(run.state))
+      .map((run) => run.id);
+    const afterEndReads = gateway.calls("chat.history").length;
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => gateway.calls("chat.history").length > afterEndReads);
+    await sleep(30);
+    const afterBusyRead = transcript()
+      .runs.filter((run) => isActive(run.state))
+      .map((run) => run.id);
+    client.stop();
+    expect({ during, immediately, afterBusyRead }).toEqual({
+      during: ["base"],
+      immediately: [],
+      afterBusyRead: [],
+    });
+  });
+
+  it("a late steer running as its own turn after the joined run ended (no bare final, missed lifecycle start) is kept", async () => {
+    const { client, gateway, transcript } = await openTask();
+    gateway.handlers["chat.send"] = (params) => ({
+      runId: String((params as { idempotencyKey: string }).idempotencyKey),
+      status: "started",
+    });
+    gateway.emit("agent", agentEvent("base", 1, "lifecycle", { phase: "start" }));
+    await until(() => transcript().runs[0]?.state === "running");
+    const steer = client.sendMessage(KEY, "Late steer.");
+    await until(() => transcript().outbox[0]?.status === "sent");
+    // No bare chat final for the steer: base finished in history and the gateway started the
+    // steer as its own turn while live events were missed.
+    const reads = gateway.calls("chat.history").length;
+    gateway.handlers["chat.history"] = () => ({
+      ...historyAfter([steer], false),
+      inFlightRun: { runId: steer, startedAt: 1_700_000_005_000 },
+    });
+    gateway.emit("session.message", { sessionKey: KEY });
+    await until(() => gateway.calls("chat.history").length > reads);
+    await sleep(30);
+    const active = transcript()
+      .runs.filter((run) => isActive(run.state))
+      .map((run) => run.id);
+    client.stop();
+    expect(active).toEqual([steer]);
+  });
 });
 
 describe("#1723: the rule, on what the gateway sends (the stray state built by hand)", () => {
@@ -296,11 +399,50 @@ describe("#1723: the rule, on what the gateway sends (the stray state built by h
     expect(runs.map((run) => run.id)).toEqual(["base", "steer-1"]);
   });
 
-  it("a history read cannot bring it back past the joined run", () => {
+  it("a history read cannot bring it back past the joined run, even with inFlightRun.startedAt in reportedStartAt", () => {
     const runs = settleJoinedSteerRuns([
       { ...joined(), state: "completed", outcomeKnown: true },
-      stray({ origin: "history" }),
+      stray({ origin: "history", reportedStartAt: 2_100 }),
     ]);
     expect(runs.map((run) => run.id)).toEqual(["base"]);
+  });
+
+  it("a history-built steer run that later got its own live lifecycle start is never dropped", () => {
+    const started = applyAgentEvent(
+      activity([joined(), stray({ origin: "history", reportedStartAt: 2_100 })]),
+      agentEvent("steer-1", 1, "lifecycle", { phase: "start", startedAt: 2_200 }),
+      ctx,
+    ).activity;
+    const after = ends(started);
+    expect(after.runs.find((run) => run.id === "steer-1")?.state).toBe("running");
+  });
+
+  it("a bare chat final drops an empty history-built steer run immediately", () => {
+    const before: TaskActivity = {
+      ...emptyActivity,
+      runs: [joined({ steers: [] }), stray({ origin: "history", reportedStartAt: 2_100 })],
+      steerAliases: { "steer-1": "base" },
+    };
+    const after = applyChatEvent(
+      before,
+      { runId: "steer-1", sessionKey: KEY, seq: 1, state: "final" },
+      null,
+      ctx,
+    );
+    expect(after.runs.map((run) => run.id)).toEqual(["base"]);
+    expect(after.runs[0]!.steers).toEqual(["steer-1"]);
+  });
+
+  it("dropSteerInFlightRuns drops an empty steer inFlightRun while the target is active, and keeps one with its own text", () => {
+    const target = joined({ steers: [] });
+    const empty = stray({ origin: "history", reportedStartAt: 2_100 });
+    const withText = stray({ origin: "history", reportedStartAt: 2_100, text: "On it." });
+    const state: TaskActivity = {
+      ...emptyActivity,
+      runs: [target],
+      steerAliases: { "steer-1": "base" },
+    };
+    expect(dropSteerInFlightRuns([empty], state, "steer-1")).toEqual([]);
+    expect(dropSteerInFlightRuns([withText], state, "steer-1")).toEqual([withText]);
   });
 });
