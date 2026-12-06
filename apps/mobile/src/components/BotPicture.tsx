@@ -8,6 +8,7 @@ import { pictureRatio } from "../presentation/sent-files.ts";
 import { useRuntime } from "../runtime.ts";
 import { collectPicture } from "../sent-pictures.ts";
 import { S, useTheme } from "../theme/index.ts";
+import { EyeIcon } from "./icons.tsx";
 import { PictureViewer, pictureFrame } from "./SentFiles.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -34,6 +35,20 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
   const slot = useMemo(() => inlinePictures.slot(), [inlinePictures]);
   const granted = useSyncExternalStore(onScreen ? slot.subscribe : offScreen, slot.granted);
   if (!onScreen) return <View style={style} />;
+  if (!granted && props.thumbnailLabel)
+    // A tile is too small for a worded button at large text sizes; the eye says the same.
+    return (
+      <Pressable
+        testID="bot-picture-show"
+        accessibilityRole="button"
+        accessibilityLabel={props.thumbnailLabel}
+        accessibilityHint="Shows the picture"
+        onPress={slot.show}
+        style={[style, { justifyContent: "center", alignItems: "center" }]}
+      >
+        <EyeIcon color={c["text-muted"]} size={20} />
+      </Pressable>
+    );
   if (!granted)
     return (
       <View style={[style, { justifyContent: "center", alignItems: "center" }]}>
@@ -194,7 +209,7 @@ function VisiblePicture({
         {!open && (
           <Image
             source={{ uri: result.uri }}
-            resizeMode="contain"
+            resizeMode={thumbnailLabel ? "cover" : "contain"}
             style={{ width: "100%", height: "100%" }}
             onLoad={({ nativeEvent: { source } }) => {
               if (source.width > 0 && source.height > 0)
