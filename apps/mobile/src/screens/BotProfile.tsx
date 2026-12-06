@@ -23,6 +23,7 @@ import { ProfileEffort } from "../components/ProfileEffort.tsx";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
@@ -382,6 +383,7 @@ export function BotProfile({
           onPreview={onPreview}
         >
           <ScreenFrame
+            rail={rail}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
@@ -441,15 +443,21 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
-                <Section name="Model">
-                  <Txt>
-                    {model ??
-                      (settings.status === "ready"
-                        ? cleanValue(settings.value.model) || "Not reported"
-                        : "Not reported")}
-                  </Txt>
-                </Section>
-                <Section name="Effort">
+                <NameValueRow
+                  label="Model"
+                  labelProps={{ weight: "medium", testID: "profile-model-label" }}
+                  value={
+                    model ??
+                    (settings.status === "ready"
+                      ? cleanValue(settings.value.model) || "Not reported"
+                      : "Not reported")
+                  }
+                  valueProps={{ testID: "profile-model-value" }}
+                />
+                <View style={{ gap: S["space-2"] }}>
+                  {(at === null || settings.status !== "ready") && (
+                    <NameValueRow label="Effort" labelProps={{ weight: "medium" }} />
+                  )}
                   {at !== null && (
                     <Result
                       result={settings}
@@ -459,11 +467,16 @@ export function BotProfile({
                     >
                       {(value) => (
                         <>
-                          <Txt testID="profile-effort-value">
-                            {value.effort.text
-                              ? levelWord(cleanValue(value.effort))
-                              : "Not reported"}
-                          </Txt>
+                          <NameValueRow
+                            label="Effort"
+                            labelProps={{ weight: "medium" }}
+                            value={
+                              value.effort.text
+                                ? levelWord(cleanValue(value.effort))
+                                : "Not reported"
+                            }
+                            valueProps={{ testID: "profile-effort-value" }}
+                          />
                           {identityStamp && effortModel && (
                             <ProfileEffort
                               key={JSON.stringify([settingsKey, effortModel])}
@@ -484,7 +497,7 @@ export function BotProfile({
                       )}
                     </Result>
                   )}
-                </Section>
+                </View>
                 {settings.status === "ready" && (
                   <ProfileFastMode
                     key={settingsKey}
@@ -711,6 +724,7 @@ export function ProfileUsage({
   now,
   onBack,
   left,
+  rail,
   onPreview,
 }: {
   bot: Bot;
@@ -718,6 +732,7 @@ export function ProfileUsage({
   now: number;
   onBack: () => void;
   left: number;
+  rail: boolean;
   onPreview: (reveal: BackReveal | null) => void;
 }) {
   const runtime = useRuntime();
@@ -726,6 +741,7 @@ export function ProfileUsage({
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
       <ScreenFrame
+        rail={rail}
         style={{ backgroundColor: c.bg, flex: 1 }}
         pane={left > 0 ? "detail" : undefined}
       >

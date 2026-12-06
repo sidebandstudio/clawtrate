@@ -75,9 +75,12 @@ export function t3Shown(
   return ended ?? "not-connected";
 }
 
+/** The desktop card's waiting line: it stands alone under the steps, so it names T3 Code. The phone's row says the rest. */
+export const T3_CARD_WAITING = "T3 Code is on at this gateway for the sign-in.";
+
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "T3 Code is on at this gateway for the sign-in",
+  approving: "On at this gateway for the sign-in",
   on: "On",
   connected: "Connected",
   expired: "Sign-in expired",

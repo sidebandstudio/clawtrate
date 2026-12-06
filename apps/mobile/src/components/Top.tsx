@@ -78,7 +78,7 @@ export function SettingsButton({
   onPress: () => void;
   showConnection?: boolean;
 }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
   return (
     <View>
@@ -86,6 +86,7 @@ export function SettingsButton({
         label={showConnection ? settingsButtonLabel(state) : "Settings"}
         onPress={onPress}
         testID="settings-button"
+        fill={scheme === "light" ? "button-fill" : "bg-raised"}
       >
         <SettingsIcon color={c.text} />
       </RoundButton>
@@ -111,9 +112,14 @@ export function SettingsButton({
 
 /** Home's round Search button, at its top right (search.md §11). */
 export function SearchButton({ onPress }: { onPress: () => void }) {
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   return (
-    <RoundButton label="Search" onPress={onPress} testID="search-button">
+    <RoundButton
+      label="Search"
+      onPress={onPress}
+      testID="search-button"
+      fill={scheme === "light" ? "button-fill" : "bg-raised"}
+    >
       <SearchIcon color={c.text} />
     </RoundButton>
   );
