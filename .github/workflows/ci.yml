@@ -589,6 +589,460 @@ jobs:
             throw "the uninstaller left $($left.Count) of the installer's paths behind"
           }
           "removed: $($owned -join '; ')"
+      # Then a build signed with a certificate made for this run, installed the same way: the app,
+      # the installer and the installed uninstaller must each carry that certificate's signature and
+      # no other. The step makes the certificate and its key in this user's profile and deletes every
+      # copy of the key the build leaves, so it runs only on a GitHub-hosted runner, which is
+      # discarded after the job. It uses no secret, and nothing it builds is kept.
+      - name: Build signed with a certificate made for this run, install it and check each signer
+        env:
+          GUID: ${{ steps.install.outputs.guid }}
+          CACHE: ${{ steps.install.outputs.cache }}
+          START_MENU: ${{ steps.install.outputs.start-menu }}
+          DESKTOP: ${{ steps.install.outputs.desktop }}
+          # The app's archive stored, not compressed, to keep this second build short, and no
+          # timestamp server, so the check depends on no outside service.
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "0"
+          ELECTRON_BUILDER_OFFLINE: "true"
+        run: |
+          # The step makes a certificate and keys under the user's profile and deletes keys, so it runs
+          # only on a GitHub-hosted runner, which GitHub discards after the job. The runner sets
+          # RUNNER_ENVIRONMENT to github-hosted there, and to self-hosted on a runner someone runs.
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw "this step runs only on a GitHub-hosted runner, and this one is '$env:RUNNER_ENVIRONMENT'" }
+          $pfx = Join-Path $env:RUNNER_TEMP "signing-check-$([guid]::NewGuid().ToString('N')).pfx"
+          $dir = Join-Path $env:RUNNER_TEMP 'Clawtrate signed'
+          $uninstaller = Join-Path $dir 'Uninstall Clawtrate.exe'
+          # Named before the certificate is made, so the cleanup finds the certificate by its subject and
+          # its key by its container even when a cancel stops New-SelfSignedCertificate before it returns.
+          $tag = [guid]::NewGuid().ToString('N')
+          $subject = "CN=Clawtrate CI signing check $tag"
+          $container = "clawtrate-ci-signing-check-$tag"
+          # The key goes to CNG's software key storage provider, and so do the copies signtool makes of it.
+          $provider = [Security.Cryptography.CngProvider]::MicrosoftSoftwareKeyStorageProvider
+          $thumbprint = $null
+          $publicKey = $null
+          $before = $null
+          $failure = $null
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Collections.Generic;
+          using System.ComponentModel;
+          using System.IO;
+          using System.Runtime.InteropServices;
+          using System.Security.Cryptography;
+          using System.Text;
+          using Microsoft.Win32.SafeHandles;
+
+          public static class ClawtrateKeys {
+            [DllImport("ncrypt.dll", CharSet = CharSet.Unicode)]
+            static extern int NCryptOpenStorageProvider(out IntPtr provider, string name, int flags);
+            [DllImport("ncrypt.dll", CharSet = CharSet.Unicode)]
+            static extern int NCryptEnumKeys(IntPtr provider, string scope, out IntPtr keyName, ref IntPtr state, int flags);
+            [DllImport("ncrypt.dll")]
+            static extern int NCryptFreeBuffer(IntPtr buffer);
+            [DllImport("ncrypt.dll")]
+            static extern int NCryptFreeObject(IntPtr handle);
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            struct NCryptKeyName { public string Name; public string Algorithm; public int LegacyKeySpec; public int Flags; }
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern bool CryptAcquireContext(out IntPtr provider, string container, string name, int type, uint flags);
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern bool CryptGetProvParam(IntPtr provider, int parameter, byte[] data, ref int length, int flags);
+            [DllImport("advapi32.dll")]
+            static extern bool CryptReleaseContext(IntPtr provider, int flags);
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+            [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+            [StructLayout(LayoutKind.Sequential, Pack = 4)]
+            struct TokenPrivilege { public int Count; public long Luid; public int Attributes; }
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TokenPrivilege state, int length, out TokenPrivilege previous, out int returned);
+            [DllImport("kernel32.dll")]
+            static extern IntPtr GetCurrentProcess();
+            [DllImport("kernel32.dll")]
+            static extern bool CloseHandle(IntPtr handle);
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern SafeFileHandle CreateFile(string name, uint access, int share, IntPtr security, int disposition, int flags, IntPtr template);
+
+            // The names of the software key storage provider's keys, the user's or, with
+            // NCRYPT_MACHINE_KEY_FLAG, the machine's. NCRYPT_SILENT_FLAG: never ask.
+            public static List<string> Cng(bool machine) {
+              IntPtr provider, state = IntPtr.Zero;
+              int status = NCryptOpenStorageProvider(out provider, "Microsoft Software Key Storage Provider", 0);
+              if (status != 0) throw new Win32Exception(status);
+              var names = new List<string>();
+              try {
+                while (true) {
+                  IntPtr item;
+                  status = NCryptEnumKeys(provider, null, out item, ref state, 0x40 | (machine ? 0x20 : 0));
+                  // NTE_NO_MORE_ITEMS
+                  if (status == unchecked((int)0x8009002A)) return names;
+                  if (status != 0) throw new Win32Exception(status);
+                  try { names.Add(Marshal.PtrToStructure<NCryptKeyName>(item).Name); } finally { NCryptFreeBuffer(item); }
+                }
+              } finally {
+                if (state != IntPtr.Zero) NCryptFreeBuffer(state);
+                NCryptFreeObject(provider);
+              }
+            }
+
+            // The names of CryptoAPI's RSA key containers, which the software key storage provider can
+            // open but does not list: PP_ENUMCONTAINERS for PROV_RSA_AES with CRYPT_VERIFYCONTEXT, and
+            // CRYPT_MACHINE_KEYSET for the machine's.
+            public static List<string> CryptoApi(bool machine) {
+              IntPtr provider;
+              if (!CryptAcquireContext(out provider, null, null, 24, 0xF0000000u | (machine ? 0x20u : 0u))) throw new Win32Exception(Marshal.GetLastWin32Error());
+              var names = new List<string>();
+              try {
+                var buffer = new byte[1024];
+                for (int flags = 1; ; flags = 0) {
+                  int length = buffer.Length;
+                  if (!CryptGetProvParam(provider, 2, buffer, ref length, flags)) {
+                    int error = Marshal.GetLastWin32Error();
+                    // ERROR_NO_MORE_ITEMS
+                    if (error == 259) return names;
+                    throw new Win32Exception(error);
+                  }
+                  // The length it gives back is the longest name's, so each name ends at its first NUL.
+                  int end = Array.IndexOf(buffer, (byte)0, 0, length);
+                  names.Add(Encoding.ASCII.GetString(buffer, 0, end < 0 ? length : end));
+                }
+              } finally { CryptReleaseContext(provider, 0); }
+            }
+
+            // Turns SeBackupPrivilege, which the runner's elevated administrator holds, on or off, and says
+            // whether it was on. On, Hash can read the key files of SYSTEM and of services that the
+            // administrator may not open otherwise. It is on this process's own token, so a process
+            // started while it is on inherits it.
+            public static bool Backup(bool on) {
+              IntPtr token;
+              // TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY
+              if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) throw new Win32Exception(Marshal.GetLastWin32Error());
+              try {
+                // SE_PRIVILEGE_ENABLED, or not
+                var state = new TokenPrivilege { Count = 1, Attributes = on ? 2 : 0 };
+                if (!LookupPrivilegeValue(null, "SeBackupPrivilege", out state.Luid)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                TokenPrivilege previous;
+                int length;
+                // Without the privilege it still succeeds, and reports ERROR_NOT_ALL_ASSIGNED.
+                if (!AdjustTokenPrivileges(token, false, ref state, Marshal.SizeOf<TokenPrivilege>(), out previous, out length) || Marshal.GetLastWin32Error() != 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+                // The previous state names the privilege only when this call changed it.
+                return previous.Count == 0 ? on : (previous.Attributes & 2) != 0;
+              } finally { CloseHandle(token); }
+            }
+
+            // Whether two public keys are the same, byte for byte.
+            public static bool Same(byte[] a, byte[] b) {
+              return a != null && b != null && CryptographicOperations.FixedTimeEquals(a, b);
+            }
+
+            // A file's SHA-256: GENERIC_READ, sharing everything, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS.
+            public static string Hash(string path) {
+              using (var handle = CreateFile(path, 0x80000000u, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+                using (var stream = new FileStream(handle, FileAccess.Read)) return Convert.ToHexString(SHA256.HashData(stream));
+              }
+            }
+          }
+          '@
+          $userKeys = "$env:APPDATA\Microsoft\Crypto"
+          $machineKeys = "$env:ALLUSERSPROFILE\Microsoft\Crypto"
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $unread = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+          # Every file under the user's and the machine's Microsoft\Crypto folders, where Windows keeps
+          # keys, with its size, modified time and SHA-256, so a key written into an existing container
+          # shows even when its size and time are put back. A folder it can't list, or a file it can't
+          # read, goes in $unread. The backup privilege is on only while it lists, so the build and the
+          # other processes the step starts don't inherit it.
+          function Get-KeyFiles {
+            $was = [ClawtrateKeys]::Backup($true)
+            try {
+              $files = [Collections.Generic.SortedDictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+              $folders = [Collections.Generic.Queue[IO.DirectoryInfo]]::new()
+              $folders.Enqueue([IO.DirectoryInfo]::new($userKeys))
+              $folders.Enqueue([IO.DirectoryInfo]::new($machineKeys))
+              while ($folders.Count) {
+                $folder = $folders.Dequeue()
+                try { $entries = $folder.GetFileSystemInfos() } catch { [void]$unread.Add($folder.FullName); continue }
+                foreach ($entry in $entries) {
+                  if ($entry -is [IO.DirectoryInfo]) { $folders.Enqueue($entry); continue }
+                  try { $hash = [ClawtrateKeys]::Hash($entry.FullName) } catch { [void]$unread.Add($entry.FullName); $hash = 'unread' }
+                  $files[$entry.FullName] = '{0} {1:o} {2}' -f $entry.Length, $entry.LastWriteTimeUtc, $hash
+                }
+              }
+              , $files
+            } finally { [void][ClawtrateKeys]::Backup($was) }
+          }
+          # Every key the job's user can open, the user's and the machine's, in CNG's software key storage
+          # provider and in CryptoAPI's RSA containers, with its file and whether it is the job's key: an
+          # RSA key whose public half, in PKCS #1 form, is the certificate's byte for byte. With -Delete,
+          # each CNG key that is the job's is deleted through the handle that was compared, so a key put
+          # under its name since is not the one deleted.
+          function Get-Keys([switch]$Delete) {
+            foreach ($machine in $false, $true) {
+              $scope = if ($machine) { 'machine' } else { 'user' }
+              $root = if ($machine) { $machineKeys } else { $userKeys }
+              $options = [Security.Cryptography.CngKeyOpenOptions]::Silent
+              if ($machine) { $options = $options -bor [Security.Cryptography.CngKeyOpenOptions]::MachineKey }
+              foreach ($name in [ClawtrateKeys]::Cng($machine)) {
+                $found = [pscustomobject]@{ Kind = 'CNG'; Scope = $scope; Name = $name; File = $null; Job = $false; Deleted = $false; Problem = $null }
+                try {
+                  $key = [Security.Cryptography.CngKey]::Open($name, $provider, $options)
+                  try {
+                    $found.File = Join-Path $root "Keys\$($key.UniqueName)"
+                    if ($key.AlgorithmGroup -eq [Security.Cryptography.CngAlgorithmGroup]::Rsa) {
+                      $rsa = [Security.Cryptography.RSACng]::new($key)
+                      try { $found.Job = [ClawtrateKeys]::Same($rsa.ExportRSAPublicKey(), $publicKey) } finally { $rsa.Dispose() }
+                    }
+                    # NCryptDeleteKey on this key's handle.
+                    if ($Delete -and $found.Job) { $key.Delete(); $found.Deleted = $true }
+                  } finally { $key.Dispose() }
+                } catch { $found.Problem = "$_" }
+                $found
+              }
+              foreach ($name in [ClawtrateKeys]::CryptoApi($machine)) {
+                $found = [pscustomobject]@{ Kind = 'CryptoAPI'; Scope = $scope; Name = $name; File = $null; Job = $false; Deleted = $false; Problem = $null }
+                $errors = @()
+                # A container holds an exchange key, a signature key or both. A slot it does not fill
+                # gives NTE_NO_KEY. Any other error leaves the container unresolved, even when the
+                # other slot opens.
+                foreach ($number in 1, 2) {
+                  $parameters = [Security.Cryptography.CspParameters]::new(24, $null, $name)
+                  $parameters.KeyNumber = $number
+                  $parameters.Flags = [Security.Cryptography.CspProviderFlags]::UseExistingKey
+                  if ($machine) { $parameters.Flags = $parameters.Flags -bor [Security.Cryptography.CspProviderFlags]::UseMachineKeyStore }
+                  try {
+                    $rsa = [Security.Cryptography.RSACryptoServiceProvider]::new($parameters)
+                    try {
+                      $found.File = Join-Path $root "RSA\$(if ($machine) { 'MachineKeys' } else { $sid })\$($rsa.CspKeyContainerInfo.UniqueKeyContainerName)"
+                      if ([ClawtrateKeys]::Same($rsa.ExportRSAPublicKey(), $publicKey)) { $found.Job = $true }
+                    } finally { $rsa.Dispose() }
+                  } catch { if ($_.Exception.GetBaseException().HResult -ne 0x8009000D) { $errors += "$_" } }
+                }
+                if ($errors) { $found.Problem = $errors -join '; ' }
+                $found
+              }
+            }
+          }
+          # A key this job's user makes goes somewhere in the user's folder, or in the machine's Keys (CNG),
+          # RSA\MachineKeys or DSS\MachineKeys (CryptoAPI), so those must be listed and read. The rest of
+          # the machine's folder holds the keys of SYSTEM and of services, and a folder or file there that
+          # can't be read is reported.
+          $mustRead = $machineKeys, "$machineKeys\Keys", "$machineKeys\RSA", "$machineKeys\RSA\MachineKeys", "$machineKeys\DSS", "$machineKeys\DSS\MachineKeys"
+          $unreadRequired = { @($unread | Where-Object { $_ -like "$userKeys*" -or $_ -in $mustRead -or (Split-Path $_) -in $mustRead }) }
+          # The certificate stores a reading of a .pfx could add to: My, for a certificate that comes
+          # with its key, and CA and Root, for the rest of its chain, the user's and the machine's.
+          # Windows updates other stores itself, such as AuthRoot, which says nothing of the build.
+          $stores = 'CurrentUser', 'LocalMachine' | ForEach-Object { "Cert:\$_\My", "Cert:\$_\CA", "Cert:\$_\Root" }
+          $snapshot = { param($files) @($files.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) + @(Get-ChildItem -LiteralPath $stores | ForEach-Object { "$($_.PSParentPath) $($_.Thumbprint)" }) }
+          # The key files before the certificate is made. A cleanup that runs before the listing below,
+          # taken before the build reads the certificate, compares with these instead, since a step
+          # stopped while it made the certificate can leave a key file that the provider can't open.
+          $start = Get-KeyFiles
+          try {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $subject -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1) -Provider $provider.Provider -Container $container
+            $thumbprint = $cert.Thumbprint
+            $private = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+            $public = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
+            try {
+              if ($private.Key.KeyName -ne $container) { throw "the certificate's key is in '$($private.Key.KeyName)', not in the container named for it" }
+              $publicKey = $public.ExportRSAPublicKey()
+            } finally { $private.Dispose(); $public.Dispose() }
+            $bytes = [byte[]]::new(24)
+            [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+            $password = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+            "::add-mask::$password"
+            Export-PfxCertificate -Cert "Cert:\CurrentUser\My\$thumbprint" -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
+            $cert.Dispose()
+            # Only the .pfx is used from here, so the certificate and its key go now, and whatever the
+            # build's reading of the .pfx keeps shows below as a change.
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumbprint" -DeleteKey
+            # New-SelfSignedCertificate also puts a copy among the intermediate authorities.
+            Get-ChildItem Cert:\CurrentUser -Recurse | Where-Object Subject -eq $subject | Remove-Item
+            if ([Security.Cryptography.CngKey]::Exists($container, $provider)) { throw "the certificate's key is still in its container after -DeleteKey" }
+            $copies = @(Get-ChildItem Cert:\CurrentUser, Cert:\LocalMachine -Recurse | Where-Object Subject -eq $subject)
+            if ($copies) { throw "a copy of the certificate is still in $($copies.PSParentPath -join ', ')" }
+            $env:WIN_CSC_KEY_PASSWORD = $password
+            # The build's own reading of the certificate (windowsSigner in packaging/signing.ts), from the file and from
+            # base64 data, must name this certificate and change no key file and none of those stores.
+            $before = Get-KeyFiles
+            $listed = & $snapshot $before
+            foreach ($link in $pfx, "data:application/x-pkcs12;base64,$([Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)))") {
+              $env:WIN_CSC_LINK = $link
+              $read = node --input-type=module -e "const s = await import('./apps/desktop/packaging/signing.ts'); console.log(JSON.stringify(s.windowsSigner(process.env, 'apps/desktop')))" | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0 -or $read.thumbprint -ne $thumbprint) { throw "the build read the certificate as '$($read.thumbprint)$($read.problem)', not the job's" }
+            }
+            $changed = @(Compare-Object $listed (& $snapshot (Get-KeyFiles)) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+            $required = & $unreadRequired
+            if ($required) { throw "could not read $($required -join '; '), where reading the certificate could keep a key" }
+            if ($changed) { throw "reading the certificate changed $($changed -join '; ')" }
+            "the build reads the job's certificate from the file and from base64 data, and changes no key file or certificate store"
+            foreach ($path in $unread) { "could not read $path, which holds no key of this job's user" }
+            $env:WIN_CSC_LINK = $pfx
+            pnpm package:win
+            if ($LASTEXITCODE -ne 0) { throw "the signed build exited with $LASTEXITCODE" }
+            $installer = @(Get-ChildItem apps/desktop/dist/Clawtrate-*-win-x64.exe)
+            if ($installer.Count -ne 1) { throw "expected one installer, found $($installer.Count)" }
+            # electron-builder deletes its copy of the uninstaller once the installer holds it, so install to read it.
+            $run = Start-Process $installer[0].FullName -ArgumentList '/S', '/currentuser', "/D=$dir" -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "the signed installer exited with $($run.ExitCode)" }
+            foreach ($file in (Join-Path $dir 'Clawtrate.exe'), $uninstaller, $installer[0].FullName) {
+              # The build's own readback (packaging/signing.ts): each embedded signature through WinVerifyTrust, and its signer.
+              $env:SIGNED_FILE = $file
+              $env:SIGNER = $thumbprint
+              $reading = node --input-type=module -e "const s = await import('./apps/desktop/packaging/signing.ts'); console.log(JSON.stringify(s.checkWindowsSignature(process.env.SIGNER, s.readWindowsSignature(process.env.SIGNED_FILE, process.env))))" | ConvertFrom-Json
+              if ($LASTEXITCODE -ne 0) { throw "could not read the signatures of $file" }
+              if (-not $reading.matches) {
+                throw "$file is not signed with the job's certificate: $($reading.kind), signer '$($reading.signer)'"
+              }
+              "$file is signed with the job's certificate"
+            }
+          } catch {
+            $failure = $_
+          } finally {
+            # This runs also when the job is cancelled: the runner sends the step Ctrl+C, Ctrl+Break
+            # 7.5 s later, and ends it 2.5 s after that. After Ctrl+C the first line of output ends
+            # this block, so every removal comes before the report, and the .pfx, the certificate and
+            # its key come first. A runner killed outright runs none of it.
+            # Each removal runs on its own, so one that fails leaves the others to run.
+            $problems = [Collections.Generic.List[string]]::new()
+            # The job's public key tells its key from another under the same name: the one read when the
+            # certificate was made or, for a step stopped before that, the certificate's, found by its
+            # subject before it goes. A step stopped that early made no .pfx.
+            if ($null -eq $publicKey) {
+              try {
+                $certificates = @(Get-ChildItem Cert:\CurrentUser -Recurse | Where-Object Subject -eq $subject)
+                if ($certificates) {
+                  $public = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($certificates[0])
+                  try { $publicKey = $public.ExportRSAPublicKey() } finally { $public.Dispose() }
+                }
+              } catch { $problems.Add("reading the job's public key from its certificate: $_") }
+            }
+            try {
+              if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx -Force -ErrorAction Stop }
+            } catch { $problems.Add("deleting the .pfx: $_") }
+            # By its subject, so a certificate New-SelfSignedCertificate made but never returned goes too.
+            try { Get-ChildItem Cert:\CurrentUser -Recurse | Where-Object Subject -eq $subject | Remove-Item -ErrorAction Stop } catch { $problems.Add("removing the certificate: $_") }
+            # electron-builder's signtool signs each file from the .pfx, and each signing leaves a copy of
+            # the job's key in the user's key store, the first under the key's own name, which nothing
+            # removes. So the CNG keys whose public half is the job's go, through the key storage
+            # provider, and nothing goes by file: a key the build made that is not the job's stays.
+            $deleted = @{ user = 0; machine = 0 }
+            try {
+              foreach ($found in @(Get-Keys -Delete | Where-Object { $_.Job -and $_.Kind -eq 'CNG' })) {
+                if ($found.Deleted) { $deleted[$found.Scope]++ } else { $problems.Add("deleting the $($found.Scope)'s key $($found.Name): $($found.Problem)") }
+              }
+            } catch { $problems.Add("looking for the copies of the job's key: $_") }
+            # And the certificate's key by the name chosen for it, in case the listing missed it. It goes
+            # only when its public half is the job's, byte for byte, read through the handle that deletes
+            # it. Any other key there stays, and so does one the step has no public key to compare with.
+            # Either fails the step, since the step can't tell what put it there.
+            $kept = $false
+            try {
+              if ([Security.Cryptography.CngKey]::Exists($container, $provider)) {
+                $key = [Security.Cryptography.CngKey]::Open($container, $provider, [Security.Cryptography.CngKeyOpenOptions]::Silent)
+                try {
+                  $half = $null
+                  if ($key.AlgorithmGroup -eq [Security.Cryptography.CngAlgorithmGroup]::Rsa) {
+                    $rsa = [Security.Cryptography.RSACng]::new($key)
+                    try { $half = $rsa.ExportRSAPublicKey() } finally { $rsa.Dispose() }
+                  }
+                  $why = if ($null -eq $publicKey) { "the step found no public key of the job's to compare it with" } elseif ($null -eq $half) { "it is not an RSA key, as the job's is" } elseif (-not [ClawtrateKeys]::Same($half, $publicKey)) { "its public key's SHA-256 is $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($half))), and the job's is $([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($publicKey)))" }
+                  if ($why) {
+                    $kept = $true
+                    $problems.Add("left the $($key.Algorithm) key in the certificate's container $container, $(Join-Path $userKeys "Keys\$($key.UniqueName)"), since $why")
+                  } else {
+                    # NCryptDeleteKey on this key's handle.
+                    $key.Delete()
+                  }
+                } finally { $key.Dispose() }
+              }
+            } catch { $problems.Add("deleting the certificate's key: $_") }
+            # As after the first uninstall: all the installer made goes. An install that stopped
+            # partway can leave some of it and no uninstaller, so this looks whether or not there is one.
+            $owned = @(
+              $dir, $env:CACHE, $env:START_MENU, $env:DESKTOP,
+              "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:GUID",
+              "HKCU:\Software\$env:GUID"
+            )
+            $deadline = Get-Date
+            if (Test-Path -LiteralPath $uninstaller) {
+              try {
+                $run = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+                if ($run.ExitCode -ne 0) { $problems.Add("the signed build's uninstaller exited with $($run.ExitCode)") }
+              } catch { $problems.Add("uninstalling the signed build: $_") }
+              # It carries on from a copy of itself in the temporary folder, so wait for it.
+              $deadline = (Get-Date).AddSeconds(60)
+            }
+            try {
+              while ($true) {
+                $left = @($owned | Where-Object { Test-Path -LiteralPath $_ })
+                if ($left.Count -eq 0 -or (Get-Date) -ge $deadline) { break }
+                Start-Sleep -Seconds 1
+              }
+              foreach ($path in $left) { $problems.Add("the signed build's install left $path") }
+            } catch { $problems.Add("looking for what the signed build's install left: $_") }
+            # Then check that the .pfx, every copy of the certificate and every copy of its key are gone.
+            if (Test-Path -LiteralPath $pfx) { $problems.Add("the .pfx is still at $pfx") }
+            try {
+              foreach ($copy in @(Get-ChildItem Cert:\CurrentUser, Cert:\LocalMachine -Recurse | Where-Object Subject -eq $subject)) {
+                $problems.Add("a copy of the certificate is still in $($copy.PSParentPath)")
+              }
+            } catch { $problems.Add("searching the certificate stores: $_") }
+            try {
+              if (-not $kept -and [Security.Cryptography.CngKey]::Exists($container, $provider)) { $problems.Add("the certificate's key is still in its container $container") }
+            } catch { $problems.Add("checking the certificate's container: $_") }
+            # signtool keeps its copies in the user's store, as the docs say; one in the machine's fails.
+            if ($deleted.machine) { $problems.Add("$($deleted.machine) copies of the job's key were in the machine's key store") }
+            $notes = [Collections.Generic.List[string]]::new()
+            $keys = $null
+            try {
+              $keys = @(Get-Keys)
+              foreach ($found in $keys) {
+                if ($found.Job) { $problems.Add("a copy of the job's key is still in the $($found.Scope)'s $($found.Kind) key $($found.Name), $($found.File)") }
+                elseif ($found.Problem -and $found.Scope -eq 'user') { $problems.Add("could not open the user's $($found.Kind) key $($found.Name) to tell whether it is the job's: $($found.Problem)") }
+              }
+            } catch { $problems.Add("looking for copies of the job's key: $_") }
+            # The key files again, against their state before the build read the certificate or, for a step
+            # stopped before that listing, before it made the certificate. A key the step opened, read in
+            # full and found not to be the job's is ruled out, so with no public key of the job's to compare
+            # with, no key is. The user's folder then held nothing of the job's, so a change there fails, but
+            # for a new key that is ruled out. The machine's Keys, RSA\MachineKeys and DSS\MachineKeys hold
+            # the keys of every account, so a new or changed file there fails unless it is ruled out: one the
+            # step can't open may be a copy of the job's key. The rest of the machine's folder is SYSTEM's
+            # and services', which can change their keys during the job, so a change there is reported.
+            # Every key is left where it is.
+            $baseline = if ($null -ne $before) { $before } else { $start }
+            if ($null -ne $keys) {
+              try {
+                $now = Get-KeyFiles
+                $files = @{}
+                foreach ($found in $keys) { if ($found.File) { $files[$found.File] = $found } }
+                $shared = "$machineKeys\Keys", "$machineKeys\RSA\MachineKeys", "$machineKeys\DSS\MachineKeys"
+                foreach ($path in [Collections.Generic.SortedSet[string]]::new([string[]](@($baseline.Keys) + @($now.Keys)), [StringComparer]::OrdinalIgnoreCase)) {
+                  if ($baseline.ContainsKey($path) -and $now.ContainsKey($path) -and $baseline[$path] -eq $now[$path]) { continue }
+                  $found = $files[$path]
+                  if ($found -and $found.Job) { continue }
+                  $change = if (-not $now.ContainsKey($path)) { 'gone' } elseif ($baseline.ContainsKey($path)) { 'changed' } else { 'new' }
+                  $ruledOut = $found -and -not $found.Problem -and $null -ne $publicKey
+                  $what = if ($ruledOut) { "the $($found.Scope)'s $($found.Kind) key $($found.Name)" } elseif ($found -and -not $found.Problem) { "the $($found.Scope)'s $($found.Kind) key $($found.Name), with no public key of the job's to compare it with" } elseif ($found) { "the $($found.Scope)'s $($found.Kind) key $($found.Name), not read in full: $($found.Problem)" } else { 'a file the step could not open as a key' }
+                  if ($path -like "$userKeys\*" -and ($change -ne 'new' -or -not $ruledOut)) { $problems.Add("$change in the user's key folder: $what, $path") }
+                  elseif ((Split-Path $path) -in $shared -and $change -ne 'gone' -and -not $ruledOut) { $problems.Add("$change in the machine's shared key folder: $what, $path") }
+                  else { $notes.Add("left alone, ${change}: $what, $path") }
+                }
+                foreach ($path in (& $unreadRequired)) { $problems.Add("could not read $path, where a key of this job's user could be") }
+              } catch { $problems.Add("comparing the key files with their state before the build: $_") }
+            }
+            # A cleanup problem is reported beside the check's own failure, never in its place. Each goes
+            # straight to the console's error stream, which the runner reads for commands as it reads the
+            # output: after a cancel the first line of output ends this block, and nothing after it runs.
+            foreach ($problem in $problems) { [Console]::Error.WriteLine("::error::Cleanup: $problem") }
+            if ($deleted.user) { "deleted $($deleted.user) copies of the job's key that signtool kept in the user's key store" }
+            foreach ($note in $notes) { $note }
+            if ($failure) { throw $failure }
+            if ($problems.Count) { throw "the cleanup failed: $($problems -join '; ')" }
+          }
       # What a failed check saw: Playwright's error context for each failed test.
       - if: failure()
         uses: actions/upload-artifact@v7
