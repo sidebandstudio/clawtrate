@@ -140,8 +140,10 @@ function failingStage(facts: HelpPromptFacts): string {
         ? "After the greeting: the gateway greeted this device, then didn't answer a read."
         : "None in the connection: the gateway greeted this device and answered a read.";
     default:
-      return connection.restart
-        ? "Reconnecting after a restart the gateway announced."
+      if (connection.restart) return "Reconnecting after a restart the gateway announced.";
+      // Without an announced restart, the restart check's problem is a pairing or protocol refusal.
+      return help.checks.some((each) => each.id === "restart" && each.outcome === "problem")
+        ? "The greeting: the gateway answered this device's greeting with a refusal."
         : "Connecting: no greeting came from the gateway.";
   }
 }

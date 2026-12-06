@@ -162,6 +162,18 @@ describe("F-677: the AI troubleshooting prompt", () => {
     expect(prompt).toContain("https://github.com/sidebandstudio/clawtrate");
   });
 
+  it("F-677: a gateway that refuses this device's greeting is said to have refused it, not to have stayed silent", () => {
+    const refused: ConnectionState = {
+      ...down,
+      error: { code: "AUTH_DEVICE_TOKEN_MISMATCH", message: "unauthorized", hint: null },
+    };
+    const prompt = helpPrompt(facts({ connection: refused, help: helpFor(refused) }));
+    expect(prompt).toContain(
+      "- Failing stage: The greeting: the gateway answered this device's greeting with a refusal.",
+    );
+    expect(prompt).toContain("- Problem: This device needs approval again.");
+  });
+
   it("F-677: works with no gateway chosen, no bot and no account", () => {
     const none: ConnectionState = { ...initialState.connection };
     const prompt = helpPrompt(facts({ connection: none, setup: undefined, help: helpFor(none) }));
