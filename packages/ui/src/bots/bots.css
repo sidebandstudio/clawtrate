@@ -1674,6 +1674,11 @@ button.b-open > .icon {
   margin: 4px 2px 0 30px;
 }
 
+/* Remove OpenClaw…'s steps (setup/RemoveOpenClaw.tsx), aligned with the sheet's text. */
+.b-dialog[data-kind="delete"] .setup-steps {
+  margin: 0;
+}
+
 /* No box above it: the note lines up with the lists. */
 .b-delete-folder[data-alone] {
   margin: 8px 2px 0;

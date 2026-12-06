@@ -1,0 +1,100 @@
+// Removing the OpenClaw Clawtrate set up, in the fixture mode (F-514, `?removal=`): Settings ›
+// Gateway offers it, and the host's removal plays its steps. `ok` removes it; `refused` refuses on
+// the gateway's folder; `logs` stops at OpenClaw's logs folder, and Try again finishes it;
+// `unfinished` is an earlier removal that stopped part way. Every value is made up.
+
+import {
+  INSTALL_OPENCLAW_VERSION,
+  initialSetupState,
+  type BridgeCommand,
+  type ClawtrateState,
+  type InstalledOpenClaw,
+  type SetupRemoval,
+} from "@clawtrate/core";
+
+export type RemovalParam = "ok" | "refused" | "logs" | "unfinished";
+
+export function removalParam(params: URLSearchParams): RemovalParam | null {
+  const value = params.get("removal");
+  return value === "ok" || value === "refused" || value === "logs" || value === "unfinished"
+    ? value
+    : null;
+}
+
+/** The fixture host's removal: what its record names and how each press goes. */
+export function removalFixture(
+  param: RemovalParam,
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+  later: (ms: number, run: () => void) => void,
+) {
+  let presses = 0;
+  let gone = false;
+  const publish = (removal: SetupRemoval | null) => {
+    const state = get();
+    set({ ...state, setup: { ...(state.setup ?? initialSetupState), removal } });
+  };
+  return {
+    installed: (): InstalledOpenClaw | null =>
+      gone ? null : { version: INSTALL_OPENCLAW_VERSION, unfinished: param === "unfinished" },
+    /** Answers the removal's commands; false for any other. */
+    command(command: BridgeCommand): boolean {
+      if (command.type === "setupCloseRemoval") {
+        publish(null);
+        return true;
+      }
+      if (command.type !== "setupRemove") return false;
+      presses += 1;
+      const { keepData } = command;
+      const at = (step: number): SetupRemoval => ({
+        phase: "removing",
+        step,
+        keepData,
+        refusal: null,
+        failure: null,
+        report: [],
+      });
+      // Checking is the fixture's at once: the picture of progress shows a step done.
+      publish(at(param === "refused" ? 0 : 1));
+      if (param === "refused") {
+        later(300, () => publish({ ...at(0), phase: "refused", refusal: "profile" }));
+        return true;
+      }
+      if (param === "logs" && presses === 1) {
+        later(600, () =>
+          publish({
+            ...at(1),
+            phase: "failed",
+            failure: "logs",
+            report: [
+              { item: "service", state: "removed" },
+              { item: "service-file", state: "trash" },
+              { item: "profile", state: "left" },
+              { item: "program", state: "left" },
+              { item: "record", state: "left" },
+            ],
+          }),
+        );
+        return true;
+      }
+      later(300, () => publish(at(2)));
+      later(600, () => publish(at(3)));
+      later(900, () => {
+        gone = true;
+        publish({
+          ...at(3),
+          phase: "done",
+          report: [
+            { item: "service", state: "removed" },
+            { item: "service-file", state: "trash" },
+            { item: "profile", state: keepData ? "kept" : "removed" },
+            { item: "program", state: "removed" },
+            { item: "record", state: "removed" },
+            { item: "log", state: "left" },
+          ],
+        });
+      });
+      return true;
+    },
+  };
+}

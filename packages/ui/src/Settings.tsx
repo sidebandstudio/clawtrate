@@ -39,6 +39,7 @@ import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
+import { RemoveOpenClaw } from "./setup/RemoveOpenClaw.tsx";
 import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
@@ -1449,6 +1450,8 @@ export function Settings({
           </div>
         </>
       )}
+      {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
+      <RemoveOpenClaw info={info} onRemoved={onClose} />
       <h4 className="b-group">Advanced</h4>
       <div className="facts settings-card">
         <div>

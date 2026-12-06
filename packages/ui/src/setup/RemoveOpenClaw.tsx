@@ -1,0 +1,370 @@
+// Remove OpenClaw… (docs/design/setup.md §11, F-514): Settings › Gateway's row for the OpenClaw
+// that Clawtrate set up on this Mac, and its one sheet. The row shows only what the host's record
+// names; a gateway Clawtrate didn't set up is never offered. The sheet lists what goes and asks
+// whether to keep the gateway's settings, bots and conversations, on by default. The host proves
+// the install is its own before anything goes; its steps, a refusal or a failure with Try again,
+// and what is left afterwards, item by item, are what `SetupState.removal` says.
+
+import type {
+  HostInfo,
+  InstalledOpenClaw,
+  RemovalFailure,
+  RemovalItem,
+  RemovalItemState,
+  RemovalRefusal,
+  SetupRemoval,
+} from "@clawtrate/core";
+import { useEffect, useState, type ReactNode } from "react";
+import { Dialog } from "../bots/Dialog.tsx";
+import { Note } from "../bots/parts.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { CloseIcon } from "../icons.tsx";
+
+const KEEP = "Keep the gateway's settings, bots and conversations";
+
+const GOES = [
+  "The OpenClaw program in Clawtrate's app data",
+  "Its service, which starts the gateway when you log in",
+  "Clawtrate's record of the setup",
+];
+
+const STEPS = (keepData: boolean) => [
+  "Check that Clawtrate set it up",
+  keepData ? "Stop and remove its service" : "Stop its service and delete its data",
+  "Remove the program",
+  "Remove Clawtrate's record",
+];
+
+const REFUSED: Record<Exclude<RemovalRefusal, "busy">, string> = {
+  record: "Clawtrate's record of the setup is missing or has changed.",
+  program: "The program folder isn't the one Clawtrate set up.",
+  profile: "The gateway's folder isn't the one Clawtrate set up.",
+  service: "The gateway's service doesn't run the program Clawtrate set up.",
+  unreadable: "Clawtrate couldn't read everything it checks.",
+};
+
+const FAILED: Record<RemovalFailure, string> = {
+  uninstall: "OpenClaw's uninstall didn't finish.",
+  logs: "OpenClaw's uninstall couldn't delete the gateway's logs folder, twice.",
+  service: "The gateway's service is still there after OpenClaw's uninstall.",
+  program: "Clawtrate couldn't remove the program folder.",
+  record: "Clawtrate couldn't update its record of the setup.",
+};
+
+const ITEM: Record<RemovalItem, string> = {
+  service: "The gateway's service",
+  "service-file": "The service's file",
+  profile: "Settings, bots and conversations",
+  program: "The program",
+  record: "Clawtrate's record",
+  log: "The service's log file",
+};
+
+function itemState(item: RemovalItem, state: RemovalItemState): string {
+  if (state === "trash") return "In the Trash";
+  if (state === "kept") return "Kept";
+  if (state === "left") return "Still there";
+  return item === "profile" ? "Deleted" : "Removed";
+}
+
+/** What the host's record says Clawtrate set up here, read again as a removal moves on. */
+function useInstalled(offered: boolean, phase: SetupRemoval["phase"] | undefined) {
+  const bridge = useBridge();
+  const [installed, setInstalled] = useState<InstalledOpenClaw | null>(null);
+  useEffect(() => {
+    if (!offered) return;
+    let live = true;
+    bridge.invoke({ type: "setupInstalled" }).then(
+      (found) => live && setInstalled(found),
+      () => live && setInstalled(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, offered, phase]);
+  return offered ? installed : null;
+}
+
+/**
+ * The row and its sheet. `onRemoved`: the report's Done, once OpenClaw is gone, which closes
+ * Settings so the first screen shows.
+ */
+export function RemoveOpenClaw({ info, onRemoved }: { info: HostInfo; onRemoved: () => void }) {
+  const removal = useClawtrateState().setup?.removal ?? null;
+  const installed = useInstalled(info.setup?.install === true, removal?.phase);
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      {installed && (
+        <>
+          <h4 className="b-group">On this Mac</h4>
+          <div className="facts settings-card" data-testid="installed-openclaw">
+            <div className="settings-card-row">
+              <span className="settings-card-text">
+                <span className="settings-card-title">OpenClaw</span>
+                <small>
+                  {installed.unfinished
+                    ? "An earlier removal stopped part way."
+                    : `Clawtrate set up OpenClaw ${installed.version} here.`}
+                </small>
+              </span>
+              <span className="settings-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-tone="danger"
+                  onClick={() => setAsking(true)}
+                >
+                  Remove OpenClaw…
+                </button>
+              </span>
+            </div>
+          </div>
+        </>
+      )}
+      {(asking || removal) && (
+        <RemovalSheet
+          removal={removal}
+          unfinished={installed?.unfinished === true}
+          onCancel={() => setAsking(false)}
+          onClosed={(done) => {
+            setAsking(false);
+            if (done) onRemoved();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function RemovalSheet({
+  removal,
+  unfinished,
+  onCancel,
+  onClosed,
+}: {
+  removal: SetupRemoval | null;
+  unfinished: boolean;
+  onCancel: () => void;
+  onClosed: (done: boolean) => void;
+}) {
+  const bridge = useBridge();
+  const [keepData, setKeepData] = useState(true);
+  const send = (keep: boolean) => void bridge.send({ type: "setupRemove", keepData: keep });
+  const close = () => {
+    if (removal?.phase === "removing") return;
+    if (!removal) return onCancel();
+    void bridge.send({ type: "setupCloseRemoval" });
+    onClosed(removal.phase === "done");
+  };
+  const phase = removal?.phase ?? "confirm";
+  const busy = phase === "removing";
+
+  let title: string;
+  let body: ReactNode;
+  let actions: ReactNode = null;
+  if (!removal) {
+    title = "Remove OpenClaw from this Mac?";
+    body = (
+      <>
+        <p className="b-delete-lead" id="remove-openclaw-lead">
+          Bots on this gateway stop working until OpenClaw is set up again.
+        </p>
+        {unfinished && (
+          <Note tone="warn" testId="remove-openclaw-unfinished">
+            <p>An earlier removal stopped part way. Removing again finishes it.</p>
+          </Note>
+        )}
+        <h3 className="b-group">Clawtrate removes</h3>
+        <ul className="b-list" data-testid="remove-openclaw-goes">
+          {GOES.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+          {!keepData && <li>The gateway&apos;s settings, bots and conversations</li>}
+        </ul>
+        <label className="b-delete-check">
+          <input
+            type="checkbox"
+            checked={keepData}
+            aria-describedby="remove-openclaw-keep"
+            onChange={(event) => setKeepData(event.target.checked)}
+          />
+          <span>{KEEP}</span>
+        </label>
+        <p
+          className="b-hint b-delete-folder"
+          id="remove-openclaw-keep"
+          data-testid="remove-openclaw-keep"
+        >
+          {keepData
+            ? "They stay in the .openclaw-clawtrate folder in your home folder."
+            : "They're deleted and can't be brought back."}
+        </p>
+      </>
+    );
+    actions = (
+      <>
+        <button
+          type="button"
+          className="button"
+          data-variant="quiet"
+          data-b-focus=""
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button type="button" className="button" data-tone="danger" onClick={() => send(keepData)}>
+          Remove OpenClaw
+        </button>
+      </>
+    );
+  } else if (removal.phase === "removing") {
+    title = "Removing OpenClaw…";
+    body = (
+      <ol className="setup-steps" aria-label="Removing" data-testid="remove-openclaw-steps">
+        {STEPS(removal.keepData).map((label, index) => {
+          const state =
+            index < removal.step ? "done" : index === removal.step ? "current" : "pending";
+          return (
+            <li
+              key={label}
+              data-state={state}
+              aria-current={state === "current" ? "step" : undefined}
+            >
+              <span
+                className="glyph"
+                data-state={state === "done" ? "done" : state === "current" ? "working" : "queued"}
+                aria-hidden="true"
+              />
+              <span role={state === "current" ? "status" : undefined}>{label}</span>
+            </li>
+          );
+        })}
+      </ol>
+    );
+  } else if (removal.phase === "refused") {
+    const busyRefusal = removal.refusal === "busy" || removal.refusal === null;
+    title = busyRefusal ? "OpenClaw is being set up" : "Clawtrate won't remove this OpenClaw";
+    body = (
+      <div data-testid="remove-openclaw-refused">
+        <p className="b-delete-lead">
+          {busyRefusal
+            ? "Wait until it finishes, then try again. Nothing was removed."
+            : "Clawtrate can't prove it set up this OpenClaw, so it won't remove it. Nothing was removed."}
+        </p>
+        {!busyRefusal && (
+          <p className="b-hint">{REFUSED[removal.refusal as Exclude<RemovalRefusal, "busy">]}</p>
+        )}
+      </div>
+    );
+    const retry = busyRefusal || removal.refusal === "unreadable";
+    actions = (
+      <>
+        <button
+          type="button"
+          className="button"
+          data-variant={retry ? "quiet" : undefined}
+          data-b-focus=""
+          onClick={close}
+        >
+          Close
+        </button>
+        {retry && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            onClick={() => send(removal.keepData)}
+          >
+            Try again
+          </button>
+        )}
+      </>
+    );
+  } else {
+    const failed = removal.phase === "failed";
+    title = failed ? "OpenClaw wasn't fully removed" : "OpenClaw was removed";
+    body = (
+      <>
+        <p className="b-delete-lead">
+          {failed
+            ? `${FAILED[removal.failure ?? "uninstall"]} Try again finishes the removal.`
+            : "What is left on this Mac:"}
+        </p>
+        {failed && <h3 className="b-group">What is left</h3>}
+        {removal.report.length > 0 && (
+          <dl className="facts settings-card" data-testid="remove-openclaw-report">
+            {removal.report.map(({ item, state }) => (
+              <div key={item} data-state={state}>
+                <dt>{ITEM[item]}</dt>
+                <dd>{itemState(item, state)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </>
+    );
+    actions = failed ? (
+      <>
+        <button type="button" className="button" data-variant="quiet" onClick={close}>
+          Close
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-b-focus=""
+          onClick={() => send(removal.keepData)}
+        >
+          Try again
+        </button>
+      </>
+    ) : (
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-b-focus=""
+        onClick={close}
+      >
+        Done
+      </button>
+    );
+  }
+
+  return (
+    <Dialog
+      kind="delete"
+      labelledBy="remove-openclaw-title"
+      describedBy={removal ? undefined : "remove-openclaw-lead"}
+      role={removal ? undefined : "alertdialog"}
+      onClose={close}
+      testId="remove-openclaw"
+    >
+      <div className="b-sheet" aria-busy={busy}>
+        <header className="b-head">
+          <h2 id="remove-openclaw-title" tabIndex={-1}>
+            {title}
+          </h2>
+          <button
+            type="button"
+            className="icon-button b-close"
+            aria-label="Close"
+            title="Close (Esc)"
+            disabled={busy}
+            onClick={close}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="b-body">{body}</div>
+        {actions && (
+          <footer className="b-foot">
+            <div className="b-actions b-delete-actions">{actions}</div>
+          </footer>
+        )}
+      </div>
+    </Dialog>
+  );
+}
