@@ -42,9 +42,9 @@ export type InstallRequest = {
   onLine?: (line: string) => "stop" | void;
   /**
    * Its first line of standard output, answered: the program reads `yes` on its input when this
-   * says so, and otherwise its input closes unanswered.
+   * says so, and otherwise its input closes unanswered. `pid` is the program's process.
    */
-  confirm?: (line: string) => boolean;
+  confirm?: (line: string, pid: number) => boolean;
 };
 
 export type InstallResult = {
@@ -458,7 +458,7 @@ export class InstallRunner {
         if (stopped || tooLarge) return;
         if (request.confirm && !answered) {
           answered = true;
-          child.stdin?.end(request.confirm(text) ? "yes\n" : undefined);
+          child.stdin?.end(request.confirm(text, pgid) ? "yes\n" : undefined);
           return;
         }
         kept.push(text);

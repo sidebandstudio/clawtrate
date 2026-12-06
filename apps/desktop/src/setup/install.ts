@@ -50,7 +50,7 @@ import type {
 } from "@clawtrate/core";
 import { INSTALL_MACOS_MINIMUM, INSTALL_OPENCLAW_VERSIONS, macOSSetsUp } from "@clawtrate/core";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
+import { constants, createWriteStream, realpathSync, statSync, type Stats } from "node:fs";
 import {
   link,
   lstat,
@@ -595,17 +595,23 @@ export const QUIET_DISCOVERY_ARGS = [
 const UNINSTALL_ARGS = [...PROFILE_ARGS, "uninstall", "--service", "--yes", "--non-interactive"];
 
 /**
- * Started in a folder a removal proved, to empty it: prints that folder's device, inode and birth
- * time, and deletes what is in it only once told `yes` (`printedIdentity`). A working folder is
- * the folder itself, not its path, so a folder put at that path after it was proved is never what
- * this reads or deletes from. `find` follows no link. Its `stat` is this computer's own.
+ * Started in a folder a removal proved, to empty it: says which folder it holds (`heldIdentity`),
+ * and deletes what is in it only once told `yes`. A working folder is the folder itself, not its
+ * path, so a folder put at that path after it was proved is never what this deletes from. `find`
+ * follows no link, and stays on the folder's own filesystem (`-x` in macOS's find, whose manual
+ * calls `-xdev` deprecated; `-xdev` in GNU find): a filesystem mounted inside it is never entered,
+ * its mount point can't be deleted, and the folder stays. Its programs are this computer's own.
  */
-const emptyArgs = () => [
-  "-c",
-  `/usr/bin/stat ${process.platform === "darwin" ? "-f '%d %i %FB'" : "-c '%d %i %.9W'"} . && ` +
-    'read -r ok && [ "$ok" = yes ] && exec /usr/bin/find . -mindepth 1 -delete; exit 75',
-  "clawtrate-empty",
-];
+const emptyArgs = () => {
+  const darwin = process.platform === "darwin";
+  return [
+    "-c",
+    `${darwin ? "/usr/bin/stat -f '%d %i %FB' ." : "echo ready"} && ` +
+      `read -r ok && [ "$ok" = yes ] && ` +
+      `exec /usr/bin/find ${darwin ? "-x ." : ". -xdev"} -mindepth 1 -delete; exit 75`,
+    "clawtrate-empty",
+  ];
+};
 
 /** The profile's service, installed on its own, never replacing one (no `--force`). */
 export function serviceInstallArgs(port: number): string[] {
@@ -1210,6 +1216,23 @@ const look = (path: string) =>
 /** Whether a look found the folder a removal recorded. */
 const isRecordedFolder = (stat: Stats | null | "unreadable", recorded: string | null) =>
   typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+
+/**
+ * The identity of the working folder of the shell `pid` started to empty a folder, as
+ * `removalIdentity` writes it; null where it can't be read or has no birth time. Linux: read
+ * through `/proc/<pid>/cwd`, which names the folder the process holds, whatever is at its path
+ * now, so no `stat` program's format counts (GNU's and uutils' differ). macOS, which has no
+ * `/proc`: the line its base system's `stat -f` printed (`printedIdentity`).
+ */
+function heldIdentity(line: string, pid: number): string | null {
+  if (process.platform === "darwin") return printedIdentity(line);
+  if (line !== "ready") return null;
+  try {
+    return removalIdentity(statSync(`/proc/${pid}/cwd`));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The identity a shell printed of its working folder (device, inode, and birth time in seconds and
@@ -3362,7 +3385,7 @@ export class Installer {
         cwd: aside,
         timeoutMs: 3 * 60_000,
         maxBytes: 64 * 1024,
-        confirm: (line) => expected !== null && printedIdentity(line) === expected,
+        confirm: (line, pid) => expected !== null && heldIdentity(line, pid) === expected,
       },
       null,
     );

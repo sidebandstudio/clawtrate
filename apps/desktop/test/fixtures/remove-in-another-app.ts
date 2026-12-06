@@ -8,12 +8,12 @@ import { Installer } from "../../src/setup/install.ts";
 import { InstallRunner } from "../../src/setup/install-runner.ts";
 
 const { place, pins, id, accountHome, slow } = JSON.parse(process.argv[2] ?? "{}");
-const DELETE = "exec /usr/bin/find . -mindepth 1 -delete";
 const slowDelete = (arg: string) =>
   arg.replace(
-    DELETE,
-    `{ : > '${slow.running}'; n=0; until [ -e '${slow.go}' ] || [ $n -ge 400 ]; ` +
-      `do sleep 0.05; n=$((n + 1)); done; ${DELETE}; }`,
+    /exec \/usr\/bin\/find [^;]*-delete/,
+    (find) =>
+      `{ : > '${slow.running}'; n=0; until [ -e '${slow.go}' ] || [ $n -ge 400 ]; ` +
+      `do sleep 0.05; n=$((n + 1)); done; ${find}; }`,
   );
 const runner = new InstallRunner(
   slow

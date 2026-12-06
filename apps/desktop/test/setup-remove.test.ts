@@ -6,6 +6,7 @@
 import { ClawtrateClient, type SetupRemoval } from "@clawtrate/core";
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   closeSync,
   existsSync,
   linkSync,
@@ -47,7 +48,7 @@ import {
   type InstallOptions,
   type RemovalOutcome,
 } from "../src/setup/install.ts";
-import { InstallRunner } from "../src/setup/install-runner.ts";
+import { InstallRunner, type InstallRequest } from "../src/setup/install-runner.ts";
 import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
 
 // A seam at the removal's own file moves: what another process does between two of them.
@@ -107,7 +108,8 @@ async function installed(options: Parameters<typeof standIn>[0] = {}): Promise<S
   const stand = await standIn(options);
   open.push(stand);
   const outcome = await installer(stand).run(() => {});
-  expect(outcome.ok).toBe(true);
+  // The whole outcome, so a failed set-up says which step and why.
+  expect(outcome).toMatchObject({ ok: true });
   return stand;
 }
 
@@ -611,6 +613,43 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(states(outcome).program).toBe("left");
     expect(existsSync(stand.place.programDir)).toBe(true);
     expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
+  it("F-514: the delete stays on the proved folder's own filesystem, and a folder it couldn't empty is left with the record", async () => {
+    const stand = await installed();
+    // As a filesystem mounted inside the profile would: something the delete can't remove.
+    const mounted = join(stand.place.stateDir, "mounted");
+    mkdirSync(mounted);
+    writeFileSync(join(mounted, "kept"), "someone's\n");
+    chmodSync(mounted, 0o555);
+    const requests: InstallRequest[] = [];
+    try {
+      const { outcome } = await remove(stand, false, {
+        run: (request, check) => {
+          requests.push(request);
+          check(request);
+          return runner.run(request, check);
+        },
+      });
+      const empty = requests.find((request) => request.args[2] === "clawtrate-empty");
+      expect(empty?.args[1]).toContain(
+        process.platform === "darwin"
+          ? "exec /usr/bin/find -x . -mindepth 1 -delete;"
+          : "exec /usr/bin/find . -xdev -mindepth 1 -delete;",
+      );
+      expect(outcome).toMatchObject({ phase: "failed", failure: "profile" });
+      expect(states(outcome).profile).toBe("left");
+      const aside = readdirSync(stand.home).find((name) =>
+        name.startsWith(".openclaw-clawtrate-removing-"),
+      );
+      expect(readFileSync(join(stand.home, aside!, "mounted", "kept"), "utf8")).toBe("someone's\n");
+      expect(json(stand.place.recordFile).stage).toBe("removing");
+    } finally {
+      const aside = readdirSync(stand.home).find((name) =>
+        name.startsWith(".openclaw-clawtrate-removing-"),
+      );
+      if (aside) chmodSync(join(stand.home, aside, "mounted"), 0o755);
+    }
   });
 
   it("F-514: a set-aside folder whose birth time, read from inside it, isn't the record's isn't deleted", async () => {
