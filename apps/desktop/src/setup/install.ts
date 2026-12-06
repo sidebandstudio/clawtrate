@@ -3324,6 +3324,8 @@ export class Installer {
       );
       failure = program === "gone" ? null : program === "aside" ? "aside" : "program";
     }
+    // Kept, it is confirmed in its place again: the program's delete can take minutes.
+    if (!failure && keepData) failure = await this.profileBack(id, owned.profileId);
     if (!failure) {
       progress(3);
       const record = await readOwn(place.recordFile);
@@ -3341,7 +3343,12 @@ export class Installer {
       failure,
       // After a failure, or a removal that stopped part way, a kept profile is only still there:
       // what of it survived isn't known.
-      report: await this.removalReport(id, keepData && !failure && !owned.removing, trashed),
+      report: await this.removalReport(
+        id,
+        keepData,
+        keepData && !failure && !owned.removing,
+        trashed,
+      ),
       port,
     };
   }
@@ -3420,6 +3427,7 @@ export class Installer {
   private async removalReport(
     id: string,
     keepData: boolean,
+    kept: boolean,
     trashed: boolean,
   ): Promise<SetupRemoval["report"]> {
     const { place } = this.options;
@@ -3438,14 +3446,13 @@ export class Installer {
       },
     ];
     if (trashed) report.push({ item: "service-file", state: "trash" });
+    const profile = state(
+      [await presence(place.stateDir), await presence(this.profileAside(id))],
+      kept ? "kept" : "left",
+    );
     report.push(
-      {
-        item: "profile",
-        state: state(
-          [await presence(place.stateDir), await presence(this.profileAside(id))],
-          keepData ? "kept" : "left",
-        ),
-      },
+      // Kept, Clawtrate deleted none of it: one found nowhere was moved, not deleted.
+      { item: "profile", state: keepData && profile === "removed" ? "unknown" : profile },
       {
         item: "program",
         state: state([await presence(place.programDir), await presence(this.programAside(id))]),

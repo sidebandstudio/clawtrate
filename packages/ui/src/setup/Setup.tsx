@@ -661,8 +661,9 @@ function LookResult({
               clawtrate profile in your home folder and starts when you log in. Clawtrate connects
               this Mac with full control. The gateway listens only on this Mac, with network
               discovery and Tailscale access off. Other devices won't find it automatically unless
-              you enable discovery. To remove OpenClaw later, choose Remove OpenClaw… in Settings,
-              under Gateway. You can keep the gateway's settings, bots and conversations.
+              you enable discovery. Removing the Clawtrate app doesn't remove OpenClaw. To remove
+              OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway. You can keep the
+              gateway's settings, bots and conversations.
             </InfoCard>
             <p className="s-links">
               <SmallLink onClick={onAdvanced}>Advanced</SmallLink>

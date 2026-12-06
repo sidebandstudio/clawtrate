@@ -497,6 +497,23 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
   });
 
+  it("F-514: a kept profile moved away while the program is deleted keeps the record, and isn't said deleted", async () => {
+    const stand = await installed();
+    const elsewhere = join(stand.home, "moved-elsewhere");
+    const { outcome } = await remove(stand, true, {
+      beforeWrite: (path, at) => {
+        if (at === "delete" && basename(path).startsWith(".openclaw-uninstalling-"))
+          renameSync(stand.place.stateDir, elsewhere);
+      },
+    });
+    expect(outcome).toMatchObject({ phase: "failed", failure: "unconfirmed" });
+    expect(outcome.report).toContainEqual({ item: "profile", state: "unknown" });
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    renameSync(elsewhere, stand.place.stateDir);
+    expect((await remove(stand, true)).outcome).toMatchObject({ phase: "done" });
+  });
+
   it("F-514: a folder put in the profile's place after it was proved, before OpenClaw's uninstall runs, is never deleted", async () => {
     const stand = await installed();
     const { outcome } = await remove(stand, false, {
@@ -921,6 +938,24 @@ describe.skipIf(!lockable)("F-514: a removal whose app ended abruptly", () => {
     expect(uninstalls(stand)).toHaveLength(1);
     expect(existsSync(stand.place.serviceFile)).toBe(true);
     expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
+  it("F-514: a removal whose keeper can't start runs nothing, and the next isn't kept busy by the record's age", async () => {
+    const stand = await installed();
+    const noKeeper = new InstallRunner({
+      startKeeper: () => {
+        throw new Error("no keeper");
+      },
+    });
+    const { outcome } = await remove(stand, false, {
+      run: (request, check, lock, unwatched, keeperFirst) =>
+        noKeeper.run(request, check, lock, unwatched, keeperFirst),
+    });
+    expect(outcome).toMatchObject({ phase: "failed", failure: "uninstall" });
+    expect(uninstalls(stand)).toHaveLength(0);
+    // Nothing ran unwatched, so only a held lock, never the record's age, keeps it busy.
+    expect(json(stand.place.recordFile)).toMatchObject({ stage: "removing", lock: 1 });
+    expect((await remove(stand)).outcome).toMatchObject({ phase: "done" });
   });
 });
 

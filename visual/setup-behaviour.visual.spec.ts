@@ -923,7 +923,7 @@ test("F-514: About says OpenClaw is removed from Settings, with its data kept if
   await page.getByRole("button", { name: "About setting up OpenClaw" }).focus();
   const about = page.getByRole("note");
   await expect(about).toContainText(
-    "To remove OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway.",
+    "Removing the Clawtrate app doesn't remove OpenClaw. To remove OpenClaw later, choose Remove OpenClaw… in Settings, under Gateway.",
   );
   await expect(about).toContainText("You can keep the gateway's settings, bots and conversations.");
   await expect(about).not.toContainText("uninstall");

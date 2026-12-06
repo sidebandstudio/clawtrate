@@ -364,7 +364,9 @@ function RemovalSheet({
         )}
         {/* Setting up again makes its profile anew: a kept one is in its way. */}
         {!failed &&
-          removal.report.some(({ item, state }) => item === "profile" && state !== "removed") && (
+          removal.report.some(
+            ({ item, state }) => item === "profile" && (state === "kept" || state === "left"),
+          ) && (
             <p className="b-hint" data-testid="remove-openclaw-again">
               To set OpenClaw up here again, first move the .openclaw-clawtrate folder in your home
               folder to the Trash.

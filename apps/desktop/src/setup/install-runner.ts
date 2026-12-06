@@ -345,9 +345,12 @@ export class InstallRunner {
         }
         dispatch(false);
       };
-      /** Says once that no keeper holds the lock for this command: it runs unwatched. */
+      /**
+       * Says once that no keeper holds the lock for this command: it runs unwatched. A keeper-first
+       * one never runs without its keeper, so there is nothing to say.
+       */
       const noKeeper = () => {
-        if (told || watched || !lock) return;
+        if (told || watched || !lock || keeperFirst) return;
         told = true;
         unwatched?.();
       };
