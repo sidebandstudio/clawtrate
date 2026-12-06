@@ -20,6 +20,7 @@
 import {
   MAX_ACCOUNTS,
   MAX_PREF_ID_CHARS,
+  MAX_PUT_BACK_MODEL_CHARS,
   MAX_SECRET_JSON_CHARS,
   MAX_SIGNIN_SECRETS,
 } from "./accounts.ts";
@@ -490,6 +491,13 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     row: "bookkeeping",
   },
   "accounts.unwritten": { max: MAX_ACCOUNTS, each: ID, row: "bookkeeping" },
+  // Each bot switched to Claude Code here (#934), for its Put back: its gateway, and the models and
+  // runtime within `MAX_PUT_BACK_MODEL_CHARS` each, where they enter (`switchToClaudeCode`).
+  "accounts.claudeCodeSwitches": {
+    max: MAX_ACCOUNTS,
+    each: 2 * ID + 3 * MAX_PUT_BACK_MODEL_CHARS + SHORT,
+    row: "bookkeeping",
+  },
   // The bots there before the first Create of the bot being made, while its answer is in doubt.
   "accounts.before": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   // What the person typed into the one sign-in under way, in the forms it may come back in, while

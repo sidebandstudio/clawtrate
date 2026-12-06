@@ -16,6 +16,7 @@ import {
   restoredAsBefore,
   routedAsWritten,
   routedThroughProgram,
+  sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeUndo,
   type ClaudeCodeChange,
@@ -135,6 +136,7 @@ import {
   readFound,
   SETUP_ACTIVATE,
   SETUP_DETECT,
+  SWITCH_NOT_KEPT,
 } from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
@@ -582,23 +584,27 @@ export class AccountsEngine {
    */
   private modelBefore: { id: string; model: string | null; gateway: string | null } | null = null;
   /**
-   * A bot switched to Claude Code here (#934), for its Put back: the gateway it was switched on,
-   * its model after, the model the gateway pinned to the `claude-cli` runtime (`key`), whether the
-   * bot had a `models` map, whether it had an entry for that model and its runtime then, and
-   * whether the gateway's list of
-   * models (`agents.defaults.models`) named it; null when there was no list, which the gateway
-   * then leaves alone.
+   * The bots switched to Claude Code here (#934), by id, for each one's Put back: the gateway it was
+   * switched on, the bot's model before, the model activation set and pinned to the `claude-cli`
+   * runtime (`key`), whether the bot had a `models` map, whether it had an entry for that model and
+   * its runtime then, and whether the gateway's list of models (`agents.defaults.models`) named it;
+   * null when there was no list, which the gateway then leaves alone. `seen` is false while an
+   * activation's reply was lost and no read has shown its change yet: a later switch of the bot
+   * that finds it made puts back to this `before`. One a bot, at most `MAX_ACCOUNTS`.
    */
-  private claudeCodeSwitch: {
-    botId: string;
-    gateway: string | null;
-    after: string | null;
-    key: string;
-    models: boolean;
-    entry: boolean;
-    runtime: unknown;
-    listed: boolean | null;
-  } | null = null;
+  private readonly claudeCodeSwitches = new Map<
+    string,
+    {
+      gateway: string | null;
+      seen: boolean;
+      before: string | null;
+      key: string;
+      models: boolean;
+      entry: boolean;
+      runtime: unknown;
+      listed: boolean | null;
+    }
+  >();
   /** A cancel during setup admission waits for this request, then cancels that session. */
   private setupStarting: { id: string; reply: Promise<unknown> } | null = null;
   /**
@@ -682,14 +688,18 @@ export class AccountsEngine {
    * own activation: it runs one test turn through Claude Code and sets the bot's model only when
    * that answers. The bot's model is read before and after, so the screen says what changed and
    * Put back can restore it, the `claude-cli` runtime the gateway pinned with it included.
+   * `shownOn`: the hello of the connection the offer was shown on.
    */
   async switchToClaudeCode(
     botId: string,
+    shownOn: number | null,
     beforeSend: (sent: boolean) => void,
   ): Promise<ClaudeCodeSwitch> {
     this.requireAdmin("Connecting an account");
-    const model = claudeCodeOn(this.ctx.get().found, this.ctx.readStamp());
-    if (!model || !this.ctx.offers(SETUP_ACTIVATE))
+    const stamp = this.ctx.readStamp();
+    const model = claudeCodeOn(this.ctx.get().found, stamp);
+    // Only on the connection whose find showed the offer: after a reconnect, the press sends nothing.
+    if (!model || stamp.connectedAt !== shownOn || !this.ctx.offers(SETUP_ACTIVATE))
       throw new Error("The gateway didn't find Claude Code on its computer.");
     const { ctx, check } = this.checked(beforeSend);
     const gateway = this.ctx.gatewayNow();
@@ -702,8 +712,9 @@ export class AccountsEngine {
     };
     const before = await read();
     let problem: string | null = null;
-    let switched = false;
-    let key: string | null = null;
+    let switched: boolean | null = false;
+    // What activation sets unless its answer names another: the finder's model, on Anthropic.
+    let key = `${CLAUDE_PROVIDER}/${model.slice(model.indexOf("/") + 1)}`;
     try {
       const answer = asRecord(
         await ctx.request(
@@ -713,40 +724,66 @@ export class AccountsEngine {
         ),
       );
       switched = answer?.ok === true;
-      key = typeof answer?.modelRef === "string" ? answer.modelRef : null;
+      if (switched && typeof answer?.modelRef === "string") key = answer.modelRef;
       if (!switched) problem = activationProblem(answer?.status);
     } catch (error) {
-      problem = isRefusal(error)
-        ? isBusy(errorText(error))
+      if (isRefusal(error))
+        problem = isBusy(errorText(error))
           ? "The gateway is busy with another setup. Try again when it finishes."
-          : "The gateway didn't finish switching the bot over."
-        : "The gateway didn't say whether it switched the bot over.";
+          : "The gateway didn't finish switching the bot over.";
+      else {
+        switched = null;
+        problem = "The gateway didn't answer.";
+      }
     }
+    const fits = (value: unknown) =>
+      value === undefined || JSON.stringify(value).length <= MAX_PUT_BACK_MODEL_CHARS;
+    const kept = this.claudeCodeSwitches.get(botId);
+    // An earlier activation whose reply was lost made the switch before this one began: its model
+    // before is this one's.
+    const earlier =
+      kept &&
+      !kept.seen &&
+      kept.gateway === gateway &&
+      kept.key === key &&
+      readModelConfig(before.entry?.model).primary === key
+        ? kept
+        : null;
+    const runtime = asRecord(asRecord(before.entry?.models)?.[key]);
+    const record = earlier ?? {
+      gateway,
+      seen: false,
+      before: readModelConfig(before.entry?.model).primary,
+      key,
+      models: asRecord(before.entry?.models) !== null,
+      entry: runtime !== null,
+      runtime: runtime?.agentRuntime,
+      listed: before.listed && Object.keys(before.listed).length > 0 ? key in before.listed : null,
+    };
+    // What the gateway wrote is kept only within its bound: one too long has no Put back.
+    const keepable = fits(record.before) && fits(record.key) && fits(record.runtime);
+    const keep = (seen: boolean) =>
+      this.remember(this.claudeCodeSwitches, botId, { ...record, seen }, MAX_ACCOUNTS);
+    // Kept before the connection is checked: an unanswered activation may still have switched the
+    // bot, and the next switch of it reconciles that.
+    if (switched === null && keepable) keep(false);
     check();
     const after = await read().catch(() => null);
     await this.load();
-    const was = readModelConfig(before.entry?.model).primary;
-    const now = after ? readModelConfig(after.entry?.model).primary : was;
-    const fits = (each: string | null) =>
-      each === null || JSON.stringify(each).length <= MAX_PUT_BACK_MODEL_CHARS;
-    const changed = now !== was && fits(was) && fits(now);
-    // A lost reply names no model: the pin is the one on the model the bot has now.
-    const ref = parseModelRef(now);
-    key ??= ref ? `${ref.provider}/${ref.model}` : null;
-    if (changed && key) {
-      const runtime = asRecord(asRecord(before.entry?.models)?.[key]);
-      this.claudeCodeSwitch = {
-        botId,
-        gateway,
-        key,
-        after: now,
-        models: asRecord(before.entry?.models) !== null,
-        entry: runtime !== null,
-        runtime: runtime?.agentRuntime,
-        listed:
-          before.listed && Object.keys(before.listed).length > 0 ? key in before.listed : null,
-      };
-    }
+    // Unread after, only the gateway's own yes says the bot has the model activation sets.
+    const now = after ? readModelConfig(after.entry?.model).primary : switched ? key : null;
+    // A model someone else set since is not this switch's to put back. A lost reply's switch shows
+    // as activation leaves it: the model, run by Claude Code.
+    const landed =
+      now === key &&
+      (switched === true ||
+        sameSetting(asRecord(asRecord(after?.entry?.models)?.[key])?.agentRuntime, {
+          id: CLAUDE_CODE_RUNTIME,
+        }));
+    const was = record.before;
+    const changed = landed && now !== was && keepable;
+    // A switch that changed nothing leaves the bot's earlier one to put back.
+    if (changed) keep(true);
     return { switched, problem, modelChange: changed ? { before: was, after: now } : null };
   }
 
@@ -2818,15 +2855,15 @@ export class AccountsEngine {
     after: string | null,
     beforeSend: (sent: boolean) => void,
   ): Promise<void> {
-    const switched = this.claudeCodeSwitch;
+    const switched = this.claudeCodeSwitches.get(botId);
     const pin =
-      switched?.botId === botId &&
-      switched.after === after &&
+      switched?.seen &&
+      switched.key === after &&
       switched.gateway !== null &&
       switched.gateway === this.ctx.gatewayNow()
         ? switched
         : null;
-    if (!pin && !this.setupTokenEnabled()) return;
+    if (!pin && !this.setupTokenEnabled()) throw new Error(SWITCH_NOT_KEPT);
     this.requireAdmin("Changing a bot's settings");
     const { ctx, check } = this.checked(beforeSend);
     const signInId = ctx.get().signIn?.id;
@@ -2850,7 +2887,8 @@ export class AccountsEngine {
           ? asRecord(asRecord(asRecord(agents?.defaults)?.models)?.[pin.key])
           : null;
         const patch: RawRecord = { agents: { entries: { [botId]: bot } } };
-        if (pin && asRecord(pinned?.agentRuntime)?.id === CLAUDE_CODE_RUNTIME) {
+        // Only the runtime as activation wrote it: settings added to it since stay.
+        if (pin && sameSetting(pinned?.agentRuntime, { id: CLAUDE_CODE_RUNTIME })) {
           const added = !pin.entry && Object.keys(pinned!).length === 1;
           // A map the switch made for that entry alone goes with it.
           const alone = added && !pin.models && Object.keys(asRecord(entry.models)!).length === 1;
@@ -2866,7 +2904,7 @@ export class AccountsEngine {
       [],
       ctx,
     );
-    if (pin) this.claudeCodeSwitch = null;
+    if (pin) this.claudeCodeSwitches.delete(botId);
     await this.load();
     check();
     const signIn = this.ctx.get().signIn;
@@ -5464,7 +5502,7 @@ export class AccountsEngine {
   /** Another gateway: nothing read from this one is kept. */
   reset(): void {
     this.modelBefore = null;
-    this.claudeCodeSwitch = null;
+    this.claudeCodeSwitches.clear();
     this.setupStarting = null;
     this.signInCancel = null;
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.

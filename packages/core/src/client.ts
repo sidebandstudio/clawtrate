@@ -10465,10 +10465,17 @@ export class ClawtrateClient {
     return this.accounts.putBackDefaults(this.sameConnection(stamp), changeId, restart);
   }
 
-  /** Switch a bot to Claude Code's sign-in on the gateway's computer (#934), on `stamp`'s gateway. */
-  async switchToClaudeCode(botId: string, stamp: GatewayStamp): Promise<ClaudeCodeSwitch> {
+  /**
+   * Switch a bot to Claude Code's sign-in on the gateway's computer (#934), on `stamp`'s gateway and
+   * only on the connection `connectedAt` names, whose find showed the offer.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    stamp: GatewayStamp,
+    connectedAt: number | null,
+  ): Promise<ClaudeCodeSwitch> {
     await this.requireSameGateway(stamp);
-    return this.accounts.switchToClaudeCode(botId, this.sameConnection(stamp));
+    return this.accounts.switchToClaudeCode(botId, connectedAt, this.sameConnection(stamp));
   }
 
   /** Put back the model a setup sign-in or a switch to Claude Code gave a bot (#932, #934). */

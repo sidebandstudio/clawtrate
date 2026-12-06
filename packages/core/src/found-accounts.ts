@@ -31,13 +31,20 @@ export const ACTIVATE_MS = 120_000;
 
 /** What switching a bot to Claude Code's sign-in did, as the gateway answered and the config reads. */
 export type ClaudeCodeSwitch = {
-  /** The gateway's test turn through Claude Code answered and it set the bot's model. */
-  switched: boolean;
-  /** Why it didn't, in plain words; null when it did. */
+  /**
+   * The gateway's test turn through Claude Code answered and it set the bot's model; false when the
+   * gateway refused or its test failed; null when it didn't answer, so whether it did is unconfirmed.
+   */
+  switched: boolean | null;
+  /** Why it didn't, or why that is unconfirmed, in plain words; null when it did. */
   problem: string | null;
   /** The bot's own model before and after, when it changed: Put back writes `before`. */
   modelChange: { before: string | null; after: string | null } | null;
 };
+
+/** Said when Put back of a switch to Claude Code has nothing to restore from: nothing is sent. */
+export const SWITCH_NOT_KEPT =
+  "Undo couldn't run: Clawtrate has no record of what the switch changed.";
 
 /** The found rows kept: the finder names a few, one a kind. */
 export const MAX_FOUND = 8;

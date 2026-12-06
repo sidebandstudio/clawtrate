@@ -526,9 +526,15 @@ export type BridgeCommand =
   | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
   /**
    * Switch one bot to Claude Code's sign-in on the gateway's computer, through the gateway's own
-   * activation (#934), on the gateway `stamp` names. Any host; Put back is `putBackModel`.
+   * activation (#934), on the gateway `stamp` names. `connectedAt`: the hello of the connection the
+   * offer was shown on; on any other the press sends nothing. Any host; Put back is `putBackModel`.
    */
-  | { type: "switchToClaudeCode"; botId: string; stamp: GatewayStamp }
+  | {
+      type: "switchToClaudeCode";
+      botId: string;
+      stamp: GatewayStamp;
+      connectedAt: number | null;
+    }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -2122,12 +2128,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "switchToClaudeCode":
+    case "switchToClaudeCode": {
+      const connectedAt: unknown = command.connectedAt;
+      if (
+        connectedAt !== null &&
+        !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
+      )
+        throw new Error("invalid connection");
       return {
         type: "switchToClaudeCode",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        connectedAt,
       };
+    }
     case "undoClaudeCode":
       return {
         type: "undoClaudeCode",
@@ -3824,7 +3838,7 @@ class ViewerSession implements BridgeSession {
           command.stamp,
         );
       case "switchToClaudeCode":
-        return client.switchToClaudeCode(command.botId, command.stamp);
+        return client.switchToClaudeCode(command.botId, command.stamp, command.connectedAt);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

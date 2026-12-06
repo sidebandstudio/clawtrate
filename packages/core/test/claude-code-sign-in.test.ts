@@ -4,8 +4,15 @@
 // writes here are OpenClaw's, read from 2026.10.6, 2026.11.10 and 2026.12.1
 // (docs/research/claude-code-sign-in.md): the finder's Claude Code row is the same on each, as is
 // what activation writes. Nothing here runs a finder or a Claude Code.
-import { describe, expect, it } from "vitest";
-import { readClaudeCode, SETUP_ACTIVATE, SETUP_DETECT } from "../src/found-accounts.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ACTIVATE_MS,
+  readClaudeCode,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+  SWITCH_NOT_KEPT,
+} from "../src/found-accounts.ts";
+import type { ClawtrateClient } from "../src/client.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
@@ -31,7 +38,23 @@ const MODEL = "anthropic/claude-opus-5-5";
  * `claude-cli` runtime in the bot's `models`, and an empty entry in the gateway's list of models
  * when it has one; otherwise nothing.
  */
-function claudeCodeGateway(options: { methods?: string[]; ending?: "ok" | "auth" | "busy" } = {}) {
+type Ending = "ok" | "auth" | "busy" | "lost" | "lost-unwritten";
+
+/** What activation writes for `agentId` once its test turn answers. */
+function activate(fake: AccountsGateway, agentId: string) {
+  const agents = fake.config.agents as Json;
+  const bot = (agents.entries as Record<string, Json>)[agentId]!;
+  const model = bot.model as Json | string | undefined;
+  bot.model = model && typeof model === "object" ? { ...model, primary: MODEL } : MODEL;
+  const models = (bot.models ?? {}) as Record<string, Json>;
+  bot.models = { ...models, [MODEL]: { ...models[MODEL], agentRuntime: { id: "claude-cli" } } };
+  const listed = (agents.defaults as Json).models as Json | undefined;
+  if (listed && Object.keys(listed).length > 0) listed[MODEL] ??= {};
+  fake.revision += 1;
+}
+
+/** `lost`: written, its answer never sent; `lost-unwritten`: neither, as yet. */
+function claudeCodeGateway(options: { methods?: string[]; ending?: Ending } = {}) {
   const fake = new AccountsGateway();
   const g = fake.gateway;
   const connect = g.connectReply!;
@@ -52,18 +75,38 @@ function claudeCodeGateway(options: { methods?: string[]; ending?: "ok" | "auth"
       });
     if (ending === "auth")
       return { ok: false, status: "auth", error: "Claude Code is not signed in. Run /login." };
-    const agents = fake.config.agents as Json;
-    const bot = (agents.entries as Record<string, Json>)[agentId]!;
-    const model = bot.model as Json | string | undefined;
-    bot.model = model && typeof model === "object" ? { ...model, primary: MODEL } : MODEL;
-    const models = (bot.models ?? {}) as Record<string, Json>;
-    bot.models = { ...models, [MODEL]: { ...models[MODEL], agentRuntime: { id: "claude-cli" } } };
-    const listed = (agents.defaults as Json).models as Json | undefined;
-    if (listed && Object.keys(listed).length > 0) listed[MODEL] ??= {};
-    fake.revision += 1;
+    if (ending === "lost-unwritten") return new Promise(() => {});
+    activate(fake, agentId);
+    if (ending === "lost") return new Promise(() => {});
     return { ok: true, modelRef: MODEL, latencyMs: 900, lines: [`Model: ${MODEL}`] };
   };
   return fake;
+}
+
+/** A press on Connect, on the connection whose find showed the offer. */
+const press = (client: ClawtrateClient, bot: string) =>
+  client.switchToClaudeCode(
+    bot,
+    gatewayStamp(client.state.connection),
+    client.state.connection.connectedAt,
+  );
+
+const putBack = (
+  client: ClawtrateClient,
+  bot: string,
+  change: { before: string | null; after: string | null },
+) => client.putBackModel(bot, change.before, change.after, gatewayStamp(client.state.connection));
+
+/** A press whose activation never answers: the client gives up after `ACTIVATE_MS`. */
+async function unanswered(client: ClawtrateClient, bot: string) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const result = press(client, bot);
+    await vi.advanceTimersByTimeAsync(ACTIVATE_MS + 1_000);
+    return await result;
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 async function found(fake: AccountsGateway, scopes?: readonly string[]) {
@@ -95,9 +138,7 @@ describe("Claude Code on the gateway's computer", () => {
     const fake = claudeCodeGateway();
     const below = await found(fake, INTERACTIVE_SCOPES);
     expect(below.accounts().found ?? null).toBeNull();
-    await expect(
-      below.client.switchToClaudeCode("pip", gatewayStamp(below.client.state.connection)),
-    ).rejects.toThrow();
+    await expect(press(below.client, "pip")).rejects.toThrow();
     expect(fake.gateway.calls(SETUP_ACTIVATE)).toEqual([]);
     below.client.stop();
   });
@@ -105,7 +146,7 @@ describe("Claude Code on the gateway's computer", () => {
   it("F-676: switches the bot through the gateway's activation and says what changed", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
-    const result = await client.switchToClaudeCode("pip", gatewayStamp(client.state.connection));
+    const result = await press(client, "pip");
     expect(fake.gateway.calls(SETUP_ACTIVATE)).toEqual([
       { kind: "claude-cli", agentId: "pip", modelRef: "claude-cli/claude-opus-5-5" },
     ]);
@@ -125,17 +166,9 @@ describe("Claude Code on the gateway's computer", () => {
     };
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
-    const { modelChange } = await client.switchToClaudeCode(
-      "pip",
-      gatewayStamp(client.state.connection),
-    );
+    const { modelChange } = await press(client, "pip");
     expect(entry(fake, "pip").models).toEqual({ [MODEL]: { agentRuntime: { id: "claude-cli" } } });
-    await client.putBackModel(
-      "pip",
-      modelChange!.before,
-      modelChange!.after,
-      gatewayStamp(client.state.connection),
-    );
+    await putBack(client, "pip", modelChange!);
     expect(fake.config).toEqual(before);
     client.stop();
   });
@@ -144,10 +177,7 @@ describe("Claude Code on the gateway's computer", () => {
     const fake = claudeCodeGateway();
     entry(fake, "main").models = { [MODEL]: { params: { effort: "high" } } };
     const { client } = await found(fake);
-    const { modelChange } = await client.switchToClaudeCode(
-      "main",
-      gatewayStamp(client.state.connection),
-    );
+    const { modelChange } = await press(client, "main");
     expect(modelChange).toEqual({ before: null, after: MODEL });
     expect(entry(fake, "main").model).toBe(MODEL);
     await client.putBackModel("main", null, MODEL, gatewayStamp(client.state.connection));
@@ -159,20 +189,10 @@ describe("Claude Code on the gateway's computer", () => {
   it("F-676: leaves a model changed since as it is", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
-    const { modelChange } = await client.switchToClaudeCode(
-      "pip",
-      gatewayStamp(client.state.connection),
-    );
+    const { modelChange } = await press(client, "pip");
     (entry(fake, "pip").model as Json).primary = "globex/dev-1";
     fake.revision += 1;
-    await expect(
-      client.putBackModel(
-        "pip",
-        modelChange!.before,
-        modelChange!.after,
-        gatewayStamp(client.state.connection),
-      ),
-    ).rejects.toThrow(/changed since/);
+    await expect(putBack(client, "pip", modelChange!)).rejects.toThrow(/changed since/);
     expect((entry(fake, "pip").model as Json).primary).toBe("globex/dev-1");
     client.stop();
   });
@@ -181,7 +201,7 @@ describe("Claude Code on the gateway's computer", () => {
     const fake = claudeCodeGateway({ ending: "auth" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
-    const result = await client.switchToClaudeCode("pip", gatewayStamp(client.state.connection));
+    const result = await press(client, "pip");
     expect(result.switched).toBe(false);
     expect(result.modelChange).toBeNull();
     expect(result.problem).toMatch(/isn't signed in, or its sign-in has expired/);
@@ -190,11 +210,125 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
+  it("F-676: a press on another connection than the one whose find showed the offer sends nothing", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const shownOn = client.state.connection.connectedAt! - 1;
+    await expect(
+      client.switchToClaudeCode("pip", gatewayStamp(client.state.connection), shownOn),
+    ).rejects.toThrow();
+    expect(fake.gateway.calls(SETUP_ACTIVATE)).toEqual([]);
+    client.stop();
+  });
+
+  it("F-676: a switch whose read after fails is put back all the same", async () => {
+    const fake = claudeCodeGateway();
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
+    const read = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      fake.gateway.handlers["config.get"] = () => {
+        fake.gateway.handlers["config.get"] = read;
+        throw new GatewayError({ code: "UNAVAILABLE", message: "config unavailable" });
+      };
+      return activation(params);
+    };
+    const result = await press(client, "pip");
+    expect(result.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    await putBack(client, "pip", result.modelChange!);
+    expect(fake.config).toEqual(before);
+    client.stop();
+  });
+
+  it("F-676: a model another device set before the read is not the switch's to put back", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      const answer = activation(params);
+      (entry(fake, "pip").model as Json).primary = "globex/dev-1";
+      fake.revision += 1;
+      return answer;
+    };
+    const result = await press(client, "pip");
+    expect(result).toMatchObject({ switched: true, modelChange: null });
+    await expect(
+      putBack(client, "pip", { before: "acme/dev-1@acme:home", after: "globex/dev-1" }),
+    ).rejects.toThrow(SWITCH_NOT_KEPT);
+    expect((entry(fake, "pip").model as Json).primary).toBe("globex/dev-1");
+    client.stop();
+  });
+
+  it("F-676: each bot switched keeps its own Put back, and one with none says Undo couldn't run", async () => {
+    const fake = claudeCodeGateway();
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    const pip = (await press(client, "pip")).modelChange!;
+    const main = (await press(client, "main")).modelChange!;
+    await putBack(client, "pip", pip);
+    await putBack(client, "main", main);
+    expect(fake.config).toEqual(before);
+    const revision = fake.revision;
+    await expect(putBack(client, "pip", pip)).rejects.toThrow(SWITCH_NOT_KEPT);
+    expect(fake.revision).toBe(revision);
+    client.stop();
+  });
+
+  it("F-676: Put back keeps the runtime's settings added since", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const { modelChange } = await press(client, "pip");
+    const runtime = { id: "claude-cli", args: ["--verbose"] };
+    entry(fake, "pip").models = { [MODEL]: { agentRuntime: runtime } };
+    fake.revision += 1;
+    await putBack(client, "pip", modelChange!);
+    expect((entry(fake, "pip").model as Json).primary).toBe("acme/dev-1@acme:home");
+    expect(entry(fake, "pip").models).toEqual({ [MODEL]: { agentRuntime: runtime } });
+    client.stop();
+  });
+
+  it("F-676: an unanswered switch is unconfirmed, and a later press keeps its Put back", async () => {
+    const fake = claudeCodeGateway({ ending: "lost" });
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    const lost = await unanswered(client, "pip");
+    expect(lost.switched).toBeNull();
+    expect(lost.problem).toBe("The gateway didn't answer.");
+    expect(lost.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      activate(fake, (params as { agentId: string }).agentId);
+      return { ok: true, modelRef: MODEL };
+    };
+    expect(await press(client, "pip")).toMatchObject({ switched: true, modelChange: null });
+    await putBack(client, "pip", lost.modelChange!);
+    expect(fake.config).toEqual(before);
+    client.stop();
+  }, 15_000);
+
+  it("F-676: an unanswered switch that lands after its read is put back from the bot's model before it", async () => {
+    const fake = claudeCodeGateway({ ending: "lost-unwritten" });
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    expect(await unanswered(client, "pip")).toMatchObject({ switched: null, modelChange: null });
+    // The gateway's test turn answers only now, and it writes the switch.
+    activate(fake, "pip");
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      activate(fake, (params as { agentId: string }).agentId);
+      return { ok: true, modelRef: MODEL };
+    };
+    const again = await press(client, "pip");
+    expect(again.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    await putBack(client, "pip", again.modelChange!);
+    expect(fake.config).toEqual(before);
+    client.stop();
+  }, 15_000);
+
   it("F-676: a busy gateway changes nothing", async () => {
     const fake = claudeCodeGateway({ ending: "busy" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
-    const result = await client.switchToClaudeCode("pip", gatewayStamp(client.state.connection));
+    const result = await press(client, "pip");
     expect(result.switched).toBe(false);
     expect(result.problem).toMatch(/busy with another setup/);
     expect(result.modelChange).toBeNull();
