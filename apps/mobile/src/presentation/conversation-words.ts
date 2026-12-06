@@ -38,6 +38,7 @@ export const CONVERSATION_WORDS = {
   earlier: "Only part of this task's history is loaded here, so earlier messages may be missing.",
   jumpToLatest: "Jump to latest",
   /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
+  noChat: "No chat open",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */

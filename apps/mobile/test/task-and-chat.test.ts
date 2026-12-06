@@ -47,7 +47,7 @@ import { REDACTED } from "../src/host/secrets.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
-import { Chat } from "../src/screens/Chat.tsx";
+import { Chat, NoChat } from "../src/screens/Chat.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
@@ -404,6 +404,23 @@ async function draw(
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("F-553: names and centers the empty chat pane in both appearances", async () => {
+  for (const scheme of ["dark", "light"] as const) {
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        createElement(ThemeContext.Provider, { value: themeFor(scheme) }, createElement(NoChat)),
+      );
+    });
+    shown.push(renderer);
+    const pane = renderer.root.find(
+      (node) => String(node.type) === "View" && node.props.testID === "no-chat",
+    );
+    expect(pane.props.style).toMatchObject({ alignItems: "center", justifyContent: "center" });
+    expect(pane.find((node) => String(node.type) === "Text").children).toEqual(["No chat open"]);
+  }
+});
 const one = (drawn: Drawn, id: string) => {
   const found = all(drawn, id);
   expect(found, id).toHaveLength(1);

@@ -721,7 +721,16 @@ function RowView({
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
 export function NoChat() {
   const { c } = useTheme();
-  return <View testID="no-chat" style={{ flex: 1, backgroundColor: c.bg }} />;
+  return (
+    <View
+      testID="no-chat"
+      style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: c.bg }}
+    >
+      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
+        {W.noChat}
+      </Txt>
+    </View>
+  );
 }
 
 /** The transcript starts with its task's name. */
