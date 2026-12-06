@@ -3296,12 +3296,13 @@ describe("the iOS app", () => {
     const positions = async (stage: string, prefix: string, first: string, second: string) => {
       const firstId = `${prefix}-${first}`;
       const secondId = `${prefix}-${second}`;
-      const signal = AbortSignal.timeout(60_000);
       let seen = "";
+      // Each read runs to its end: a loaded hosted runner took 100 s for a short Maestro flow,
+      // its start included, and a read stopped at 60 s failed every run (#1479).
       const [firstBox, secondBox] = await until(
         () => `${stage}: ${seen}`,
         async () => {
-          const at = await layout(undefined, signal);
+          const at = await layout();
           seen = whereAre(at, firstId, secondId);
           const a = at.get(firstId)?.[0];
           const b = at.get(secondId)?.[0];
