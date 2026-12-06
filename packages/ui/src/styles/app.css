@@ -4477,6 +4477,21 @@ button.settings-card-open:hover {
   font-size: var(--text-sm);
 }
 
+/* The AI prompt (GetHelp.tsx, F-676): the exact text Copy prompt copies, scrolling in place. */
+.help-prompt-text {
+  max-height: min(360px, calc(100dvh - 320px));
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A check's repair (GetHelp.tsx, F-654): under its line, the app's own picker. */
 .help-fix {
   grid-column: 2;
