@@ -232,7 +232,7 @@ export function StatusStrip({
         {detail && (
           <button
             type="button"
-            className="strip-detail-toggle"
+            className="button strip-detail-toggle"
             aria-label="Gateway's message"
             aria-expanded={open}
             aria-controls={detailId}
@@ -243,7 +243,11 @@ export function StatusStrip({
           </button>
         )}
         {strip.action && (
-          <button type="button" onClick={strip.action === "reload" ? onReload : onRetry}>
+          <button
+            type="button"
+            className="button"
+            onClick={strip.action === "reload" ? onReload : onRetry}
+          >
             {strip.action === "retry"
               ? "Retry now"
               : strip.action === "reconnect"
