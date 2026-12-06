@@ -2443,7 +2443,7 @@ button.thread-link:hover {
 
 /* A bot's label: a small grey pill beside its name. The name is the bot's
    identity, so when the line is short the label gives way first, down to a
-   few letters, and only then is the name cut. */
+   few letters, and then drops before the name is cut (useNamesFirst). */
 .bot-label {
   flex: 0 100000 auto;
   min-width: 3.5em;
@@ -4302,15 +4302,8 @@ button.settings-card-open:hover {
   pointer-events: none;
 }
 
-/* Narrower than its default, a bot's name has the room first: its label never shrinks, and one
-   that doesn't fit whole is taken out of view (useNamesFirst, rail-width.ts). */
-.rail[data-names-first] .bot-label {
-  flex: none;
-  min-width: 0;
-  max-width: none;
-}
-
-.rail[data-names-first] .bot-label[data-out] {
+/* A label whose bot's name is cut is taken out of view (useNamesFirst, rail-width.ts). */
+.rail .bot-label[data-out] {
   display: none;
 }
 

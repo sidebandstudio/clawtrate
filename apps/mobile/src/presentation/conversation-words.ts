@@ -39,6 +39,7 @@ export const CONVERSATION_WORDS = {
   jumpToLatest: "Jump to latest",
   /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
   noChat: "No chat open",
+  noChatBody: "Choose a bot or a task and its chat opens here.",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */
