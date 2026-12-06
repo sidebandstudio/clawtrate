@@ -187,8 +187,8 @@ if (HEARTBEATS) {
   test("F-201: below admin the check-ins are read from the gateway's jobs and nothing offers a change; admin is asked for only by the bar's button", async () => {
     test.setTimeout(120_000);
     await openCheckIns();
-    await expect(block("main")).toContainText("Checks in every 30 minutes");
-    await expect(block("marlow")).toContainText("No check-ins");
+    await expect(block("main")).toContainText("Every 30 minutes");
+    await expect(block("marlow")).toContainText("Off");
     // The development gateway's scheduler is off, and the view says what that means.
     await expect(page.getByTestId("scheduler-off")).toContainText("scheduled check-ins don't run");
     await expect(page.getByRole("button", { name: /^Change .*'s check-ins$/ })).toHaveCount(0);
@@ -221,7 +221,7 @@ if (HEARTBEATS) {
       ["marlow", true, 86_400_000],
     ]);
     await expect(block("marlow")).toContainText("Checks in daily");
-    await expect(block("main")).toContainText("Checks in every 30 minutes");
+    await expect(block("main")).toContainText("Every 30 minutes");
   });
 
   test("F-201: As needed for Marlow is one config.patch of every 30m, and once it says saved its job is set to every 30 minutes", async () => {
@@ -234,7 +234,7 @@ if (HEARTBEATS) {
       ["main", true, 1_800_000],
       ["marlow", true, 1_800_000],
     ]);
-    await expect(block("marlow")).toContainText("Checks in every 30 minutes");
+    await expect(block("marlow")).toContainText("Every 30 minutes");
   });
 
   test("F-366: Off for the gateway's own bot is one config.patch of every 0m; its job stays, disabled, and the gateway declines to run it if enabled", async () => {
@@ -257,9 +257,8 @@ if (HEARTBEATS) {
       ran: false,
       reason: "disabled",
     });
-    await expect(block("main")).toContainText("No check-ins");
-    await expect(block("main")).toContainText("doesn't check in on a schedule.");
-    await expect(block("marlow")).toContainText("Checks in every 30 minutes");
+    await expect(block("main")).toContainText("Off");
+    await expect(block("marlow")).toContainText("Every 30 minutes");
   });
 
   test("F-201: closing the viewer or reconnecting before the patch sends nothing, and after it neither turns the outcome into a refusal", async () => {
@@ -481,11 +480,11 @@ if (!HEARTBEATS) {
     test.setTimeout(120_000);
     const before = patches();
     await openCheckIns();
+    // Said once, at the top, with a row a bot and no cadence on any.
+    await expect(page.getByText("This OpenClaw keeps check-ins as routines.")).toHaveCount(1);
     for (const bot of ["main", "clawtrate-main-bot", "marlow", "otto", "pip"])
-      await expect(block(bot).getByTestId("check-in-text")).toContainText(
-        "This OpenClaw keeps check-ins as routines.",
-      );
-    await expect(page.getByText("No check-ins")).toHaveCount(0);
+      await expect(block(bot)).toBeVisible();
+    await expect(page.locator(".ci-state")).toHaveCount(0);
     // Below admin nothing asks for admin here: admin can't change them either.
     await expect(page.getByTestId("admin-bar")).toHaveCount(0);
     // With admin, granted where something can change, nothing here can change them.
@@ -501,9 +500,7 @@ if (!HEARTBEATS) {
     });
     await settingsDialog.getByRole("button", { name: "General", exact: true }).click();
     await settingsDialog.getByRole("button", { name: /^Check-ins/ }).click();
-    await expect(block("marlow").getByTestId("check-in-text")).toContainText(
-      "This OpenClaw keeps check-ins as routines.",
-    );
+    await expect(page.getByText("This OpenClaw keeps check-ins as routines.")).toHaveCount(1);
     await expect(page.getByRole("button", { name: /^Change .*'s check-ins$/ })).toHaveCount(0);
     await block("marlow").getByRole("button", { name: "Marlow's routines" }).click();
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);

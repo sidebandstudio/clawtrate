@@ -361,3 +361,23 @@
 .c-field-label > label {
   display: inline;
 }
+
+/* A bot's budget: its state and its action in one card (rule 12). */
+.c-budget-card {
+  padding: 12px 14px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+}
+
+.c-budget-card > :first-child,
+.c-budget-card > [data-testid="budget"] > :first-child {
+  margin-top: 0;
+}
+
+.c-budget-card .b-note {
+  background: var(--bg-inset);
+}
+
+.c-budget-card .b-note[data-tone="warn"] {
+  background: var(--warn-soft);
+}

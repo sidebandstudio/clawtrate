@@ -4067,10 +4067,17 @@ button.settings-card-open:hover {
   outline: none;
 }
 
+/* The devices asking: one card, a row a device (rule 12). */
 .device-requests ul {
   margin: 0 0 var(--space-3);
-  padding: 0;
+  padding: 0 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
   list-style: none;
+}
+
+.device-requests li + li {
+  border-top: 1px solid var(--border);
 }
 
 .device-requests .button {
@@ -4078,6 +4085,9 @@ button.settings-card-open:hover {
   justify-content: space-between;
   gap: var(--space-3);
   width: 100%;
+  min-height: 48px;
+  padding-inline: 0;
+  border-radius: 0;
   text-align: start;
 }
 

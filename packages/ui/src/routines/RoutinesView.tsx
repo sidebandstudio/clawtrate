@@ -65,7 +65,6 @@ import {
   viewerZone,
   when,
   zoneCity,
-  zoneWords,
 } from "./schedule.ts";
 import {
   nextRunWords,
@@ -125,18 +124,18 @@ function lastWords(routine: Routine, now: number): { text: string; failed: boole
   return { text: `Last ${day}, ${outcome}`, failed: routine.lastStatus === "error" };
 }
 
+/**
+ * A row's schedule in plain words; one with no plain form is a custom schedule, and the routine's
+ * page shows its expression (rule 18).
+ */
+function rowSchedule(routine: Routine): string {
+  return scheduleWords(routine.schedule).written ? CUSTOM_SCHEDULE : scheduleLine(routine).text;
+}
+const CUSTOM_SCHEDULE = "Custom schedule";
+
 /** Line two of a row: running, paused, or schedule, next and last (section 5). */
 function RowLine({ routine, now }: { routine: Routine; now: number }) {
-  const words = scheduleWords(routine.schedule);
-  const zone = zoneWords(routine.schedule);
-  const sched = words.written ? (
-    <>
-      <code className="r-mono">{words.text}</code>
-      {zone && `, ${zone}`}
-    </>
-  ) : (
-    scheduleLine(routine).text
-  );
+  const sched = rowSchedule(routine);
   if (routine.runningAt !== null)
     return (
       <span className="r-row-line">
@@ -163,7 +162,7 @@ function RowLine({ routine, now }: { routine: Routine; now: number }) {
 }
 
 function rowLabel(routine: Routine, bot: string, now: number): string {
-  const schedule = scheduleLine(routine).text;
+  const schedule = rowSchedule(routine);
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
   if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}`;
   const next =
@@ -294,6 +293,8 @@ function List({
                       <span className="r-row-name">{routine.name}</span>
                       <RowLine routine={routine} now={now} />
                     </span>
+                    {/* The row opens the routine's page (rule 10). */}
+                    <ChevronIcon className="icon r-chevron r-row-chevron" />
                   </button>
                   {admin && <RoutineSwitch routine={routine} actions={actions} />}
                 </div>
