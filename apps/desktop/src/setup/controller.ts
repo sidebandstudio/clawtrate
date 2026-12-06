@@ -47,7 +47,9 @@ import {
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
+  type SetupRemoval,
   type SetupState,
+  type InstalledOpenClaw,
 } from "@clawtrate/core";
 import { proveFor, provedSockets, routeOf, type LocalConnect } from "./local-connect.ts";
 import {
@@ -62,7 +64,7 @@ import { anythingHere, boundedFileIdentity, LIMITS, lookHere, type FoundGateway 
 import { parseAuthMode, parseSetupCode, parseStatus } from "./parse.ts";
 import type { ProgramResult } from "./programs.ts";
 import type { Opened } from "./sandbox.ts";
-import type { InstallOutcome, Installer } from "./install.ts";
+import type { InstallOutcome, Installer, RemovalOutcome } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
 
@@ -111,8 +113,25 @@ type PendingStart = {
   request: Promise<{ accepted: boolean; until: number }>;
 };
 
-/** What the host's own dialog shows: its words, nothing the page wrote. */
-export type Confirmation = { message: string; detail: string; confirm: string };
+/**
+ * What the host's own dialog shows: its words, nothing the page wrote. `destructive`: its default
+ * button is Cancel, so Return changes nothing.
+ */
+export type Confirmation = { message: string; detail: string; confirm: string; destructive?: true };
+
+/** The host's dialog for a confirmation, as Electron's `dialog.showMessageBox` takes it. */
+export function messageBoxOptions(confirmation: Confirmation) {
+  const cancel = 1;
+  return {
+    type: "question" as const,
+    message: confirmation.message,
+    detail: confirmation.detail,
+    buttons: [confirmation.confirm, "Cancel"],
+    defaultId: confirmation.destructive ? cancel : 0,
+    cancelId: cancel,
+    noLink: true,
+  };
+}
 
 export type SetupControllerOptions = {
   client: ClawtrateClient;
@@ -177,6 +196,18 @@ const RECOVERY_CONFIRMATION: Record<InstallAction, Confirmation> = {
     confirm: "Remove and Start Again",
   },
 };
+
+/** The host's dialog after Remove OpenClaw on the page's sheet (§11): what goes, and the data's fate. */
+export function removalConfirmation(keepData: boolean): Confirmation {
+  return {
+    message: "Remove OpenClaw from this Mac?",
+    detail: keepData
+      ? "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup. The gateway's settings, bots and conversations stay in the .openclaw-clawtrate folder in your home folder."
+      : "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup, and deletes the gateway's settings, bots and conversations. They can't be brought back.",
+    confirm: "Remove OpenClaw",
+    destructive: true,
+  };
+}
 
 function recoveryAllows(recovery: InstallRecovery | undefined, action: InstallAction): boolean {
   return action === "continue"
@@ -278,6 +309,8 @@ export class SetupController implements SetupHost {
   private closed = false;
   /** Setting OpenClaw up, from its dialog to the look that follows, while it runs. */
   private operation: Promise<void> | null = null;
+  /** A removal waiting on its id or the host's dialog: another press meanwhile changes nothing. */
+  private confirmingRemoval = false;
   /** The card of a step whose program may still be running: shown again by each look until it ends. */
   private stillRunning: SetupInstall | null = null;
 
@@ -296,9 +329,11 @@ export class SetupController implements SetupHost {
     return this.state;
   }
 
+  /** A removal's report or refusal stays until it is closed: a state that doesn't name it keeps it. */
   private publish(next: SetupState): void {
-    this.state = next;
-    this.options.client.setSetup(next);
+    const removal = this.state.removal;
+    this.state = next.removal === undefined && removal ? { ...next, removal } : next;
+    this.options.client.setSetup(this.state);
   }
 
   private log(line: string): void {
@@ -1003,6 +1038,119 @@ export class SetupController implements SetupHost {
   private async letGo(): Promise<void> {
     const status = this.options.client.state.connection.status;
     if (status !== "idle" && status !== "connected") await this.options.client.disconnect();
+  }
+
+  /** The OpenClaw Clawtrate set up on this computer, by its record (F-514); null where it sets none up. */
+  async installed(): Promise<InstalledOpenClaw | null> {
+    return this.options.installer ? this.options.installer().installed() : null;
+  }
+
+  /**
+   * Removes the OpenClaw Clawtrate set up here once the host's dialog says yes (F-514), with each
+   * step in `removal`: the install whose id the record named as the dialog was asked, and no
+   * other. Refused while OpenClaw is being set up. Once it is removed, the gateway it ran is
+   * forgotten when it is the one selected.
+   */
+  async remove(keepData: boolean): Promise<void> {
+    const make = this.options.installer;
+    const confirm = this.options.confirm;
+    if (!make || !confirm) throw new Error("This host doesn't remove OpenClaw from its computer.");
+    const base: SetupRemoval = {
+      phase: "removing",
+      step: 0,
+      keepData,
+      refusal: null,
+      failure: null,
+      report: [],
+    };
+    // A second press while one asks or runs changes nothing; setting OpenClaw up meanwhile refuses it.
+    if (this.state.removal?.phase === "removing" || this.confirmingRemoval || this.closed) return;
+    if (this.busy) {
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "busy" } });
+      return;
+    }
+    this.busy = true;
+    this.confirmingRemoval = true;
+    const installer = make();
+    const id = await installer.installedId().catch(() => null);
+    const at = this.now();
+    const yes = id !== null && (await confirm(removalConfirmation(keepData)).catch(() => false));
+    this.confirmingRemoval = false;
+    if (id === null) {
+      this.busy = false;
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "record" } });
+      return;
+    }
+    // An answer past the consent's two minutes counts for nothing, as a Cancel would.
+    if (!yes || this.closed || this.now() - at > OPERATION_LIFETIME_MS) {
+      if (yes) this.log("the removal's confirmation expired");
+      // Nothing was removed: the page's sheet still asks.
+      this.busy = false;
+      return;
+    }
+    this.publish({ ...this.state, removal: base });
+    // The quit waits for all of it, the removed gateway forgotten and the report published.
+    const operation = this.removeAndReport(installer, id, base);
+    this.operation = operation;
+    try {
+      await operation;
+    } finally {
+      this.busy = false;
+      this.operation = null;
+    }
+  }
+
+  private async removeAndReport(installer: Installer, id: string, base: SetupRemoval) {
+    const outcome = await installer
+      .remove(id, base.keepData, (step) =>
+        this.publish({ ...this.state, removal: { ...base, step } }),
+      )
+      .catch((error: unknown): RemovalOutcome => {
+        const refused = error instanceof Error && error.name === "InstallRefusedError";
+        this.log(refused ? (error as Error).message : "removing OpenClaw stopped");
+        return refused
+          ? { phase: "refused", refusal: "unreadable", failure: null, report: [], port: null }
+          : { phase: "failed", refusal: null, failure: "uninstall", report: [], port: null };
+      });
+    const { port, ...ended } = outcome;
+    this.log(`removing OpenClaw ${outcome.phase}${outcome.refusal ? `: ${outcome.refusal}` : ""}`);
+    // Forgotten before the report shows, so Done knows whether a gateway is left to look past.
+    const url = port === null ? null : `ws://127.0.0.1:${port}`;
+    const stayed = outcome.phase === "done" && url !== null && !(await this.forgetRemoved(url));
+    this.publish({
+      ...this.state,
+      removal: {
+        ...base,
+        step: this.state.removal?.step ?? 0,
+        ...ended,
+        ...(stayed
+          ? { report: [...ended.report, { item: "gateway", state: "left" }], forget: url }
+          : {}),
+      },
+    });
+  }
+
+  /** The gateway a removal took away, forgotten when it is the selected one; false if it stayed. */
+  private async forgetRemoved(url: string): Promise<boolean> {
+    if (this.options.client.state.connection.gatewayUrl !== url) return true;
+    return this.options.client.disconnect(url).then(
+      () => true,
+      () => {
+        this.log("the removed OpenClaw's gateway couldn't be forgotten");
+        return false;
+      },
+    );
+  }
+
+  /** Closes a removal's report or refusal; once removed, with no gateway left, setup looks again. */
+  closeRemoval(): void {
+    const removal = this.state.removal;
+    if (!removal || removal.phase === "removing") return;
+    this.publish({ ...this.state, removal: null });
+    if (removal.phase === "done" && this.options.client.state.connection.gatewayUrl === null) {
+      this.reset();
+      void this.lookAtStart();
+    }
   }
 
   /**
