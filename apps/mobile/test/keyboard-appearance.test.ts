@@ -285,6 +285,7 @@ describe("the keyboard and the app's appearance", () => {
     await drawn.appearance("dark");
     expect(keyboards(drawn.renderer, [id])).toEqual({ [id]: "dark" });
     expect(field().props).toMatchObject({
+      placeholder: "Setup code",
       secureTextEntry: true,
       autoCapitalize: "none",
       autoCorrect: false,
@@ -314,12 +315,38 @@ describe("the keyboard and the app's appearance", () => {
       "paste-setup-code",
       "connect-a-gateway",
       "add-gateway-back",
-      "connect-details",
     ]);
+    const foot = (drawn: ReactTestRenderer) =>
+      drawn.root.find(
+        (node) => (node.type as unknown) === "Text" && node.props.testID === "connect-foot",
+      ).children;
+    expect(foot(renderer)).toEqual(["Clawtrate 0.1.0"]);
     for (const button of buttons) await act(async () => button.props.onPress({ nativeEvent: {} }));
     expect(onCode.mock.calls).toEqual([["scan"], ["paste"]]);
     expect(onConnect).toHaveBeenCalledOnce();
     expect(onBack).toHaveBeenCalledOnce();
+    const { renderer: welcome } = await draw(client, () =>
+      createElement(Welcome, {
+        connection: client.state.connection,
+        onCode,
+        onConnect,
+        onSample: () => {},
+      }),
+    );
+    const welcomeButtons = welcome.root.findAll(
+      (node) => (node.type as unknown) === "Pressable" && node.props.testID,
+    );
+    expect(welcomeButtons.map((button) => button.props.testID)).toEqual([
+      "scan-setup-code",
+      "paste-setup-code",
+      "try-sample-bots",
+      "connect-a-gateway",
+    ]);
+    expect(welcomeButtons[2]?.props.style({ pressed: false })[0]).toMatchObject({
+      alignSelf: "stretch",
+      backgroundColor: themeFor("light").c["button-fill"],
+    });
+    expect(foot(welcome)).toEqual(["Clawtrate 0.1.0"]);
     client.stop();
   });
 

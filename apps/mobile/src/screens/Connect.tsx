@@ -54,9 +54,9 @@ import MARK from "../../assets/logo-mark.png";
 import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
-import { ChevronIcon, EyeIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, EyeIcon } from "../components/icons.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
-import { Button, Dot, Txt } from "../components/ui.tsx";
+import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
 import { checkPairing } from "../gateway-actions.ts";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
@@ -84,10 +84,12 @@ function Column({
   children,
   testID,
   onAccessibilityEscape,
+  header,
 }: {
   children: ReactNode;
   testID: string;
   onAccessibilityEscape?: (() => void) | undefined;
+  header?: ReactNode;
 }) {
   const { c } = useTheme();
   const { height } = useWindowDimensions();
@@ -107,6 +109,11 @@ function Column({
           // The form is centred in the space above the creatures, which stand on the bottom edge.
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
+          {header && (
+            <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
+              {header}
+            </ClockRow>
+          )}
           <ScreenContent
             style={{
               flexGrow: 1,
@@ -335,6 +342,7 @@ export function UseAnotherGateway({
   rowTone,
   confirm,
   disabled = false,
+  pill = false,
 }: {
   gatewayUrl: string | null;
   onForgotten: () => void;
@@ -343,6 +351,7 @@ export function UseAnotherGateway({
   rowTone?: "text" | "danger";
   confirm?: GatewayStamp;
   disabled?: boolean;
+  pill?: boolean;
 }) {
   const { gateways, client } = useRuntime();
   const { scheme } = useTheme();
@@ -398,7 +407,7 @@ export function UseAnotherGateway({
     },
   };
   return (
-    <View style={{ gap: S["space-2"] }}>
+    <View style={{ gap: S["space-2"], ...(pill && { flex: 1 }) }}>
       {status === "waiting" && (
         <Failure
           testID="forget-error"
@@ -412,7 +421,13 @@ export function UseAnotherGateway({
       {rowTone ? (
         <SettingsRow {...action} tone={rowTone} />
       ) : (
-        <Button {...action} variant="quiet" large />
+        <Button
+          {...action}
+          variant={pill ? "default" : "quiet"}
+          large={!pill}
+          small={pill}
+          style={pill && { alignSelf: "stretch" }}
+        />
       )}
     </View>
   );
@@ -450,6 +465,15 @@ export function Welcome({
   const { send, redact } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
+  const advanced = (
+    <Button
+      label={C.advanced}
+      variant="quiet"
+      large
+      onPress={onConnect}
+      testID="connect-a-gateway"
+    />
+  );
   return (
     <Column testID={onBack ? "add-gateway-choices" : "welcome"} onAccessibilityEscape={onBack}>
       <Brand />
@@ -467,13 +491,7 @@ export function Welcome({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {C.hint}
       </Txt>
-      <Button
-        label={C.advanced}
-        variant="quiet"
-        large
-        onPress={onConnect}
-        testID="connect-a-gateway"
-      />
+      {onBack && advanced}
       {saved && (
         <Button
           label={redact(W.reconnectTo(gatewayTitle(connection)))}
@@ -488,19 +506,14 @@ export function Welcome({
       {gatewayLink}
       {onSample && (
         <View style={{ gap: S["space-1"] }}>
-          <Button
-            label="Try sample bots"
-            variant="quiet"
-            large
-            onPress={onSample}
-            testID="try-sample-bots"
-          />
+          <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
           <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
             Made-up bots to look around with. No gateway needed.
           </Txt>
         </View>
       )}
-      <Foot {...footWords("connect", connection, HOST)} />
+      {!onBack && advanced}
+      <Foot line={`${PRODUCT_NAME} ${APP_VERSION}`} details={null} />
     </Column>
   );
 }
@@ -682,6 +695,7 @@ export function SetupCodeEntry({
   onSwipeCancel?: () => void;
 }) {
   const { setupCodes } = useRuntime();
+  const { c } = useTheme();
   const [page, setPage] = useState<CodePage>(
     source === "scan" ? { name: "scan" } : { name: "paste" },
   );
@@ -776,10 +790,28 @@ export function SetupCodeEntry({
 
   const address = page.name === "review" ? new URL(page.url).host : null;
   const back = page.name === "review" ? restart : () => leave(onBack);
+  const paste = page.name === "paste";
   const content = (
-    <Column testID={`setup-code-${page.name}`} onAccessibilityEscape={back}>
-      <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
-      <Txt accessibilityRole="header" weight="strong" size={S["text-title"]}>
+    <Column
+      testID={`setup-code-${page.name}`}
+      onAccessibilityEscape={back}
+      header={
+        paste && (
+          <RoundButton label="Back" onPress={back} testID="setup-code-back">
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )
+      }
+    >
+      {!paste && (
+        <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
+      )}
+      <Txt
+        accessibilityRole="header"
+        weight="strong"
+        size={S["text-title"]}
+        style={paste && { textAlign: "center" }}
+      >
         {address ? C.connectTo(address) : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
@@ -808,7 +840,7 @@ export function SetupCodeEntry({
           <Field
             testID="setup-code-field"
             label={C.field}
-            placeholder={C.paste}
+            placeholder={C.field}
             value={value}
             onChange={setValue}
             onSubmit={() => inspect("paste", value)}

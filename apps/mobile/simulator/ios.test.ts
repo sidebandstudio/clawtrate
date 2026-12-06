@@ -4161,14 +4161,12 @@ describe("the iOS app", () => {
       tap(lit("Forget")),
       waitFor({ id: "address-field" }, 30_000),
     ]);
-    // Opened again, the app remembers no gateway, and is still the same device.
+    // Opened again, the app remembers no gateway; Welcome's foot names only the app. The gateway's list below shows it is still the same device.
     launch({ devGateway: gateway });
     await steps("forgotten", [
       waitFor({ id: "welcome" }, 60_000),
       notSee({ id: "reconnect-saved" }),
-      see({ id: "connect-foot", text: lit("iPhone 0.1.0") }),
-      tap({ id: "connect-details" }),
-      waitFor({ id: "connect-foot-details", text: lit(`This device ${deviceId.slice(0, 8)}`) }),
+      see({ id: "connect-foot", text: "^Clawtrate [^ ]+$" }),
     ]);
     // Through the whole session the device asked for nothing but read.
     const listed = await devices();
@@ -5609,10 +5607,15 @@ describe("the iOS app", () => {
         await steps("t3-code-approving-row", [
           tap(connect),
           waitFor(
-            { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.approving}`) },
+            {
+              id: "t3-code-status",
+              text: lit("T3 Code, On at this gateway for the sign-in"),
+              enabled: false,
+            },
             gatewayChangeTimeout,
           ),
           notSee(sheet),
+          see({ id: "usage-open", enabled: true }),
         ]);
         await shoot(
           `t3-code-approving-${process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone"}`,
@@ -10143,6 +10146,162 @@ describe("the iOS app", () => {
       expect(containerHits([sent])).toEqual([0]);
     } finally {
       textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+    }
+  });
+
+  it("F-684: iPhone first-run choices and empty panes make it clear what to do next", async () => {
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const phone = duo ? "folded" : "iphone";
+    const take = async (name: string, check?: (posture: "upright" | "wide") => Promise<void>) => {
+      if (pictures) await shoot(`${name}-${phone}`, "dark");
+      if (!canUnfold || (!pictures && !check)) return;
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await pause(1200);
+          if (pictures) await shoot(`${name}-${posture}`, "dark");
+          await check?.(posture);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    };
+    const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
+      await steps(`first-run-${name}`, flow);
+      await take(name, check);
+    };
+    const centerSettings =
+      (...labels: RegExp[]) =>
+      async (posture: "upright" | "wide") => {
+        if (posture !== "wide" || !duoTouchTool) return;
+        const { screen, entries } = await waitForDuoLabels(...labels);
+        const start = Math.min(...entries.map(({ frame }) => frame.x));
+        const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
+        expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
+      };
+    const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
+    const welcome = { id: "welcome" };
+    const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
+    try {
+      launch({ fresh: true, devGateway: gateway });
+      if (canUnfold) await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      await open("welcome", [waitFor(welcome), see(footer), see({ id: "try-sample-bots" })]);
+      await open("sample-home", [
+        tap({ id: "try-sample-bots" }),
+        waitFor({ id: "home" }),
+        see(lit("Sample bots. Nothing here is real.")),
+      ]);
+      if (pictures) {
+        try {
+          if (canUnfold) await duoPosture("upright");
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await pause(1200);
+          await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
+        } finally {
+          simctlOnce(["ui", env.device, "appearance", "dark"]);
+          if (canUnfold) await duoPosture("folded");
+        }
+      }
+      await open(
+        "settings-sample",
+        [
+          ...openSettings,
+          see({ id: "gateway-details-open", text: "Sample bots" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
+        ],
+        centerSettings(/^Connect your gateway$/),
+      );
+      await open("paste-code", [
+        tap({ id: "settings-leave-sample-bots" }),
+        waitFor(welcome),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+        see({ id: "setup-code-back", text: "Back" }),
+      ]);
+
+      const front = await protectedFront(Number(new URL(env.gateway).port));
+      onTestFinished(() => front.close());
+      await steps("first-run-pair", [
+        tap({ id: "setup-code-back" }),
+        waitFor(welcome),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await open("home-idle", [waitFor({ id: "home" }, 120_000)], async () => {
+        if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
+      });
+      await open("search", [
+        tap({ id: "search-button" }),
+        waitFor({ id: "search-field" }),
+        see(lit("Search bots, tasks, links and messages.")),
+      ]);
+      await open(
+        "settings",
+        [
+          tap({ id: "search-cancel" }),
+          ...openSettings,
+          see({ id: "gateway-details-open", text: ".+, Connected" }),
+          see({ id: "disconnect", text: "Disconnect" }),
+          see({ id: "forget", text: "Use another gateway" }),
+        ],
+        centerSettings(/^Disconnect$/, /^Use another gateway$/),
+      );
+      await open("add-gateway", [
+        ...gatewayDetails,
+        tap({ id: "gateways-open" }),
+        waitFor({ id: "gateways" }),
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see(footer),
+      ]);
+
+      const { key, title } = await gatewayTask(
+        "pip",
+        "Check the spare batteries and label every cable before packing the field notebook",
+      );
+      onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+      await inject(key, "The backup finished at noon.");
+      const taskTitle = new RegExp(`^${lit(title)}`);
+      await open(
+        "bot-tasks",
+        [
+          tap({ id: "add-gateway-back" }),
+          waitFor({ id: "gateways" }),
+          tap({ id: "gateways-back" }),
+          waitFor({ id: "home" }, 120_000),
+          ...openBotTasks("pip"),
+          waitFor({ id: "task-time-" + lit(key) }),
+        ],
+        async () => {
+          if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
+        },
+      );
+      await open(
+        "new-task",
+        [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
+        async () => {
+          if (duoTouchTool) await waitForDuoLabels(taskTitle);
+        },
+      );
+      await open("routines", [
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "bot-routines" }),
+        waitFor({ id: "routines-screen" }),
+        see(lit("No routines yet")),
+        see(
+          lit("A routine runs one of your bots on a schedule: a morning summary, a weekly check."),
+        ),
+      ]);
+    } finally {
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }
   });

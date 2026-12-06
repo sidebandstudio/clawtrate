@@ -9,6 +9,11 @@ import {
   zoneWords,
 } from "./schedule.ts";
 
+export const ROUTINES_EMPTY = {
+  title: "No routines yet",
+  body: "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
+} as const;
+
 /** Enabled routines by next run, then paused ones by name (automation.md section 3). */
 export function ordered(routines: Routine[]): Routine[] {
   return [...routines].sort((a, b) =>

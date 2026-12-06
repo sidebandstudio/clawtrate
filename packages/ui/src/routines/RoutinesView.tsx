@@ -72,6 +72,7 @@ import {
   nextRunZoneWords,
   omittedWords,
   ordered,
+  ROUTINES_EMPTY,
   scheduleLine,
   zoneOf,
 } from "./words.ts";
@@ -220,10 +221,8 @@ function List({
           <p className="work-empty-title">{named.name} has no routines.</p>
         ) : (
           <>
-            <p className="work-empty-title">No routines yet</p>
-            <p className="work-empty-text">
-              A routine runs one of your bots on a schedule: a morning summary, a weekly check.
-            </p>
+            <p className="work-empty-title">{ROUTINES_EMPTY.title}</p>
+            <p className="work-empty-text">{ROUTINES_EMPTY.body}</p>
           </>
         )}
         {create && (

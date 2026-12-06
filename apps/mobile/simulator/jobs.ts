@@ -122,6 +122,7 @@ export const DUO_CHECKS = [
   "F-667:",
   "F-675:",
   "F-678:",
+  "F-684:",
 ] as const;
 
 export function duoPattern(): string {
@@ -138,6 +139,7 @@ export const PAIRING = "F-002 F-003 F-009:";
  */
 export const OWN_START: readonly string[] = [
   "F-678:", // opens setup before pairing with its own gateway
+  "F-684:", // visits sample bots before pairing with its own gateway
   "F-675:", // launches fresh and stays offline
   "F-001 F-009 F-263:", // launches the app fresh
   "F-662:", // pairs with write to check activity and a pending question
