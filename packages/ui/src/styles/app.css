@@ -859,13 +859,13 @@ textarea {
 }
 
 /* new: who you are talking to, and about what. A small floating identifier,
-   never a toolbar: the bot's name, a middle dot, the task, at most 240px. */
+   never a toolbar: the bot's name, a middle dot, the task. It grows with its pane
+   and cuts the task's title only when the pane is narrow. */
 .title-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
-  max-width: 240px;
   height: 36px;
   padding: 0 14px 0 7px;
   border: 0;
