@@ -203,6 +203,37 @@ export function useReaderTools({
 const searched = (body: HTMLElement | null): Element | null =>
   body?.querySelector(".code-view, .reader-preview, .compare-lines") ?? null;
 
+/** The chunk of an unwrapped comparison holding `match`, while the browser hasn't drawn it. */
+function undrawnChunk(match: Range): Element | null {
+  const text = match.startContainer.parentElement;
+  const chunk = text?.closest(".compare-lines:not([data-wrap]) .compare-chunk") ?? null;
+  return chunk && !text?.checkVisibility({ contentVisibilityAuto: true }) ? chunk : null;
+}
+
+const DRAWN = "contentvisibilityautostatechange";
+
+/**
+ * A chunk far from the view isn't laid out (`.compare-chunk` in `files.css`), so a long line in it
+ * adds no width yet and bringing a match there into view stops short sideways. Once the chunk is
+ * drawn, the same match is brought into view once more: only when it was left past the list's
+ * edge, and only if the list hasn't been scrolled sideways since. The stop it returns runs when
+ * the match is no longer the current one, Find closes or the text is drawn another way.
+ */
+function againOnceDrawn(chunk: Element, match: Range, top: number): (() => void) | undefined {
+  const list = chunk.closest(".compare-lines")!;
+  const at = match.getBoundingClientRect();
+  const edge = list.getBoundingClientRect();
+  if (at.left >= edge.left && at.right <= edge.right) return;
+  const left = list.scrollLeft;
+  const drawn = (event: Event) => {
+    if ((event as ContentVisibilityAutoStateChangeEvent).skipped) return;
+    chunk.removeEventListener(DRAWN, drawn);
+    if (list.scrollLeft === left) bringIntoView(match, top);
+  };
+  chunk.addEventListener(DRAWN, drawn);
+  return () => chunk.removeEventListener(DRAWN, drawn);
+}
+
 function ReaderFindBar({
   bodyRef,
   fieldRef,
@@ -261,8 +292,12 @@ function ReaderFindBar({
       if (match) registry.set(CURRENT_MARK, new HighlightClass(match));
       else registry.delete(CURRENT_MARK);
     }
+    if (!match) return;
     // Clear of what is held at the top: the title row and this bar.
-    if (match) bringIntoView(match, heldHeight(barRef.current));
+    const top = heldHeight(barRef.current);
+    const chunk = undrawnChunk(match);
+    bringIntoView(match, top);
+    if (chunk) return againOnceDrawn(chunk, match, top);
   }, [found, current, layout]);
 
   useEffect(
