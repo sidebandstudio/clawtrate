@@ -38,11 +38,14 @@ export type ClaudeCodeSwitch = {
   switched: boolean | null;
   /** Why it didn't, or why that is unconfirmed, in plain words; null when it did. */
   problem: string | null;
-  /** The bot's own model before and after, when it changed: Put back writes `before`. */
-  modelChange: { before: string | null; after: string | null } | null;
+  /**
+   * The bot's own model before and after, when it changed, and the id of this switch, which its
+   * Undo (`undoSwitchToClaudeCode`) names.
+   */
+  modelChange: { before: string | null; after: string | null; id: number } | null;
 };
 
-/** Said when Put back of a switch to Claude Code has nothing to restore from: nothing is sent. */
+/** Said when an Undo of a switch to Claude Code has no record of that switch: nothing is sent. */
 export const SWITCH_NOT_KEPT =
   "Undo couldn't run: Clawtrate has no record of what the switch changed.";
 

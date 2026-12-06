@@ -528,7 +528,7 @@ export type BridgeCommand =
   /**
    * Switch one bot to Claude Code's sign-in on the gateway's computer, through the gateway's own
    * activation (#934), on the gateway `stamp` names. `connectedAt`: the hello of the connection the
-   * offer was shown on; on any other the press sends nothing. Any host; Put back is `putBackModel`.
+   * offer was shown on; on any other the press sends nothing. Any host.
    */
   | {
       type: "switchToClaudeCode";
@@ -536,6 +536,11 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       connectedAt: number | null;
     }
+  /**
+   * Undo of that switch, by the id its answer gave (`modelChange.id`): the client restores what it
+   * recorded, and refuses an id that isn't the bot's latest switch.
+   */
+  | { type: "undoSwitchToClaudeCode"; botId: string; id: number; stamp: GatewayStamp }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -692,8 +697,8 @@ export type BridgeCommand =
       stamp: SettingsStamp;
     }
   /**
-   * Put back the model a setup sign-in (#932) or a switch to Claude Code (#934) gave a bot:
-   * `before` again, only while the bot still has `after`.
+   * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
+   * has `after`.
    */
   | {
       type: "putBackModel";
@@ -1149,6 +1154,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
   switchToClaudeCode: ClaudeCodeSwitch;
+  undoSwitchToClaudeCode: void;
   claudeCodeMoves: ClaudeCodeMove[];
   createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
@@ -2151,6 +2157,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
         connectedAt,
+      };
+    }
+    case "undoSwitchToClaudeCode": {
+      const switchId: unknown = command.id;
+      if (typeof switchId !== "number" || !Number.isSafeInteger(switchId))
+        throw new Error("invalid switch");
+      return {
+        type: "undoSwitchToClaudeCode",
+        botId: botId(command.botId),
+        id: switchId,
+        stamp: gatewayStampOf(command.stamp),
       };
     }
     case "undoClaudeCode":
@@ -3862,6 +3879,8 @@ class ViewerSession implements BridgeSession {
         );
       case "switchToClaudeCode":
         return client.switchToClaudeCode(command.botId, command.stamp, command.connectedAt);
+      case "undoSwitchToClaudeCode":
+        return client.undoSwitchToClaudeCode(command.botId, command.id, command.stamp);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

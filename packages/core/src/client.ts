@@ -10478,7 +10478,13 @@ export class ClawtrateClient {
     return this.accounts.switchToClaudeCode(botId, connectedAt, this.sameConnection(stamp));
   }
 
-  /** Put back the model a setup sign-in or a switch to Claude Code gave a bot (#932, #934). */
+  /** Undo switch `id` of `botId` to Claude Code, from what the client recorded of it (#934). */
+  async undoSwitchToClaudeCode(botId: string, id: number, stamp: GatewayStamp): Promise<void> {
+    await this.requireSameGateway(stamp);
+    return this.accounts.undoSwitchToClaudeCode(botId, id, this.sameConnection(stamp));
+  }
+
+  /** Put back the model a setup sign-in gave a bot, on the gateway `stamp` names (#932). */
   async putBackModel(
     botId: string,
     before: string | null,

@@ -12,11 +12,12 @@ import {
   SETUP_DETECT,
   SWITCH_NOT_KEPT,
 } from "../src/found-accounts.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import type { ClawtrateClient } from "../src/client.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import { gatewayStamp } from "../src/types.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { GatewayError } from "./fake-gateway.ts";
+import { type Frame, GatewayError, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -91,11 +92,9 @@ const press = (client: ClawtrateClient, bot: string) =>
     client.state.connection.connectedAt,
   );
 
-const putBack = (
-  client: ClawtrateClient,
-  bot: string,
-  change: { before: string | null; after: string | null },
-) => client.putBackModel(bot, change.before, change.after, gatewayStamp(client.state.connection));
+/** Undo on the switch's page, naming the switch its answer gave. */
+const putBack = (client: ClawtrateClient, bot: string, change: { id: number }) =>
+  client.undoSwitchToClaudeCode(bot, change.id, gatewayStamp(client.state.connection));
 
 /** A press whose activation never answers: the client gives up after `ACTIVATE_MS`. */
 async function unanswered(client: ClawtrateClient, bot: string) {
@@ -153,7 +152,7 @@ describe("Claude Code on the gateway's computer", () => {
     expect(result).toEqual({
       switched: true,
       problem: null,
-      modelChange: { before: "acme/dev-1@acme:home", after: MODEL },
+      modelChange: { before: "acme/dev-1@acme:home", after: MODEL, id: expect.any(Number) },
     });
     client.stop();
   });
@@ -178,9 +177,9 @@ describe("Claude Code on the gateway's computer", () => {
     entry(fake, "main").models = { [MODEL]: { params: { effort: "high" } } };
     const { client } = await found(fake);
     const { modelChange } = await press(client, "main");
-    expect(modelChange).toEqual({ before: null, after: MODEL });
+    expect(modelChange).toEqual({ before: null, after: MODEL, id: expect.any(Number) });
     expect(entry(fake, "main").model).toBe(MODEL);
-    await client.putBackModel("main", null, MODEL, gatewayStamp(client.state.connection));
+    await putBack(client, "main", modelChange!);
     expect(entry(fake, "main").model).toBeUndefined();
     expect(entry(fake, "main").models).toEqual({ [MODEL]: { params: { effort: "high" } } });
     client.stop();
@@ -235,7 +234,11 @@ describe("Claude Code on the gateway's computer", () => {
       return activation(params);
     };
     const result = await press(client, "pip");
-    expect(result.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    expect(result.modelChange).toEqual({
+      before: "acme/dev-1@acme:home",
+      after: MODEL,
+      id: expect.any(Number),
+    });
     await putBack(client, "pip", result.modelChange!);
     expect(fake.config).toEqual(before);
     client.stop();
@@ -253,9 +256,8 @@ describe("Claude Code on the gateway's computer", () => {
     };
     const result = await press(client, "pip");
     expect(result).toMatchObject({ switched: true, modelChange: null });
-    await expect(
-      putBack(client, "pip", { before: "acme/dev-1@acme:home", after: "globex/dev-1" }),
-    ).rejects.toThrow(SWITCH_NOT_KEPT);
+    // Its own record, the client's first, went once the read showed the model moved.
+    await expect(putBack(client, "pip", { id: 1 })).rejects.toThrow(SWITCH_NOT_KEPT);
     expect((entry(fake, "pip").model as Json).primary).toBe("globex/dev-1");
     client.stop();
   });
@@ -295,7 +297,11 @@ describe("Claude Code on the gateway's computer", () => {
     const lost = await unanswered(client, "pip");
     expect(lost.switched).toBeNull();
     expect(lost.problem).toBe("The gateway didn't answer.");
-    expect(lost.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    expect(lost.modelChange).toEqual({
+      before: "acme/dev-1@acme:home",
+      after: MODEL,
+      id: expect.any(Number),
+    });
     fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
       activate(fake, (params as { agentId: string }).agentId);
       return { ok: true, modelRef: MODEL };
@@ -318,11 +324,95 @@ describe("Claude Code on the gateway's computer", () => {
       return { ok: true, modelRef: MODEL };
     };
     const again = await press(client, "pip");
-    expect(again.modelChange).toEqual({ before: "acme/dev-1@acme:home", after: MODEL });
+    expect(again.modelChange).toEqual({
+      before: "acme/dev-1@acme:home",
+      after: MODEL,
+      id: expect.any(Number),
+    });
     await putBack(client, "pip", again.modelChange!);
     expect(fake.config).toEqual(before);
     client.stop();
   }, 15_000);
+
+  it("F-676: a connection lost just after the gateway confirms keeps the switch's Undo across the reconnect", async () => {
+    const fake = claudeCodeGateway();
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    const first = client.state.connection.connectedAt;
+    const socket = fake.gateway.sockets.at(-1)!;
+    const push = socket.push.bind(socket);
+    // The gateway's yes arrives, and the connection goes before the client reads the config again.
+    socket.push = (frame) => {
+      push(frame);
+      const activation = fake.gateway.requests.find((each) => each.method === SETUP_ACTIVATE);
+      if ((frame as Frame).type === "res" && (frame as Frame).id === activation?.id)
+        fake.gateway.dropAll();
+    };
+    const result = await press(client, "pip");
+    expect(result).toEqual({
+      switched: true,
+      problem: null,
+      modelChange: { before: "acme/dev-1@acme:home", after: MODEL, id: expect.any(Number) },
+    });
+    await until(
+      () =>
+        client.state.connection.status === "connected" &&
+        client.state.connection.connectedAt !== first,
+    );
+    await putBack(client, "pip", result.modelChange!);
+    expect(fake.config).toEqual(before);
+    client.stop();
+  });
+
+  it("F-676: an Undo of an earlier switch is refused, and the latest restores its own model before", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const earlier = (await press(client, "pip")).modelChange!;
+    (entry(fake, "pip").model as Json).primary = "globex/dev-1";
+    fake.revision += 1;
+    const latest = (await press(client, "pip")).modelChange!;
+    expect(latest).toEqual({ before: "globex/dev-1", after: MODEL, id: expect.any(Number) });
+    const revision = fake.revision;
+    await expect(putBack(client, "pip", earlier)).rejects.toThrow(SWITCH_NOT_KEPT);
+    expect(fake.revision).toBe(revision);
+    expect((entry(fake, "pip").model as Json).primary).toBe(MODEL);
+    await putBack(client, "pip", latest);
+    expect((entry(fake, "pip").model as Json).primary).toBe("globex/dev-1");
+    client.stop();
+  });
+
+  it("F-676: Undo restores the model its record kept, whatever model the command names", async () => {
+    const fake = claudeCodeGateway();
+    const before = JSON.parse(JSON.stringify(fake.config)) as Json;
+    const { client } = await found(fake);
+    const { modelChange } = await press(client, "pip");
+    const command = parseBridgeCommand({
+      type: "undoSwitchToClaudeCode",
+      botId: "pip",
+      id: modelChange!.id,
+      stamp: gatewayStamp(client.state.connection),
+      before: "globex/dev-1",
+      after: MODEL,
+    });
+    await createBridgeSession(client).apply(command);
+    expect(fake.config).toEqual(before);
+    client.stop();
+  });
+
+  it("F-676: with the setup token on, an Undo of a switch with no record sends nothing", async () => {
+    const fake = claudeCodeGateway();
+    const harness = await accountsClient({ gateway: fake, setupTokenSignIn: true });
+    await harness.client.findAccounts();
+    const { client } = harness;
+    const { modelChange } = await press(client, "pip");
+    const revision = fake.revision;
+    await expect(putBack(client, "pip", { id: modelChange!.id + 1 })).rejects.toThrow(
+      SWITCH_NOT_KEPT,
+    );
+    expect(fake.revision).toBe(revision);
+    expect((entry(fake, "pip").model as Json).primary).toBe(MODEL);
+    client.stop();
+  });
 
   it("F-676: a busy gateway changes nothing", async () => {
     const fake = claudeCodeGateway({ ending: "busy" });
