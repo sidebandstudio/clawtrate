@@ -135,7 +135,7 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
       if (record === "expired")
         writeFileSync(recordFile, new Date(Date.now() - 60 * 60_000).toISOString());
       if (record === "malformed") writeFileSync(recordFile, "x");
-      if (record === "removed") again.host.record.remove();
+      if (record === "removed") again.host.record.remove(again.host.record.names());
       if (record !== "removed")
         expect(await again.setUps.state(again.host, page), record).toEqual(
           record === "as left"

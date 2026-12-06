@@ -67,8 +67,10 @@ export type StartRecord = {
   reserve(at: number): Reservation | null;
   /** Removed only while it is still `mine`. */
   release(mine: Reservation): void;
-  /** Removed, whoever's it is: the check found Claude Code. */
-  remove(): void;
+  /** The records' names there now, taken before a look starts. Throws when they can't be read. */
+  names(): readonly string[];
+  /** The records `before` names removed, whoever's: a look that began after listing them found Claude Code. */
+  remove(before: readonly string[]): void;
 };
 
 export type ClaudeCodeSetUpHost = {
@@ -242,9 +244,9 @@ export class ClaudeCodeSetUps {
    * The check found Claude Code: the start record goes, and what was said of an earlier end. An
    * install still running stays as it is, and so does the lock.
    */
-  found(record: StartRecord): void {
+  found(record: StartRecord, before: readonly string[]): void {
     this.seen = null;
-    record.remove();
+    record.remove(before);
   }
 
   /** What the card shows, for the page `caller` says is still the app's own. */
@@ -268,15 +270,23 @@ export class ClaudeCodeSetUps {
 }
 
 /**
- * The finder's answer, after which the start record goes when it found Claude Code. A cleanup that
- * fails never changes what the look found.
+ * A look, after which the start records go when it found Claude Code: only those listed before it
+ * began, which its finding speaks for; a record another copy published since stays. A list that
+ * can't be read removes nothing. A cleanup that fails never changes what the look found.
  */
-export const afterLook =
-  (setUps: ClaudeCodeSetUps, record: StartRecord) =>
-  (found: ClaudeCodeFound): ClaudeCodeFound => {
+export const lookThenClean =
+  (setUps: ClaudeCodeSetUps, record: StartRecord, find: () => Promise<ClaudeCodeFound>) =>
+  async (): Promise<ClaudeCodeFound> => {
+    let before: readonly string[] = [];
+    try {
+      before = record.names();
+    } catch {
+      // Nothing is removed for a look whose records couldn't be listed.
+    }
+    const found = await find();
     if (["plan", "other", "signed-out"].includes(found.check.status))
       try {
-        setUps.found(record);
+        setUps.found(record, before);
       } catch {
         // Left as it is: the look's answer stands.
       }

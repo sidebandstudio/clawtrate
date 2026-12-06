@@ -19,14 +19,16 @@ import { spawn as nodeSpawn } from "node:child_process";
 import {
   constants,
   closeSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   writeSync,
+  type Stats,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { access, mkdir, mkdtemp } from "node:fs/promises";
@@ -216,6 +218,52 @@ export const removeAttempt = (script: string): void =>
 /** A reservation of the start record: the name of the one file this attempt published. */
 export type Reservation = { readonly name: string };
 
+/** The most a record may hold: a time, as written, with room to spare. */
+const RECORD_MAX_BYTES = 64;
+
+/**
+ * A record file's text, read only where that is safe on the main process: `lstat` must say a
+ * regular file (not a link, a pipe or a device) before anything opens it; the open neither
+ * follows a link nor waits (`O_NOFOLLOW | O_NONBLOCK`); `fstat` on that descriptor must say the
+ * same regular file, no larger than `RECORD_MAX_BYTES`; and at most that is read. Gone, null.
+ * Anything else, `malformed`, which fails closed. Nothing here waits.
+ */
+function readRecordFile(path: string): string | null | "malformed" {
+  const gone = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+  let before: Stats;
+  try {
+    before = lstatSync(path);
+  } catch (error) {
+    return gone(error) ? null : "malformed";
+  }
+  if (!before.isFile()) return "malformed";
+  let fd: number;
+  try {
+    fd = openSync(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+  } catch (error) {
+    return gone(error) ? null : "malformed";
+  }
+  try {
+    const opened = fstatSync(fd);
+    if (
+      !opened.isFile() ||
+      opened.dev !== before.dev ||
+      opened.ino !== before.ino ||
+      opened.size > RECORD_MAX_BYTES
+    )
+      return "malformed";
+    const bytes = Buffer.alloc(RECORD_MAX_BYTES);
+    return bytes.subarray(0, readSync(fd, bytes, 0, RECORD_MAX_BYTES, 0)).toString("utf8");
+  } catch {
+    return "malformed";
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** A record's own name: unguessable, and never used twice. */
 const RECORD = /^[0-9a-f]{32}\.start$/;
 
@@ -266,14 +314,11 @@ export const startRecord = (
       if (!found?.length) return null;
       let latest: number | null = null;
       for (const name of found) {
-        let text: string;
-        try {
-          text = readFileSync(join(records, name), "utf8").trim();
-        } catch (error) {
-          // Withdrawn or released between the list and the read: not a record any more.
-          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-          return "malformed";
-        }
+        const read = readRecordFile(join(records, name));
+        // Withdrawn or released between the list and the read: not a record any more.
+        if (read === null) continue;
+        if (read === "malformed") return "malformed";
+        const text = read.trim();
         const at = Date.parse(text);
         if (!/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(text) || !Number.isFinite(at)) return "malformed";
         latest = latest === null ? at : Math.max(latest, at);
@@ -328,9 +373,16 @@ export const startRecord = (
     release(mine: Reservation): void {
       if (RECORD.test(mine.name)) unlink(join(records, mine.name));
     },
-    /** The records there now removed, each by the name listed: none put there since. */
-    remove(): void {
-      for (const name of names() ?? []) unlink(join(records, name));
+    /** The records' names there now; none when the folder is absent. Throws when it can't be read. */
+    names(): readonly string[] {
+      return names() ?? [];
+    },
+    /**
+     * The records of `before` removed, each by its own name: the ones a look that began after
+     * listing them could speak for. A record published since stays.
+     */
+    remove(before: readonly string[]): void {
+      for (const name of before) if (RECORD.test(name)) unlink(join(records, name));
     },
   };
 };
