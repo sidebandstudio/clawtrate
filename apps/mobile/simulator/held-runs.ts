@@ -231,7 +231,8 @@ export function f020Runs(key: string, title: string) {
           tap({ id: "settings-button" }),
           waitFor({ id: "settings" }, 20_000),
           tap({ id: "disconnect" }),
-          waitFor({ id: "gateway-state-text", text: "Disconnected" }, 30_000),
+          // The Settings index shows the state on its gateway row; Gateway details is a page of its own.
+          waitFor({ id: "gateway-details-open", text: ".*, Disconnected" }, 30_000),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }, 20_000),
           notSee({ id: "connection-dot-connected" }),
