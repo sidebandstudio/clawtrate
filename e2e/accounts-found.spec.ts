@@ -73,12 +73,15 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
 }
 
 /** A run of the test's own, recorded before anything starts, with one instance and a folder. */
-function newRun(name: string): RunRecord {
+function newRun(test: "found" | "claude"): RunRecord {
   const run = randomBytes(4).toString("hex");
+  // Each name is written out whole: a run cut short is recovered only by a suffix in
+  // INSTANCE_SUFFIXES, and e2e-record.test.ts reads them from here.
+  const name = test === "found" ? `e2e-${run}-found` : `e2e-${run}-claude`;
   const record: RunRecord = {
     run,
     runner: { pid: process.pid, identity: ownIdentity() },
-    instances: [{ name: `e2e-${run}-${name}`, runId: newRunId() }],
+    instances: [{ name, runId: newRunId() }],
     host: null,
     dirs: [mkdtempSync(join(tmpdir(), TEMP_PREFIX))],
   };
