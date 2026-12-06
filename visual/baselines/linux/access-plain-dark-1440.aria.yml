@@ -101,6 +101,8 @@
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"
-    - paragraph: This connection is read-only because its address is plain ws://. At a secure address (wss://), Clawtrate can ask for full control.
+    - paragraph:
+      - text: Clawtrate asks this gateway for read access only.
+      - button "About read access"
   - status
 - status

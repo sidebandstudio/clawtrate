@@ -8,8 +8,11 @@
     - textbox "Gateway address": ws://openclaw-box.lan:18789
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
-    - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one. Over ws:// this device connects read-only: it can follow your bots, but can't send without another approval on the gateway, and can't make bots or connect accounts."
-    - button "Connect read-only"
+    - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one."
+    - paragraph:
+      - text: A new pairing at this address asks for read access only.
+      - button "About read access"
+    - button "Connect a gateway"
     - button "Use the development gateway"
     - paragraph: Clawtrate works with an OpenClaw gateway you already run. This build of Clawtrate doesn't keep its credentials in the system's secure storage, so it asks for read access only.
   - paragraph: This device a41c9e02 · Web preview 0.1.0

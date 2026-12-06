@@ -498,8 +498,8 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
         steps: [],
       };
-    // Read-only because the address is plain ws:// to another computer (#1880): a LAN name, or a
-    // Tailscale address, where the way to full control is shown too.
+    // Read-only at a plain ws:// address to another computer, where this device asked for read
+    // (#1880): a LAN name, or a Tailscale address, where the way to full control is shown too.
     case "access-plain":
     case "access-plain-tailscale":
       return {
@@ -508,6 +508,7 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
             name === "access-plain"
               ? "ws://openclaw-box.lan:18789"
               : "ws://openclaw-box.tail1234.ts.net:18789",
+          requestedScopes: ["operator.read"],
         }),
         steps: [],
       };

@@ -1,4 +1,5 @@
 import { jsonTextLength } from "./bounds.ts";
+import type { ConnectionState } from "./types.ts";
 
 /** A normalized address must fit whole in state, Connect, and Forget, including after restart. */
 export const MAX_GATEWAY_URL_CHARS = 65_536;
@@ -60,6 +61,24 @@ export function plainRemoteGatewayUrl(raw: string): boolean {
     return false;
   }
   return url.protocol === "ws:" && !loopbackHost(url.hostname);
+}
+
+/**
+ * The scopes a Connect at `raw` will ask for, where this device can tell: the connection's own
+ * (`requestedScopes`, the client's choice for the pairing saved at its address) when `raw` is that
+ * address as Connect saves it (`validateGatewayUrl`). Null for any other address, where only the
+ * client can read whether this device saved a pairing there, and what it holds.
+ */
+export function scopesAskedAt(
+  raw: string,
+  connection: Pick<ConnectionState, "gatewayUrl" | "requestedScopes">,
+): string[] | null {
+  if (connection.gatewayUrl === null || connection.requestedScopes.length === 0) return null;
+  try {
+    return validateGatewayUrl(raw) === connection.gatewayUrl ? connection.requestedScopes : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

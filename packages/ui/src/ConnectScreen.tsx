@@ -11,6 +11,8 @@ import {
   LOCAL_ROUTE_ONLY,
   plainRemoteGatewayUrl,
   protectedGatewayUrl,
+  READ_SCOPE,
+  scopesAskedAt,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   spokenCode,
@@ -33,39 +35,77 @@ import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
-/** What a first pairing at a plain ws:// address to another computer gets (#1880). */
-export const PLAIN_READ_ONLY =
-  "Over ws:// this device connects read-only: it can follow your bots, but can't send without another approval on the gateway, and can't make bots or connect accounts.";
-/** Said where a connection made that way says it is read-only: the read-only bar, and Settings. */
-export const PLAIN_READ_ONLY_LINE =
-  "This connection is read-only because its address is plain ws://. At a secure address (wss://), Clawtrate can ask for full control.";
-/** On a host that pairs with full control, the way to it from a Tailscale address. */
+/**
+ * What Clawtrate will ask for at a plain ws:// address (#1880), as one grey line: the client's own
+ * scopes for the address where it can tell (`scopesAskedAt`), else what a new pairing asks for.
+ * Never the gateway's grant, nor why it granted what it did.
+ */
+export const ASKS_READ_LINE = "Clawtrate asks this gateway for read access only.";
+export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read access only.";
+/** Behind the "i": what read access means. */
+export const READ_MEANS =
+  "With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.";
+/** On a host that pairs with full control at a secure address: the rule, as Clawtrate applies it. */
+export const PLAIN_ASKS_WHY =
+  "Over plain ws:// Clawtrate asks only to read, because the connection isn't protected. At a secure address (wss://) it can ask for full control.";
+/** From a Tailscale address, on such a host: the way to a secure address. */
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
 
-/** Tailscale Serve's command for a gateway reached at a plain ws:// Tailscale address. */
-export function TailscaleWay() {
+/**
+ * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
+ * means, and on a host that pairs with full control, why, with Tailscale Serve's command from a
+ * Tailscale address.
+ */
+export function AsksReadCard({
+  id,
+  url,
+  fullControl,
+}: {
+  id: string;
+  url: string;
+  fullControl: boolean;
+}) {
   return (
-    <div className="tailscale-way" data-testid="tailscale-way">
-      <p>{TAILSCALE_FULL_LINE}</p>
-      <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
-      <p>{PROFILE_LINE}</p>
-    </div>
+    <InfoCard id={id} block>
+      <p>{READ_MEANS}</p>
+      {fullControl && <p>{PLAIN_ASKS_WHY}</p>}
+      {fullControl && tailscaleAddress(url) && (
+        <div className="tailscale-way" data-testid="tailscale-way">
+          <p>{TAILSCALE_FULL_LINE}</p>
+          <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
+          <p>{PROFILE_LINE}</p>
+        </div>
+      )}
+    </InfoCard>
   );
 }
 
-/** Why a connection is read-only when its address is plain ws:// (`plainReadOnly`), and the way out. */
-export function PlainReadOnlyNote({ url }: { url: string }) {
+/** An asks-read line with its "i", and the card after it. */
+export function AsksReadNote({
+  id,
+  line,
+  url,
+  fullControl,
+}: {
+  id: string;
+  line: string;
+  url: string;
+  fullControl: boolean;
+}) {
   return (
-    <div className="plain-read-only" data-testid="plain-read-only">
-      <p>{PLAIN_READ_ONLY_LINE}</p>
-      {tailscaleAddress(url) && <TailscaleWay />}
+    <div className="asks-read" data-testid="asks-read">
+      <p>
+        {line} <InfoTip id={id} about="read access" describes={false} />
+      </p>
+      <AsksReadCard id={id} url={url} fullControl={fullControl} />
     </div>
   );
 }
@@ -315,7 +355,7 @@ const LOCAL_CODES: ReadonlySet<string> = new Set([LOCAL_ROUTE_ONLY, "LOCAL_UNVER
 /** The form's address and token. `sent` while they are what this form last submitted. */
 type ConnectDraft = { address: string; token: string | null; sent?: true };
 
-function ConnectForm({
+export function ConnectForm({
   connection,
   info,
   initialAddress,
@@ -345,13 +385,17 @@ function ConnectForm({
   const full = info.fullControl === true && protectedGatewayUrl(url);
   // Plain ws:// to another computer: said before Connect, so before any token goes.
   const plain = plainRemoteGatewayUrl(url);
-  // A saved pairing reconnects asking for what it holds (`requestedScopes`), write included, so
-  // only an address with no such grant here is said to connect read-only.
-  const readOnly =
-    plain &&
-    !(
-      url.trim() === connection.gatewayUrl && connection.requestedScopes.includes("operator.write")
-    );
+  // The client's own scopes for this address when it is the connection's, in any spelling Connect
+  // saves the same; elsewhere a pairing saved on this device may hold more than a new one asks.
+  const asked = plain ? scopesAskedAt(url, connection) : null;
+  const asksRead = asked !== null && asked.every((scope) => scope === READ_SCOPE);
+  const asksLine = !plain
+    ? null
+    : asked === null
+      ? NEW_ASKS_READ_LINE
+      : asksRead
+        ? ASKS_READ_LINE
+        : null;
   const warningId = useId();
 
   const submit = (event: FormEvent) => {
@@ -458,17 +502,21 @@ function ConnectForm({
         {/* Always there, so a screen reader announces the warning when it appears. */}
         <div aria-live="polite">
           {plain && (
-            <div className="form-warning" data-testid="plain-address-warning">
-              <p id={warningId}>
-                This connection isn't protected: unless the network between the two computers
-                protects it, anyone on the path can read it, the gateway token included, and take
-                over the session. Use a secure address (wss://) if the gateway has one.
-                {readOnly && ` ${PLAIN_READ_ONLY}`}
-              </p>
-              {info.fullControl && tailscaleAddress(url) && <TailscaleWay />}
-            </div>
+            <p className="form-warning" id={warningId} data-testid="plain-address-warning">
+              This connection isn't protected: unless the network between the two computers protects
+              it, anyone on the path can read it, the gateway token included, and take over the
+              session. Use a secure address (wss://) if the gateway has one.
+            </p>
           )}
         </div>
+        {asksLine && (
+          <AsksReadNote
+            id="asks-read-form"
+            line={asksLine}
+            url={url}
+            fullControl={info.fullControl === true}
+          />
+        )}
         {full && <FullControlConsent />}
         <div className="actions">
           <button
@@ -479,7 +527,7 @@ function ConnectForm({
             disabled={busy}
             aria-describedby={plain ? warningId : undefined}
           >
-            {busy ? "Connecting…" : readOnly ? "Connect read-only" : "Connect a gateway"}
+            {busy ? "Connecting…" : asksRead ? "Connect read-only" : "Connect a gateway"}
           </button>
           {info.devGateway && (
             <button

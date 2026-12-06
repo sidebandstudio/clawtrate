@@ -20,11 +20,16 @@
     - button "Switch"
     - text: Disconnect Stop using this gateway on this device.
     - button "Disconnect"
-    - paragraph: This connection is read-only because its address is plain ws://. At a secure address (wss://), Clawtrate can ask for full control.
-    - paragraph: "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:"
-    - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
-    - button "Copy command"
-    - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.
+    - paragraph:
+      - text: Clawtrate asks this gateway for read access only.
+      - button "About read access" [expanded]
+    - note:
+      - paragraph: With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.
+      - paragraph: Over plain ws:// Clawtrate asks only to read, because the connection isn't protected. At a secure address (wss://) it can ask for full control.
+      - paragraph: "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:"
+      - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
+      - button "Copy command"
+      - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.
     - heading "Connected services" [level=4]
     - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
     - heading "Advanced" [level=4]
@@ -131,10 +136,8 @@
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
     - button "Request access"
-    - paragraph: This connection is read-only because its address is plain ws://. At a secure address (wss://), Clawtrate can ask for full control.
-    - paragraph: "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:"
-    - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
-    - button "Copy command"
-    - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.
+    - paragraph:
+      - text: Clawtrate asks this gateway for read access only.
+      - button "About read access"
   - status
 - status

@@ -57,47 +57,86 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await openFixture(page, "scene=connect", theme);
         await page.getByPlaceholder("Gateway address").fill("ws://openclaw-box.lan:18789");
         await expect(page.getByTestId("plain-address-warning")).toBeVisible();
-        await expect(page.getByRole("button", { name: "Connect read-only" })).toBeVisible();
+        // Another address than the saved one: what a new pairing asks for, in one grey line.
+        await expect(page.getByTestId("asks-read").locator(":scope > p")).toHaveText(
+          "A new pairing at this address asks for read access only.",
+        );
+        await expect(page.getByRole("button", { name: "Connect a gateway" })).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`connect-plain-ws-${theme}-${size.name}.png`);
       });
 
-      test("F-002: a plain ws:// Tailscale address says how to get full control above Connect", async ({
+      test("F-002: a plain ws:// Tailscale address keeps the way to full control behind the i", async ({
         page,
       }) => {
         await openFixture(page, "scene=connect-full", theme);
         await page
           .getByPlaceholder("Gateway address")
           .fill("ws://openclaw-box.tail1234.ts.net:18789");
-        await expect(page.getByTestId("tailscale-way")).toBeVisible();
-        await expect(page.getByRole("button", { name: "Connect read-only" })).toBeVisible();
+        await expect(page.getByTestId("asks-read")).toBeVisible();
+        await expect(page.getByTestId("tailscale-way")).toBeHidden();
         await settle(page);
         await expect(page).toHaveScreenshot(`connect-plain-tailscale-${theme}-${size.name}.png`);
+        await page.getByRole("button", { name: "About read access" }).click();
+        await expect(page.getByTestId("tailscale-way")).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(
+          `connect-plain-tailscale-open-${theme}-${size.name}.png`,
+        );
+      });
+
+      test("F-002: the command behind the i is reached and copied by keyboard", async ({
+        page,
+      }) => {
+        await openFixture(page, "scene=connect-full", theme);
+        await page
+          .getByPlaceholder("Gateway address")
+          .fill("ws://openclaw-box.tail1234.ts.net:18789");
+        const about = page.getByRole("button", { name: "About read access" });
+        await about.focus();
+        const way = page.getByTestId("tailscale-way");
+        await expect(way).toBeVisible();
+        await page.keyboard.press("Tab");
+        const copy = way.getByRole("button", { name: "Copy command" });
+        await expect(copy).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(way).toBeVisible();
+        // Escape puts the card away and gives focus back to its "i".
+        await page.keyboard.press("Escape");
+        await expect(way).toBeHidden();
+        await expect(about).toBeFocused();
       });
 
       for (const [scene, way] of [
         ["access-plain", false],
         ["access-plain-tailscale", true],
       ] as const)
-        test(`F-002: a read-only connection over ws:// says why in the read-only bar (${scene})`, async ({
+        test(`F-002: the read-only bar says what Clawtrate asks for at a ws:// address (${scene})`, async ({
           page,
         }) => {
           await openFixture(page, `scene=${scene}&${OTTO_DISK}`, theme);
           const bar = page.getByTestId("access-bar");
-          await expect(bar.getByTestId("plain-read-only")).toBeVisible();
+          await expect(bar.getByTestId("asks-read").locator(":scope > p")).toHaveText(
+            "Clawtrate asks this gateway for read access only.",
+          );
           await expect(bar.getByTestId("tailscale-way")).toHaveCount(way ? 1 : 0);
+          if (way) {
+            await bar.getByRole("button", { name: "About read access" }).click();
+            await expect(bar.getByTestId("tailscale-way")).toBeVisible();
+          }
           await settle(page);
           await expect(page).toHaveScreenshot(`${scene}-${theme}-${size.name}.png`);
         });
 
-      test("F-002: a read-only connection over ws:// says why in Settings, Gateway", async ({
+      test("F-002: Settings, Gateway says what Clawtrate asks for at a ws:// address", async ({
         page,
       }) => {
         await openFixture(page, `scene=access-plain-tailscale&${OTTO_DISK}`, theme);
         await page.keyboard.press("ControlOrMeta+,");
         const dialog = page.getByRole("dialog", { name: "Settings" });
         await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-        await expect(dialog.getByTestId("plain-read-only")).toBeVisible();
+        await expect(dialog.getByTestId("asks-read")).toBeVisible();
+        await dialog.getByRole("button", { name: "About read access" }).click();
         await expect(dialog.getByTestId("tailscale-way")).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`settings-plain-tailscale-${theme}-${size.name}.png`);

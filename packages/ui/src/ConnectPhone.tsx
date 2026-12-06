@@ -21,6 +21,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ALLOWED_WORDS, DeviceRequestSheet } from "./DeviceApproval.tsx";
 import { gatewayTitle } from "./format.ts";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import {
   followedOf,
   followPhoneCode,
@@ -53,7 +54,9 @@ export const STAYS_VALID =
 export const LOOPBACK_LINE =
   "This gateway listens only on its own computer, so a phone can't reach it. No code was made.";
 export const TAILSCALE_LINE =
-  "To reach it from a phone, turn on Tailscale Serve for OpenClaw on the gateway's computer, then make a code again:";
+  "To reach it from a phone, turn on Tailscale Serve for OpenClaw, then make a code again.";
+/** Behind the "i" of `TAILSCALE_LINE`, over the command. */
+export const TAILSCALE_RUN_LINE = "On the gateway's computer, run:";
 export const EXPIRED_LINE = "This code has expired.";
 /** Why no code was made, by the kind of failure: never the gateway's own words. */
 export const REFUSED_LINE = "The gateway didn't make a code.";
@@ -307,9 +310,15 @@ export function ConnectPhoneBody({
       {screen.kind === "loopback" && (
         <div role="status" data-testid="phone-loopback">
           <p>{LOOPBACK_LINE}</p>
-          <p>{TAILSCALE_LINE}</p>
-          <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
-          <p className="settings-note">{PROFILE_LINE}</p>
+          <p className="settings-note">
+            {TAILSCALE_LINE}{" "}
+            <InfoTip id="phone-tailscale" about="Tailscale Serve" describes={false} />
+          </p>
+          <InfoCard id="phone-tailscale" block>
+            <p>{TAILSCALE_RUN_LINE}</p>
+            <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
+            <p>{PROFILE_LINE}</p>
+          </InfoCard>
         </div>
       )}
       {screen.kind === "made" && (

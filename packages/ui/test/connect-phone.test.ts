@@ -48,6 +48,7 @@ import {
   stillLive,
   TAILSCALE_COMMAND,
   TAILSCALE_LINE,
+  TAILSCALE_RUN_LINE,
   UNKNOWN_LINE,
   UNUSABLE_LINE,
   usedLine,
@@ -326,12 +327,17 @@ describe("F-506: a gateway that listens only on its own computer", () => {
     expect(LOOPBACK_LINE).toBe(
       "This gateway listens only on its own computer, so a phone can't reach it. No code was made.",
     );
-    expect(html).toContain(TAILSCALE_LINE);
-    expect(html).toContain(`<code>${TAILSCALE_COMMAND}</code>`);
+    // One grey line on the screen; the command and the --profile line behind its "i".
+    expect(html).toContain(`<p class="settings-note">${TAILSCALE_LINE} <button`);
+    expect(html).toContain('aria-label="About Tailscale Serve"');
+    const card = html.slice(html.indexOf('<div class="info-tip-card" id="phone-tailscale"'));
+    expect(card).toContain('role="note" hidden=""');
+    expect(card).toContain(TAILSCALE_RUN_LINE);
+    expect(card).toContain(`<code>${TAILSCALE_COMMAND}</code>`);
     expect(TAILSCALE_COMMAND).toBe(
       "openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart",
     );
-    expect(html).toContain(PROFILE_LINE);
+    expect(card).toContain(PROFILE_LINE);
     expect(html).not.toContain("phone-qr");
   });
 });
