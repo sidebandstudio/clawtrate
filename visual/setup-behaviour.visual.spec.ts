@@ -159,7 +159,8 @@ test("F-515: another version is named with a route to Advanced and no Terminal c
   page,
 }) => {
   await openFixture(page, "setup=untested", "light");
-  await expect(page.getByRole("status").filter({ hasText: "2026.9.37" })).toHaveText(
+  // A version that differs is a plain line on the screen, not a note.
+  await expect(page.locator(".s-lede").filter({ hasText: "2026.9.37" })).toHaveText(
     "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.",
   );
   await expect(page.getByRole("button", { name: "Connect" })).toHaveCount(0);
