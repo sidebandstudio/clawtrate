@@ -10,8 +10,8 @@ const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(
 export const CLAUDE_PLAN_WORDS = {
   /** Settings' row and its page, and the offer's card: one name, the tile's. */
   title: "Your Claude plan",
-  entryLine:
-    "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
+  /** Under the title of the tile's card, checked on this Mac: one grey sentence (rule 20). */
+  entryLine: "Runs Claude Code on the Mac that runs your gateway.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
   checking: "Looking for Claude Code on this Mac…",
   signedIn: (plan: ClaudePlanName | null) =>
@@ -122,4 +122,22 @@ export const CLAUDE_PLAN_WORDS = {
   useFound: "Use",
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
+  /**
+   * A gateway the desktop app can't prove is on this Mac (F-677, the product desk's words): it
+   * can't check Claude Code there, says so, and moves a bot unchecked. Nothing here says "this
+   * Mac", names a plan, or claims the bot runs free of per-token charges.
+   */
+  elsewhere: {
+    /** Under the title, and the Settings row's grey line. */
+    line: "Runs Claude Code on the computer that runs your gateway.",
+    card: "Clawtrate can't check Claude Code on the gateway's computer.",
+    hint: "If Claude Code is installed and signed in there, a bot can run on it.",
+    use: "Use",
+    setToRun: (name: string) =>
+      `${name} is set to run through Claude Code on the computer that runs your gateway.`,
+    costs:
+      "It uses whatever Claude Code is signed in with there. A Claude plan uses the plan's limits; an API key is billed per token.",
+    /** The plan chosen as the account of a bot not made yet: its row's grey line. */
+    chosenLine: "Through Claude Code on the computer that runs your gateway.",
+  },
 } as const;

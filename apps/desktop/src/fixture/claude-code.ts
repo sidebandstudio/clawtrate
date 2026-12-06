@@ -8,7 +8,8 @@
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
 // which stand, the latest for each bot. Sign in waits, as the host's does, until the test ends it
 // (`endSignIn`: found turns the check to the plan) or the page cancels it; a press while one waits
-// joins it. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
+// joins it. `elsewhere` (F-677): a gateway the host can't prove is on this Mac; nothing is checked,
+// and a move is made unchecked. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
 // (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
 // whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a
 // press installs until the test ends it (`endSetUp`: found turns the check to signed out).
@@ -32,6 +33,7 @@ const STATUSES: ClaudeCodeStatus[] = [
   "signed-out",
   "not-found",
   "unknown",
+  "elsewhere",
   "unavailable",
 ];
 
@@ -117,8 +119,16 @@ export function claudeCodeFixture(param: string | null) {
       case "checkClaudeCode":
         return {
           status,
-          version: status === "unavailable" || status === "not-found" ? null : "2.1.120",
+          version: ["unavailable", "not-found", "elsewhere"].includes(status) ? null : "2.1.120",
           plan,
+          ...(status === "unavailable"
+            ? {}
+            : {
+                shown: {
+                  mode: status === "elsewhere" ? "elsewhere" : "local",
+                  hello: state.connection.hello,
+                },
+              }),
         } satisfies ClaudeCodeCheck;
       case "claudeCodeMoves":
         return sameStamp(command.stamp, gatewayStamp(state.connection)) ? [...moves] : [];
@@ -135,6 +145,7 @@ export function claudeCodeFixture(param: string | null) {
           botId: command.botId,
           applied: param === "notapplied" ? "no" : param === "unread" ? "unknown" : "yes",
           plan,
+          onThisMac: command.shown.mode === "local",
         };
         const earlier = moves.findIndex((each) => each.botId === command.botId);
         if (earlier >= 0) moves.splice(earlier, 1);

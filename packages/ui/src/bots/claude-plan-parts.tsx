@@ -258,7 +258,7 @@ export function useClaudeCodeSetUp(
  * Claude Code not found on this Mac (the product desk's rule 10). Where Set up may be offered: the
  * state and Set up, filled where Sign in is; under way, the shimmering line, which takes focus, and
  * nothing to press; not found at the end, a cause only when it says more than the title, Try again
- * (filled) only when the app saw the installer end, Check again (a grey pill) and Claude Code's
+ * (filled) only when the app saw the installer end, Check again (the ordinary button) and Claude Code's
  * setup page. Where it may not (no lock, or not the Mac app): today's words and the link. One live
  * region, there from the start, so each change is said once; focus goes to each face's action.
  */
@@ -276,13 +276,14 @@ export function NotFoundNote({
   const button = (
     label: string,
     onClick: () => void,
-    variant: "primary" | "pill",
+    /** Filled, or the ordinary button (rule 8: its fill shows on the card). */
+    variant: "primary" | null,
     focus: boolean,
   ) => (
     <button
       type="button"
       className="button"
-      data-variant={variant}
+      data-variant={variant ?? undefined}
       data-size="sm"
       data-plan-focus={focus ? "" : undefined}
       onClick={onClick}
@@ -321,7 +322,7 @@ export function NotFoundNote({
           {unfinished ? (
             <>
               {unfinished.retry && button(W.tryAgain, setUp.start, "primary", true)}
-              {button(W.checkAgain, checkAgain, "pill", !unfinished.retry)}
+              {button(W.checkAgain, checkAgain, null, !unfinished.retry)}
               {link}
             </>
           ) : offered ? (
@@ -329,7 +330,7 @@ export function NotFoundNote({
           ) : (
             <>
               {link}
-              {button(W.checkAgain, checkAgain, "pill", true)}
+              {button(W.checkAgain, checkAgain, null, true)}
             </>
           )}
         </div>
@@ -413,7 +414,6 @@ export function SignedOutNote({
           <button
             type="button"
             className="button"
-            data-variant="pill"
             data-size="sm"
             data-plan-focus=""
             onClick={signIn.cancel}
@@ -434,13 +434,7 @@ export function SignedOutNote({
         )}
         {phase === "unfinished" && (
           <>
-            <button
-              type="button"
-              className="button"
-              data-variant="pill"
-              data-size="sm"
-              onClick={checkAgain}
-            >
+            <button type="button" className="button" data-size="sm" onClick={checkAgain}>
               {W.checkAgain}
             </button>
             {link}
@@ -512,11 +506,15 @@ export function MovedNote({
     >
       <p role="status">
         {confirmed
-          ? W.setToRun(name, move.plan)
+          ? move.onThisMac
+            ? W.setToRun(name, move.plan)
+            : W.elsewhere.setToRun(name)
           : move.applied === "no"
             ? W.notApplied(name)
             : W.unknownApplied(name)}
       </p>
+      {/* Made unchecked (F-677): no plan is claimed, so what it costs is said (the desk's two lines). */}
+      {confirmed && !move.onThisMac && <p className="b-hint">{W.elsewhere.costs}</p>}
       {confirmed && <p className="b-hint">{W.tryIt}</p>}
       {said !== null && <p>{said}</p>}
       {undoError !== null && <p role="alert">{undoError}</p>}

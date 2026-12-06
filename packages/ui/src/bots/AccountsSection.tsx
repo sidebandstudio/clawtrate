@@ -486,12 +486,13 @@ export function useAccountsSection({
           className="b-open"
           data-testid="existing-sign-in"
           data-open="existing"
-          aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.entryLine} Open.`}
+          aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.elsewhere.line} Open.`}
           onClick={() => go({ page: "existing" })}
         >
           <span className="settings-card-text">
             <span>{CLAUDE_PLAN_WORDS.title}</span>
-            <small>{CLAUDE_PLAN_WORDS.entryLine}</small>
+            {/* Drawn before any check, so it says only what is true wherever the gateway runs. */}
+            <small>{CLAUDE_PLAN_WORDS.elsewhere.line}</small>
           </span>
           <ChevronIcon />
         </button>

@@ -1400,7 +1400,8 @@ export function createFixtureBridge(
     if (command.type === "createClaudeCodeBot") {
       sent.push(command);
       const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
-      if (found.status !== "plan")
+      // Where the host can't check (F-677), nothing is checked first.
+      if (found.status !== "plan" && found.status !== "elsewhere")
         throw new Error(
           "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
         );
@@ -1424,7 +1425,12 @@ export function createFixtureBridge(
         set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
       if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
       const move = claudeCode(
-        { type: "useClaudeCode", botId: made.botId, stamp: gatewayStamp(state.connection) },
+        {
+          type: "useClaudeCode",
+          botId: made.botId,
+          stamp: gatewayStamp(state.connection),
+          shown: command.shown,
+        },
         state,
       ) as ClaudeCodeMove;
       return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;

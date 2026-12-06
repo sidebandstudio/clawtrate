@@ -6,7 +6,9 @@
 // The host keeps each move: on open and after every answer the page asks it which stand
 // (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
 // nothing. Where Claude Code is signed out, Sign in has the host start Claude Code's own sign-in,
-// which opens its page in the browser; the page turns to found only by the check after it.
+// which opens its page in the browser; the page turns to found only by the check after it. Where
+// the host can't check (F-677: a gateway it can't prove is on this Mac), the page says so and Use
+// moves the chosen bot all the same, with words that claim no plan.
 
 import {
   gatewayBotHidden,
@@ -85,16 +87,19 @@ export function ClaudePlan({
   // The latest move the host says stands: Undo is drawn from that alone, also after an Undo
   // that didn't put it back.
   const shown = standing.at(-1) ?? null;
+  const elsewhere = check?.status === "elsewhere";
 
   const use = async () => {
-    if (!bot) return;
+    // The press carries the mode and the connection its card was shown on.
+    const shown = check?.shown;
+    if (!bot || !shown) return;
     setPointing(bot);
     setFailure(null);
     setUndone(null);
     setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp, shown });
     } catch (error) {
       if (live.current) setFailure(errorText(error));
     }
@@ -102,7 +107,8 @@ export function ClaudePlan({
     if (!live.current) return;
     setPointing(null);
     const move = found.findLast((each) => each.botId === bot.id);
-    if (move?.applied === "yes") announce(W.setToRun(bot.name, move.plan));
+    if (move?.applied === "yes")
+      announce(move.onThisMac ? W.setToRun(bot.name, move.plan) : W.elsewhere.setToRun(bot.name));
   };
 
   const undo = async (move: ClaudeCodeMove) => {
@@ -123,14 +129,7 @@ export function ClaudePlan({
   };
 
   const again = (
-    <button
-      type="button"
-      className="button"
-      data-variant="pill"
-      data-size="sm"
-      data-plan-focus=""
-      onClick={checkAgain}
-    >
+    <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
@@ -184,6 +183,14 @@ export function ClaudePlan({
           <Note tone="warn" testId="claude-plan-status">
             <p>{W.unknown}</p>
             <div className="b-actions">{again}</div>
+          </Note>
+        );
+      // A gateway the host can't prove is on this Mac: what the app can't see, said plainly.
+      case "elsewhere":
+        return (
+          <Note icon={false} testId="claude-plan-status">
+            <p>{W.elsewhere.card}</p>
+            <p className="b-hint">{W.elsewhere.hint}</p>
           </Note>
         );
       case "unavailable":
@@ -240,16 +247,20 @@ export function ClaudePlan({
 
   return (
     <div className="b-plan-page" data-testid="claude-plan" data-plan-box="" ref={box}>
-      <p className="b-lead">{W.lead}</p>
+      <p className="b-lead">{elsewhere ? W.elsewhere.line : W.lead}</p>
       {status()}
-      {check?.status === "plan" && !pointing && failure === null && !shown && (
+      {(check?.status === "plan" || elsewhere) && !pointing && failure === null && !shown && (
         <>
-          <h4 className="b-group">{W.changesTitle}</h4>
-          <ul className="b-changes" data-testid="claude-plan-changes">
-            {W.changes.map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
+          {!elsewhere && (
+            <>
+              <h4 className="b-group">{W.changesTitle}</h4>
+              <ul className="b-changes" data-testid="claude-plan-changes">
+                {W.changes.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </>
+          )}
           {bot ? (
             <>
               <Select
@@ -269,7 +280,7 @@ export function ClaudePlan({
                   disabled={!admin}
                   onClick={() => void use()}
                 >
-                  {W.use}
+                  {elsewhere ? W.elsewhere.use : W.use}
                 </button>
               </div>
               {!admin && <p className="b-hint">{W.needsAdmin}</p>}

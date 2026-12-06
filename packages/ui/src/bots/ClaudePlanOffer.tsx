@@ -12,10 +12,13 @@
 // Found, the plan is the page's first row. Not found, it is Claude's tile among the plans of the
 // picker the offer wraps (first-bot setup's providers, New bot's Connect an account, a bot's
 // Connect page), which opens this card (`claude-plan-tile.tsx`); nothing of it sits anywhere else.
+// Where the host can't check (F-677: a gateway it can't prove is on this Mac), the tile shows all
+// the same, and its card says what the app can't see and offers Use, unchecked.
 
 import type {
   Bot,
   ClaudeCodeMove,
+  ClaudeCodeShown,
   ClaudeCodeUndo,
   ClaudePlanName,
   ConnectionState,
@@ -46,7 +49,8 @@ import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
   /** The account of a bot being made (first-bot setup, New bot): chosen here, made by Create. */
-  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null) => void }
+  /** Told the plan's name, if found, and what the card showed, which Create carries. */
+  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null, shown: ClaudeCodeShown) => void }
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
@@ -138,7 +142,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
           tabIndex={-1}
           ref={sectionRef}
         >
-          <p className="b-hint">{W.entryLine}</p>
+          <p className="b-hint">{last.status === "elsewhere" ? W.elsewhere.line : W.entryLine}</p>
           <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} data-plan-focus="">
             {W.checking}
           </p>
@@ -150,8 +154,11 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   if (!check || check.status === "unavailable") return placed(null, instead, before, null);
 
   const use = async () => {
+    // The press carries the mode and the connection its card was shown on.
+    const { shown } = check;
+    if (!shown) return;
     if (target.kind === "choose") {
-      target.onChoose(check.plan);
+      target.onChoose(check.plan, shown);
       return;
     }
     setWorking(true);
@@ -160,7 +167,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     announce(W.pointing(target.bot.name));
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp, shown });
     } catch (error) {
       if (live.current) setFailed(errorText(error));
     }
@@ -169,7 +176,12 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     focusResult.current = document.activeElement === workingRef.current;
     setWorking(false);
     const now = found.findLast((each) => each.botId === target.bot.id);
-    if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
+    if (now?.applied === "yes")
+      announce(
+        now.onThisMac
+          ? W.setToRun(target.bot.name, now.plan)
+          : W.elsewhere.setToRun(target.bot.name),
+      );
   };
 
   const undo = async (standingMove: ClaudeCodeMove) => {
@@ -183,14 +195,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   };
 
   const again = (
-    <button
-      type="button"
-      className="button"
-      data-variant="pill"
-      data-size="sm"
-      data-plan-focus=""
-      onClick={checkAgain}
-    >
+    <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
@@ -279,7 +284,31 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else if (check.status === "signed-out")
+  } else if (check.status === "elsewhere")
+    // Not checked: what the app can't see, and Use, the card's one filled button.
+    body = (
+      <>
+        <Note icon={false} testId="claude-plan-status">
+          <p>{W.elsewhere.card}</p>
+          <p className="b-hint">{W.elsewhere.hint}</p>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              data-plan-focus=""
+              disabled={!connection.canAdmin}
+              onClick={() => void use()}
+            >
+              {W.elsewhere.use}
+            </button>
+          </div>
+        </Note>
+        {!connection.canAdmin && <p className="b-hint">{W.needsAdmin}</p>}
+      </>
+    );
+  else if (check.status === "signed-out")
     body = (
       <SignedOutNote
         signIn={signIn}
@@ -349,7 +378,9 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
               tabIndex={-1}
               ref={sectionRef}
             >
-              <p className="b-hint">{W.entryLine}</p>
+              <p className="b-hint">
+                {check.status === "elsewhere" ? W.elsewhere.line : W.entryLine}
+              </p>
               {body}
             </section>
           ),

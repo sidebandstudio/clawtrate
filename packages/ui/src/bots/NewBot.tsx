@@ -6,12 +6,19 @@
 import type {
   AccountsState,
   Bot,
+  ClaudeCodeShown,
   ClaudePlanName,
   ConnectionState,
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
-import { cleanJob, firstChoice, MAX_BOT_JOB_CHARS, NEEDS_A_JOB } from "@clawtrate/core";
+import {
+  CLAUDE_CODE_ELSEWHERE,
+  cleanJob,
+  firstChoice,
+  MAX_BOT_JOB_CHARS,
+  NEEDS_A_JOB,
+} from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
@@ -228,7 +235,11 @@ export function NewBot({
   };
   // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
   /** The person's Claude plan chosen as the account (#1657), with its name when recognised. */
-  const [onPlan, setOnPlan] = useState<{ plan: ClaudePlanName | null } | null>(null);
+  /** With what its card showed (F-677), which Create carries to the host. */
+  const [onPlan, setOnPlan] = useState<{
+    plan: ClaudePlanName | null;
+    shown: ClaudeCodeShown;
+  } | null>(null);
   // The bot Create made on the plan: the host's card for it takes the sheet's place.
   const [madeOnPlan, setMadeOnPlan] = useState<{ botId: string; notMoved: string | null } | null>(
     null,
@@ -809,10 +820,14 @@ export function NewBot({
       if (partial.onPlan) {
         let notMoved: string | null = null;
         try {
+          // Finish shows no card of its own: it is held to what the host's check says now.
+          const { shown } = await bridge.invoke({ type: "checkClaudeCode" });
+          if (!shown) throw new Error(CLAUDE_CODE_ELSEWHERE);
           await bridge.invoke({
             type: "useClaudeCode",
             botId,
             stamp: { gatewayId: now$.current.gatewayId, target },
+            shown,
           });
         } catch (error) {
           notMoved = errorText(error);
@@ -835,7 +850,7 @@ export function NewBot({
   // moved onto the plan. Not whole, it is the engine's partial creation, finished by the same
   // Finish as any.
   const createOnPlan = async () => {
-    if (busy || pending.current) return;
+    if (busy || pending.current || !onPlan) return;
     if (!first && !jobGiven(draft.job)) return;
     pending.current = true;
     setPreparing(true);
@@ -858,6 +873,7 @@ export function NewBot({
         avatar,
         ...(first ? {} : { job: cleanJob(draft.job) }),
         stamp: { gatewayId: now$.current.gatewayId, target },
+        shown: onPlan.shown,
       });
       if (!stands()) return;
       if (!first) remember(KEPT, null);
@@ -892,8 +908,8 @@ export function NewBot({
       onFound={setPlanFound}
       target={{
         kind: "choose",
-        onChoose: (plan) => {
-          setOnPlan({ plan });
+        onChoose: (plan, shown) => {
+          setOnPlan({ plan, shown });
           setPlanError(null);
           // Chosen from New bot's own Connect an account: back to the Account step, with it.
           if (first) setFirstConnect(false);
@@ -912,7 +928,11 @@ export function NewBot({
         <div className="b-choice" role="radio" aria-checked="true">
           <span className="b-choice-text">
             <span className="b-choice-title">{CLAUDE_PLAN_WORDS.planChosen(onPlan.plan)}</span>
-            <span className="b-choice-sub b-wrap">{CLAUDE_PLAN_WORDS.planChosenLine}</span>
+            <span className="b-choice-sub b-wrap">
+              {onPlan.shown.mode === "elsewhere"
+                ? CLAUDE_PLAN_WORDS.elsewhere.chosenLine
+                : CLAUDE_PLAN_WORDS.planChosenLine}
+            </span>
           </span>
           <CheckIcon className="b-tick" />
         </div>

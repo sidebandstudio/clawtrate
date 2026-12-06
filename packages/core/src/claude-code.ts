@@ -47,13 +47,7 @@ const planName = (value: unknown): ClaudePlanName | null =>
  * `unavailable`: no desktop host (the phone, the web), or a page or a connection that changed.
  */
 export type ClaudeCodeStatus =
-  | "plan"
-  | "other"
-  | "signed-out"
-  | "not-found"
-  | "unknown"
-  | "elsewhere"
-  | "unavailable";
+  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "elsewhere" | "unavailable";
 
 /**
  * What a press of the plan's card showed (F-677): the card's mode, checked on this Mac (`local`)
@@ -69,6 +63,11 @@ export type ClaudeCodeCheck = {
   version: string | null;
   /** The plan's short name as the program gives it, one of `CLAUDE_PLANS`, with `plan` only. */
   plan: ClaudePlanName | null;
+  /**
+   * The mode and the connection this answer was given on (F-677): what a press of the card it
+   * draws carries back. Absent with `unavailable`.
+   */
+  shown?: ClaudeCodeShown;
 };
 
 /** `claude --version`: its first `x.y.z`, or null. */
@@ -107,11 +106,27 @@ export function checkedClaudeCode(value: unknown): ClaudeCodeCheck {
     "signed-out",
     "not-found",
     "unknown",
+    "elsewhere",
     "unavailable",
   ];
   const status = statuses.find((each) => each === raw?.status) ?? "unknown";
   const version = typeof raw?.version === "string" ? readClaudeVersion(raw.version) : null;
-  return { status, version, plan: status === "plan" ? planName(raw?.plan) : null };
+  const shown = shownOf(raw?.shown);
+  return {
+    status,
+    version,
+    plan: status === "plan" ? planName(raw?.plan) : null,
+    ...(shown && status !== "unavailable" ? { shown } : {}),
+  };
+}
+
+/** A press's `ClaudeCodeShown` as it crosses the bridge, or null when it isn't one. */
+export function shownOf(value: unknown): ClaudeCodeShown | null {
+  const raw = asRecord(value);
+  if (raw?.mode !== "local" && raw?.mode !== "elsewhere") return null;
+  if (typeof raw.hello !== "number" || !Number.isSafeInteger(raw.hello) || raw.hello < 0)
+    return null;
+  return { mode: raw.mode, hello: raw.hello };
 }
 
 /**
