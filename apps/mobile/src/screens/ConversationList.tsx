@@ -6,7 +6,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
 import { PlusIcon, SearchIcon } from "../components/icons.tsx";
-import { PriorityRow } from "../components/PriorityRow.tsx";
+import { PriorityRow, TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { homeArrangement } from "../lists.ts";
@@ -35,6 +35,7 @@ const ConversationCell = memo(function ConversationCell({
   );
   const time = item.time ? (
     <Txt
+      testID={item.nested ? `pane-task-time-${redact(item.key)}` : undefined}
       size={S["text-xs"]}
       color="text-faint"
       numberOfLines={stack ? undefined : 1}
@@ -76,6 +77,8 @@ const ConversationCell = memo(function ConversationCell({
             {name}
             {time}
           </View>
+        ) : item.nested ? (
+          <TaskTitleRow name={name} time={time} gap={S["space-1"]} />
         ) : (
           <PriorityRow name={name} nameKey={title} time={time} gap={S["space-1"]} alignTimeRight />
         )}

@@ -441,10 +441,9 @@ export function Settings({
     </ClockRow>
   );
   const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
-  // Keep the Settings index in place when UIKit swaps its rail for a native modal.
   const settingsPage = (
     <ScreenFrame
-      rail={vertical || fullScreen}
+      rail={vertical}
       pane={split ? "list" : undefined}
       top={fullScreen || !!split}
       style={{ flex: 1 }}
@@ -460,50 +459,64 @@ export function Settings({
           <SettingsRow
             label={redact(settingsGatewayName(connection))}
             rowRef={gatewayRow}
-            {...(!sample && { value: status })}
+            {...(!sample && {
+              value: status,
+              valueID: "settings-gateway-state",
+              valueDot: dot === "disconnected" ? "off" : dot,
+            })}
             testID="gateway-details-open"
-            valueTone={dot === "connected" ? "accent" : "text-muted"}
             onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
-          {sample && (
-            <>
-              <SettingsDivider />
-              <SettingsRow
-                label="Connect your gateway"
-                testID="settings-leave-sample-bots"
-                onPress={sample.leave}
-                navigates={false}
-              />
-            </>
-          )}
-          {!sample && actions.disconnect && (
-            <>
-              <SettingsDivider />
-              <SettingsRow
-                label={W.disconnect}
-                testID="disconnect"
-                onPress={() =>
-                  void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(() => {})
-                }
-                disabled={busy}
-                navigates={false}
-              />
-            </>
-          )}
-          {!sample && actions.forget && (
-            <>
-              <SettingsDivider />
-              <UseAnotherGateway
-                gatewayUrl={connection.gatewayUrl}
-                label={W.useAnother}
-                testID="forget"
-                onForgotten={onForget}
-                rowTone="text"
-                confirm={gatewayStamp(connection)}
-                disabled={busy}
-              />
-            </>
+          {(sample || actions.disconnect || actions.forget) && (
+            <View
+              testID="settings-gateway-actions"
+              style={{
+                flexDirection: sample || stacked(fontScale) ? "column" : "row",
+                alignItems: "stretch",
+                gap: S["space-2"],
+                paddingHorizontal: S["space-4"],
+                paddingBottom: S["space-3"],
+              }}
+            >
+              {sample ? (
+                <Button
+                  label="Connect your gateway"
+                  testID="settings-leave-sample-bots"
+                  onPress={sample.leave}
+                  variant="primary"
+                  style={{ alignSelf: "stretch" }}
+                />
+              ) : (
+                <>
+                  {actions.disconnect && (
+                    <Button
+                      label={W.disconnect}
+                      testID="disconnect"
+                      onPress={() =>
+                        void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(
+                          () => {},
+                        )
+                      }
+                      disabled={busy}
+                      small
+                      style={{ alignSelf: "stretch", ...(stacked(fontScale) ? {} : { flex: 1 }) }}
+                    />
+                  )}
+                  {actions.forget && (
+                    <UseAnotherGateway
+                      gatewayUrl={connection.gatewayUrl}
+                      label={W.useAnother}
+                      testID="forget"
+                      onForgotten={onForget}
+                      confirm={gatewayStamp(connection)}
+                      disabled={busy}
+                      pill
+                    />
+                  )}
+                </>
+              )}
+            </View>
           )}
         </SettingsGroup>
         <SettingsGroup title="Tools">

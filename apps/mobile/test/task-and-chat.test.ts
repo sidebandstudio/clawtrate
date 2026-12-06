@@ -418,7 +418,9 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
       (node) => String(node.type) === "View" && node.props.testID === "no-chat",
     );
     expect(pane.props.style).toMatchObject({ alignItems: "center", justifyContent: "center" });
-    expect(pane.find((node) => String(node.type) === "Text").children).toEqual(["No chat open"]);
+    expect(
+      pane.findAll((node) => String(node.type) === "Text").map((line) => line.children),
+    ).toEqual([["No chat open"], ["Choose a bot or a task and its chat opens here."]]);
   }
 });
 const one = (drawn: Drawn, id: string) => {

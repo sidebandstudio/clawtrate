@@ -36,7 +36,7 @@ import {
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import {
   drawnHere,
   placeLine,
@@ -456,8 +456,13 @@ export function Search({
         accessibilityLabel={scopeLabel}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
+        contentContainerStyle={
+          query ? { paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] } : { flexGrow: 1 }
+        }
       >
+        {!query && (
+          <EmptyPane testID="search-empty" body="Search bots, tasks, links and messages." />
+        )}
         {/* With nothing found the lines come first, above an action that searches further. */}
         {view.found === 0 && statusLines}
         {view.groups.map((group) => (
