@@ -231,9 +231,8 @@ export function f020Runs(key: string, title: string) {
           tap({ id: "settings-button" }),
           waitFor({ id: "settings" }, 20_000),
           tap({ id: "disconnect" }),
-          // The top level shows the state in the gateway row's label; its own text is only on
-          // Gateway details.
-          waitFor({ id: "gateway-details-open", text: ".*, Disconnected" }, 30_000),
+          // The top level's state: `gateway-state-text` is only on Gateway details.
+          waitFor({ id: "settings-gateway-state", text: "Disconnected" }, 30_000),
           tap({ id: "settings-close" }),
           waitFor({ id: "home" }, 20_000),
           notSee({ id: "connection-dot-connected" }),
