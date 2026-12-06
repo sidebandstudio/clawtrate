@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  macOSSetsUp,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
@@ -543,6 +544,7 @@ function setupInstaller(): (() => Installer) | null {
       programsLeft: () => installPrograms.stillRunning(),
       personsApp: true,
       accountHome: home,
+      macOSVersion: process.getSystemVersion(),
       log: (line) => console.log(line),
     });
 }
@@ -847,7 +849,10 @@ async function main(): Promise<void> {
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
-  const installer = setupInstaller();
+  const offered = setupInstaller();
+  // A Mac too old for setup gets no installer, and the card says why (#1156).
+  const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
+  const installer = macOSTooOld ? null : offered;
   const setup = new SetupController({
     client,
     installer,
@@ -876,6 +881,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    ...(macOSTooOld ? { macOSTooOld } : {}),
     code: runtime.takesSetupCodes === true,
     phone: true,
   };
