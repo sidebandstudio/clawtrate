@@ -613,6 +613,24 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(json(stand.place.recordFile).stage).toBe("removing");
   });
 
+  it("F-514: a set-aside folder whose birth time, read from inside it, isn't the record's isn't deleted", async () => {
+    const stand = await installed();
+    // Every look of the app's at the program's folder sees a birth time a millisecond later than
+    // its own, so the record and each check agree; only the shell started inside it reads its own.
+    between.lstat = (path, stat) => {
+      if (path === stand.place.programDir || path.includes(".openclaw-uninstalling-"))
+        stat.birthtimeMs += 1;
+    };
+    const { outcome } = await remove(stand);
+    between.lstat = null;
+    expect(outcome).toMatchObject({ phase: "failed", failure: "program" });
+    const aside = readdirSync(dirname(stand.place.programDir)).find((name) =>
+      name.startsWith(".openclaw-uninstalling-"),
+    );
+    expect(readdirSync(join(dirname(stand.place.programDir), aside!))).not.toEqual([]);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
   it("F-514: where the computer reports no birth time, the removal refuses before anything changes", async () => {
     for (const keepData of [false, true]) {
       const stand = await installed();
@@ -774,6 +792,45 @@ describe.skipIf(!lockable)("F-514: a removal whose app ended abruptly", () => {
     const { outcome } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", failure: null });
     expect(readdirSync(stand.appData)).toEqual([]);
+  }, 60_000);
+
+  it("F-514: while a folder delete it started still runs, another app's Keep is busy and puts nothing back, and goes ahead once it has ended", async () => {
+    const stand = await installed();
+    const running = join(stand.home, "delete-running");
+    const go = join(stand.home, "delete-go");
+    const app = spawn(
+      process.execPath,
+      [
+        join(import.meta.dirname, "fixtures", "remove-in-another-app.ts"),
+        JSON.stringify({
+          place: stand.place,
+          pins: stand.pins,
+          id: recordId(stand),
+          accountHome: homedir(),
+          slow: { running, go },
+        }),
+      ],
+      { stdio: "ignore" },
+    );
+    const ended = new Promise((done) => app.once("exit", done));
+    try {
+      await until(() => existsSync(running), 20_000);
+      app.kill("SIGKILL");
+      await ended;
+      const lock = join(dirname(stand.place.recordFile), "openclaw-install.lock");
+      await until(async () => (await testLock(lock, process.platform)) === "free", 5_000);
+      const busy = await remove(stand, true);
+      expect(busy.outcome).toMatchObject({ phase: "refused", refusal: "busy" });
+      expect(existsSync(stand.place.stateDir)).toBe(false);
+    } finally {
+      writeFileSync(go, "");
+    }
+    const inner = join(dirname(stand.place.recordFile), "openclaw-install-inner.lock");
+    await until(async () => (await testLock(inner, process.platform)) === "free", 10_000);
+    // Delete had begun: Keep puts back what is left of the folder, once the delete has ended.
+    const { outcome } = await remove(stand, true);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(readdirSync(stand.place.stateDir)).toEqual([]);
   }, 60_000);
 
   it("F-514: an uninstall another app starts between this removal's check and its taking of the lock keeps it busy", async () => {

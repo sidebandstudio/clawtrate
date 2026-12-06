@@ -49,7 +49,6 @@ import type {
   SetupRemoval,
 } from "@clawtrate/core";
 import { INSTALL_MACOS_MINIMUM, INSTALL_OPENCLAW_VERSIONS, macOSSetsUp } from "@clawtrate/core";
-import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
 import {
@@ -595,6 +594,19 @@ export const QUIET_DISCOVERY_ARGS = [
  */
 const UNINSTALL_ARGS = [...PROFILE_ARGS, "uninstall", "--service", "--yes", "--non-interactive"];
 
+/**
+ * Started in a folder a removal proved, to empty it: prints that folder's device, inode and birth
+ * time, and deletes what is in it only once told `yes` (`printedIdentity`). A working folder is
+ * the folder itself, not its path, so a folder put at that path after it was proved is never what
+ * this reads or deletes from. `find` follows no link. Its `stat` is this computer's own.
+ */
+const emptyArgs = () => [
+  "-c",
+  `/usr/bin/stat ${process.platform === "darwin" ? "-f '%d %i %FB'" : "-c '%d %i %.9W'"} . && ` +
+    'read -r ok && [ "$ok" = yes ] && exec /usr/bin/find . -mindepth 1 -delete; exit 75',
+  "clawtrate-empty",
+];
+
 /** The profile's service, installed on its own, never replacing one (no `--force`). */
 export function serviceInstallArgs(port: number): string[] {
   return [...PROFILE_ARGS, "gateway", "install", "--port", String(port), "--json"];
@@ -685,6 +697,7 @@ export function commands(
     },
     { program: at.openclaw, args: [...PROFILE_ARGS, "gateway", "status", "--json"] },
     { program: at.openclaw, args: UNINSTALL_ARGS },
+    { program: place.bash, args: emptyArgs() },
   ];
   if (port !== null) {
     list.push({ program: at.openclaw, args: onboardArgs(port) });
@@ -1195,29 +1208,21 @@ const look = (path: string) =>
   );
 
 /** Whether a look found the folder a removal recorded. */
-const isRecordedFolder = (
-  stat: Stats | null | "unreadable",
-  recorded: string | null,
-): stat is Stats => typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+const isRecordedFolder = (stat: Stats | null | "unreadable", recorded: string | null) =>
+  typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
 
 /**
- * Started in the folder to empty, whose inode is `$1`: a working folder is the folder itself, not
- * its path, so a folder put at that path after it was proved is never what this deletes from.
+ * The identity a shell printed of its working folder (device, inode, and birth time in seconds and
+ * nanoseconds), as `removalIdentity` writes it from Node's `Stats`, which keeps each as a number
+ * and the birth time in milliseconds the same way; null where it can't be read or has no birth time.
  */
-const EMPTY_HERE =
-  'want=$1; set -- $(/bin/ls -di .); [ "$1" = "$want" ] || exit 75; ' +
-  "exec /usr/bin/find . -mindepth 1 -delete";
-
-/** Empties the folder at `path` if it is still the one with inode `ino`; whether it did. */
-const emptyProved = (path: string, ino: number) =>
-  new Promise<boolean>((done) =>
-    execFile(
-      "/bin/sh",
-      ["-c", EMPTY_HERE, "clawtrate-empty", String(ino)],
-      { cwd: path, env: { PATH: "/usr/bin:/bin" }, timeout: 3 * 60_000 },
-      (error) => done(!error),
-    ),
-  );
+function printedIdentity(line: string): string | null {
+  const match = /^(\d+) (\d+) (\d+)\.(\d{9})$/.exec(line);
+  if (!match) return null;
+  const [, dev, ino, sec, nsec] = match as unknown as [string, string, string, string, string];
+  const birthtimeMs = Number(sec) * 1000 + Number(nsec) / 1e6;
+  return birthtimeMs > 0 ? `${Number(dev)}:${Number(ino)}:${birthtimeMs}` : null;
+}
 
 type PendingInstall = {
   id: string;
@@ -1547,7 +1552,11 @@ export class Installer {
     if (request.program === place.tar)
       return request.args.includes(this.at.nodeTarball) ? "unpack-node" : "unpack-openclaw";
     if (request.program === place.bash)
-      return request.args[0] === "-c" ? "node-check" : "installer";
+      return request.args[0] !== "-c"
+        ? "installer"
+        : request.args[2] === "clawtrate-empty"
+          ? "empty"
+          : "node-check";
     return "other";
   }
 
@@ -3332,23 +3341,33 @@ export class Installer {
     if (held && !isRecordedFolder(held, expected)) return "aside";
     if (now && !isRecordedFolder(now, expected)) return "left";
     if (!now && !held) return "gone";
-    let proved: Stats | null | "unreadable" = held;
     if (now) {
       try {
         await rename(path, aside);
       } catch {
         return "left";
       }
-      proved = await look(aside);
-      if (!isRecordedFolder(proved, expected)) {
+      if (!isRecordedFolder(await look(aside), expected)) {
         if ((await presence(path)) === "absent") await rename(aside, path).catch(() => {});
         return "left";
       }
     }
-    if (!proved) return "left";
     await this.options.beforeWrite?.(aside, "delete");
+    // Under the inner lock's keeper, like the uninstall: a later app process waits for it to end.
+    const emptied = await this.exec(
+      {
+        program: this.options.place.bash,
+        args: emptyArgs(),
+        env: {},
+        cwd: aside,
+        timeoutMs: 3 * 60_000,
+        maxBytes: 64 * 1024,
+        confirm: (line) => expected !== null && printedIdentity(line) === expected,
+      },
+      null,
+    );
     // Only an empty folder goes by its path: one put there since holds nothing to lose.
-    if (await emptyProved(aside, proved.ino)) await rmdir(aside).catch(() => {});
+    if (ok(emptied)) await rmdir(aside).catch(() => {});
     return (await presence(path)) === "absent" && (await presence(aside)) === "absent"
       ? "gone"
       : "left";

@@ -40,6 +40,11 @@ export type InstallRequest = {
   maxBytes: number;
   /** Each whole line of standard output as it arrives; `"stop"` ends the program. */
   onLine?: (line: string) => "stop" | void;
+  /**
+   * Its first line of standard output, answered: the program reads `yes` on its input when this
+   * says so, and otherwise its input closes unanswered.
+   */
+  confirm?: (line: string) => boolean;
 };
 
 export type InstallResult = {
@@ -299,7 +304,7 @@ export class InstallRunner {
               shell: false,
               // Its own process group: the group id is its PID.
               detached: true,
-              stdio: ["ignore", "pipe", "pipe"],
+              stdio: [request.confirm ? "pipe" : "ignore", "pipe", "pipe"],
             });
       } catch {
         void giveUp().then(() => resolve(notStarted));
@@ -321,9 +326,11 @@ export class InstallRunner {
         if (!parked) return;
         parked = false;
         dispatched = go;
-        child.stdin?.end(go ? "go\n" : undefined);
+        // One that asks for an answer keeps its input open for it.
+        if (go && request.confirm) child.stdin?.write("go\n");
+        else child.stdin?.end(go ? "go\n" : undefined);
       };
-      if (keeperFirst) child.stdin?.on("error", () => {});
+      child.stdin?.on("error", () => {});
       /**
        * Lets a parked command go once the lock is held with the app's own hold given up: then only
        * the keeper holds it (Linux's starts waiting for it, macOS's has it from its start).
@@ -445,9 +452,15 @@ export class InstallRunner {
       let tooLarge = false;
       let stopped = false;
       let settled = false;
+      let answered = false;
       let code: number | null = null;
       const line = (text: string) => {
         if (stopped || tooLarge) return;
+        if (request.confirm && !answered) {
+          answered = true;
+          child.stdin?.end(request.confirm(text) ? "yes\n" : undefined);
+          return;
+        }
         kept.push(text);
         let stop: "stop" | void;
         try {
@@ -467,6 +480,7 @@ export class InstallRunner {
         clearTimeout(timer);
         if (partial) line(partial);
         partial = "";
+        child.stdin?.destroy();
         child.stdout?.destroy();
         child.stderr?.destroy();
         // Resolved only once nothing of the group is left.
