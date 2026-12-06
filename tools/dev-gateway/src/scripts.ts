@@ -88,15 +88,24 @@ function earlierUnanswered(text: string): { earlier: string; current: string } |
 }
 
 /**
+ * How the gateway's own prompt to go on with a run starts (CONTINUATION_PROMPT in OpenClaw
+ * 2026.10.6 and 2026.12.1, which word the rest differently). A run whose start was slow gets it as
+ * its input, behind EARLIER_UNANSWERED_LINE and the person's message (#1479).
+ */
+const CONTINUE_OPENING = "Continue the current task from the existing transcript";
+
+/**
  * The text a user message asks the model to answer: the message itself, or for one the gateway
  * marked with EARLIER_UNANSWERED_LINE, the run's own input. The line says the latest instruction
- * wins, and the sender of that input waits on this run's reply. With no input of its own, the
- * run takes up the earlier message, so that one is answered. Scenarios are chosen from this text
- * and take their arguments from it.
+ * wins, and the sender of that input waits on this run's reply. With no input of its own, or only
+ * the gateway's prompt to go on, the run takes up the earlier message, so that one is answered.
+ * Scenarios are chosen from this text and take their arguments from it.
  */
 export function answeredText(text: string): string {
   const queued = earlierUnanswered(text);
-  return queued ? answeredText(queued.current || queued.earlier) : text;
+  if (!queued) return text;
+  const input = queued.current.trimStart().startsWith(CONTINUE_OPENING) ? "" : queued.current;
+  return answeredText(input || queued.earlier);
 }
 
 /**
