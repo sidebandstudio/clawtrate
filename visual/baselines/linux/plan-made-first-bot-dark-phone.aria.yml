@@ -21,6 +21,5 @@
   - paragraph: Send a message to try it.
   - button "Message Juniper"
   - button "Undo"
-  - contentinfo
   - status: Creating the bot
 - status

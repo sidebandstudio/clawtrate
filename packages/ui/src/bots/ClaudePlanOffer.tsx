@@ -12,10 +12,13 @@
 // Found, the plan is the page's first row. Not found, it is Claude's tile among the plans of the
 // picker the offer wraps (first-bot setup's providers, New bot's Connect an account, a bot's
 // Connect page), which opens this card (`claude-plan-tile.tsx`); nothing of it sits anywhere else.
+// Where the host can't check (F-681: a gateway it can't prove is on this Mac), the tile shows all
+// the same, and its card says what the app can't see and offers Use, unchecked.
 
 import type {
   Bot,
   ClaudeCodeMove,
+  ClaudeCodeShown,
   ClaudeCodeUndo,
   ClaudePlanName,
   ConnectionState,
@@ -46,7 +49,8 @@ import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
   /** The account of a bot being made (first-bot setup, New bot): chosen here, made by Create. */
-  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null) => void }
+  /** Told the plan's name, if found, and what the card showed, which Create carries. */
+  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null, shown: ClaudeCodeShown) => void }
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
@@ -71,6 +75,11 @@ type OfferProps = {
   target: ClaudePlanTarget;
   connection: ConnectionState;
   announce: (text: string) => void;
+  /**
+   * The bot's conversation's message field, from a bot's Connect page in the pane: Message on a
+   * move made unchecked (F-681, the desk's ruling), where nothing on the card says how to try it.
+   */
+  onMessage?: (() => void) | null;
 } & Placing;
 
 /**
@@ -89,10 +98,21 @@ export function ClaudePlanOffer(props: OfferProps) {
   return <Offer key={key} {...props} />;
 }
 
-function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
+function Offer({
+  target,
+  connection,
+  announce,
+  before,
+  instead,
+  whenFound,
+  onFound,
+  onMessage = null,
+}: OfferProps) {
   const bridge = useBridge();
-  const checked = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck(connection.hello);
   const { check, last, again: checkAgain } = checked;
+  /** A press on this card moved the bot: its result takes focus once drawn. */
+  const [pressed, setPressed] = useState(false);
   const [openedOn] = useState(() => shownStamp(connection));
   const signIn = useClaudeCodeSignIn(openedOn, checked);
   const setUp = useClaudeCodeSetUp(openedOn, checked);
@@ -138,7 +158,10 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
           tabIndex={-1}
           ref={sectionRef}
         >
-          <p className="b-hint">{W.entryLine}</p>
+          {/* The line of the answer before, only while it is for this connection. */}
+          {last.shown?.hello === connection.hello && (
+            <p className="b-hint">{last.status === "elsewhere" ? W.elsewhere.line : W.entryLine}</p>
+          )}
           <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} data-plan-focus="">
             {W.checking}
           </p>
@@ -150,8 +173,11 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   if (!check || check.status === "unavailable") return placed(null, instead, before, null);
 
   const use = async () => {
+    // The press carries the mode and the connection its card was shown on.
+    const { shown } = check;
+    if (!shown) return;
     if (target.kind === "choose") {
-      target.onChoose(check.plan);
+      target.onChoose(check.plan, shown);
       return;
     }
     setWorking(true);
@@ -160,21 +186,30 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     announce(W.pointing(target.bot.name));
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp, shown });
     } catch (error) {
       if (live.current) setFailed(errorText(error));
     }
     const found = await ask();
     if (!live.current) return;
-    focusResult.current = document.activeElement === workingRef.current;
-    setWorking(false);
     const now = found.findLast((each) => each.botId === target.bot.id);
-    if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
+    // The result card says it, once, in its own status line, and takes focus; else the card.
+    setPressed(now !== undefined);
+    focusResult.current = !now && document.activeElement === workingRef.current;
+    setWorking(false);
   };
 
   const undo = async (standingMove: ClaudeCodeMove) => {
-    if (!bot) return;
-    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (!bot || !check.shown) return;
+    const done = await undoMove(
+      bridge,
+      openedOn,
+      standingMove,
+      check.shown,
+      setUndoing,
+      setUndoError,
+      live,
+    );
     if (done) {
       setUndone(done);
       announce(W.undone(bot.name, done));
@@ -188,12 +223,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     </button>
   );
   /** A link to Claude Code's own page, said to open in the browser. */
-  const link = (href: string, label: string) => (
-    <>
-      <PlanLink href={href}>{label}</PlanLink>
-      <span className="b-hint">({W.offerWhere})</span>
-    </>
-  );
+  const link = (href: string, label: string) => <PlanLink href={href}>{label}</PlanLink>;
 
   let body: ReactNode;
   if (working && bot)
@@ -207,12 +237,15 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       <MovedNote
         name={bot.name}
         move={move}
+        shown={check.shown ?? null}
+        takeFocus={pressed}
         said={undone ? W.undone(bot.name, undone) : null}
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
-        // The bot's conversation is open beside its Connect page.
-        onMessage={null}
+        // Checked here and still proven, the card says to send a message, and the conversation is
+        // beside it; otherwise Message takes the person there (at phone width the pane covers it).
+        onMessage={move.onThisMac && check.shown?.mode === "local" ? null : onMessage}
       />
     );
   else if (undone && bot)
@@ -272,7 +305,31 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else if (check.status === "signed-out")
+  } else if (check.status === "elsewhere")
+    // Not checked: what the app can't see, and Use, the card's one filled button.
+    body = (
+      <>
+        <Note icon={false} testId="claude-plan-status">
+          <p>{W.elsewhere.card}</p>
+          <p className="b-hint">{W.elsewhere.hint}</p>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              data-plan-focus=""
+              disabled={!connection.canAdmin}
+              onClick={() => void use()}
+            >
+              {W.elsewhere.use}
+            </button>
+          </div>
+        </Note>
+        {!connection.canAdmin && <p className="b-hint">{W.needsAdmin}</p>}
+      </>
+    );
+  else if (check.status === "signed-out")
     body = (
       <SignedOutNote
         signIn={signIn}
@@ -342,7 +399,9 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
               tabIndex={-1}
               ref={sectionRef}
             >
-              <p className="b-hint">{W.entryLine}</p>
+              <p className="b-hint">
+                {check.status === "elsewhere" ? W.elsewhere.line : W.entryLine}
+              </p>
               {body}
             </section>
           ),
@@ -373,6 +432,8 @@ async function undoMove(
   bridge: ReturnType<typeof useBridge>,
   openedOn: ShownStamp,
   move: ClaudeCodeMove,
+  /** What the result card's own check shows now (F-681), which the host holds Undo to. */
+  shown: ClaudeCodeShown,
   setUndoing: (undoing: boolean) => void,
   setUndoError: (error: string | null) => void,
   live: { current: boolean },
@@ -381,7 +442,7 @@ async function undoMove(
   setUndoError(null);
   try {
     const stamp = await screenStamp(bridge, openedOn);
-    return await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+    return await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp, shown });
   } catch (error) {
     // The host keeps the move it couldn't put back, and so Undo stays.
     if (live.current) setUndoError(errorText(error));
@@ -400,6 +461,8 @@ async function undoMove(
 export function PlanMadeCard(props: {
   botId: string;
   name: string;
+  /** The mode the plan was chosen in at Create (F-681): the checked words only for "local". */
+  chosen: ClaudeCodeShown["mode"];
   /** Why the bot made whole wasn't moved, from the host; null when it was. */
   notMoved: string | null;
   connection: ConnectionState;
@@ -416,6 +479,7 @@ export function PlanMadeCard(props: {
 function MadeCard({
   botId,
   name,
+  chosen,
   notMoved,
   connection,
   announce,
@@ -426,16 +490,31 @@ function MadeCard({
   const bridge = useBridge();
   const [openedOn] = useState(() => shownStamp(connection));
   const { standing, ask, live } = useStandingMoves(openedOn);
+  // What the card's own check shows now (F-681): the mode its words are held to, and what Undo
+  // carries. Asked again on a new handshake.
+  const { check } = useClaudeCodeCheck(connection.hello);
+  const shown = check?.shown ?? null;
+  /** Chosen checked here, and the gateway still proven on this Mac: the plan's own words. */
+  const checked = chosen === "local" && shown?.mode === "local";
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [undone, setUndone] = useState<ClaudeCodeUndo | null>(null);
   const move = standing.findLast((each) => each.botId === botId) ?? null;
 
   const undo = async (standingMove: ClaudeCodeMove) => {
-    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (!shown) return;
+    const done = await undoMove(
+      bridge,
+      openedOn,
+      standingMove,
+      shown,
+      setUndoing,
+      setUndoError,
+      live,
+    );
     if (done) {
       setUndone(done);
-      announce(madeUndoneWords(name, done));
+      announce(madeUndoneWords(name, done, checked));
     }
     await ask();
   };
@@ -471,7 +550,10 @@ function MadeCard({
       <MovedNote
         name={name}
         move={move}
-        said={undone ? madeUndoneWords(name, undone) : null}
+        shown={shown}
+        // It follows Create or Finish, the press of the sheet it replaces.
+        takeFocus
+        said={undone ? madeUndoneWords(name, undone, checked) : null}
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
@@ -481,7 +563,7 @@ function MadeCard({
   if (undone)
     return (
       <Note testId="claude-plan-done">
-        <p role="status">{madeUndoneWords(name, undone)}</p>
+        <p role="status">{madeUndoneWords(name, undone, checked)}</p>
         {/* Still routed through Claude Code by the gateway's default: no account is missing. */}
         {!undone.throughProgram && undone.kept.length === 0 && nextSteps}
       </Note>
@@ -490,7 +572,7 @@ function MadeCard({
   if (notMoved !== null)
     return (
       <Note testId="claude-plan-done">
-        <p role="status">{W.madeNotMoved(name)}</p>
+        <p role="status">{checked ? W.madeNotMoved(name) : W.elsewhere.madeNotMoved(name)}</p>
         {nextSteps}
       </Note>
     );
@@ -506,9 +588,13 @@ function MadeCard({
  * Code with no account yet; still through it by the gateway's default; or, when it didn't come
  * back whole, as for any bot.
  */
-const madeUndoneWords = (name: string, undo: ClaudeCodeUndo) =>
+const madeUndoneWords = (name: string, undo: ClaudeCodeUndo, checked: boolean) =>
   undo.kept.length > 0 || !undo.restored
     ? W.undone(name, undo)
     : undo.throughProgram
-      ? W.undoneMadeDefault(name)
-      : W.undoneMade(name);
+      ? checked
+        ? W.undoneMadeDefault(name)
+        : W.elsewhere.undoneMadeDefault(name)
+      : checked
+        ? W.undoneMade(name)
+        : W.elsewhere.undoneMade(name);

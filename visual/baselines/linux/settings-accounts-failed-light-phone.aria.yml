@@ -8,7 +8,7 @@
     - button "Try again"
     - text: Connect an account Use a plan or a key you already have.
     - button "Connect an account": Connect
-    - button "Your Claude plan. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Your Claude plan Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
     - heading "New bots" [level=4]
     - button "Default model": Default model A new bot starts on this unless you choose another.
   - status

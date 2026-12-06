@@ -37,9 +37,11 @@ import type {
   ClaudeCodeMade,
   ClaudeCodeMove,
   ClaudeCodeSetUpState,
+  ClaudeCodeShown,
   ClaudeCodeSignInEnd,
   ClaudeCodeUndo,
 } from "./claude-code.ts";
+import { shownOf } from "./claude-code.ts";
 import { MAX_BOT_LABEL_CHARS } from "./bot-label.ts";
 import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
 import {
@@ -520,9 +522,12 @@ export type BridgeCommand =
    * Answered only by the desktop host, for a gateway proven to be on its own Mac, connected now;
    * every other host refuses it.
    */
-  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
-  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
-  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
+  /**
+   * Undo of that move, by the id the host gave it: the host keeps what the move changed. With the
+   * mode and the connection its result card showed (F-681): the host refuses it when either changed.
+   */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -538,6 +543,7 @@ export type BridgeCommand =
       avatar: string | null;
       job?: string;
       stamp: GatewayStamp;
+      shown: ClaudeCodeShown;
     }
   /**
    * Sign in to Claude Code on the gateway's Mac: the host starts Claude Code's own sign-in, the
@@ -1879,6 +1885,13 @@ function readStampOf(value: unknown): ReadStamp {
   };
 }
 
+/** What a press of the plan's card showed (F-681): its mode and its connection, else a throw. */
+function claudeCodeShownOf(value: unknown): ClaudeCodeShown {
+  const shown = shownOf(value);
+  if (!shown) throw new Error("invalid shown");
+  return shown;
+}
+
 /** Where a screen was read (`GatewayStamp`): the gateway's identity, or null, and the host's target. */
 function gatewayStampOf(value: unknown): GatewayStamp {
   const stamp = record(value, "gateway stamp");
@@ -2128,12 +2141,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "useClaudeCode",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
+        shown: claudeCodeShownOf(command.shown),
       };
     case "undoClaudeCode":
       return {
         type: "undoClaudeCode",
         id: id(command.id, "move"),
         stamp: gatewayStampOf(command.stamp),
+        shown: claudeCodeShownOf(command.shown),
       };
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };
@@ -2147,6 +2162,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "createClaudeCodeBot":
       return {
         type: "createClaudeCodeBot",
+        shown: claudeCodeShownOf(command.shown),
         name: shortText(command.name, 128, "name"),
         avatar:
           command.avatar === null || command.avatar === undefined
