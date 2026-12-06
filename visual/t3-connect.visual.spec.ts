@@ -600,9 +600,7 @@ test.describe("the card", () => {
     const steps = part.locator(".b-card-steps > li");
     await expect(steps.nth(0)).toHaveAttribute("data-done", "true");
     await expect(part.getByTestId("t3-where")).toHaveText("Found T3 Code at code.example.net");
-    await expect(part.locator(".b-connect-wait")).toHaveText(
-      "T3 Code is on at this gateway for the sign-in.",
-    );
+    await expect(part.locator(".b-connect-wait")).toHaveText("On at this gateway for the sign-in.");
     // The provider card's row while it waits: Open browser, the copy beside it, Cancel at the end.
     await expect(steps.nth(1).getByRole("button")).toHaveText(["Open browser", "", "Cancel"]);
     await expect(part.getByRole("button", { name: "Open browser" })).toBeFocused();

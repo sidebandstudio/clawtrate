@@ -77,7 +77,7 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "T3 Code is on at this gateway for the sign-in",
+  approving: "On at this gateway for the sign-in",
   on: "On",
   connected: "Connected",
   expired: "Sign-in expired",

@@ -5515,10 +5515,15 @@ describe("the iOS app", () => {
         await steps("t3-code-approving-row", [
           tap(connect),
           waitFor(
-            { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.approving}`) },
+            {
+              id: "t3-code-status",
+              text: lit("T3 Code, On at this gateway for the sign-in"),
+              enabled: false,
+            },
             gatewayChangeTimeout,
           ),
           notSee(sheet),
+          see({ id: "usage-open", enabled: true }),
         ]);
         await shoot(
           `t3-code-approving-${process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone"}`,

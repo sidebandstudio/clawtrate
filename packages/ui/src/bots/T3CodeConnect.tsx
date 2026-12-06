@@ -20,7 +20,13 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
-import { T3_DESKTOP_ADDRESS_WORDS, t3Refusal, t3Shown, type T3Shown } from "./t3-code-words.ts";
+import {
+  T3_DESKTOP_ADDRESS_WORDS,
+  T3_STATE_WORDS,
+  t3Refusal,
+  t3Shown,
+  type T3Shown,
+} from "./t3-code-words.ts";
 import { AdminBar } from "./parts.tsx";
 import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { copyText } from "../clipboard.ts";
@@ -66,7 +72,7 @@ const T3_UNREACHABLE = "The gateway couldn't start the sign-in at this address."
 /** A gateway without the sign-in by link: the card's top line, the state's next step. */
 const T3_UPDATE = "Update OpenClaw in Settings, Updates, then connect.";
 /** The waiting line while the person signs in. */
-const T3_WAITING = "T3 Code is on at this gateway for the sign-in.";
+const T3_WAITING = `${T3_STATE_WORDS.approving}.`;
 
 /** T3 Code's mark: its own logo, as the chat's cards draw it (`AgentMark`). */
 export function T3Mark() {
