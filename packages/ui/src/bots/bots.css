@@ -2769,11 +2769,12 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+/* "Restarts OpenClaw": a fact about the setting, so a grey pill. */
 .b-all-tag {
   padding: 1px 8px;
   border-radius: 999px;
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--bg-code);
+  color: var(--text-muted);
   font-size: var(--text-sm);
 }
 

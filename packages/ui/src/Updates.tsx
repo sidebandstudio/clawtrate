@@ -37,6 +37,12 @@ function sourceFor(s: DesktopUpdateSnapshot) {
   return s.tracks.find((t) => t.track === s.selectedTrack)?.source;
 }
 
+/** Why a build can't install updates when nothing went wrong: it is merely so. */
+const MERELY_UNAVAILABLE: readonly string[] = [
+  "build-not-signed",
+  "windows-install-pending-trial",
+  "no-installer-path",
+];
 export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.pendingTrack) {
   if (!s || pending || !sourceFor(s)) return false;
   switch (s.state.kind) {
@@ -396,6 +402,10 @@ export function Updates({
     unavailable !== line
       ? unavailable
       : null;
+  // A build or system that merely can't install updates itself says so in a plain line; the
+  // tinted note with its triangle stays for what went wrong.
+  const plainNotice =
+    s.install.kind === "unavailable-in-this-build" && MERELY_UNAVAILABLE.includes(s.install.reason);
   const failure = inspectionFailure(s);
   // Under the message it explains: the notice above, or else the update result.
   const failureInNotice = !!failure && installNotice === refusalLine("inspection-failed");
@@ -472,7 +482,8 @@ export function Updates({
           : undefined;
   return (
     <div className="updates-section">
-      {installNotice && (
+      {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
+      {installNotice && !plainNotice && (
         <div className="b-note" data-tone="warn">
           <WarnIcon />
           {failureInNotice ? (
