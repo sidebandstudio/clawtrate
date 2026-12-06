@@ -39,6 +39,7 @@ import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
+import { f020Runs } from "../simulator/held-runs.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -566,6 +567,25 @@ it.each(["connected", "disconnected"] as const)(
     act(() => renderer.unmount());
   },
 );
+
+// The Simulator check waits for this after tapping Disconnect, before it closes Settings (#1949).
+it("F-020: after Disconnect, the Settings top level shows the state the check waits for", () => {
+  const flow = f020Runs("agent:marlow:task", "Task").first.held["disconnect-during-run"]!;
+  const at = flow.findIndex((step) => JSON.stringify(step) === '{"tapOn":{"id":"disconnect"}}');
+  const wait = flow[at + 1] as { extendedWaitUntil: { visible: { id: string; text: string } } };
+  const { id, text } = wait.extendedWaitUntil.visible;
+  const { renderer } = settings(vi.fn(), {
+    ...initialState.connection,
+    status: "disconnected",
+    gatewayUrl: "wss://gateway.example:9443/route",
+  });
+  const shown = renderer.root
+    .findAll((node) => typeof node.type === "string" && node.props.testID === id && !hidden(node))
+    .map((node) => (node.props.accessibilityLabel as string | undefined) ?? textOf(node));
+  expect(shown).toHaveLength(1);
+  expect(shown[0]).toMatch(new RegExp(`^(?:${text})$`));
+  act(() => renderer.unmount());
+});
 
 it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
   native.settings.get.mockImplementation((key) =>
