@@ -2668,6 +2668,8 @@ describe("the iOS app", () => {
         id: "connect-foot-details",
         text: lit(`This device ${request.deviceId!.slice(0, 8)}`),
       }),
+      // Opening Details lengthens the screen: bring its foot into the picture.
+      "scroll",
     ]);
     await shoot("setup-code-waiting-details");
     await openclaw(["devices", "approve", request.requestId!, "--json"]);
