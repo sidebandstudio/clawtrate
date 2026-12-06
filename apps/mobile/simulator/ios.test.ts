@@ -5842,6 +5842,9 @@ describe("the iOS app", () => {
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
+      // Effort and Fast mode come with the bot's settings, above the instructions: a tap aimed
+      // at AGENTS.md before they arrive lands on whatever they push into its place (#1479).
+      waitFor({ id: "profile-effort-value" }),
       scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
       tap({ id: "profile-AGENTS.md" }),
       still,
