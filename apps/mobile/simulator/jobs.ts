@@ -56,6 +56,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-507: on iPhone, a device without a camera", // no-camera and paste field
     "F-507: setup sends no credential", // exercises the Simulator TLS and redirect policy
     "F-507 F-509:", // pastes a code and waits for approval
+    "F-622 F-507:", // new, not timed yet, pastes two codes: one fails, one waits for approval
     "F-519:", // 13 (8 to 21)
     "F-014 F-027 F-244 F-399:", // new, not timed yet
     "F-230 F-507:",
@@ -116,6 +117,7 @@ export const DUO_CHECKS = [
   "F-622:",
   "F-622 F-665:",
   "F-622 F-668:",
+  "F-622 F-507:",
   "F-666:",
   "F-667:",
   "F-675:",
@@ -151,6 +153,7 @@ export const OWN_START: readonly string[] = [
   "F-507: on iPhone, a device without a camera", // launches fresh to check camera fallback
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
   "F-507 F-509:", // pairs from a code at a protected address
+  "F-622 F-507:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own

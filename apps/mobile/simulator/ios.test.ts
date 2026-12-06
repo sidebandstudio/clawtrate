@@ -1028,13 +1028,15 @@ describe("the iOS app", () => {
       notSee({ id: "scope-operator.admin" }),
       // The gateway's echo is what this device signed: nothing to point out.
       notSee({ id: "scopes-differ" }),
-      scrollTo(
-        {
-          id: "connect-foot",
-          text: `Request ${first.requestId!.slice(0, 8)} · this device ${deviceId.slice(0, 8)} · .*`,
-        },
-        "DOWN",
-      ),
+      scrollTo({ id: "connect-foot", text: "iPhone .*" }, "DOWN"),
+      // The ids sit one level down, behind Details.
+      notSee(`.*${lit(first.requestId!.slice(0, 8))}.*`),
+      scrollTo({ id: "connect-details" }, "DOWN"),
+      tap({ id: "connect-details" }),
+      waitFor({
+        id: "connect-foot-details",
+        text: lit(`Request ${first.requestId!.slice(0, 8)} · this device ${deviceId.slice(0, 8)}`),
+      }),
     ]);
     expect(pasteboard()).toBe(command);
     await shoot("pairing");
@@ -1092,7 +1094,12 @@ describe("the iOS app", () => {
       tap({ id: "try-again" }),
       waitFor({ id: "pairing" }, 90_000),
       lede,
-      waitGone({ id: "connect-foot", text: `Request ${second.requestId!.slice(0, 8)} .*` }, 30_000),
+      scrollTo({ id: "connect-details" }, "DOWN"),
+      tap({ id: "connect-details" }),
+      waitGone(
+        { id: "connect-foot-details", text: `Request ${second.requestId!.slice(0, 8)} .*` },
+        30_000,
+      ),
     ]);
     const third = await until("a third pairing request", async () =>
       (await devices()).pending.find(
@@ -2574,8 +2581,8 @@ describe("the iOS app", () => {
           expiresAtMs: Date.now() + 540_000,
         }),
       ).toString("base64url");
-      await withSetupCode(`code-${label}`, raw, () =>
-        steps(`code-${label}`, [
+      await withSetupCode(`code-${label}`, raw, async () => {
+        await steps(`code-${label}`, [
           waitFor({ id: "paste-setup-code" }),
           tap({ id: "paste-setup-code" }),
           { longPressOn: { id: "setup-code-field" } },
@@ -2589,9 +2596,12 @@ describe("the iOS app", () => {
             { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
             90_000,
           ),
-          tap({ id: "setup-back" }),
-        ]),
-      );
+          // Under the failure no step is under way.
+          see({ id: "setup-step-0", text: "Connect to .*" }),
+        ]);
+        if (label === "untrusted") await shoot("setup-code-failed");
+        await steps(`code-${label}-back`, [tap({ id: "setup-back" })]);
+      });
       expect(front.setupTraffic()).toEqual({
         upgrades: label === "redirect" ? 1 : 0,
         bootstrapFrames: 0,
@@ -2642,16 +2652,96 @@ describe("the iOS app", () => {
       tap({ id: "connect-setup-code" }),
       waitFor({ id: "pairing-device-code" }, 90_000),
       see(lit(CONNECT_WORDS.waitingStep)),
+      // The waiting step says what the gateway answered, not the title again.
+      scrollTo({ id: "setup-step-1", text: `${lit(CONNECT_WORDS.notApproved)}.*` }, "DOWN"),
     ]);
+    await shoot("setup-code-waiting");
     const request = await until("the phone's setup-code pairing request", async () =>
       (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
     );
     expect(request.scopes).toEqual(INTERACTIVE);
+    // A setup code's pairing names no request: Details holds this device alone.
+    await steps("code-details", [
+      scrollTo({ id: "connect-details" }, "DOWN"),
+      tap({ id: "connect-details" }),
+      waitFor({
+        id: "connect-foot-details",
+        text: lit(`This device ${request.deviceId!.slice(0, 8)}`),
+      }),
+    ]);
+    await shoot("setup-code-waiting-details");
     await openclaw(["devices", "approve", request.requestId!, "--json"]);
     await steps("code-home", [waitFor({ id: "home" }, 120_000)]);
     expect(
       (await devices()).paired.find((entry) => entry.deviceId === request.deviceId)?.scopes,
     ).toEqual(INTERACTIVE);
+  });
+
+  it("F-622 F-507: after a setup code, Could not connect leaves no step under way, and Waiting for approval keeps Back clear of the clock, which iPhone Duo folded keeps at its side", async () => {
+    const port = Number(new URL(env.gateway).port);
+    const front = await protectedFront(port);
+    onTestFinished(() => front.close());
+    const untrusted = await protectedFront(port, undefined, undefined, { trust: false });
+    onTestFinished(() => untrusted.close());
+    const admin = await operator("Clawtrate setup code Back check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    const issued = await admin.request<{ setupCode: string }>("device.pair.setupCode", {
+      bootstrapProfile: "limited",
+      publicUrl: front.url,
+      includeQr: false,
+    });
+    const unreachable = Buffer.from(
+      JSON.stringify({
+        url: untrusted.url,
+        bootstrapToken: randomBytes(32).toString("base64url"),
+        expiresAtMs: Date.now() + 540_000,
+      }),
+    ).toString("base64url");
+    const paste: Step[] = [
+      waitFor({ id: "paste-setup-code" }),
+      tap({ id: "paste-setup-code" }),
+      { longPressOn: { id: "setup-code-field" } },
+      waitFor("Paste"),
+      tap("Paste"),
+      waitFor({ id: "review-setup-code", enabled: true }),
+      tap({ id: "review-setup-code" }),
+      waitFor({ id: "connect-setup-code" }),
+      tap({ id: "connect-setup-code" }),
+    ];
+    launch({ fresh: true, devGateway: front.url });
+    await withSetupCode("code-failed", unreachable, async () => {
+      await steps("code-failed", [
+        ...paste,
+        waitFor(
+          { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
+          90_000,
+        ),
+        see({ id: "setup-step-0", text: "Connect to .*" }),
+        notSee("Connecting to .*"),
+      ]);
+      await shoot("setup-code-failed-clear");
+      await steps("code-failed-back", [tap({ id: "setup-back" })]);
+    });
+    const before = new Set((await devices()).pending.map((entry) => entry.requestId));
+    await withSetupCode("code-waiting", issued.setupCode, () =>
+      steps("code-waiting", [...paste, waitFor({ id: "pairing-device-code" }, 90_000)]),
+    );
+    const window = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
+    expect(window).toBeDefined();
+    const side =
+      window!.bar === "left" ? window!.safe.left : window!.bar === "right" ? window!.safe.right : 0;
+    if (process.env.CLAWTRATE_IOS_FORM === "duo") expect(side).toBeGreaterThan(0);
+    const back = (await layout()).get("pairing-back")?.[0];
+    expect(back).toBeDefined();
+    // Level with the clock, the row wraps sooner on both sides, so the screen stays centred.
+    expect(back!.x1).toBeGreaterThanOrEqual(side - 1);
+    expect(back!.x2).toBeLessThanOrEqual(window!.width - side + 1);
+    await shoot("setup-code-waiting-clear");
+    const request = await until("the phone's setup-code pairing request", async () =>
+      (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
+    );
+    await openclaw(["devices", "approve", request.requestId!, "--json"]);
+    await steps("code-home", [waitFor({ id: "home" }, 120_000)]);
   });
 
   it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Home and chats shows them in Settings, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async ({
@@ -4072,7 +4162,9 @@ describe("the iOS app", () => {
     await steps("forgotten", [
       waitFor({ id: "welcome" }, 60_000),
       notSee({ id: "reconnect-saved" }),
-      see({ id: "connect-foot", text: lit(`This device ${deviceId.slice(0, 8)} · iPhone 0.1.0`) }),
+      see({ id: "connect-foot", text: lit("iPhone 0.1.0") }),
+      tap({ id: "connect-details" }),
+      waitFor({ id: "connect-foot-details", text: lit(`This device ${deviceId.slice(0, 8)}`) }),
     ]);
     // Through the whole session the device asked for nothing but read.
     const listed = await devices();
