@@ -820,10 +820,10 @@ describe("the commands on the desktop host", () => {
 
   it("F-644: at most a few moves are kept, the latest for each bot standing", () => {
     const moves = new ClaudeCodeMoves();
-    const move = { botId: "otto", applied: "yes" as const, plan: null };
+    const move = { botId: "otto", applied: "yes" as const, plan: null, onThisMac: true };
     const ids = Array.from(
       { length: MAX_CLAUDE_CODE_MOVES + 2 },
-      () => moves.add({ change: CHANGE, gatewayId: "gateway-a", move }).id,
+      () => moves.add({ change: CHANGE, gatewayId: "gateway-a", local: true, move }).id,
     );
     expect(moves.get(ids[0]!)).toBeUndefined();
     expect(moves.get(ids.at(-1)!)).toBeDefined();

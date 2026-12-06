@@ -56,7 +56,7 @@ for (const size of [WIDE, PHONE])
       await existing(page, "plan", "admin", false);
       const entry = settings(page).getByTestId("existing-sign-in");
       await expect(entry).toContainText(W.title);
-      await expect(entry).toContainText(W.entryLine);
+      await expect(entry).toContainText(W.elsewhere.line);
       await entry.click();
       await expect(plan(page).getByTestId("claude-plan-status")).toHaveText(W.signedIn("max"));
       await expect(plan(page).getByTestId("claude-plan-changes").getByRole("listitem")).toHaveText([
