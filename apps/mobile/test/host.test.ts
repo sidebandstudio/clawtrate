@@ -544,4 +544,15 @@ describe("the iOS host's credential scrubbing", () => {
       `${token.slice(0, 5)}… and …${token.slice(-3)}`,
     );
   });
+
+  it("scrubs every held token whole before any shortened piece, so a piece of one never takes part of another (#1944)", () => {
+    const pair = ["abcdef-middle-WXYZ", "WXYZ12345678"];
+    for (const order of [pair, [...pair].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      const shown = secrets.redact("…WXYZ12345678 and abcdef…WXYZ");
+      expect(shown).toBe(`…${REDACTED} and ${REDACTED}`);
+      for (const piece of ["WXYZ", "1234", "abcdef"]) expect(shown).not.toContain(piece);
+    }
+  });
 });

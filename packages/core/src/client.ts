@@ -18182,9 +18182,7 @@ export class ClawtrateClient {
 
   /** Any text the gateway sent, with every credential this client holds taken out. */
   private scrub(text: string): string {
-    let out = text;
-    for (const secret of this.secrets()) out = scrubHeld(out, secret, "[credential]");
-    return out;
+    return scrubHeld(text, this.secrets(), "[credential]");
   }
 
   /** A connection patch with no credential in its error or pairing text. */

@@ -74,11 +74,7 @@ export function createSecrets(): Secrets {
     [
       ...new Set([...known].flatMap((secret) => [secret, JSON.stringify(secret).slice(1, -1)])),
     ].sort((a, b) => b.length - a.length);
-  const redact = (text: string) => {
-    let out = text;
-    for (const form of forms()) out = scrubHeld(out, form, REDACTED);
-    return out;
-  };
+  const redact = (text: string) => scrubHeld(text, forms(), REDACTED);
   /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */
   const piece = (fits: (form: string, length: number) => boolean) => {
     let longest = 0;

@@ -2200,6 +2200,8 @@ describe("the iOS app", () => {
       LOCAL_LINE,
       LOOKALIKE_HOST_LINE,
       MAIL_LINE,
+      // As the gateway's redaction leaves it where a stretch inside it looks like a key (#1944).
+      `The shortened token was ${env.token.slice(0, 12)}…${env.token.slice(-4)}.`,
       `The setup token was ${env.token}.`,
       // Its text names its path in another case, so its host shows beside it. The driver
       // matches text in any case, so the text is not the bare address below.
@@ -2297,9 +2299,14 @@ describe("the iOS app", () => {
       tap("Cancel"),
       waitGone("Select Text", 10_000),
       see({ id: "transcript" }),
-      // The token the bot repeated is not shown.
+      // The token the bot repeated is not shown, whole or shortened.
+      scrollTo({ text: lit("The shortened token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
+      notSee(`.*${lit(env.token.slice(0, 12))}.*`),
       scrollTo({ text: lit("The setup token was •••.") }, "DOWN", TRANSCRIPT_SCROLL_MS),
       notSee(`.*${lit(env.token)}.*`),
+    ]);
+    await shoot("transcript-token");
+    await steps("not-links-end", [
       // Swipe the last two messages above the read-only footer.
       "scroll",
       waitGone({ id: "jump-to-latest" }, 20_000),

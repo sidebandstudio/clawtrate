@@ -130,27 +130,31 @@ const MASK_KEEPS_START = 6;
 const MASK_KEEPS_END = 4;
 
 /**
- * `text` with `secret` replaced by `mark`, whole and as the gateway shortens it. The gateway's
- * redaction keeps only the first 6 and last 4 characters of a stretch that looks like a vendor
- * key, around "…" (`maskToken`, OpenClaw 2026.10.6), and that stretch can start inside a
- * credential or run past its end (#1944). So a piece of the secret's start just before an "…"
+ * `text` with each of `secrets` replaced by `mark`, whole and as the gateway shortens it. The
+ * gateway's redaction keeps only the first 6 and last 4 characters of a stretch that looks like
+ * a vendor key, around "…" (`maskToken`, OpenClaw 2026.10.6), and that stretch can start inside
+ * a credential or run past its end (#1944). So a piece of a secret's start just before an "…"
  * goes, and a piece of its end just after it; the "…" goes too when it stands inside the secret,
- * between the two, and stays otherwise, as it may mark where an excerpt was cut.
+ * between the two, and stays otherwise, as it may mark where an excerpt was cut. Every secret
+ * goes whole first, longest first, so a piece of one never takes part of another.
  */
-export function scrubHeld(text: string, secret: string, mark: string): string {
-  let out = text.split(secret).join(mark);
-  for (let at = out.indexOf("…"); at >= 0; at = out.indexOf("…", at + 1)) {
-    let head = Math.min(at, secret.length - 1);
-    while (head >= MASK_KEEPS_START && !out.endsWith(secret.slice(0, head), at)) head -= 1;
-    let tail = secret.length - 1;
-    while (tail >= MASK_KEEPS_END && !out.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
-    if (head < MASK_KEEPS_START) head = 0;
-    if (tail < MASK_KEEPS_END) tail = 0;
-    if (!head && !tail) continue;
-    const shown = head && tail ? mark : `${head ? mark : ""}…${tail ? mark : ""}`;
-    out = out.slice(0, at - head) + shown + out.slice(at + 1 + tail);
-    at += shown.length - head - 1;
-  }
+export function scrubHeld(text: string, secrets: readonly string[], mark: string): string {
+  const longest = [...secrets].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const secret of longest) out = out.split(secret).join(mark);
+  for (const secret of longest)
+    for (let at = out.indexOf("…"); at >= 0; at = out.indexOf("…", at + 1)) {
+      let head = Math.min(at, secret.length - 1);
+      while (head >= MASK_KEEPS_START && !out.endsWith(secret.slice(0, head), at)) head -= 1;
+      let tail = secret.length - 1;
+      while (tail >= MASK_KEEPS_END && !out.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
+      if (head < MASK_KEEPS_START) head = 0;
+      if (tail < MASK_KEEPS_END) tail = 0;
+      if (!head && !tail) continue;
+      const shown = head && tail ? mark : `${head ? mark : ""}…${tail ? mark : ""}`;
+      out = out.slice(0, at - head) + shown + out.slice(at + 1 + tail);
+      at += shown.length - head - 1;
+    }
   return out;
 }
 
@@ -173,8 +177,11 @@ export function gatewayWords(
   addresses?: { known: readonly string[] },
 ): string | null {
   if (typeof text !== "string") return null;
-  let out = text;
-  for (const secret of secrets) if (secret.length >= 8) out = scrubHeld(out, secret, "[removed]");
+  let out = scrubHeld(
+    text,
+    secrets.filter((secret) => secret.length >= 8),
+    "[removed]",
+  );
   if (addresses) out = withoutAddresses(out, addresses.known);
   out = out
     // eslint-disable-next-line no-control-regex
