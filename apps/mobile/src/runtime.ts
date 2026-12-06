@@ -17,6 +17,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
@@ -36,6 +37,7 @@ import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
 import { createReadsForget, hasRead, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
+import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 import { createT3Return, type T3ReturnNavigation } from "./host/t3-return.ts";
@@ -242,7 +244,8 @@ export function startRuntime(): Runtime {
 
 /** Give the same screens a runtime that cannot reach the real gateway or keep a draft. */
 export function sampleRuntime(base: Runtime, close: () => void): Runtime {
-  const { client, send, drafts, storage, leave } = createSampleBots();
+  const rowProof = !!base.devGateway && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
+  const { client, send, drafts, storage, leave } = createSampleBots(Date.now, rowProof);
   const kept = new Map<string, string>();
   const readsStore: ReadsStore = {
     get: (key) => kept.get(key) ?? null,
