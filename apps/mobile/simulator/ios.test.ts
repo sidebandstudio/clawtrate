@@ -10218,7 +10218,11 @@ describe("the iOS app", () => {
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const largest = "accessibility-extra-extra-extra-large";
-    const take = async (name: string, anchor: Selector, atLargest?: () => Promise<void>) => {
+    const take = async (
+      name: string,
+      anchor: Selector,
+      atLargest?: { check?: () => Promise<void>; reveal?: () => Promise<void> },
+    ) => {
       await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
       if (canUnfold && pictures) {
         try {
@@ -10231,11 +10235,13 @@ describe("the iOS app", () => {
           await duoPosture("folded");
         }
       }
-      if (duo || (!pictures && !atLargest)) return;
+      if (duo || (!pictures && !atLargest?.check)) return;
       textSize(largest);
       try {
-        await steps(`value-${name}-ax5`, [scrollTo(anchor, "DOWN", SETTINGS_SCROLL_MS), still]);
-        await atLargest?.();
+        if (atLargest?.reveal) await atLargest.reveal();
+        else
+          await steps(`value-${name}-ax5`, [scrollTo(anchor, "DOWN", SETTINGS_SCROLL_MS), still]);
+        await atLargest?.check?.();
         await shoot(`${name}-iphone-ax5`, "dark");
       } finally {
         textSize("large");
@@ -10279,9 +10285,20 @@ describe("the iOS app", () => {
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
         waitFor(name),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
         still,
       ]);
-      await take("new-bot", name);
+      await take("new-bot", name, {
+        reveal: async () => {
+          await steps("value-new-bot-ax5", [
+            tap({ id: "new-bot-close" }),
+            waitFor({ id: "home" }),
+            tap({ id: "new-bot-open" }),
+            waitFor(name),
+            still,
+          ]);
+        },
+      });
       await steps("value-gateway-details", [
         tap({ id: "new-bot-close" }),
         waitFor({ id: "home" }),
@@ -10298,12 +10315,14 @@ describe("the iOS app", () => {
       expect(value.y1).toBeLessThan(label.y2);
       expect(value.x1).toBeGreaterThan(addressRow.x1 + 16);
       expect(Math.abs(addressRow.x2 - 16 - value.x2)).toBeLessThanOrEqual(2);
-      await take("settings-gateway", version, async () => {
-        const at = await layout();
-        const software = at.get("gateway-version-label")![0]!;
-        const reported = at.get("gateway-version")![0]!;
-        expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
-        expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
+      await take("settings-gateway", version, {
+        check: async () => {
+          const at = await layout();
+          const software = at.get("gateway-version-label")![0]!;
+          const reported = at.get("gateway-version")![0]!;
+          expect(reported.y1).toBeGreaterThanOrEqual(software.y2 - 1);
+          expect(Math.abs(reported.x1 - software.x1)).toBeLessThanOrEqual(2);
+        },
       });
 
       const selected = { id: "saved-gateway-0", text: ".*Connected.*" };
@@ -10349,7 +10368,40 @@ describe("the iOS app", () => {
         ...chatAction("Task details"),
         waitFor(model),
       ]);
-      await take("task-info", model);
+      await take("task-info", model, {
+        reveal: async () => {
+          // At this size the computer access notice can leave only the bottom of the screen
+          // scrollable. Start the swipe inside the details pane and bring the whole model row in.
+          await steps("value-task-info-ax5-settle", [still]);
+          await until(
+            "the model row inside Task Details at the largest text size",
+            async () => {
+              const at = await layout();
+              const pane = at.get("task-info-details")?.[0];
+              const row = at.get(model.id)?.[0];
+              if (!pane || !row) return false;
+              if (row.y1 >= pane.y1 - 1 && row.y2 <= pane.y2 + 1) return true;
+              const center = (pane.y1 + pane.y2) / 2;
+              const x = Math.round((pane.x1 + pane.x2) / 2);
+              const limit = (pane.y2 - pane.y1) * 0.7;
+              const shift = center - (row.y1 + row.y2) / 2;
+              const travel = Math.max(-limit, Math.min(limit, shift));
+              await steps("value-task-info-ax5-scroll", [
+                {
+                  swipe: {
+                    start: `${x},${Math.round(center - travel / 2)}`,
+                    end: `${x},${Math.round(center + travel / 2)}`,
+                    duration: 600,
+                  },
+                },
+                still,
+              ]);
+              return false;
+            },
+            LARGEST_TEXT_SCROLL_MS,
+          );
+        },
+      });
       const effort = { id: "profile-effort-value" };
       await steps("value-bot-profile", [
         tap({ id: "back", text: "Back to chat" }),
