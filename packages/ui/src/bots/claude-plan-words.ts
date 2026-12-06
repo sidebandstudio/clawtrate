@@ -137,8 +137,11 @@ export const CLAUDE_PLAN_WORDS = {
     use: "Use",
     setToRun: (name: string) =>
       `${name} is set to run through Claude Code on the computer that runs your gateway.`,
-    costs:
-      "It uses whatever Claude Code is signed in with there. A Claude plan uses the plan's limits; an API key is billed per token.",
+    /** The card after Use: one grey sentence (rule 20), and what it costs behind its "i". */
+    signedWith: "It uses whatever Claude Code is signed in with there.",
+    costs: "A Claude plan uses the plan's limits; an API key is billed per token.",
+    /** The "i"'s name, said by a screen reader as "About what it costs". */
+    costsAbout: "what it costs",
     /** The plan chosen as the account of a bot not made yet: its row's grey line. */
     chosenLine: "Through Claude Code on the computer that runs your gateway.",
   },

@@ -47,6 +47,33 @@ async function claimsNothing(region: Locator) {
     expect(text, word).not.toContain(word);
 }
 
+/**
+ * The card after Use, one card in the dialog, the pane and Settings (the desk's ruling): the first
+ * line, one grey sentence with its "i", what it costs behind the "i" only, no "Send a message to
+ * try it.", and Message filled, then Undo.
+ */
+async function afterUse(card: Locator, name: string) {
+  await expect(card.getByRole("status")).toHaveText(W.elsewhere.setToRun(name));
+  await expect(card.locator("p.b-hint")).toHaveText([W.elsewhere.signedWith]);
+  await expect(card).not.toContainText(W.tryIt);
+  await expect(card.getByText(W.elsewhere.costs)).toBeHidden();
+  await expect(card.getByRole("button")).toHaveText([
+    `About ${W.elsewhere.costsAbout}`,
+    W.message(name),
+    W.undo,
+  ]);
+  await expect(card.locator('button[data-variant="primary"]')).toHaveText([W.message(name)]);
+}
+
+/** The "i" opens what it costs, and closes it again (pictures are taken with it closed). */
+async function costsBehindTheI(card: Locator) {
+  const tip = card.getByRole("button", { name: `About ${W.elsewhere.costsAbout}` });
+  await tip.click();
+  await expect(card.page().getByText(W.elsewhere.costs)).toBeVisible();
+  await tip.click();
+  await expect(card.page().getByText(W.elsewhere.costs)).toBeHidden();
+}
+
 for (const size of [WIDE, PHONE])
   test.describe(`the Claude plan on a gateway elsewhere, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -79,14 +106,10 @@ for (const size of [WIDE, PHONE])
       await expect(chosen).toContainText(W.elsewhere.chosenLine);
       expect(await sentOf(page, "createClaudeCodeBot")).toEqual([]);
       await sheet(page).getByTestId("create").click();
-      await expect(done(page).getByRole("status")).toHaveText(W.elsewhere.setToRun("Juniper"));
-      await expect(done(page)).toContainText(W.elsewhere.costs);
-      await expect(done(page)).toContainText(W.tryIt);
-      await expect(done(page).locator('button[data-variant="primary"]')).toHaveText([
-        W.message("Juniper"),
-      ]);
-      await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
+      await afterUse(done(page), "Juniper");
       await claimsNothing(sheet(page));
+      // The sheet ends 20 px under its card, as the step before does: no empty foot.
+      await expect(sheet(page).locator(".b-foot")).toHaveCount(0);
       // One press, one write, carrying what its card showed.
       expect(await sentOf(page, "createClaudeCodeBot")).toEqual([
         expect.objectContaining({ shown: ELSEWHERE }),
@@ -94,9 +117,10 @@ for (const size of [WIDE, PHONE])
       expect(await sentOf(page, "signInClaudeCode")).toEqual([]);
       expect(await sentOf(page, "setUpClaudeCode")).toEqual([]);
       await picture(page, `plan-elsewhere-made-dark-${size.name}.png`);
+      await costsBehindTheI(done(page));
     });
 
-    test("F-677: a bot's Connect page: Use moves that bot with one write, says no plan, and Undo puts it back", async ({
+    test("F-677: a bot's Connect page: Use moves that bot with one write, says no plan; Message puts the cursor in the chat, the pane closed first at phone width; Undo puts it back", async ({
       page,
     }) => {
       await openFixture(
@@ -110,14 +134,26 @@ for (const size of [WIDE, PHONE])
         .click();
       await tile(page).click();
       await offer(page).getByRole("button", { name: W.elsewhere.use, exact: true }).click();
-      await expect(done(page).getByRole("status")).toHaveText(W.elsewhere.setToRun("Otto"));
-      await expect(done(page)).toContainText(W.elsewhere.costs);
+      await afterUse(done(page), "Otto");
       await claimsNothing(offer(page));
       expect(await sentOf(page, "useClaudeCode")).toEqual([
         expect.objectContaining({ botId: "otto", shown: ELSEWHERE }),
       ]);
       expect(await sentOf(page, "checkClaudeCode")).toHaveLength(1);
       await picture(page, `plan-elsewhere-moved-dark-${size.name}.png`);
+      await costsBehindTheI(done(page));
+      // Message puts the cursor in the chat's message field; at phone width the pane, which
+      // covers the chat, closes first. Docked beside the chat, it stays.
+      const pane = page.getByTestId("work-panel");
+      await done(page)
+        .getByRole("button", { name: W.message("Otto") })
+        .click();
+      await expect(page.locator(".composer-input")).toBeFocused();
+      if (size === PHONE) {
+        await expect(pane).toBeHidden();
+        return;
+      }
+      await expect(done(page)).toBeVisible();
       await done(page).getByRole("button", { name: W.undo }).click();
       await expect(offer(page).getByTestId("claude-plan-done")).toContainText(
         W.undone("Otto", { kept: [], restored: true, throughProgram: false }),
@@ -143,14 +179,21 @@ for (const size of [WIDE, PHONE])
       await expect(plan(page).locator('button[data-variant="primary"]')).toHaveText([
         W.elsewhere.use,
       ]);
+      // The bot's row and Use sit inside the card, under its grey line.
+      const card = plan(page).getByTestId("claude-plan-status");
+      await expect(card.getByTestId("claude-plan-bot")).toBeVisible();
+      await expect(card.getByRole("button", { name: W.elsewhere.use, exact: true })).toBeVisible();
+      await expect(card.locator(".settings-card-row")).toContainText(W.botLabel);
       await picture(page, `plan-elsewhere-settings-dark-${size.name}.png`);
-      await plan(page).getByTestId("claude-plan-bot").click();
+      await card.getByTestId("claude-plan-bot").click();
       await page.getByRole("menuitemradio", { name: "Otto", exact: true }).click();
-      await plan(page).getByRole("button", { name: W.elsewhere.use, exact: true }).click();
-      await expect(done(page).getByRole("status")).toHaveText(W.elsewhere.setToRun("Otto"));
-      await expect(done(page).getByRole("button", { name: W.message("Otto") })).toBeVisible();
-      await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
+      await card.getByRole("button", { name: W.elsewhere.use, exact: true }).click();
+      // After Use the card after it takes the first card's place.
+      await afterUse(done(page), "Otto");
+      await expect(plan(page).getByTestId("claude-plan-status")).toHaveCount(0);
+      await expect(plan(page)).not.toContainText(W.elsewhere.card);
       await claimsNothing(plan(page));
       await picture(page, `plan-elsewhere-settings-moved-dark-${size.name}.png`);
+      await costsBehindTheI(done(page));
     });
   });

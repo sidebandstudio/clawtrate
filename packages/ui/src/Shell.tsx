@@ -1094,6 +1094,16 @@ export function Shell({
     },
     [drawerOpen, setPanel, taskKey, notInChat],
   );
+  // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
+  // drawer the pane closes first, since it covers the chat.
+  const messageFromPane = useCallback(() => {
+    const focus = () => mainRef.current?.querySelector<HTMLElement>(".composer-input")?.focus();
+    if (drawerOpen) {
+      keepFocus.current = true;
+      setPanel(false);
+      requestAnimationFrame(() => requestAnimationFrame(focus));
+    } else focus();
+  }, [drawerOpen, setPanel]);
   // "Ask about this" in the pane: as a drawer it closes, so the message field can take focus.
   useEffect(
     () =>
@@ -1552,6 +1562,7 @@ export function Shell({
                   }
                   onDuplicateBot={(each) => setDuplicating({ id: each.id, name: each.name })}
                   onExportBot={(each) => setExporting({ id: each.id, name: each.name })}
+                  onMessageBot={messageFromPane}
                   drawer={drawerOpen}
                   edge={
                     panelWidth !== null &&

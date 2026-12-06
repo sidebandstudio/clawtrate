@@ -128,6 +128,24 @@ export function ClaudePlan({
     if (live.current) setUndoing(false);
   };
 
+  /** Whether the bot and Use are offered: nothing asked, failed or standing. */
+  const choosing = !pointing && failure === null && !shown;
+  const useLabel = elsewhere ? W.elsewhere.use : W.use;
+  /** Use: small inside a card, as the card's other buttons are. */
+  const theUseButton = (small = false) => (
+    <button
+      type="button"
+      className="button"
+      data-variant="primary"
+      data-size={small ? "sm" : undefined}
+      data-plan-focus=""
+      disabled={!admin}
+      onClick={() => void use()}
+    >
+      {useLabel}
+    </button>
+  );
+
   const again = (
     <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
@@ -185,12 +203,36 @@ export function ClaudePlan({
             <div className="b-actions">{again}</div>
           </Note>
         );
-      // A gateway the host can't prove is on this Mac: what the app can't see, said plainly.
+      // A gateway the host can't prove is on this Mac: what the app can't see, said plainly, and
+      // inside the card the bot's row and Use (the desk's ruling: Settings' row with a menu).
       case "elsewhere":
         return (
           <Note icon={false} testId="claude-plan-status">
             <p>{W.elsewhere.card}</p>
             <p className="b-hint">{W.elsewhere.hint}</p>
+            {choosing &&
+              (bot ? (
+                <>
+                  <div className="settings-card-row b-plan-bot-row">
+                    <span className="settings-card-text">
+                      <span className="settings-card-title">{W.botLabel}</span>
+                    </span>
+                    <Select
+                      label={W.botLabel}
+                      labelShown={false}
+                      value={bot.id}
+                      choices={pickable.map((each) => ({ value: each.id, label: each.name }))}
+                      onChoose={setChosen}
+                      disabled={!admin}
+                      testId="claude-plan-bot"
+                    />
+                  </div>
+                  <div className="b-actions">{theUseButton(true)}</div>
+                  {!admin && <p className="b-hint">{W.needsAdmin}</p>}
+                </>
+              ) : (
+                <p className="b-hint">{W.noBots}</p>
+              ))}
           </Note>
         );
       case "unavailable":
@@ -248,19 +290,16 @@ export function ClaudePlan({
   return (
     <div className="b-plan-page" data-testid="claude-plan" data-plan-box="" ref={box}>
       <p className="b-lead">{elsewhere ? W.elsewhere.line : W.lead}</p>
-      {status()}
-      {(check?.status === "plan" || elsewhere) && !pointing && failure === null && !shown && (
+      {/* Elsewhere, the card after Use takes the first card's place, as in the dialog and the pane. */}
+      {!(elsewhere && (pointing || shown)) && status()}
+      {check?.status === "plan" && choosing && (
         <>
-          {!elsewhere && (
-            <>
-              <h4 className="b-group">{W.changesTitle}</h4>
-              <ul className="b-changes" data-testid="claude-plan-changes">
-                {W.changes.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            </>
-          )}
+          <h4 className="b-group">{W.changesTitle}</h4>
+          <ul className="b-changes" data-testid="claude-plan-changes">
+            {W.changes.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
           {bot ? (
             <>
               <Select
@@ -272,16 +311,7 @@ export function ClaudePlan({
                 testId="claude-plan-bot"
               />
               <div className="b-actions" style={{ marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="primary"
-                  data-plan-focus=""
-                  disabled={!admin}
-                  onClick={() => void use()}
-                >
-                  {elsewhere ? W.elsewhere.use : W.use}
-                </button>
+                {theUseButton()}
               </div>
               {!admin && <p className="b-hint">{W.needsAdmin}</p>}
             </>

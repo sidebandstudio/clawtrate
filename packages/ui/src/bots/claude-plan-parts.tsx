@@ -516,6 +516,7 @@ export function MovedNote({
   onMessage: (() => void) | null;
 }) {
   const confirmed = move.applied === "yes";
+  const tipId = useId();
   return (
     <Note
       tone={confirmed ? undefined : "warn"}
@@ -531,9 +532,17 @@ export function MovedNote({
             ? W.notApplied(name)
             : W.unknownApplied(name)}
       </p>
-      {/* Made unchecked (F-677): no plan is claimed, so what it costs is said (the desk's two lines). */}
-      {confirmed && !move.onThisMac && <p className="b-hint">{W.elsewhere.costs}</p>}
-      {confirmed && <p className="b-hint">{W.tryIt}</p>}
+      {/* Made unchecked (F-677): no plan is claimed. One grey sentence, what it costs behind its
+          "i"; Message says how to try it. */}
+      {confirmed && !move.onThisMac && (
+        <>
+          <p className="b-hint">
+            {W.elsewhere.signedWith} <InfoTip id={tipId} about={W.elsewhere.costsAbout} />
+          </p>
+          <InfoCard id={tipId}>{W.elsewhere.costs}</InfoCard>
+        </>
+      )}
+      {confirmed && move.onThisMac && <p className="b-hint">{W.tryIt}</p>}
       {said !== null && <p>{said}</p>}
       {undoError !== null && <p role="alert">{undoError}</p>}
       <div className="b-actions">

@@ -1196,7 +1196,8 @@ export function NewBot({
         {existingBotError && <p role="alert">Couldn’t open a conversation. Try again.</p>}
       </>
     );
-    foot = (
+    // The bot made on the plan: its card ends the sheet, with no empty foot under it.
+    foot = madeOnPlan ? null : (
       <>
         {waitingForGateway && waitExpired && (
           <button type="button" className="button" onClick={retryGateway}>

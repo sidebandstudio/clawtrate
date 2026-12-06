@@ -2880,6 +2880,21 @@ pre.instructions-text {
   }
 }
 
+/* The bot's row inside the plan's card on Settings (#1657), Settings' row with a menu: the menu a
+   step lighter than the card, so it shows on it. */
+.b-plan-bot-row {
+  padding: 4px 0 0;
+}
+
+.b-plan-bot-row .b-select {
+  min-width: 160px;
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
+}
+
+.b-plan-bot-row .b-select:hover {
+  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
+}
+
 /* A link to Claude Code's own page on a plan card (#1657): a link, with where it goes after it. */
 .b-plan-link {
   display: inline;

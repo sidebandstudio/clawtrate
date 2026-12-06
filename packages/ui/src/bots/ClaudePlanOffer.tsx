@@ -75,6 +75,11 @@ type OfferProps = {
   target: ClaudePlanTarget;
   connection: ConnectionState;
   announce: (text: string) => void;
+  /**
+   * The bot's conversation's message field, from a bot's Connect page in the pane: Message on a
+   * move made unchecked (F-677, the desk's ruling), where nothing on the card says how to try it.
+   */
+  onMessage?: (() => void) | null;
 } & Placing;
 
 /**
@@ -93,7 +98,16 @@ export function ClaudePlanOffer(props: OfferProps) {
   return <Offer key={key} {...props} />;
 }
 
-function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
+function Offer({
+  target,
+  connection,
+  announce,
+  before,
+  instead,
+  whenFound,
+  onFound,
+  onMessage = null,
+}: OfferProps) {
   const bridge = useBridge();
   const checked = useClaudeCodeCheck();
   const { check, last, again: checkAgain } = checked;
@@ -218,8 +232,9 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
-        // The bot's conversation is open beside its Connect page.
-        onMessage={null}
+        // Checked here, the card says to send a message, and the conversation is beside it; made
+        // unchecked, Message takes the person there (at phone width the pane covers the chat).
+        onMessage={move.onThisMac ? null : onMessage}
       />
     );
   else if (undone && bot)
