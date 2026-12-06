@@ -18,7 +18,8 @@ import {
 const MAIN = 4242;
 
 function electron(over: Partial<ComputerElectron> = {}) {
-  const pills: { html: string; onStop: () => void; closed: boolean }[] = [];
+  const pills: { html: string; onStop: () => void; closed: boolean; shown: Promise<boolean> }[] =
+    [];
   const opened: string[] = [];
   const double: ComputerElectron = {
     platform: "darwin",
@@ -29,9 +30,9 @@ function electron(over: Partial<ComputerElectron> = {}) {
     isTrustedAccessibilityClient: () => true,
     openExternal: (url) => void opened.push(url),
     makePill: (html, onStop) => {
-      const pill = { html, onStop, closed: false };
+      const pill = { html, onStop, closed: false, shown: Promise.resolve(true) };
       pills.push(pill);
-      return { close: () => void (pill.closed = true) };
+      return { close: () => void (pill.closed = true), shown: pill.shown };
     },
     ...over,
   };
@@ -59,7 +60,8 @@ describe("this Mac's host", () => {
     const e = electron();
     const stop = vi.fn();
     const host = computerHost(e.double, stop)!;
-    host.onUse({ bot: "<Marlow>" });
+    // What it returns is the pill's own: the use's input waits until the pill is on the screen.
+    expect(host.onUse({ bot: "<Marlow>" })).toBe(e.pills[0]?.shown);
     expect(e.pills).toHaveLength(1);
     expect(e.pills[0]!.html).toContain("&lt;Marlow&gt;");
     expect(e.pills[0]!.html).not.toContain("<Marlow>");

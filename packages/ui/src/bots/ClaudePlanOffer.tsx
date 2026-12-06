@@ -1,13 +1,17 @@
 // The person's Claude plan, offered where someone with no account that can answer is stuck
-// (#1657), as the same choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx),
+// (#1657), as the same choice as Settings → Accounts → "Your Claude plan" (ClaudePlan.tsx),
 // in its words. In first-bot setup and New bot it is the bot's account: "Use this sign-in" chooses
 // it and makes nothing, and the bot is made by the sheet's own Create, on the plan
 // (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run
 // for want of an account leads to, it moves that bot. Undo comes only from what the host says
 // stands. Where the host can't look (not the Mac app, or not a gateway proved on this Mac) nothing
-// is offered. Not installed, signed out or signed in another way, it says in one sentence what the
-// person does, in Claude Code itself, with a link to Claude Code's own page in their browser.
-// Nothing here signs in, and nothing of a sign-in is ever asked for.
+// is offered. Not installed or signed in another way, it says in one sentence what the person
+// does, in Claude Code itself, with a link to Claude Code's own page in their browser. Signed out,
+// Sign in has the host start Claude Code's own sign-in, which opens its page in the browser; the
+// card turns to found only by the check after it. Nothing of a sign-in is ever asked for or seen.
+// Found, the plan is the page's first row. Not found, it is Claude's tile among the plans of the
+// picker the offer wraps (first-bot setup's providers, New bot's Connect an account, a bot's
+// Connect page), which opens this card (`claude-plan-tile.tsx`); nothing of it sits anywhere else.
 
 import type {
   Bot,
@@ -16,7 +20,7 @@ import type {
   ClaudePlanName,
   ConnectionState,
 } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -29,9 +33,15 @@ import {
   PlanLink,
   SETUP_PAGE,
   SIGN_IN_PAGE,
+  SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSetUp,
+  useClaudeCodeSignIn,
+  NotFoundNote,
+  useFocusStays,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
+import { ClaudePlanInPicker } from "./claude-plan-tile.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
@@ -42,11 +52,12 @@ export type ClaudePlanTarget =
 
 /**
  * Where the offer sits on its page. Found (Claude Code signed in to a plan), it comes first: its
- * row, then `whenFound`, then `before`. Otherwise `instead`, then `before`, then the offer at the
- * foot. Before the host has said, and where it can't look, only `instead` and `before`.
+ * row, then `whenFound`, then `before`. Otherwise `instead`, then `before`, with Claude's tile in
+ * it when it is a picker. Before the host has said, and where it can't look, only `instead` and
+ * `before`.
  */
 type Placing = {
-  /** What the page shows before the offer's foot section, found or not (the provider tiles). */
+  /** What the page shows, found or not: the picker, where it is one. */
   before?: ReactNode;
   /** What the found row takes the place of ("No accounts yet"). */
   instead?: ReactNode;
@@ -62,17 +73,29 @@ type OfferProps = {
   announce: (text: string) => void;
 } & Placing;
 
-/** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
+/**
+ * The offer, for one gateway and one bot: another gateway or another bot, and it starts again, the
+ * picker it holds with it. A reconnect, or the host's target moving, keeps both: what the offer
+ * sends carries the stamp it opened with, which the host holds to the gateway it has now.
+ */
 export function ClaudePlanOffer(props: OfferProps) {
   const { connection, target } = props;
-  const key = `${connection.gatewayId}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
+  // Every connect clears the gateway's id until its identity read answers. The offer, and the
+  // picker it holds, stay through that; only another gateway starts them again.
+  const [gateway, setGateway] = useState(connection.gatewayId);
+  if (connection.gatewayId !== null && connection.gatewayId !== gateway)
+    setGateway(connection.gatewayId);
+  const key = `${gateway}\n${target.kind === "bot" ? target.bot.id : ""}`;
   return <Offer key={key} {...props} />;
 }
 
 function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
   const bridge = useBridge();
-  const { check, again: checkAgain } = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck();
+  const { check, last, again: checkAgain } = checked;
   const [openedOn] = useState(() => shownStamp(connection));
+  const signIn = useClaudeCodeSignIn(openedOn, checked);
+  const setUp = useClaudeCodeSetUp(openedOn, checked);
   const { standing, ask, live } = useStandingMoves(openedOn);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -83,13 +106,18 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   // Undo only while the host says a move of its making stands for this bot.
   const move = bot ? (standing.findLast((each) => each.botId === bot.id) ?? null) : null;
   const found = check?.status === "plan";
-  useEffect(() => onFound?.(found), [onFound, found]);
+  // Told before the page is painted, so what the page draws beside the found row is never seen
+  // in its look from before.
+  useLayoutEffect(() => onFound?.(found), [onFound, found]);
   const tipId = useId();
   // Focus follows a move on a bot's Connect page: to the working line, then to its result while
   // the person is still there.
   const workingRef = useRef<HTMLParagraphElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const focusResult = useRef(false);
+  // Focus on a control of the card that goes (Sign in pressed, the plan found, Check again) comes
+  // back to the card.
+  useFocusStays(sectionRef);
   useEffect(() => {
     if (working) workingRef.current?.focus();
     else if (focusResult.current) {
@@ -98,6 +126,25 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     }
   }, [working]);
 
+  // Asked again by Check again around a picker: the tile's card stays, and says it is looking.
+  if (!check && before !== undefined && last && last.status !== "unavailable")
+    return placed(null, instead, before, {
+      card: (
+        <section
+          className="b-plan-offer"
+          data-plan-box=""
+          data-testid="claude-plan-offer"
+          aria-label={W.title}
+          tabIndex={-1}
+          ref={sectionRef}
+        >
+          <p className="b-hint">{W.entryLine}</p>
+          <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} data-plan-focus="">
+            {W.checking}
+          </p>
+        </section>
+      ),
+    });
   // Where the host can't look, or before it has said, nothing is offered. The page's own part
   // (`before`) keeps one place whatever the check says, so a late answer never redraws it.
   if (!check || check.status === "unavailable") return placed(null, instead, before, null);
@@ -136,7 +183,14 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   };
 
   const again = (
-    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
+    <button
+      type="button"
+      className="button"
+      data-variant="pill"
+      data-size="sm"
+      data-plan-focus=""
+      onClick={checkAgain}
+    >
       {W.checkAgain}
     </button>
   );
@@ -206,6 +260,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
                 className="button"
                 data-variant="primary"
                 data-size="sm"
+                data-plan-focus=""
                 disabled={!admin}
                 onClick={() => void use()}
               >
@@ -224,16 +279,26 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else {
-    // Not found, signed out and another sign-in are states, not warnings: the plain card, no icon.
+  } else if (check.status === "signed-out")
+    body = (
+      <SignedOutNote
+        signIn={signIn}
+        checkAgain={checkAgain}
+        link={link(SIGN_IN_PAGE, W.offerSignInLink)}
+      />
+    );
+  else if (check.status === "not-found")
+    body = (
+      <NotFoundNote
+        setUp={setUp}
+        checkAgain={checkAgain}
+        link={link(SETUP_PAGE, W.offerSetupLink)}
+      />
+    );
+  else {
+    // Another sign-in is a state, not a warning: the plain card, no icon.
     const [line, hint] =
-      check.status === "not-found"
-        ? [W.offerNotFound, W.offerNotFoundHint]
-        : check.status === "signed-out"
-          ? [W.offerSignedOut, W.offerSignedOutHint]
-          : check.status === "other"
-            ? [W.otherSignIn, W.offerOtherHint]
-            : [W.unknown, null];
+      check.status === "other" ? [W.otherSignIn, W.offerOtherHint] : [W.unknown, null];
     body = (
       <Note
         tone={check.status === "unknown" ? "warn" : undefined}
@@ -243,11 +308,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         <p>{line}</p>
         {hint && <p className="b-hint">{hint}</p>}
         <div className="b-actions">
-          {check.status === "not-found"
-            ? link(SETUP_PAGE, W.offerSetupLink)
-            : check.status === "unknown"
-              ? null
-              : link(SIGN_IN_PAGE, W.offerSignInLink)}
+          {check.status === "unknown" ? null : link(SIGN_IN_PAGE, W.offerSignInLink)}
           {again}
         </div>
       </Note>
@@ -259,6 +320,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       <section
         className="b-plan-offer"
         data-placed="first"
+        data-plan-box=""
         data-testid="claude-plan-offer"
         aria-label={W.title}
         tabIndex={-1}
@@ -270,36 +332,47 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       before,
       null,
     );
+  // Not found: around a picker, Claude's tile, which opens this card; nowhere else.
   return placed(
     null,
     instead,
     before,
-    <section
-      className="b-plan-offer"
-      data-testid="claude-plan-offer"
-      aria-label={W.title}
-      tabIndex={-1}
-      ref={sectionRef}
-    >
-      <h4 className="b-group">{W.title}</h4>
-      <p className="b-hint">{W.entryLine}</p>
-      {body}
-    </section>,
+    before === undefined
+      ? null
+      : {
+          card: (
+            <section
+              className="b-plan-offer"
+              data-plan-box=""
+              data-testid="claude-plan-offer"
+              aria-label={W.title}
+              tabIndex={-1}
+              ref={sectionRef}
+            >
+              <p className="b-hint">{W.entryLine}</p>
+              {body}
+            </section>
+          ),
+        },
   );
 }
 
 /**
- * The offer's page in four fixed places: the found offer, what goes with it or what it takes the
- * place of, the page's own part, and the offer at the foot. The page's own part is always third,
- * so whatever the check answers, and whenever, it is never drawn anew.
+ * The offer's page in three fixed places: the found offer, what goes with it or what it takes the
+ * place of, and the page's own part; around them, what the picker's tile opens. The page's own part
+ * is always third, so whatever the check answers, and whenever, it is never drawn anew.
  */
-const placed = (top: ReactNode, beside: ReactNode, page: ReactNode, foot: ReactNode) => (
-  <>
+const placed = (
+  top: ReactNode,
+  beside: ReactNode,
+  page: ReactNode,
+  tile: { card: ReactNode } | null,
+) => (
+  <ClaudePlanInPicker.Provider value={tile}>
     {top}
     {beside}
     {page}
-    {foot}
-  </>
+  </ClaudePlanInPicker.Provider>
 );
 
 /** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */

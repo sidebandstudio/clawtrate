@@ -382,6 +382,45 @@ export type ClaudeCodeMade = {
  */
 export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
 
+/**
+ * How Sign in's wait ended, on the desktop host (#1657): `found`, its check found the plan;
+ * `changed`, it found Claude Code signed in another way or gone; `unfinished`, the sign-in ended
+ * with no plan, or the time ran out; `cancelled`, Cancel; `stopped`, the page or the gateway went,
+ * or the app quit; `not-started`, its check right before the start didn't find Claude Code signed
+ * out, so nothing started. The page draws what its own check says after it, never this alone.
+ */
+/**
+ * Set up (#1657): whether the card offers to install Claude Code at all. Off, the card keeps its
+ * words and Claude Code's own setup page, and the host starts nothing.
+ */
+export const CLAUDE_CODE_SET_UP = true;
+
+/**
+ * Why an install the app saw end left no Claude Code, as far as the app can know it, shown in plain
+ * words, only when it says more than "didn't finish installing": its own download of the
+ * installer failed (`network`); there was no room for it on this Mac (`room`); the system refused
+ * to start it (`refused`). An installer that ran and ended with an error has no cause.
+ */
+export type ClaudeCodeSetUpCause = {
+  kind: "network" | "room" | "refused";
+};
+
+/**
+ * What the card shows of Set up, from the desktop host (#1657). `none`: nothing going or left, and
+ * `available` says whether Set up may be offered here at all (where the host can look, with its
+ * lock usable). `installing`: under way, here or in another copy of the app, or started and not
+ * seen to end, for ten minutes from its start. `unfinished`: not seen found at the end; `retry`
+ * only when this run of the app saw the installer end normally, with its `cause` when it said one.
+ */
+export type ClaudeCodeSetUpState =
+  | { phase: "none"; available: boolean }
+  | { phase: "installing" }
+  | { phase: "unfinished"; retry: boolean; cause: ClaudeCodeSetUpCause | null };
+
+export type ClaudeCodeSignInEnd = {
+  ended: "found" | "changed" | "unfinished" | "cancelled" | "stopped" | "not-started";
+};
+
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */
 export type ClaudeCodeUndo = {
   restored: boolean;

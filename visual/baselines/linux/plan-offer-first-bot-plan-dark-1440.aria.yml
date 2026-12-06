@@ -22,7 +22,7 @@
   - banner:
     - heading "Connect an account" [level=2]
     - button "Close"
-  - region "Use an existing sign-in":
+  - region "Your Claude plan":
     - list:
       - listitem:
         - text: Your Claude Max plan

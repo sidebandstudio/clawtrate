@@ -74,6 +74,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByTestId("phone-loopback")).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`phone-loopback-dark-${size.name}.png`);
+      // The command and the --profile line, behind the "i".
+      await dialog.getByRole("button", { name: "About Tailscale Serve" }).click();
+      await expect(dialog.getByRole("button", { name: "Copy command" })).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`phone-loopback-open-dark-${size.name}.png`);
     });
 
     test("F-506: the gateway refused to make a code", async ({ page }) => {

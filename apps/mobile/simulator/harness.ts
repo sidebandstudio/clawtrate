@@ -947,6 +947,7 @@ export function launch(options: {
   fresh?: boolean;
   devGateway: string;
   switcherProbePort?: number;
+  args?: string[];
 }) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
@@ -958,6 +959,7 @@ export function launch(options: {
     ...(options.switcherProbePort === undefined
       ? []
       : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),
+    ...(options.args ?? []),
   ];
   simctl("launch", env.device, env.bundle, ...launchArgs);
 }

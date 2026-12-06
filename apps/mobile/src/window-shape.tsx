@@ -7,7 +7,12 @@
 import { requireNativeView } from "expo";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
 import { StyleSheet, type ViewProps } from "react-native";
-import { VerticalBarHost, type BarProps } from "./components/VerticalBar.tsx";
+import { useScreenInsets } from "./components/ScreenFrame.tsx";
+import {
+  VerticalBarHost,
+  type BarProps,
+  type ScrollHeaderGuideProps,
+} from "./components/VerticalBar.tsx";
 import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
 import { ChatMenuHost, type ChatMenuButton } from "./components/ChatMenuButton.tsx";
 import type { WindowShape } from "./presentation/panes.ts";
@@ -15,6 +20,11 @@ import type { WindowShape } from "./presentation/panes.ts";
 const LayoutView = requireNativeView<
   ViewProps & { onLayoutChange: (event: { nativeEvent: WindowShape }) => void }
 >("ClawtrateLayout");
+
+const ScrollHeaderGuide = requireNativeView<ScrollHeaderGuideProps>(
+  "ClawtrateLayout",
+  "ClawtrateScrollHeaderGuide",
+);
 
 const BarView = requireNativeView<BarProps>("ClawtrateBar");
 const ChatBackdrop = requireNativeView<ChatBackdropProps>("ClawtrateChatBackdrop");
@@ -24,6 +34,7 @@ const ShapeContext = createContext<WindowShape | null>(null);
 
 export function WindowShapeProvider({ children }: { children: ReactNode }) {
   const [shape, setShape] = useState<WindowShape | null>(null);
+  const insets = useScreenInsets();
   return (
     <ShapeContext.Provider value={shape}>
       <LayoutView
@@ -33,7 +44,7 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
         style={StyleSheet.absoluteFill}
         onLayoutChange={({ nativeEvent }) => setShape(nativeEvent)}
       />
-      <VerticalBarHost.Provider value={{ shape, BarView }}>
+      <VerticalBarHost.Provider value={{ shape, insets, BarView, ScrollHeaderGuide }}>
         <ChatBackdropHost.Provider value={{ BackdropView: ChatBackdrop }}>
           <ChatMenuHost.Provider value={{ MenuButton }}>{children}</ChatMenuHost.Provider>
         </ChatBackdropHost.Provider>

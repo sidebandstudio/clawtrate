@@ -29,7 +29,7 @@ import {
   View,
   type ViewStyle,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { contextWords, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
@@ -179,22 +179,29 @@ function fileName(name: string): string {
 function FileRow({
   name: rawName,
   detail,
+  time,
+  status,
   folder = false,
   onPress,
 }: {
   name: string;
   detail: string;
+  time?: string;
+  status?: string;
   folder?: boolean;
   onPress: () => void;
 }) {
   const { c } = useTheme();
   const name = fileName(rawName);
   const Icon = folder ? FolderIcon : FileIcon;
+  const timeLine = time ? `${detail ? " · " : ""}${time}` : "";
+  const statusLine = status ? `${detail || time ? " · " : ""}${status}` : "";
+  const metadata = `${detail}${timeLine}${statusLine}`;
   return (
     <Pressable
       testID={folder ? "task-folder-row" : "task-file-row"}
       accessibilityRole="button"
-      accessibilityLabel={[name, detail].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, metadata].filter(Boolean).join(", ")}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...target,
@@ -210,8 +217,18 @@ function FileRow({
         <Icon color={c["text-muted"]} />
       </View>
       <View style={{ flex: 1 }}>
-        <Txt weight="medium">{name}</Txt>
-        {detail !== "" && <Txt color="text-muted">{detail}</Txt>}
+        <Txt weight={time ? "strong" : "medium"}>{name}</Txt>
+        {metadata !== "" && (
+          <Txt color="text-muted">
+            {detail}
+            {timeLine !== "" && (
+              <Txt size={S["text-xs"]} color="text-faint">
+                {timeLine}
+              </Txt>
+            )}
+            {statusLine}
+          </Txt>
+        )}
       </View>
     </Pressable>
   );
@@ -363,18 +380,13 @@ function Folder({
         sortFiles(page.entries, sort).map((entry) => {
           const directory = entry.kind === "directory";
           const mark = marks.get(entry.path);
-          const detail = [
-            directory ? "Folder" : formatSize(entry.size),
-            entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-            mark ? markWords[mark] : "",
-          ]
-            .filter(Boolean)
-            .join(" · ");
           return (
             <FileRow
               key={entry.path}
               name={redact(entry.name)}
-              detail={detail}
+              detail={directory ? "Folder" : formatSize(entry.size)}
+              time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+              status={mark ? markWords[mark] : ""}
               folder={directory}
               onPress={() =>
                 directory
@@ -867,10 +879,10 @@ export function TaskInfo({
                     const detail = [
                       redact(folderOf(entry.workspacePath ?? entry.path)),
                       formatSize(entry.size),
-                      entry.updatedAt === null ? "" : stampTime(entry.updatedAt),
-                      mark ? markWords[mark] : "",
-                      entry.missing ? "Missing" : "",
                     ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const status = [mark ? markWords[mark] : "", entry.missing ? "Missing" : ""]
                       .filter(Boolean)
                       .join(" · ");
                     return (
@@ -878,6 +890,8 @@ export function TaskInfo({
                         key={entry.path}
                         name={redact(entry.name)}
                         detail={detail}
+                        time={entry.updatedAt === null ? "" : stampTime(entry.updatedAt)}
+                        status={status}
                         onPress={() => setFile({ ...entry, source: "task" })}
                       />
                     );
@@ -899,11 +913,15 @@ export function TaskInfo({
       </ScrollView>
     );
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+      <ScreenFrame
+        rail={vertical && !computerExpanded}
+        pane={!vertical && left > 0 ? "detail" : undefined}
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
         {!vertical && (
-          <View style={styles.header}>
+          <ClockRow style={styles.header}>
             <BackButton label={redact(backLabel)} onPress={goBack} />
-          </View>
+          </ClockRow>
         )}
         {!preview && status}
         {computerSignIn ? (
@@ -916,7 +934,7 @@ export function TaskInfo({
             {content}
           </>
         )}
-      </SafeAreaView>
+      </ScreenFrame>
     );
   };
   return (
@@ -946,11 +964,15 @@ export function TaskInfo({
         }
       >
         {pickingModel && task ? (
-          <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+          <ScreenFrame
+            rail={vertical && !computerExpanded}
+            pane={!vertical && left > 0 ? "detail" : undefined}
+            style={{ flex: 1, backgroundColor: c.bg }}
+          >
             {!vertical && (
-              <View style={styles.header}>
+              <ClockRow style={styles.header}>
                 <BackButton label="Back to task info" onPress={goBack} />
-              </View>
+              </ClockRow>
             )}
             {status}
             <ScrollView
@@ -980,7 +1002,7 @@ export function TaskInfo({
                 <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
               )}
             </ScrollView>
-          </SafeAreaView>
+          </ScreenFrame>
         ) : task && start && (computerExpanded || state.computer?.desktop === true) ? (
           <TaskComputer
             key={task.key}
@@ -988,6 +1010,7 @@ export function TaskInfo({
             opened={opened}
             taskKey={task.key}
             onExpanded={setComputerExpanded}
+            pane={left > 0 ? "detail" : undefined}
           >
             {(row, signIn, scrollRow) => page(folder, file, back, false, row, signIn, scrollRow)}
           </TaskComputer>

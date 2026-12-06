@@ -239,6 +239,7 @@ export async function startHostRuntime(options: {
     findAccounts: asksAccountFinder(options.packaged === true, process.env),
     ...(options.devBuild ? { devBuild: true } : {}),
     ...(options.catchT3Return ? { catchT3Return: options.catchT3Return } : {}),
+    ...(options.t3CodeAddress ? { t3CodeAddress: options.t3CodeAddress } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
     // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
     // holds, delays or reorders a message here.

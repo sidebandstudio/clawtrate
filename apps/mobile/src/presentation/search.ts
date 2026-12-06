@@ -129,8 +129,12 @@ export type SearchRow = {
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
-  /** Where the phone itself found the query in `first`, drawn in medium weight. */
+  /** Where the phone itself found the query in `first`. */
   mark: [number, number] | null;
+  /** A message's sender, beside its task title. */
+  sender?: string;
+  /** A message's or task's time, after its sender or bot name. */
+  time?: string;
   /** A link's whole address, under its host. */
   address: string | null;
   second: string | null;
@@ -281,7 +285,8 @@ export function searchView(input: SearchInput): SearchView {
             first: title,
             mark,
             address: null,
-            second: `${bot}${when ? ` · ${when}` : ""}`,
+            second: bot,
+            time: when,
             spoken: taskRowName(title, bot, when),
             note: null,
             open: { kind: "task", botId: task.botId, key: task.key },
@@ -328,8 +333,10 @@ export function searchView(input: SearchInput): SearchView {
               key: `message:${hit.sessionKey}:${hit.messageId}`,
               kind: "message",
               botId: hit.botId,
-              first: `${title} · ${hit.role === "user" ? "User" : bot}${when ? ` · ${when}` : ""}`,
+              first: title,
               mark: null,
+              sender: hit.role === "user" ? "User" : bot,
+              time: when,
               address: null,
               second: snippet,
               spoken: messageRowName(title, hit.role, bot, hit.timestamp, snippet),

@@ -87,7 +87,7 @@ describe("F-427: a bot's main conversation on iPhone", () => {
     expect(tasksForBotList(renamed, [task], true)[0]).toMatchObject({ key, title: renamed.name });
     expect(botRow(state([task, running]), renamed, {}, 0, {})).toMatchObject({
       preview: "New name",
-      spoken: "New name, working, 1 task, unread",
+      spoken: "New name, working, 1 task, unread, now",
       state: "working",
       unread: true,
     });
