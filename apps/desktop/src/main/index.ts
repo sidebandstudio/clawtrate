@@ -198,8 +198,13 @@ function makePill(html: string, onStop: () => void): { close(): void; shown: Pro
     if (url === PILL_STOP) onStop();
   });
   // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  // DIAGNOSTIC (#1895, to be removed).
+  console.log("[pill] made");
+  pill.webContents.once("did-finish-load", () => console.log("[pill] loaded"));
+  pill.once("show", () => console.log("[pill] shown"));
   const shown = new Promise<void>((resolve) => {
     pill.once("ready-to-show", () => {
+      console.log("[pill] ready");
       pill.showInactive();
       resolve();
     });
