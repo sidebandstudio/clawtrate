@@ -81,6 +81,16 @@ export function SettingsRow({
   const { c } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const below = stacked(fontScale) || width < 350;
+  const wrapRow = wrapValue && !below;
+  const name = (
+    <Txt
+      color={tone}
+      weight={strong ? "strong" : "regular"}
+      style={wrapRow ? { flexGrow: 1, flexShrink: 0 } : undefined}
+    >
+      {label}
+    </Txt>
+  );
   const valueText = value && (
     <Txt
       testID={valueID}
@@ -93,12 +103,14 @@ export function SettingsRow({
   );
   const content = (
     <>
-      <View style={[{ flex: 1, gap: 2 }, wrapValue && !below && { flexBasis: "auto" }]}>
-        <Txt color={tone} weight={strong ? "strong" : "regular"}>
-          {label}
-        </Txt>
-        {below && valueText}
-      </View>
+      {wrapRow ? (
+        name
+      ) : (
+        <View style={{ flex: 1, gap: 2 }}>
+          {name}
+          {below && valueText}
+        </View>
+      )}
       {!below && valueText}
     </>
   );
