@@ -34,18 +34,18 @@ export const SIGN_IN_PAGE = "https://code.claude.com/docs/en/authentication";
 export const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+/**
+ * A link to Claude Code's own page, drawn as a link (rule 9: a link stays a link), with where it
+ * goes after it on the same line.
+ */
 export function PlanLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a
-      className="button"
-      data-variant="quiet"
-      data-size="sm"
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-    >
-      {children}
-    </a>
+    <span className="b-plan-link">
+      <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+      </a>{" "}
+      <span className="b-hint">({W.offerWhere})</span>
+    </span>
   );
 }
 

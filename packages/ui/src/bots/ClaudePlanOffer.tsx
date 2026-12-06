@@ -200,12 +200,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     </button>
   );
   /** A link to Claude Code's own page, said to open in the browser. */
-  const link = (href: string, label: string) => (
-    <>
-      <PlanLink href={href}>{label}</PlanLink>
-      <span className="b-hint">({W.offerWhere})</span>
-    </>
-  );
+  const link = (href: string, label: string) => <PlanLink href={href}>{label}</PlanLink>;
 
   let body: ReactNode;
   if (working && bot)

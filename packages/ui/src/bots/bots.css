@@ -2880,6 +2880,21 @@ pre.instructions-text {
   }
 }
 
+/* A link to Claude Code's own page on a plan card (#1657): a link, with where it goes after it. */
+.b-plan-link {
+  display: inline;
+}
+
+.b-plan-link a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.b-plan-link .b-hint {
+  display: inline;
+}
+
 /* The grey line of a plan a team or organisation may pay past its allowance for (#1657), under
    what its sign-in screen asks, centred as the screen's lead. */
 .b-hint.b-team {
