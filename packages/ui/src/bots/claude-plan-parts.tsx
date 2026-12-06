@@ -13,6 +13,7 @@ import type {
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -21,6 +22,7 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { Note } from "./parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
@@ -273,6 +275,7 @@ export function NotFoundNote({
   link: ReactNode;
 }) {
   const { state } = setUp;
+  const tipId = useId();
   const button = (
     label: string,
     onClick: () => void,
@@ -307,8 +310,14 @@ export function NotFoundNote({
         ) : unfinished ? (
           <>
             <p>{W.setUpUnfinished}</p>
-            {unfinished.cause && <p className="b-hint">{W.setUpCause(unfinished.cause)}</p>}
-            <p className="b-hint">{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+            {/* One grey sentence (rule 20): the cause where there is one, what to do behind its "i". */}
+            {unfinished.cause ? (
+              <p className="b-hint">
+                {W.setUpCause(unfinished.cause)} <InfoTip id={tipId} about={W.setUpUnfinished} />
+              </p>
+            ) : (
+              <p className="b-hint">{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+            )}
           </>
         ) : (
           <>
@@ -317,6 +326,9 @@ export function NotFoundNote({
           </>
         )}
       </div>
+      {unfinished?.cause && (
+        <InfoCard id={tipId}>{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</InfoCard>
+      )}
       {!installing && (
         <div className="b-actions">
           {unfinished ? (
@@ -394,6 +406,7 @@ export function SignedOutNote({
   });
   useEffect(() => () => leave.current(), []);
   const { phase } = signIn;
+  const tipId = useId();
   return (
     <Note icon={false} testId="claude-plan-status">
       <div role="status">
@@ -402,13 +415,18 @@ export function SignedOutNote({
           className={phase === "waiting" ? "b-plan-wait" : "b-hint"}
           data-waiting={phase === "waiting" ? "" : undefined}
         >
-          {phase === "waiting"
-            ? W.signInWaiting
-            : phase === "unfinished"
-              ? W.signInUnfinishedHint
-              : W.signInHint}
+          {phase === "waiting" ? (
+            W.signInWaiting
+          ) : phase === "unfinished" ? (
+            W.signInUnfinishedHint
+          ) : (
+            <>
+              {W.signInHint} <InfoTip id={tipId} about={W.signIn} />
+            </>
+          )}
         </p>
       </div>
+      {phase === "idle" && <InfoCard id={tipId}>{W.signInPrivate}</InfoCard>}
       <div className="b-actions">
         {phase === "waiting" ? (
           <button

@@ -297,7 +297,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
           .toBe(asked + 1);
       });
 
-    test(`F-644: ${place.name}, Claude Code signed out: Sign in starts its own sign-in with the stamp alone, waits with Cancel, a grey pill, and turns to found only by the check after it`, async ({
+    test(`F-644: ${place.name}, Claude Code signed out: Sign in starts its own sign-in with the stamp alone, waits with Cancel, the ordinary button, and turns to found only by the check after it`, async ({
       page,
     }) => {
       await place.open(page, "signed-out");
@@ -313,9 +313,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(offer(page).getByRole("textbox")).toHaveCount(0);
       await signIn.click();
       await expect(status.getByRole("status")).toContainText(W.signInWaiting);
-      await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+      await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
         "data-variant",
-        "pill",
       );
       await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
       const sent = await sentOf(page, "signInClaudeCode");
@@ -759,7 +758,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(offer(page)).toContainText(W.offerSignedOut);
   });
 
-  test("F-644: Sign in is the page's one filled button on its card; Check again and Cancel are grey pills", async ({
+  test("F-644: Sign in is the page's one filled button on its card; Check again and Cancel are ordinary buttons", async ({
     page,
   }) => {
     await PLACES[0]!.open(page, "signed-out");
@@ -769,14 +768,12 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
     await status.getByRole("button", { name: W.signIn, exact: true }).click();
-    await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await status.getByRole("button", { name: W.cancel }).click();
-    await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
@@ -792,9 +789,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await page.goto("about:blank");
     await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
-    await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(offer(page).getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
   });
 

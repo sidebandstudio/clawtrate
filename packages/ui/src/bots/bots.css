@@ -2880,15 +2880,6 @@ pre.instructions-text {
   }
 }
 
-/* A button on a plan card (#1657) that shows against the card's own fill: Check again, Cancel. */
-.button[data-variant="pill"] {
-  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
-}
-
-.button[data-variant="pill"]:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
-}
-
 /* The grey line of a plan a team or organisation may pay past its allowance for (#1657), under
    what its sign-in screen asks, centred as the screen's lead. */
 .b-hint.b-team {

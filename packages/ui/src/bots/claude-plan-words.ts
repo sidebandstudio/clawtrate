@@ -68,7 +68,9 @@ export const CLAUDE_PLAN_WORDS = {
    * the app can know.
    */
   signIn: "Sign in",
-  signInHint: "Sign in opens its sign-in page in your browser. Clawtrate never sees your sign-in.",
+  /** One grey sentence on the card (rule 20); the second behind its "i". */
+  signInHint: "Sign in opens its sign-in page in your browser.",
+  signInPrivate: "Clawtrate never sees your sign-in.",
   signInWaiting: "Finish the sign-in in your browser. If no page opened, press Cancel.",
   cancel: "Cancel",
   signInUnfinished: "Sign-in didn't finish.",
