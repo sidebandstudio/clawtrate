@@ -2278,3 +2278,48 @@ button.reaction {
 .code-card-said {
   color: var(--text-muted);
 }
+
+/* The pictures a bot only looked at (F-682): one quiet line under the reply, words and a chevron
+   with no fill, that opens to them small in a row that wraps. The row comes in with a short fade
+   and rise; still under reduced motion. */
+.looked-at-pictures {
+  margin: 6px 0 2px;
+  animation: looked-at-in var(--dur-quick) var(--ease-out);
+}
+
+/* A thumbnail is one square box with the picture fitted inside, so a very tall or wide picture is
+   still a whole press target. It has no More: its actions are in the view it opens. */
+.picture.picture-thumb {
+  width: 96px;
+  height: 96px;
+  min-height: 0;
+}
+
+/* A thumbnail that couldn't be drawn grows to hold its sentence and Try again. */
+.picture.picture-thumb[data-state="failed"] {
+  width: min(100%, 280px);
+  height: auto;
+  min-height: 96px;
+}
+
+.picture-thumb .picture-note {
+  padding: 8px;
+  font-size: var(--text-xs);
+}
+
+@keyframes looked-at-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .looked-at-pictures {
+    animation: none;
+  }
+}
+
+[data-motion="reduce"] .looked-at-pictures {
+  animation: none;
+}

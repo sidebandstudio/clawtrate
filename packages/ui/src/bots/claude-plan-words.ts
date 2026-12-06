@@ -1,14 +1,15 @@
-// The words of "Use an existing sign-in" (#1657), in one place so a test reads each exactly. They
+// The words of "Your Claude plan" (#1657), in one place so a test reads each exactly. They
 // say plainly what it is: the person's own Claude plan, used through Claude Code on the Mac that
 // runs their gateway. Neither name is the name of a Clawtrate feature, and nothing here suggests
 // that either company stands behind Clawtrate.
 
-import type { ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
+import type { ClaudeCodeSetUpCause, ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export const CLAUDE_PLAN_WORDS = {
-  title: "Use an existing sign-in",
+  /** Settings' row and its page, and the offer's card: one name, the tile's. */
+  title: "Your Claude plan",
   entryLine:
     "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
@@ -73,6 +74,26 @@ export const CLAUDE_PLAN_WORDS = {
   signInUnfinished: "Sign-in didn't finish.",
   signInUnfinishedHint:
     "Try again, or sign in with your Claude account in Claude Code itself, then press Check again.",
+  /**
+   * Set up, where Claude Code isn't found (the product desk's words, rule 10): it installs Claude
+   * Code from Anthropic, an install that keeps going if the person leaves; the card says only
+   * what the app can know of its end.
+   */
+  setUpHint: "Set up installs it from Anthropic, to use your Claude plan.",
+  setUp: "Set up",
+  installing: "Installing Claude Code…",
+  installingHint: "It keeps going if you leave this page.",
+  setUpUnfinished: "Claude Code didn't finish installing.",
+  setUpRetryHint: "Try again, or install it from Claude Code's setup page, then press Check again.",
+  setUpNoRetryHint: "Install it from Claude Code's setup page, then press Check again.",
+  tryAgain: "Try again",
+  /** The cause, in plain words, when the end the app saw gave one (provisional, rule 10). */
+  setUpCause: (cause: ClaudeCodeSetUpCause): string =>
+    cause.kind === "network"
+      ? "The installer couldn't be downloaded. Check this Mac's internet connection."
+      : cause.kind === "room"
+        ? "This Mac doesn't have enough free space for the install."
+        : "This Mac didn't allow the installer to start.",
   /** Claude's tile among the plans, where the host can look; it opens the card (rule 11). */
   tileName: "Your Claude plan",
   backToProviders: "Back to providers",

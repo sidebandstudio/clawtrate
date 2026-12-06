@@ -1,7 +1,13 @@
 // T3 Code in Settings › Gateway: the words an address and a write are refused with, and the part's
 // state in a few words (docs/design/bots.md section 16).
 import { describe, expect, it } from "vitest";
-import { T3_ADDRESS_WORDS, T3_STATE_WORDS, t3Refusal, t3Shown } from "../src/bots/t3-code-words.ts";
+import {
+  T3_ADDRESS_WORDS,
+  T3_DESKTOP_ADDRESS_WORDS,
+  T3_STATE_WORDS,
+  t3Refusal,
+  t3Shown,
+} from "../src/bots/t3-code-words.ts";
 
 describe("T3 Code in Settings", () => {
   it("F-482: an address is refused in a person's words", () => {
@@ -13,6 +19,17 @@ describe("T3 Code in Settings", () => {
       "not-secure": "Use an https address, or http on the gateway's own machine.",
       "not-plain": "Use the address alone, with no name, password, ? or #.",
     });
+  });
+
+  it("F-482: the desktop asks for T3 Code's address, not its MCP URL; the phone's words stay", () => {
+    expect(T3_DESKTOP_ADDRESS_WORDS).toEqual({
+      ...T3_ADDRESS_WORDS,
+      empty: "Enter T3 Code's address.",
+    });
+    expect(t3Refusal({ status: "refused", reason: "address" }, T3_DESKTOP_ADDRESS_WORDS)).toBe(
+      "Enter T3 Code's address.",
+    );
+    expect(t3Refusal({ status: "refused", reason: "address" })).toBe("Enter T3 Code's MCP URL.");
   });
 
   it("F-482: a write that can't go ahead says why, and that nothing changed", () => {

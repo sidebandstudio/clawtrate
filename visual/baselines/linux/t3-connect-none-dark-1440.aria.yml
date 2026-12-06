@@ -15,8 +15,16 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - text: T3 Code Your bots can send work to your T3 Code threads. Not connected Clawtrate keeps no T3 Code sign-in. The gateway does.
-      - button "Connect T3 Code"
+      - text: T3 Code
+      - button "About T3 Code"
+      - text: Lets your bots send work to your T3 Code threads. Not connected
+      - list:
+        - listitem:
+          - paragraph: T3 Code at code.example.net
+          - button "Change"
+        - listitem:
+          - paragraph: Sign in with your browser
+          - button "Open browser"
   - status
 - navigation "Bots":
   - button "Routines"

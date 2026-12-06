@@ -98,7 +98,7 @@ function world(
         sign: async () => "s",
         reset: vi.fn(async () => {}),
       },
-      onUse: (use) => pills.push(use),
+      onUse: (use) => void pills.push(use),
       version: "0.0.0",
     },
     storage,
@@ -346,6 +346,124 @@ describe("Stop", () => {
     await w.nodes[0]!.computer.snapshot(shot, null);
     expect(w.pills.at(-1)).toEqual({ bot: "Marlow" });
   });
+
+  it("posts the bot's input only once the host's pill is on the screen", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    let up!: (shown: boolean) => void;
+    w.ctx.host.onUse = (use) => {
+      w.pills.push(use);
+      return use ? new Promise<boolean>((resolve) => (up = resolve)) : undefined;
+    };
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    const press = w.nodes[0]!.computer.act(
+      JSON.stringify({
+        action: "left_mouse_down",
+        executionId: USE,
+        x: 100,
+        y: 100,
+        refWidth: 1440,
+        displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+      }),
+      null,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(w.posts).toEqual([]);
+    up(true);
+    await press;
+    expect(w.posts).toHaveLength(1);
+    await w.nodes[0]!.computer.close();
+  });
+
+  it("F-680: waits for the pill naming the bot, though the generic one it replaced closes before either shows", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    const ups: ((shown: boolean) => void)[] = [];
+    w.ctx.host.onUse = (use) => {
+      w.pills.push(use);
+      return use ? new Promise<boolean>((resolve) => void ups.push(resolve)) : undefined;
+    };
+    const shot = JSON.stringify({ executionId: USE });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    const press = w.nodes[0]!.computer.act(
+      JSON.stringify({
+        action: "left_mouse_down",
+        executionId: USE,
+        x: 100,
+        y: 100,
+        refWidth: 1440,
+        displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+      }),
+      null,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    // A later call of the same use is tied to its task, so a pill naming the bot takes the place
+    // of the generic one, and the generic one's window closes while the new one is still loading.
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    expect(w.pills.slice(-2)).toEqual([{ bot: null }, { bot: "Marlow" }]);
+    ups[0]!(false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(w.posts).toEqual([]);
+    ups[1]!(true);
+    await press;
+    expect(w.posts).toHaveLength(1);
+    await w.nodes[0]!.computer.close();
+  });
+
+  it.each([true, false])(
+    "F-680: a pill put up in place of a shown one while the input reads the permissions is waited for too (shows: %s)",
+    async (shows) => {
+      const w = world({ setUp: true });
+      const mac = new ThisMac(w.ctx);
+      await mac.refresh();
+      w.connect();
+      const ups: ((shown: boolean) => void)[] = [];
+      w.ctx.host.onUse = (use) => {
+        w.pills.push(use);
+        return use ? new Promise<boolean>((resolve) => void ups.push(resolve)) : undefined;
+      };
+      const shot = JSON.stringify({ executionId: USE });
+      await w.nodes[0]!.computer.snapshot(shot, null);
+      ups[0]!(true);
+      // The input's own read of the permissions is held, after the generic pill showed.
+      let answer!: () => void;
+      w.hands.status.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => (answer = () => resolve({ ...w.status, desktop: "unlocked" }))),
+      );
+      const press = w.nodes[0]!.computer.act(
+        JSON.stringify({
+          action: "left_mouse_down",
+          executionId: USE,
+          x: 100,
+          y: 100,
+          refWidth: 1440,
+          displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+        }),
+        null,
+      );
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+      await w.nodes[0]!.computer.snapshot(shot, null);
+      expect(w.pills.slice(-2)).toEqual([{ bot: null }, { bot: "Marlow" }]);
+      answer();
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      expect(w.posts).toEqual([]);
+      ups[1]!(shows);
+      if (shows) await press;
+      else
+        await expect(press).rejects.toThrow(
+          /^COMPUTER_REFUSED: this Mac could not show the person its Stop/,
+        );
+      expect(w.posts).toHaveLength(shows ? 1 : 0);
+      await w.nodes[0]!.computer.close();
+    },
+  );
 });
 
 describe("what ties a use to its task", () => {

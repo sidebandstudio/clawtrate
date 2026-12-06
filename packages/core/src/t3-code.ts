@@ -116,9 +116,8 @@ export function t3AddressAway(
   const usable = (text: string | null) => {
     const checked = text === null ? null : t3Address(text);
     if (!checked || "problem" in checked) return null;
-    const url = new URL(checked.url);
-    if (loopbackHost(url.hostname)) return null;
-    return url.pathname === "/" ? `${url.protocol}//${url.host}/mcp` : checked.url;
+    if (loopbackHost(new URL(checked.url).hostname)) return null;
+    return t3McpAddress(checked.url);
   };
   const inferred = gatewayHost === "" ? null : usable(`https://${gatewayHost}/mcp`);
   const own = usable(typed);
@@ -126,6 +125,30 @@ export function t3AddressAway(
   const kept = usable(worked);
   if (kept) return { url: kept, inferred: false, retry: inferred ?? kept };
   return inferred ? { url: inferred, inferred: true, retry: inferred } : null;
+}
+
+/** An address `t3Address` accepted, with no path: T3 Code's page, whose server is at `/mcp`. */
+export function t3McpAddress(url: string): string {
+  const parsed = new URL(url);
+  return parsed.pathname === "/" ? `${parsed.protocol}//${parsed.host}/mcp` : url;
+}
+
+/**
+ * The address a press with nothing typed uses, chosen as the press chooses it: on a gateway known
+ * to be on this computer, Clawtrate's entry, else the address the host offers; on another
+ * computer, `t3AddressAway` with nothing typed, never at loopback. Null when the person has to
+ * give one.
+ */
+export function t3Planned(
+  view: T3CodeView,
+  offered: string | null,
+  here: boolean,
+  gatewayHost: string,
+): string | null {
+  const ours = view.entry === "ours" ? view.url : null;
+  if (here) return ours ?? offered;
+  const worked = ours !== null && view.signedInAt !== null ? ours : null;
+  return t3AddressAway(null, worked, gatewayHost)?.url ?? null;
 }
 
 /** T3 Code's sign-in page, on the origin it was asked at (`McpOAuth.ts`'s authorization endpoint). */

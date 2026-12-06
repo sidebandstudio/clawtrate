@@ -38,16 +38,7 @@ import {
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppState,
   Image,
@@ -58,7 +49,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
 import MARK from "../../assets/logo-mark.png";
 import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
@@ -79,30 +70,15 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
-import { VerticalBarHost } from "../components/VerticalBar.tsx";
+import {
+  ClockRow,
+  ScreenContent,
+  ScreenFrame,
+  useScreenBottomInset,
+} from "../components/ScreenFrame.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const HOST = `iPhone ${APP_VERSION}`;
-
-/** How wide a row level with the system's vertical bar may be and stay clear of it; null: any. */
-const BarClear = createContext<number | null>(null);
-
-/** Rows level with the clock and the connection mark: centred, narrow enough to stay clear. */
-function Level({ children }: { children: ReactNode }) {
-  const clear = useContext(BarClear);
-  return (
-    <View
-      style={{
-        width: "100%",
-        maxWidth: clear ?? undefined,
-        alignSelf: "center",
-        gap: S["space-4"],
-      }}
-    >
-      {children}
-    </View>
-  );
-}
 
 function Column({
   children,
@@ -114,19 +90,13 @@ function Column({
   onAccessibilityEscape?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { height, width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const ensemble = showEnsemble(height);
-  const insets = useSafeAreaInsets();
-  const { bottom } = insets;
-  // These screens put nothing in the system's vertical bar (iPhone Duo folded and wide): they are
-  // laid out on the whole screen, centred on its middle with equal margins, the creatures edge to
-  // edge. Only the rows level with the clock and the connection mark keep clear of it (`Level`).
-  const edge = useContext(VerticalBarHost)?.shape?.verticalBarEdge ?? "none";
-  const bar = edge === "right" ? insets.right : edge === "left" ? insets.left : 0;
-  const other = edge === "right" ? insets.left : edge === "left" ? insets.right : 0;
+  const bottom = useScreenBottomInset();
   return (
-    <SafeAreaView
-      edges={bar > 0 ? ["top"] : ["top", "left", "right"]}
+    <ScreenFrame
+      edgeToEdge
+      bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
@@ -137,11 +107,11 @@ function Column({
           // The form is centred in the space above the creatures, which stand on the bottom edge.
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
-          <View
+          <ScreenContent
             style={{
               flexGrow: 1,
               justifyContent: "center",
-              paddingHorizontal: S["space-4"] + (bar > 0 ? other : 0),
+              paddingHorizontal: S["space-4"],
               paddingVertical: S["space-8"],
             }}
           >
@@ -153,15 +123,13 @@ function Column({
                 gap: S["space-4"],
               }}
             >
-              <BarClear.Provider value={bar > 0 ? width - 2 * bar : null}>
-                {children}
-              </BarClear.Provider>
+              {children}
             </View>
-          </View>
+          </ScreenContent>
           {ensemble && <Ensemble />}
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
 
@@ -225,15 +193,11 @@ function Mark({ named }: { named: boolean }) {
 }
 
 function Brand() {
-  const clear = useContext(BarClear);
   return (
-    <View
+    <ClockRow
       style={{
         alignItems: "center",
         gap: S["space-2"],
-        width: "100%",
-        maxWidth: clear ?? undefined,
-        alignSelf: "center",
       }}
     >
       <Mark named={false} />
@@ -248,7 +212,7 @@ function Brand() {
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {SLOGAN}
       </Txt>
-    </View>
+    </ClockRow>
   );
 }
 
@@ -1211,16 +1175,16 @@ export function Pairing({
   return (
     <Column testID="pairing">
       {onCodeBack && (
-        <Level>
+        <ClockRow style={{ gap: S["space-4"] }}>
           <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />
-        </Level>
+        </ClockRow>
       )}
-      <Level>
+      <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {onCodeBack ? W.waitingStep : W.approveTitle}
         </Txt>
-      </Level>
+      </ClockRow>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {redact(
           onCodeBack
@@ -1345,12 +1309,12 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <Level>
+      <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {W.protocolTitle}
         </Txt>
-      </Level>
+      </ClockRow>
       <Txt
         testID="protocol-lede"
         size={S["text-base"]}

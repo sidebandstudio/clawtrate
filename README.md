@@ -12,7 +12,7 @@ Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use a
 
 ## Install the Mac beta
 
-Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. The built-in **Set up OpenClaw here** installer downloads OpenClaw 2026.11.13 and Node.js 24.22.1, whose archives do not support macOS 13.0 to 13.4, where setup is untested. Download the zip from [clawtrate.dev/download/mac/](https://clawtrate.dev/download/mac/), or install from Terminal:
+Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. The built-in **Set up OpenClaw here** installer downloads OpenClaw 2026.11.13 and Node.js 24.22.1, and needs macOS 13.5 or later. Download the zip from [clawtrate.dev/download/mac/](https://clawtrate.dev/download/mac/), or install from Terminal:
 
 ```bash
 brew install --cask sidebandstudio/tap/clawtrate

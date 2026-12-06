@@ -23,7 +23,7 @@
     - button "Back to providers"
     - heading "Your Claude plan" [level=2]
     - button "Close"
-  - region "Use an existing sign-in":
+  - region "Your Claude plan":
     - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
     - status:
       - paragraph: Claude Code on this Mac isn't signed in.

@@ -16,7 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
@@ -327,13 +327,13 @@ function NewBot({
   return (
     // Keep the React Native root in the window to receive system appearance changes.
     <Modal presentationStyle="overFullScreen" visible animationType="slide" onRequestClose={close}>
-      <SafeAreaView
+      <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal
         style={{ flex: 1, backgroundColor: c.bg }}
       >
         <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-          <View style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
+          <ClockRow style={{ flexDirection: "row", gap: 12, alignItems: "center", padding: 16 }}>
             {onAccount && !foot.busy && canGoBack && (
               <RoundButton label="Back" testID="new-bot-back" onPress={() => changeStep("look")}>
                 <BackIcon color={c.text} />
@@ -347,7 +347,7 @@ function NewBot({
                 <CloseIcon color={c.text} />
               </RoundButton>
             )}
-          </View>
+          </ClockRow>
           <ScrollView
             key={draft.step}
             keyboardShouldPersistTaps="handled"
@@ -555,7 +555,7 @@ function NewBot({
             )}
           </View>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }
