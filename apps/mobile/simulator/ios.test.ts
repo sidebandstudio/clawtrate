@@ -9906,6 +9906,8 @@ describe("the iOS app", () => {
         tap("Reply"),
         waitFor({ id: "reply-bar" }),
         typeInto("composer-field", "Which backup?"),
+        dismissKeyboard,
+        still,
         tap({ id: "send" }),
         waitFor({ id: "reply-quote" }),
         tap({ id: "reply-quote" }),
