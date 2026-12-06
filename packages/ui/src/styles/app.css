@@ -692,6 +692,12 @@ textarea {
   background: var(--danger);
 }
 
+/* OpenClaw updating or restarting as it should: grey, with the pulse. */
+.status-dot[data-status="busy"] {
+  background: var(--text-faint);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
 /* new: a menu. Used for the gateway menu; the conversation components use it
    for the ways to send. */
 .menu {
@@ -1436,6 +1442,11 @@ button.thread-link:hover {
 }
 
 .status-strip[data-tone="warn"] .status-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.status-strip[data-tone="busy"] .status-dot {
+  background: var(--text-faint);
   animation: pulse 1.6s ease-in-out infinite;
 }
 

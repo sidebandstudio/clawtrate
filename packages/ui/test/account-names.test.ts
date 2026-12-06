@@ -4,7 +4,7 @@
 
 import type { GatewayAccount } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { accountName, accountParts, howMade } from "../src/bots/words.ts";
+import { accountName, accountParts, howMade, stateWord } from "../src/bots/words.ts";
 
 const account = (id: string, label: string | null): GatewayAccount => ({
   id,
@@ -64,5 +64,24 @@ describe("how an account was made", () => {
   it("claims nothing of a key whose record doesn't say where it was entered", () => {
     const key = { ...account("openrouter:default", null), type: "api_key", kind: "key" as const };
     expect(howMade({ ...key, made: null })).toBe("An API key");
+  });
+});
+
+describe("an account's state", () => {
+  const DAY = 86_400_000;
+  const token = (status: GatewayAccount["status"], expiresAt: number | null) => ({
+    ...account("github-copilot:github", null),
+    type: "token" as const,
+    status,
+    expiresAt,
+  });
+
+  it("a sign-in that still works says when it expires in plain words; amber only once it has run out", () => {
+    expect(stateWord(token("expiring", 3 * DAY), 0)).toEqual({
+      tone: null,
+      word: "Expires in 3 days",
+    });
+    expect(stateWord(token("expired", 0), DAY)).toEqual({ tone: "danger", word: "Expired" });
+    expect(stateWord(token("missing", null), 0)).toEqual({ tone: "warn", word: "Needs sign-in" });
   });
 });
