@@ -1112,7 +1112,8 @@ describe("the iOS app", () => {
     expect(paired?.scopes).toEqual(["operator.read"]);
   });
 
-  const canUnfold = process.env.CLAWTRATE_IOS_FORM === "duo" && Boolean(foldTool);
+  const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
+  const canUnfold = isDuo && Boolean(foldTool);
   // Capture the same screen on every display that can show it, then return to the cover.
   const shootPostures = async (name: string) => {
     if (!(await shoot())) return;
@@ -1127,6 +1128,24 @@ describe("the iOS app", () => {
     } finally {
       await duoPosture("folded");
     }
+  };
+  // The cover display's keyboard can move the picker after Maestro reads its row.
+  const composerMenuTap = async (label: RegExp, row: { id: string; text: string }) => {
+    if (!isDuo) return tap(row);
+    const point = await until("the result to be inside the visible composer menu", async () => {
+      const boxes = await layout();
+      const list = boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
+      const option = boxes
+        .get(row.id)
+        ?.find(({ text }) => typeof text === "string" && label.test(text));
+      if (!list || !option) return null;
+      const top = Math.max(list.y1, option.y1);
+      const bottom = Math.min(list.y2, option.y2);
+      return bottom > top
+        ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
+        : null;
+    });
+    return tap({ point });
   };
   const openDuoChat = async () => {
     quit();
@@ -6780,22 +6799,10 @@ describe("the iOS app", () => {
               // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
               // target an element's earlier position when the outer display's keyboard moves it.
               await steps(`${name}-${attempt}-find`, [tap(field), still, ...findTask, still]);
-              const point = await until(
-                "the result to be inside the visible mention menu",
-                async () => {
-                  const boxes = await layout();
-                  const list =
-                    boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
-                  const option = boxes.get(row.id)?.find(({ text }) => text === rowLabel);
-                  if (!list || !option) return null;
-                  const top = Math.max(list.y1, option.y1);
-                  const bottom = Math.min(list.y2, option.y2);
-                  return bottom > top
-                    ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
-                    : null;
-                },
-              );
-              await steps(`${name}-${attempt}-choose`, [tap({ point }), ...chosen]);
+              await steps(`${name}-${attempt}-choose`, [
+                await composerMenuTap(new RegExp(`^${lit(rowLabel)}$`), row),
+                ...chosen,
+              ]);
             };
             await chooseTask("first");
             await steps(`${name}-remove`, [tap(remove), waitGone(remove)]);
@@ -6891,22 +6898,28 @@ describe("the iOS app", () => {
         waitFor({ id: "composer-field" }, 120_000),
       ]);
       // "@": the bot by name, put where it was typed.
+      const mention = { id: "composer-menu-row", text: "@Marlow, Bot" };
+      const command = { id: "composer-menu-row", text: "/status, Command.*" };
       await steps("menus-mention", [
         typeInto("composer-field", "Ask @Mar"),
-        waitFor({ id: "composer-menu-row", text: "@Marlow, Bot" }, 30_000),
-        tap({ id: "composer-menu-row", text: "@Marlow, Bot" }),
+        waitFor(mention, 30_000),
+        ...(isDuo ? [still] : []),
+      ]);
+      await steps("menus-choose-mention", [
+        await composerMenuTap(/^@Marlow, Bot$/, mention),
         waitGone({ id: "composer-menu" }, 10_000),
         see({ id: "composer-field", text: "Ask @Marlow ?" }),
       ]);
       // "/": the gateway's commands, tagged; the chosen one a chip, kept with the draft.
       await steps("menus-slash", [
         typeInto("composer-field", "/stat"),
-        waitFor({ id: "composer-menu-row", text: "/status, Command.*" }, 30_000),
+        waitFor(command, 30_000),
         notSee({ id: "jump-to-latest" }),
       ]);
       await shootPostures("composer-slash");
+      if (canUnfold) await steps("menus-slash-folded", [waitFor(command), still]);
       await steps("menus-chip", [
-        tap({ id: "composer-menu-row", text: "/status, Command.*" }),
+        await composerMenuTap(/^\/status, Command/, command),
         waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
         notSee({ id: "composer-menu" }),
         tap({ id: "back", text: "Back to Marlow's tasks" }),
