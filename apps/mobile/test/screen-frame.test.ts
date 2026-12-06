@@ -37,7 +37,14 @@ it.each(["left", "right"] as const)(
     const frame = (rail: boolean, edgeToEdge = false) =>
       createElement(
         VerticalBarHost.Provider,
-        { value: { shape, BarView: () => null } },
+        {
+          value: {
+            shape,
+            // The outer provider can lose its side insets when iOS presents a sheet.
+            insets: { ...shape.safeArea, left: 0, right: 0 },
+            BarView: () => null,
+          },
+        },
         createElement(
           ScreenFrame,
           { rail, edgeToEdge },

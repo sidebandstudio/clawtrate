@@ -42,17 +42,19 @@ export function ScreenFrame({
 }: FrameProps) {
   const host = useContext(VerticalBarHost);
   const shape = host?.shape;
-  const insets = host?.insets ?? shape?.safeArea;
   const edges: Edge[] = [];
   if (top) edges.push("top");
   if (bottom) edges.push("bottom");
   const left = pane !== "detail";
   const right = pane !== "list";
-  const leftInset = left ? (insets?.left ?? 0) : 0;
-  const rightInset = right ? (insets?.right ?? 0) : 0;
+  // A native sheet can change the provider's insets during a posture change.
+  // The window still reports the space held by the system rail.
+  const leftInset = left ? Math.max(host?.insets?.left ?? 0, shape?.safeArea.left ?? 0) : 0;
+  const rightInset = right ? Math.max(host?.insets?.right ?? 0, shape?.safeArea.right ?? 0) : 0;
   const bar = shape?.verticalBarEdge;
+  const onRailEdge = (bar === "left" && left) || (bar === "right" && right);
   const clockInset = bar === "left" ? leftInset : bar === "right" ? rightInset : 0;
-  const useNativeSides = rail || (!edgeToEdge && clockInset === 0 && leftInset === rightInset);
+  const useNativeSides = rail || (!edgeToEdge && !onRailEdge && leftInset === rightInset);
   const margin = useNativeSides
     ? 0
     : Math.max(bar === "left" ? 0 : leftInset, bar === "right" ? 0 : rightInset);

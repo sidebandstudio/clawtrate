@@ -197,9 +197,8 @@ export function GatewaysPage({
               },
             );
           };
-          return (
+          const row = (
             <SwipeRow
-              key={url}
               open={!busy && swiped === url}
               onOpenChange={(open) => setSwiped(open ? url : null)}
               actions={[
@@ -259,18 +258,25 @@ export function GatewaysPage({
               </Pressable>
             </SwipeRow>
           );
+          return (
+            <ClockRow key={url} clear={index === 0}>
+              {row}
+            </ClockRow>
+          );
         })}
         {entries.length >= MAX_GATEWAYS ? (
           <Txt color="text-muted">{GATEWAY_LIMIT}</Txt>
         ) : (
-          <Button
-            label="Add gateway"
-            variant="primary"
-            large
-            disabled={busy || problem === "load"}
-            onPress={onAdd}
-            testID="add-gateway"
-          />
+          <ClockRow clear={entries.length === 0}>
+            <Button
+              label="Add gateway"
+              variant="primary"
+              large
+              disabled={busy || problem === "load"}
+              onPress={onAdd}
+              testID="add-gateway"
+            />
+          </ClockRow>
         )}
       </ScrollView>
       {editor && (
