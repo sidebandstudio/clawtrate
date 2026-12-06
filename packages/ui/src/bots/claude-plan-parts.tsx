@@ -275,12 +275,7 @@ export function SignedOutNote({
         )}
         {phase === "unfinished" && (
           <>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={checkAgain}
-            >
+            <button type="button" className="button" data-size="sm" onClick={checkAgain}>
               {W.checkAgain}
             </button>
             {link}

@@ -120,13 +120,7 @@ export function ClaudePlan({
   };
 
   const again = (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-plan-focus=""
-      onClick={checkAgain}
-    >
+    <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
