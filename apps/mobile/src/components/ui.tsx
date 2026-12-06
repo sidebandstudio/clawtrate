@@ -136,7 +136,7 @@ export function Button({
     : variant === "primary"
       ? c["bg-inverse"]
       : variant === "default"
-        ? c["bg-bubble"]
+        ? c["button-fill"]
         : "transparent";
   const text: ColorToken = disabled
     ? "text-faint"
