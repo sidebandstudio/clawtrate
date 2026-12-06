@@ -195,6 +195,7 @@ export function Routines({
       {list.empty && <Txt>No routines yet</Txt>}
       {list.rows.map((row) => {
         const words = routineRow(row, now, redact, redactExcerpt);
+        const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
           <Row
             key={row.id}
@@ -202,10 +203,13 @@ export function Routines({
             spoken={words.spoken}
             onPress={() => onRoutine(row.id)}
           >
-            <Txt weight="medium">{words.title}</Txt>
+            <Txt weight="strong">{words.title}</Txt>
             <Txt color="text-muted">{words.schedule}</Txt>
-            <Txt color={words.status ? "text-faint" : "text-muted"}>
-              {words.status ?? (row.nextRunAt === null ? words.next : `Next ${words.next}`)}
+            <Txt
+              size={hasNextTime ? S["text-xs"] : S["text-base"]}
+              color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+            >
+              {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
             </Txt>
           </Row>
         );

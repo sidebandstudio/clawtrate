@@ -141,6 +141,7 @@ import type { RequestRecord } from "../../../tools/dev-gateway/src/scripted-acco
 import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
+import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -6521,6 +6522,172 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-649: task picker: on iPhone, choose a task with @, remove it, then send it as a chip", async () => {
+    const conversation = await gatewayTask("pip", "Task links");
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    const destinations = [conversation.key];
+    onTestFinished(async () => {
+      await front.close();
+      await Promise.all(
+        destinations.map((key) =>
+          gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {}),
+        ),
+      );
+    });
+    const field = { id: "composer-field" };
+    const recipient = { id: `task-${lit(conversation.key)}` };
+    const { deviceId: gatewayId } = await gatewayCall<{ deviceId: string }>(
+      "gateway.identity.get",
+      {},
+    );
+    await pairWritingPhone(front.url);
+    await steps("open-task-link-composer", [
+      waitFor({ id: "home" }, 120_000),
+      ...openBotTasks("pip"),
+      waitFor(recipient),
+      tap(recipient),
+      waitFor(field),
+    ]);
+    const cases = [
+      { posture: "folded", titles: ["Cedar", "Maple"] },
+      { posture: "upright", titles: ["Birch", "Alder"] },
+      { posture: "wide", titles: ["Aspen", "Willow"] },
+    ] as const;
+    const shootDraft = async (name: string) => {
+      if (!canUnfold) return shoot(name);
+      if (!(await shoot())) return;
+      try {
+        for (const appearance of ["light", "dark"] as const) {
+          simctlOnce(["ui", env.device, "appearance", appearance]);
+          // The Duo can still have the old frame on screen after changing appearance.
+          await until(`the draft to draw in ${appearance}`, async () => {
+            const [red] = screen(390)(12, 36);
+            return red !== undefined && red < 128 === (appearance === "dark");
+          });
+          await shoot(name, appearance);
+        }
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    };
+    try {
+      for (const { posture, titles } of canUnfold ? cases : cases.slice(0, 1)) {
+        if (canUnfold) await duoPosture("folded");
+        for (const [size, query] of [
+          ["default", titles[0]],
+          ["ax5", titles[1]],
+        ] as const) {
+          textSize(size === "default" ? "large" : "accessibility-extra-extra-extra-large");
+          const task = await gatewayTask("marlow", query);
+          destinations.push(task.key);
+          const rowLabel = `${task.title}, Task, Marlow`;
+          const row = { id: "composer-menu-row", text: lit(rowLabel) };
+          const remove = {
+            id: "composer-task-remove",
+            text: lit(`Remove task, ${task.title}`),
+          };
+          const sent = {
+            id: "thread-link-open",
+            text: lit(task.title),
+            childOf: { id: "turn-user" },
+          };
+          const words = "Use this task";
+          const findTask = [
+            typeInto(field.id, `${words} @${query}`),
+            waitFor(row, 60_000),
+            ...(size === "ax5" ? [still] : []),
+          ];
+          const chosen = [waitFor(remove), see({ ...field, text: `${lit(words)} ?` })];
+          const name = `task-picker-${posture}-${size}`;
+          if (process.env.CLAWTRATE_IOS_FORM === "duo") {
+            const chooseTask = async (attempt: string) => {
+              // Wait for the Duo keyboard to settle before reading the picker bounds. Maestro can
+              // target an element's earlier position when the outer display's keyboard moves it.
+              await steps(`${name}-${attempt}-find`, [tap(field), still, ...findTask, still]);
+              const point = await until(
+                "the result to be inside the visible mention menu",
+                async () => {
+                  const boxes = await layout();
+                  const list =
+                    boxes.get("composer-menu-list")?.[0] ?? boxes.get("composer-menu")?.[0];
+                  const option = boxes.get(row.id)?.find(({ text }) => text === rowLabel);
+                  if (!list || !option) return null;
+                  const top = Math.max(list.y1, option.y1);
+                  const bottom = Math.min(list.y2, option.y2);
+                  return bottom > top
+                    ? `${Math.round((option.x1 + option.x2) / 2)},${Math.round((top + bottom) / 2)}`
+                    : null;
+                },
+              );
+              await steps(`${name}-${attempt}-choose`, [tap({ point }), ...chosen]);
+            };
+            await chooseTask("first");
+            await steps(`${name}-remove`, [tap(remove), waitGone(remove)]);
+            await chooseTask("again");
+          } else {
+            const chooseTask = [...findTask, tap(row), ...chosen];
+            await steps(`${name}-remove-and-add`, [
+              ...chooseTask,
+              tap(remove),
+              waitGone(remove),
+              ...chooseTask,
+            ]);
+          }
+          if (posture === "folded") {
+            await shootDraft(`${name}-draft`);
+          } else {
+            // Maestro addresses the outer display's bounds. Capture the live draft on the
+            // inner display, then fold again to verify the chip and send.
+            if (posture === "wide" && size === "ax5")
+              await steps(`${name}-dismiss-keyboard`, [
+                { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
+                still,
+              ]);
+            await duoPosture(posture);
+            try {
+              await shootDraft(`${name}-draft`);
+            } finally {
+              await duoPosture("folded");
+            }
+          }
+          await steps(`${name}-send`, [
+            waitFor(remove),
+            tap({ id: "send" }),
+            waitGone(remove),
+            waitGone({ id: "outgoing" }, 90_000),
+          ]);
+          const expected = `${words}\n\n${taskLinkMarkdown(task, gatewayId)}`;
+          await until("the selected task went after the words", async () => {
+            const history = await gatewayCall<{
+              messages?: Array<{ role?: string; content: unknown }>;
+            }>("chat.history", { sessionKey: conversation.key, limit: 16 });
+            return history.messages?.some(
+              (message) => message.role === "user" && contentText(message.content) === expected,
+            );
+          });
+          // At large text sizes the bot's reply can fill the visible transcript above the
+          // keyboard. Put the keyboard away and scroll back to the user's message if needed.
+          await steps(`${name}-sent-chip`, [
+            {
+              runFlow: {
+                when: { notVisible: sent },
+                commands: [
+                  { swipe: { from: { id: "transcript" }, direction: "DOWN" } },
+                  still,
+                  { runFlow: { when: { notVisible: sent }, commands: [scrollTo(sent, "UP")] } },
+                ],
+              },
+            },
+            waitFor(sent, 90_000),
+          ]);
+        }
+      }
+    } finally {
+      textSize("large");
+      if (canUnfold) await duoPosture("folded");
+    }
+  });
+
   it("F-070 F-071: on iPhone, paired with write, @ in a task's composer lists the bots and puts the chosen name where it was typed, and / at its start lists the gateway's commands, tagged, the chosen one a chip that stays with the draft", async () => {
     const { key } = await gatewayTask("marlow", "Menus check");
     let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
@@ -9616,6 +9783,111 @@ describe("the iOS app", () => {
     } finally {
       for (const each of [key, there.key])
         await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
+    }
+  });
+
+  it("F-675: try sample bots, send one message offline and return to the welcome screen", async () => {
+    const entry = { id: "try-sample-bots", text: "Try sample bots" };
+    const hint = lit("Made-up bots to look around with. No gateway needed.");
+    const sent = "Could you check the fan?";
+    const dismissKeyboard = {
+      swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
+    };
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const take = async (name: string) => {
+      if (!pictures) return;
+      await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(1200);
+            await shoot(`sample-${name}-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+    };
+    try {
+      if (canUnfold) await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      quit();
+      const connections = proxy.connections;
+      launch({ fresh: true, devGateway: gateway });
+      await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
+      await take("welcome");
+      if (pictures && !duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
+        await shoot("sample-welcome-iphone-ax5", "dark");
+        textSize("large");
+      }
+      await steps("sample-home", [
+        tap(entry),
+        waitFor({ id: "home" }),
+        see(lit("Sample bots. Nothing here is real.")),
+        see({ id: "leave-sample-bots", text: "Connect your gateway" }),
+        see({ id: "bot-otto" }),
+        see({ id: "bot-marlow" }),
+        see({ id: "bot-pip" }),
+        notSee({ id: "new-bot-open" }),
+      ]);
+      await take("home");
+      await steps("sample-send", [
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        typeInto("composer-field", sent),
+        // Dragging the transcript also closes the system's text editing menu.
+        dismissKeyboard,
+        still,
+        tap({ id: "send" }),
+        waitGone({ id: "send" }),
+        dismissKeyboard,
+        still,
+        waitFor(lit(SAMPLE_REPLY)),
+        see(lit(sent)),
+      ]);
+      // Maestro can report the same text on both the bubble and its child.
+      // The chat started with one bot bubble and a send should add just one.
+      expect((await layout()).get("turn-bot")).toHaveLength(2);
+      await take("chat");
+      await steps("sample-settings", [
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        ...openSettings,
+        see({ id: "gateway-details-open", text: "Sample bots" }),
+        notSee({ id: "disconnect" }),
+        notSee({ id: "t3-code-row" }),
+      ]);
+      await take("settings");
+      await steps("sample-usage", [
+        tap({ id: "usage-open" }),
+        waitFor(lit("This gateway doesn't report usage.")),
+      ]);
+      launch({ devGateway: gateway });
+      await steps("sample-relaunch-and-leave", [
+        waitFor(entry),
+        notSee({ id: "home" }),
+        notSee({ id: "connect-gateways" }),
+        tap(entry),
+        waitFor({ id: "home" }),
+        tap({ id: "bot-otto" }),
+        waitFor({ id: "composer-field" }),
+        notSee(lit(sent)),
+        notSee(lit(SAMPLE_REPLY)),
+        tap({ id: "back", text: "Back to bots" }),
+        waitFor({ id: "home" }),
+        tap({ id: "leave-sample-bots" }),
+        waitFor(entry),
+        notSee({ id: "connect-gateways" }),
+      ]);
+      expect(proxy.connections).toBe(connections);
+      expect(containerHits([sent])).toEqual([0]);
+    } finally {
+      textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }
   });
 });

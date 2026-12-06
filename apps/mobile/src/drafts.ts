@@ -21,6 +21,8 @@
 // front (`bodyOf`); a send refused, or held when iOS ended the app, comes back first in the field
 // with its own chip, in the same store change that stops holding it, and a chip chosen meanwhile
 // becomes its text after them (`returnedDraft`), so the send pressed first goes as it was.
+// Linked tasks live alongside the words as ordered keys. A send holds only the keys it included,
+// and brings those keys back with its words if it is refused or interrupted.
 // The reply each send was pressed with is kept with it in memory only, while it is held, so Edit
 // puts back exactly what Send was pressed with (`pressed`).
 // The kept drafts are one stored item, written again after each change, one write at a time, so
@@ -35,6 +37,7 @@ import { sentText } from "../../../packages/ui/src/menu-rows.ts";
 export const DRAFTS_KEY = "drafts";
 /** Drafts kept at most: past this, the oldest gives way. */
 export const MAX_DRAFTS = 50;
+const NO_TASKS: readonly string[] = [];
 
 /** The words a message sends: its chip's text in front (`sentText`), or the words as typed. */
 export const bodyOf = (chip: MenuRow | null, words: string) =>
@@ -62,6 +65,8 @@ export function returnedDraft(
 
 /** Words handed to core, kept until the gateway accepts what they became. */
 export type Held = {
+  /** The task keys handed to core, with the body used to find a new task's creation. */
+  linked(keys: readonly string[], body: string): void;
   /** They became this message of this task. */
   sent(task: string, id: string): void;
   /** Nothing went: they are no longer kept here, and the draft's line about lost files is back. */
@@ -85,13 +90,21 @@ export type Held = {
 };
 
 /** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
-export type Pressed = { words: string; chip: MenuRow | null; quote: ReplyTarget | null };
+export type Pressed = {
+  words: string;
+  chip: MenuRow | null;
+  quote: ReplyTarget | null;
+  taskKeys?: readonly string[];
+};
 
 export type Drafts = {
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
-  set(key: string, text: string, chip?: MenuRow | null): void;
+  set(key: string, text: string, chip?: MenuRow | null, taskKeys?: readonly string[]): void;
+  /** Task keys in the order they were added, kept with the draft's words. */
+  taskKeys(key: string): readonly string[];
+  removeTask(key: string, task: string): void;
   /** The skill or command chosen from "/" for a draft, sent in front of its words; or null. */
   chip(key: string): MenuRow | null;
   /** Choose a draft's chip, or take it away. A gateway not named yet keeps none. */
@@ -177,11 +190,12 @@ const words = (value: unknown): value is string => typeof value === "string" && 
 
 type Kept = {
   drafts: Array<[string, string]>;
-  /** The draft's key, the words, the number of files sent with them, and their chip. */
-  held: Array<[string, string, number, MenuRow | null]>;
+  /** The draft's key, words, file count, command chip and the task keys sent. */
+  held: Array<[string, string, number, MenuRow | null, string[]]>;
   returned: string[];
   lost: string[];
   chips: Array<[string, MenuRow]>;
+  taskKeys: Array<[string, string[]]>;
 };
 /** The kinds a chip is: "/" rows. A mention is words. */
 const CHIP_KINDS: ReadonlySet<unknown> = new Set(["your-skill", "team-skill", "skill", "command"]);
@@ -198,6 +212,8 @@ function chipOf(value: unknown): MenuRow | null {
 }
 const fileCount = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+const keysOf = (value: unknown): string[] =>
+  Array.isArray(value) ? [...new Set(value.filter(words))] : [];
 
 function parse(value: string | null): Kept {
   try {
@@ -211,8 +227,10 @@ function parse(value: string | null): Kept {
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
         if (!Array.isArray(each) || !words(each[0])) return [];
         const chip = chipOf(each[3]);
-        return words(each[1]) || (each[1] === "" && (fileCount(each[2]) > 0 || chip))
-          ? [[each[0], each[1], fileCount(each[2]), chip]]
+        const taskKeys = keysOf(each[4]);
+        return words(each[1]) ||
+          (each[1] === "" && (fileCount(each[2]) > 0 || chip || taskKeys.length))
+          ? [[each[0], each[1], fileCount(each[2]), chip, taskKeys]]
           : [];
       }),
       returned: (Array.isArray(kept.returned) ? kept.returned : []).filter(words),
@@ -223,9 +241,15 @@ function parse(value: string | null): Kept {
           return chip ? [[key, chip]] : [];
         },
       ),
+      taskKeys: Object.entries(record(kept.taskKeys) ? kept.taskKeys : {}).flatMap(
+        ([key, value]): Kept["taskKeys"] => {
+          const keys = keysOf(value);
+          return named(key) && keys.length > 0 ? [[key, keys]] : [];
+        },
+      ),
     };
   } catch {
-    return { drafts: [], held: [], returned: [], lost: [], chips: [] };
+    return { drafts: [], held: [], returned: [], lost: [], chips: [], taskKeys: [] };
   }
 }
 
@@ -233,6 +257,9 @@ type Holding = {
   key: string;
   target: number | null;
   text: string;
+  /** The exact sent body for matching a creation. In memory only. */
+  body: string;
+  taskKeys: readonly string[];
   /** The skill or command sent in front of them. */
   chip: MenuRow | null;
   /** A new task's bot, until the creation is known. */
@@ -263,10 +290,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   const lost = new Set<string>();
   /** Each named gateway's drafts' chips. */
   const chips = new Map<string, MenuRow>();
+  const tasks = new Map<string, readonly string[]>();
+  const getTaskKeys = (key: string) => tasks.get(key) ?? NO_TASKS;
   /** Named drafts by key, the oldest change first: words and chip are kept and give way as one. */
   const order = new Set<string>();
   /** Chips chosen or taken away before the kept drafts were read: these win over what was kept. */
   const earlyChips = new Map<string, MenuRow | null>();
+  const earlyTasks = new Map<string, readonly string[]>();
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
@@ -309,20 +339,23 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     // Held words whose gateway hasn't named itself go once it has, under its name.
     const holding = held.filter((each) => !each.key.startsWith(LOCAL));
     const done =
-      drafts.size > 0 || chips.size > 0 || holding.length > 0 || lost.size > 0
+      order.size > 0 || holding.length > 0 || lost.size > 0
         ? store.set(
             DRAFTS_KEY,
             JSON.stringify({
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...order].map((key) => [key, drafts.get(key) ?? ""])),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
+              ...(tasks.size > 0 ? { taskKeys: Object.fromEntries(tasks) } : {}),
               // How many files went with them, never the files: those aren't kept.
               held: holding.map((each) =>
-                each.chip
-                  ? [each.key, each.text, each.files, each.chip]
-                  : each.files > 0
-                    ? [each.key, each.text, each.files]
-                    : [each.key, each.text],
+                each.taskKeys.length > 0
+                  ? [each.key, each.text, each.files, each.chip, each.taskKeys]
+                  : each.chip
+                    ? [each.key, each.text, each.files, each.chip]
+                    : each.files > 0
+                      ? [each.key, each.text, each.files]
+                      : [each.key, each.text],
               ),
               returned: [...returned],
               ...(lost.size > 0 ? { lost: [...lost] } : {}),
@@ -347,7 +380,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
    */
   const touch = (key: string) => {
     order.delete(key);
-    if (drafts.has(key) || chips.has(key)) order.add(key);
+    if (drafts.has(key) || chips.has(key) || tasks.has(key)) order.add(key);
     else returned.delete(key);
     const gateway = gatewayOf(key);
     const scoped = [...order].filter((each) => gatewayOf(each) === gateway);
@@ -355,6 +388,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       order.delete(oldest);
       drafts.delete(oldest);
       chips.delete(oldest);
+      tasks.delete(oldest);
       returned.delete(oldest);
     }
   };
@@ -389,6 +423,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     }
     putChip(key, chip);
   };
+  const putTasks = (key: string, keys: readonly string[]) => {
+    if (!named(key)) return;
+    if (keys.length > 0) tasks.set(key, keys);
+    else tasks.delete(key);
+    touch(key);
+  };
+  const assignTasks = (key: string, keys: readonly string[]) => {
+    if (!read) {
+      earlyTasks.set(key, keys);
+      touchEarly(key);
+    }
+    putTasks(key, keys);
+  };
   /** At most `MAX_DRAFTS` of them, the oldest giving way. */
   const loseFiles = (key: string) => {
     lost.delete(key);
@@ -412,6 +459,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       // The chips first, then every draft in the order kept, before the bound applies: a chip
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
       for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
+      for (const [key, keys] of kept.taskKeys) if (!earlyTasks.has(key)) tasks.set(key, keys);
       for (const [key, text] of kept.drafts) put(key, text);
       for (const [key] of kept.chips) if (chips.has(key) && !order.has(key)) touch(key);
       for (const key of kept.returned) if (order.has(key)) returned.add(key);
@@ -425,22 +473,32 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
           if (text === "") lost.delete(key);
         }
         if (earlyChips.has(key)) putChip(key, earlyChips.get(key) ?? null);
+        const keys = earlyTasks.get(key);
+        if (keys) putTasks(key, keys);
       }
       earlyOrder.clear();
       earlyChips.clear();
+      earlyTasks.clear();
       // Sent before iOS ended the app and not known to have gone: back ahead of the draft, in
       // the order they were sent, the first with its chip (`returnedDraft`), and their files
       // said to be gone.
-      const back = new Map<string, Array<{ words: string; chip: MenuRow | null }>>();
+      const back = new Map<
+        string,
+        Array<{ words: string; chip: MenuRow | null; taskKeys: string[] }>
+      >();
       // Each one, the same words sent twice included: equal words aren't the same send.
-      for (const [key, text, files, chip] of kept.held) {
+      for (const [key, text, files, chip, taskKeys] of kept.held) {
         if (files > 0) loseFiles(key);
-        if (text !== "" || chip) back.set(key, [...(back.get(key) ?? []), { words: text, chip }]);
+        if (text !== "" || chip || taskKeys.length > 0)
+          back.set(key, [...(back.get(key) ?? []), { words: text, chip, taskKeys }]);
       }
       for (const [key, sends] of back) {
         const draft = returnedDraft({ text: get(key), chip: chips.get(key) ?? null }, sends);
         put(key, draft.text);
         putChip(key, draft.chip);
+        putTasks(key, [
+          ...new Set([...sends.flatMap((each) => each.taskKeys), ...getTaskKeys(key)]),
+        ]);
         returned.add(key);
       }
       early.clear();
@@ -463,6 +521,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
     assign(key, draft.text);
     assignChip(key, draft.chip);
+    if (each.taskKeys.length > 0)
+      assignTasks(key, [...new Set([...each.taskKeys, ...getTaskKeys(key)])]);
   };
 
   /** Who the gateway is, and what became of each send. */
@@ -507,10 +567,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         // A new task's first message: the creation core made of it, by core's own match.
         each.id =
           creations.find(
-            (c) =>
-              c.botId === each.bot &&
-              c.text === bodyOf(each.chip, each.text).trim() &&
-              c.label === null,
+            (c) => c.botId === each.bot && c.text === each.body.trim() && c.label === null,
           )?.id ?? null;
       }
       if (each.id === null) return true;
@@ -559,8 +616,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
 
   return {
     get,
-    set: (key, text, chip) => {
-      if (get(key) === text && read && chip === undefined) return;
+    set: (key, text, chip, taskKeys) => {
+      if (get(key) === text && read && chip === undefined && taskKeys === undefined) return;
       // Emptied: the line about files that weren't kept goes with the words it was about.
       if (text === "") {
         lost.delete(key);
@@ -568,10 +625,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       }
       assign(key, text);
       if (chip !== undefined) assignChip(key, chip);
+      if (taskKeys !== undefined) assignTasks(key, taskKeys);
       if (!key.startsWith(LOCAL)) void write();
       notify();
     },
     chip: (key) => chips.get(key) ?? null,
+    taskKeys: getTaskKeys,
+    removeTask: (key, task) => {
+      if (!getTaskKeys(key).includes(task)) return;
+      assignTasks(
+        key,
+        getTaskKeys(key).filter((each) => each !== task),
+      );
+      void write();
+      notify();
+    },
     setChip: (key, chip) => {
       if (key.startsWith(LOCAL) || (chip === null && !chips.has(key))) return;
       assignChip(key, chip);
@@ -590,7 +658,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     returned: (key) => returned.has(key),
     pressed: (id) => {
       const each = held.find((one) => one.id === id);
-      return each ? { words: each.text, chip: each.chip, quote: each.quote } : null;
+      if (!each) return null;
+      return {
+        words: each.text,
+        chip: each.chip,
+        quote: each.quote,
+        ...(each.taskKeys.length > 0 ? { taskKeys: each.taskKeys } : {}),
+      };
     },
     lostFiles: (key) => lost.has(key),
     hold: (key, text, bot, files = 0, chip = null, quote = null) => {
@@ -598,6 +672,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
         key,
         target: state?.get().connection.target ?? null,
         text,
+        body: bodyOf(chip, text),
+        taskKeys: NO_TASKS,
         chip,
         bot: bot ?? null,
         id: null,
@@ -618,6 +694,17 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       void write();
       notify();
       return {
+        linked: (keys, body) => {
+          if (each.ended || keys.length === 0) return;
+          each.taskKeys = keys;
+          each.body = body;
+          assignTasks(
+            key,
+            getTaskKeys(key).filter((task) => !keys.includes(task)),
+          );
+          void write();
+          notify();
+        },
         sent: (task, id) => {
           each.task = task;
           each.id = id;
@@ -646,6 +733,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       clears += 1;
       assign(key, "");
       assignChip(key, null);
+      assignTasks(key, NO_TASKS);
       lost.delete(key);
       held = held.filter((each) => {
         if (each.key === key) each.ended = true;
@@ -660,7 +748,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       await reload();
       clears += 1;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
-      for (const keys of [drafts, chips, returned, lost, order]) {
+      for (const keys of [drafts, chips, tasks, returned, lost, order]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
       held = held.filter((each) => {
@@ -682,6 +770,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       earlyOrder.clear();
       chips.clear();
       earlyChips.clear();
+      tasks.clear();
+      earlyTasks.clear();
       order.clear();
       for (const each of held) each.ended = true;
       held = [];
