@@ -114,6 +114,12 @@ export type AccountParams = {
   accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
+  /** `none`: a code the gateway shows comes with no page address. */
+  signinurl: string | null;
+  /** The label the gateway gives the account a sign-in adds, if any. */
+  newlabel: string | null;
+  /** The gateway also offers a Claude sign-in in the browser, with a code pasted back. */
+  claudepaste: boolean;
   saved: boolean;
   kept: boolean;
   create: string | null;
@@ -226,6 +232,9 @@ export function accountParams(params: URLSearchParams): AccountParams {
         : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
+    signinurl: params.get("signinurl"),
+    newlabel: params.get("newlabel"),
+    claudepaste: params.get("claudepaste") === "1",
     saved: params.get("saved") === "1",
     kept: params.get("kept") === "1",
     create: params.get("create"),
@@ -339,6 +348,9 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   accounts: "ready",
   lock: null,
   signin: null,
+  signinurl: null,
+  newlabel: null,
+  claudepaste: false,
   saved: false,
   kept: false,
   create: null,
@@ -719,6 +731,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         flow: "paste",
         billing: signInBilling("openrouter", "openrouter/openrouter-oauth"),
       },
+      // claudepaste=1: a Claude sign-in in the browser, under the tile that also takes a key.
+      ...(params.claudepaste
+        ? [
+            {
+              id: "anthropic/claude-browser",
+              provider: "anthropic",
+              providerLabel: null,
+              label: "Claude in the browser",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              billing: null,
+            },
+          ]
+        : []),
       // A Claude plan's setup token, through the gateway's setup sign-in.
       ...(params.plan
         ? [
@@ -1703,7 +1730,8 @@ export function accountCommand(
             type: "progress",
             title: null,
             message: null,
-            url: "https://sign-in.example/device",
+            // signinurl=none: the gateway shows the code with no page address.
+            url: params.signinurl === "none" ? null : "https://sign-in.example/device",
             code: "QK4F-7PZD",
             expiresInMinutes: 15,
             placeholder: null,
@@ -1727,6 +1755,13 @@ export function accountCommand(
             sensitive: false,
           },
         });
+        return Promise.resolve();
+      }
+      // Longer than core lets an answer be: refused before anything is sent, as core refuses it.
+      if (command.value.length > 8192) return Promise.reject(new Error("That can't be sent."));
+      // signin=reask: the gateway refuses a pasted code and asks for it again, on a new step.
+      if (params.signin === "reask" && current?.step?.sensitive && current.flow === "paste") {
+        signIn({ stage: "entering", error: "refused", step: { ...current.step } });
         return Promise.resolve();
       }
       // A plan's setup token: one too short is refused on the same step; one taken connects the
@@ -2597,7 +2632,7 @@ export function accountCommand(
             ...a.accounts,
             account(
               id,
-              null,
+              params.newlabel,
               current.flow === "key" ? "api_key" : "oauth",
               "subscription",
               params.kept ? { keptBy: current.forBot } : {},

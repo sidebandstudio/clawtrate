@@ -38,7 +38,11 @@
 
 import {
   isStopNow,
+  parseThreadLinkMarkdown,
   sameStamp,
+  threadMentionRows,
+  THREAD_LINK_WORDS,
+  withThreadLinks,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
@@ -47,6 +51,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -67,7 +72,14 @@ import {
 } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
-import { chosenText, MENU_WORDS, menuAt } from "../../../../packages/ui/src/menu-rows.ts";
+import {
+  chosenText,
+  leadingCommand,
+  MENU_WORDS,
+  menuAt,
+  TASK_COMMAND_REFUSED,
+  tasksRefusal,
+} from "../../../../packages/ui/src/menu-rows.ts";
 import {
   COMPOSER_WORDS as W,
   composerView,
@@ -97,10 +109,12 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
 import { bodyOf, named } from "../drafts.ts";
+import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { DraftTaskChip } from "./ThreadLink.tsx";
 import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -165,6 +179,9 @@ const say = (words: string) =>
 
 const FIELD_VERTICAL_PADDING = 10;
 
+/** Why a message with tasks waits: their links are made from the connected gateway's list. */
+export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
+
 export function Composer({
   bot,
   taskKey,
@@ -180,7 +197,7 @@ export function Composer({
   quote = null,
   focusAt = 0,
   outside,
-  replyHeight = 0,
+  replyPreview,
   fieldLines,
   onSent,
   onCreated,
@@ -219,12 +236,13 @@ export function Composer({
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
   outside?: Outside;
-  /** How tall the reply bar over the composer is: the "/" and "@" menus leave it room. */
-  replyHeight?: number;
+  /** The reply bar in the attachments area above the field. */
+  replyPreview?: ReactNode;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
 }) {
   const { client, send, redact, readOn, drafts, attached, sample } = useRuntime();
+  const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
   const field = useRef<ComponentRef<typeof TextInput>>(null);
@@ -236,6 +254,7 @@ export function Composer({
   const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
   const chip = useSyncExternalStore(drafts.subscribe, () => drafts.chip(draftKey));
+  const taskKeys = useSyncExternalStore(drafts.subscribe, () => drafts.taskKeys(draftKey));
   // As the screen and VoiceOver have it (`scrubbedRow`).
   const skill = useComposerSkill(taskKey, draftKey, opened, connection);
   const visibleChip = chip ?? skill.pendingChip;
@@ -256,6 +275,7 @@ export function Composer({
     quote: ReplyTarget | null;
     files: readonly Chip[];
     chip: MenuRow | null;
+    taskKeys: readonly string[];
     stopNow: boolean;
     as: SendAs;
   };
@@ -281,15 +301,21 @@ export function Composer({
     opened.gatewayId !== null &&
     readOn(transcript.items).gatewayId === opened.gatewayId;
   // The files chosen for this draft, against the gateway's limits; a new task takes none.
+  const previewBody = withThreadLinks(
+    bodyOf(chip, text),
+    taskKeys.length > 0 ? client.linkTasks(taskKeys) : [],
+  );
   const attach = useAttach(
     draftKey,
-    { taskKey, text: bodyOf(chip, text), steer: view.mode === "steer", replyToId: replyTo },
+    { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
   );
-  // How tall the attached files are, while any show: the "/" and "@" menus leave them room.
-  const [filesHeight, setFilesHeight] = useState(0);
-  const filesShown = attach.view.rows.length > 0 || attach.line !== null;
-  const hasContent = text.trim() !== "" || attach.count > 0 || visibleChip !== null;
+  // How tall the attachments area is: the "/" and "@" menus leave it room.
+  const [attachmentsHeight, setAttachmentsHeight] = useState(0);
+  const attachmentsShown =
+    !!replyPreview || attach.view.rows.length > 0 || attach.line !== null || taskKeys.length > 0;
+  const hasContent =
+    text.trim() !== "" || attach.count > 0 || visibleChip !== null || taskKeys.length > 0;
   // Files go only into a named gateway's draft: one named later doesn't take them along.
   const attaches = !sample && taskKey !== null && named(draftKey);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
@@ -346,6 +372,20 @@ export function Composer({
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
   const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const slashRows = at?.trigger === "/" ? menu.rows : null;
+  const menuRows =
+    menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
+      ? [
+          ...menu.rows,
+          ...threadMentionRows(
+            links.tasks,
+            links.gatewayId,
+            taskKey ?? "",
+            (id) => links.bots.find((bot) => bot.id === id)?.name ?? null,
+            redact,
+          ),
+        ]
+      : menu.rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
   // Where the caret goes once the field shows the text a choice set.
   const caretAt = useRef<number | null>(null);
@@ -362,7 +402,26 @@ export function Composer({
     const chosen = chosenText(text, at, caret, row);
     const next = chosen.caret ?? 0;
     // The words and the chip in one store change.
-    drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
+    if (row.kind === "thread") {
+      const task = parseThreadLinkMarkdown(row.insert)?.link;
+      if (
+        !task ||
+        task.gateway !== opened.gatewayId ||
+        !links?.tasks.some(({ key }) => key === task.key) ||
+        !sameStamp(opened, client.store.get().connection) ||
+        !client.linkTasks([task.key]).some(({ link }) => link.gateway === task.gateway)
+      )
+        return;
+      const keys = drafts.taskKeys(draftKey);
+      drafts.set(
+        draftKey,
+        chosen.text,
+        undefined,
+        keys.includes(task.key) ? keys : [...keys, task.key],
+      );
+    } else {
+      drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
+    }
     setSelection({ start: next, end: next });
     caretAt.current = next;
     say(MENU_WORDS.added(row));
@@ -436,17 +495,29 @@ export function Composer({
     !replyTo &&
     attach.count === 0 &&
     chip === null &&
+    taskKeys.length === 0 &&
     !!currentRun(transcript) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
+  const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
   const sendReason = skill.pendingChip
     ? "Waiting for the gateway to confirm the skill change."
-    : attach.view.sendReason;
+    : (commandRefusal ?? attach.view.sendReason);
   const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
     if (wait !== null) {
-      setAsked({ key: draftKey, text, replyTo, quote, files: attach.chips, chip, stopNow, as });
+      setAsked({
+        key: draftKey,
+        text,
+        replyTo,
+        quote,
+        files: attach.chips,
+        chip,
+        taskKeys,
+        stopNow,
+        as,
+      });
       return;
     }
     setNotice(null);
@@ -465,6 +536,55 @@ export function Composer({
     void deliver(text, chip, replyTo, quote, as);
   };
 
+  const needsCommandRead =
+    taskKeys.length > 0 && leadingCommand(chip ? [chip] : [], text, slashRows)?.kind === "unknown";
+  /** A typed command may have closed the "/" list, or the gateway only supplied partial rows. */
+  const confirmTaskCommand = async (title: string) => {
+    try {
+      let refusal = commandRefusal;
+      if (refusal === null) {
+        // A new task has no metadata of its own yet. Read commands from a listed task.
+        const known = links?.tasks.find((task) => task.botId === bot.id) ?? links?.tasks[0];
+        const rows = taskKey
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" })
+          : known
+            ? await client.readComposerMenu(known.key, "/")
+            : null;
+        const kind = leadingCommand([], text, rows)?.kind;
+        if (kind === "command" || kind === "unknown") refusal = TASK_COMMAND_REFUSED;
+      }
+      if (refusal) {
+        setNotice({ title, reason: refusal });
+        return false;
+      }
+      const waits = sendWait(opened, client.store.get());
+      if (waits) {
+        setNotice({ title, reason: W[waits] });
+        return false;
+      }
+      return (
+        drafts.get(draftKey) === text &&
+        drafts.chip(draftKey) === chip &&
+        drafts.taskKeys(draftKey) === taskKeys &&
+        attached.get(draftKey) === attach.chips
+      );
+    } catch (error) {
+      setNotice({ title, reason: refusalWords(error, redact) });
+      return false;
+    }
+  };
+  const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
+    const plain = bodyOf(token, words);
+    if (taskKeys.length === 0) return { body: plain, keys: [] };
+    // Offline, no list can make the links: the words wait with their tasks, never go without them.
+    if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
+    const stillHere = drafts.taskKeys(draftKey);
+    const linked = client.linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const body = withThreadLinks(plain, linked);
+    if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
+    return { body, keys: linked.map(({ link }) => link.key) };
+  };
+
   /**
    * Hand the words to core, their chip's text in front, as the reply they were pressed as or
    * none, and as Send said it would (`as`): nothing else on screen changes until core answers.
@@ -478,7 +598,10 @@ export function Composer({
   ) => {
     sending.current = true;
     const where = draftKey;
-    const body = bodyOf(token, words);
+    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+      sending.current = false;
+      return;
+    }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
     // field and the chip empty, and how many files went with them is kept, in the same change.
     const held = drafts.hold(
@@ -503,6 +626,8 @@ export function Composer({
           // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
           const how = sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
+          const { body, keys } = linkedBody(token, words, attachmentIds.length > 0);
+          held.linked(keys, body);
           return send({
             type: "sendMessage",
             key: taskKey,
@@ -527,6 +652,8 @@ export function Composer({
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else {
         say(first);
+        const { body, keys } = linkedBody(token, words, false);
+        held.linked(keys, body);
         const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
         onCreated?.(key);
       }
@@ -564,6 +691,7 @@ export function Composer({
       released.quote === quote &&
       released.files === attach.chips &&
       released.chip === chip &&
+      released.taskKeys === taskKeys &&
       !skill.pendingChip &&
       attach.view.sendReason === null &&
       !sending.current &&
@@ -585,10 +713,14 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
+    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+      sending.current = false;
+      return;
+    }
     const where = draftKey;
     const words = text;
     const token = chip;
-    const body = bodyOf(token, words);
+    let body = "";
     // The reply chosen as it was pressed: only that one clears once the task is made.
     const replied = replyTo;
     const held = drafts.hold(where, words, bot.id, 0, token);
@@ -596,6 +728,9 @@ export function Composer({
     // core still finds out whether the task was made, they stay with that creation.
     held.backIfRefused();
     try {
+      const linked = linkedBody(token, words, false);
+      body = linked.body;
+      held.linked(linked.keys, body);
       const { key } = await send({ type: "createTask", botId: bot.id, text: body, label: null });
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
@@ -843,20 +978,34 @@ export function Composer({
         <ComposerMenu
           trigger={at.trigger}
           query={at.query}
-          rows={menu.rows?.filter(skill.available) ?? null}
+          rows={menuRows?.filter(skill.available) ?? null}
           error={menu.error}
           onChoose={choose}
           onRetry={menu.retry}
-          taken={replyHeight + (filesShown ? filesHeight : 0)}
+          taken={attachmentsShown ? attachmentsHeight : 0}
         />
       )}
       <AttachedFiles
         view={attach.view}
         line={attach.line}
         onRemove={attach.remove}
-        onHeight={setFilesHeight}
+        onHeight={setAttachmentsHeight}
+        reply={replyPreview}
+        tasks={taskKeys.map((key) => (
+          <DraftTaskChip
+            key={key}
+            taskKey={key}
+            gateway={opened.gatewayId}
+            onRemove={() => drafts.removeTask(draftKey, key)}
+          />
+        ))}
       />
       {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
+      {commandRefusal && (
+        <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
+          {commandRefusal}
+        </Txt>
+      )}
       <View
         testID="composer"
         style={{

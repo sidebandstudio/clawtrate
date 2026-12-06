@@ -11,7 +11,7 @@
 // action.
 
 import type { MenuRow } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -33,7 +33,7 @@ import {
   shownRows,
 } from "../presentation/composer-menus.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -156,9 +156,18 @@ export function ComposerMenu({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const listed = rows === null ? null : shownRows(rows, query, redact);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [labelHeight, setLabelHeight] = useState(0);
+  // At accessibility sizes the wrapping heading can fill the list. Bring matches into view
+  // as the person types, and keep the full heading at the top of the scroll area.
+  const largeMention = trigger === "@" && stacked(fontScale);
+  const scrollStart = query ? labelHeight : 0;
+  useLayoutEffect(() => {
+    if (largeMention) list.current?.scrollTo({ y: scrollStart, animated: false });
+  }, [largeMention, query, scrollStart]);
   const count = error === null && listed !== null ? listed.length : null;
   // VoiceOver hears how many match each time that changes, the field keeping the focus.
   useEffect(() => {
@@ -198,8 +207,14 @@ export function ComposerMenu({
         </View>
       ) : (
         <ScrollView
+          ref={list}
           testID="composer-menu-list"
           style={{ maxHeight: menuMaxHeight(height, keyboard + taken) }}
+          onContentSizeChange={
+            largeMention
+              ? () => list.current?.scrollTo({ y: scrollStart, animated: false })
+              : undefined
+          }
           // A tap on a row chooses it; the field keeps the keyboard.
           keyboardShouldPersistTaps="always"
         >
@@ -209,6 +224,11 @@ export function ComposerMenu({
             accessibilityLabel={`${MENU_WORDS.label[trigger]}, ${countWords(listed.length)}`}
             size={S["text-sm"]}
             color="text-faint"
+            onLayout={
+              largeMention
+                ? ({ nativeEvent }) => setLabelHeight(nativeEvent.layout.height)
+                : undefined
+            }
             style={{ paddingHorizontal: S["space-3"], paddingTop: S["space-2"] }}
           >
             {MENU_WORDS.label[trigger]}
