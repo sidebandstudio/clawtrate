@@ -6,14 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { createHash, randomBytes } from "node:crypto";
-import {
-  appendFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9963,9 +9956,10 @@ describe("the iOS app", () => {
         tap({ id: "bot-name" }),
         waitFor({ id: "bot-profile" }),
       ]);
+      const noteRow = { text: `${lit(note)}.*` };
       await steps("frame-profile-detail", [
-        scrollTo({ text: lit(note) }, "DOWN"),
-        tap(lit(note)),
+        scrollTo(noteRow, "DOWN"),
+        tap(noteRow),
         waitFor({ id: "profile-document" }),
       ]);
       await viewport("profile-detail-body", "profile-detail", "profile-document", 16);

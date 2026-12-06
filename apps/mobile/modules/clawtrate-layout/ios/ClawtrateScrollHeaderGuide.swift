@@ -19,6 +19,11 @@ final class ClawtrateScrollHeaderGuide: ExpoView {
     report()
   }
 
+  override func updateConstraints() {
+    report()
+    super.updateConstraints()
+  }
+
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     report()
@@ -26,21 +31,26 @@ final class ClawtrateScrollHeaderGuide: ExpoView {
 
   private func report() {
     #if canImport(UIKit, _version: 9127.0.85)
-    guard #available(iOS 27.1, *), let window, let scene = window.windowScene,
-      let status = scene.statusBarManager, bounds.width > 0 else { return }
-    let space = scene.effectiveGeometry.coordinateSpace
-    let statusFrame = space.convert(status.statusBarFrame, to: window)
-    let rail = max(window.safeAreaInsets.left, window.safeAreaInsets.right,
-      safeAreaInsets.left, safeAreaInsets.right)
-    let side = !statusFrame.isEmpty && statusFrame.width < window.bounds.width - rail
-      && statusFrame.height < window.bounds.height
-    let bottom = status.isStatusBarHidden ? 0 : side ? statusFrame.maxY : 2 * rail
-    let top = convert(bounds.origin, to: window).y
+    guard #available(iOS 27.1, *), let window, bounds.width > 0 else { return }
+    let header = convert(bounds, to: window)
+    let edges = window.bounds
+    // UIKit reserves a rectangle at the top of the side rail for the status indicators.
+    // Query from this view so a sheet reports only the regions that reach its own layout.
+    let bottom = reservedRegions(kind: .occlusion)
+      .map { convert($0.frame, to: window) }
+      .filter { region in
+        region.minY <= edges.minY
+          && (region.minX <= edges.minX || region.maxX >= edges.maxX)
+          && region.minX < header.maxX && region.maxX > header.minX
+      }
+      .map(\.maxY)
+      .max() ?? 0
+    let top = header.minY
     let height = max(0, bottom - top)
     guard reported != height else { return }
     reported = height
     onClearanceChange(["height": height])
-    Self.log.notice("scroll header top=\(top, privacy: .public) bottom=\(bottom, privacy: .public) status=\(String(describing: statusFrame), privacy: .public)")
+    Self.log.notice("scroll header top=\(top, privacy: .public) bottom=\(bottom, privacy: .public)")
     #endif
   }
 }
