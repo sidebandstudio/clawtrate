@@ -90,7 +90,9 @@
       - button "OpenRouter Billed per token"
   - group:
     - text: Use an API key instead
-    - paragraph: With an API key, the provider bills each request by the tokens it uses, apart from any subscription you have. Most people don't need one.
+    - paragraph:
+      - text: With an API key, the provider bills each request by the tokens it uses, apart from any subscription you have. Most people don't need one.
+      - button "About a Claude plan"
     - text: Provider
     - combobox "Provider":
       - option "OpenAI"

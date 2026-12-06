@@ -86,6 +86,24 @@ async function accountPage(page: Page) {
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeVisible();
 }
 
+/** The open bot's Connect an account, from its Account page. */
+async function botConnect(page: Page) {
+  await accountPage(page);
+  await page.getByRole("button", { name: "Change account" }).click();
+  await page.getByRole("button", { name: /^Connect an account/ }).click();
+  await expect(page.getByRole("heading", { name: "Connect an account", level: 3 })).toBeVisible();
+}
+
+/** Claude's ways on the open bot's Connect, where the gateway found Claude Code (#934). */
+async function claudeCodeWays(page: Page) {
+  await botConnect(page);
+  await page
+    .getByRole("list", { name: "Providers" })
+    .getByRole("button", { name: /^Claude\b/ })
+    .click();
+  await expect(page.getByRole("button", { name: /^Use Claude Code's sign-in/ })).toBeVisible();
+}
+
 const PANE = `${OTTO_DISK}&panel=open&tab=settings`;
 const page$ = (lock: string, access = "admin") =>
   `scene=main&${PANE}&access=${access}&lock=${lock}`;
@@ -449,6 +467,26 @@ const SCENES: Scene[] = [
     },
   },
   {
+    // Claude's ways where the gateway found Claude Code: its sign-in first, the key after (#934).
+    name: "bot-connect-claude-code",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The bot switched to it: what changed on the bot, with Put back.
+    name: "bot-claude-code-done",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
     name: "signin-unconfirmed",
     query: `${ADMIN}&signin=unconfirmed`,
     ready: signIn("xAI", null, (page) =>
@@ -625,6 +663,45 @@ for (const size of SIZES) {
 
 test.describe("1440 dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+  test("F-676 a bot's Claude tile switches it to Claude Code's sign-in, and Put back restores the model", async ({
+    page,
+  }) => {
+    const sent = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+        ).clawtrateFixture.sent
+          .map((command) => command.type)
+          .filter((type) => type === "switchToClaudeCode"),
+      );
+    // No offer where the gateway didn't find Claude Code: the tile opens the key's fields.
+    await openFixture(page, page$("bound"), "dark");
+    await botConnect(page);
+    await expect(
+      page.getByRole("list", { name: "Providers" }).getByRole("button", { name: /^Claude\b/ }),
+    ).toHaveCount(0);
+    await openFixture(page, `${page$("bound")}&claudecode=1`, "dark");
+    await claudeCodeWays(page);
+    expect(await sent()).toEqual([]);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
+    const line = page.getByTestId("model-change");
+    await expect(line).toContainText("Otto now uses");
+    await line.getByRole("button", { name: /^Put back/ }).click();
+    await expect(line).toContainText("again.");
+    expect(await sent()).toEqual(["switchToClaudeCode"]);
+  });
+  test("F-676 an expired Claude Code sign-in leaves the bot as it was and offers Try again", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=auth`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toBeVisible();
+    await expect(page.getByText(/isn't signed in, or its sign-in has expired/)).toBeVisible();
+    await expect(page.getByTestId("model-change")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
   test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
     await openFixture(page, `${ADMIN}&found=1`, "dark");
     // Settings on another section never asks the gateway's finder; Accounts does.
