@@ -614,6 +614,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+    test("F-676: starters ticked before a Create that failed outright stay ticked, and the next Create makes each once", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=failed-once`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog.getByTestId("create-failed")).toBeVisible();
+      await expect(starters.getByRole("checkbox", { name: /^Sol/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Keeper/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Scout/ })).not.toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Create 3 bots" })).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-create-failed-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // The first Juniper is the Create the gateway refused.
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Juniper", "Sol", "Keeper"],
+        finished: [],
+      });
+    });
+
     test("F-676: a connection without admin access is offered no starter bots", async ({
       page,
     }) => {

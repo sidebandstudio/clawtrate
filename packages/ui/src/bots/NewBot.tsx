@@ -997,7 +997,8 @@ export function NewBot({
   };
   const partial = creation?.status === "partial" ? creation : null;
   // Beside the first bot only where it is made as it is: not on the plan, and not while a
-  // creation is to be finished, checked again or recovered.
+  // creation is to be finished, checked again or its removal waited on. A Create that failed
+  // outright made nothing, so the group stays as it was, and the next Create sends its ticks.
   const startersShown =
     first &&
     madeFirst === null &&
@@ -1006,12 +1007,7 @@ export function NewBot({
       here: canSubmitHere,
       ready,
       account: firstChoice !== null && onPlan === null && madeOnPlan === null && !nameIt,
-      recovering:
-        partial !== null ||
-        creation?.status === "failed" ||
-        firstRequestFailed ||
-        attempt !== null ||
-        pendingRemoval !== null,
+      recovering: partial !== null || attempt !== null || pendingRemoval !== null,
     });
   const finish = async (account?: string) => {
     // Bound as Create is: this opening, on the gateway it was opened on.
