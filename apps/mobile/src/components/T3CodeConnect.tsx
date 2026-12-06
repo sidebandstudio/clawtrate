@@ -330,7 +330,7 @@ export function T3CodeConnect({
         onPress={() => (action ? act() : setShowStatus(true))}
         disabled={disabled || busy !== null || isConnecting}
         busy={busy !== null || isConnecting}
-        navigates={false}
+        navigates={shown !== "approving"}
         wrapValue={shown === "approving"}
       />
       <Modal

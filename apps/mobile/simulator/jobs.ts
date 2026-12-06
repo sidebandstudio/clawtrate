@@ -152,6 +152,7 @@ export const OWN_START: readonly string[] = [
   "F-507: setup sends no credential", // launches fresh to check TLS and redirects
   "F-507 F-509:", // pairs from a code at a protected address
   "F-535:", // pairs at a protected address of its own
+  "F-683:", // pairs at a protected address of its own
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
