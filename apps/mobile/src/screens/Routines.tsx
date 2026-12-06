@@ -25,9 +25,10 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -169,7 +170,11 @@ export function Routines({
       </ClockRow>
       <ScrollView
         key={id ?? "list"}
-        contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
+        contentContainerStyle={{
+          padding: S["space-4"],
+          gap: S["space-3"],
+          ...(id === null && list.empty && { flexGrow: 1 }),
+        }}
       >
         {routines.schedulerOn === false && (
           <ClockRow>
@@ -194,7 +199,7 @@ export function Routines({
   const rows = () => (
     <>
       {list.loading && <Txt>Loading routines…</Txt>}
-      {list.empty && <Txt>No routines yet</Txt>}
+      {list.empty && <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY} />}
       {list.rows.map((row, index) => {
         const words = routineRow(row, now, redact, redactExcerpt);
         const hasNextTime = words.status === null && row.nextRunAt !== null;

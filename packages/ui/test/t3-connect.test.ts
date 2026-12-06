@@ -76,7 +76,7 @@ describe("T3 Code in Settings", () => {
             );
           }
     expect(T3_STATE_WORDS.on).toBe("On");
-    expect(T3_STATE_WORDS.approving).toBe("T3 Code is on at this gateway for the sign-in");
+    expect(T3_STATE_WORDS.approving).toBe("On at this gateway for the sign-in");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
@@ -95,7 +95,7 @@ describe("T3 Code in Settings", () => {
     expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
     expect(T3_STATE_WORDS).toEqual({
       "not-connected": "Not connected",
-      approving: "T3 Code is on at this gateway for the sign-in",
+      approving: "On at this gateway for the sign-in",
       on: "On",
       connected: "Connected",
       expired: "Sign-in expired",
