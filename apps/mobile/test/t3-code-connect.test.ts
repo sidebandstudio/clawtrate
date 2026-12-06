@@ -140,6 +140,19 @@ it("F-655: a read that fails after T3 Code connected turns the row's dot off bes
   }
 });
 
+it("F-655: a read that fails after the row said Update needed says Couldn't read instead", async () => {
+  const phone = await renderConnect(
+    {},
+    { status: "link", link: found, url: found },
+    { view: { ...saved, linkSignIn: false }, readFailed: "The gateway didn't answer." },
+  );
+  expect(phone.nodes("t3-code-state").map((node) => node.props.children)).toEqual([
+    "Couldn't read",
+  ]);
+  expect(phone.dot()).toBe("off");
+  phone.close();
+});
+
 it("F-659: the type-it answer shows an empty address field and its hint", async () => {
   const phone = await renderConnect({ away: true, tried: "" }, { status: "ended" });
   expect(phone.nodes("t3-code-address")).toHaveLength(0);

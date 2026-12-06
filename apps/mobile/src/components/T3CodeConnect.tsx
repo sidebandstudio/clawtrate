@@ -298,8 +298,9 @@ export function T3CodeConnect({
           : shown
             ? T3_STATE_WORDS[shown]
             : "Reading…";
-  const shortStatus =
-    shown === "needs-update"
+  const shortStatus = failed
+    ? status
+    : shown === "needs-update"
       ? "Update needed"
       : shown === "unreachable"
         ? "Didn't start"
