@@ -188,6 +188,7 @@ type Props = {
   state: ClawtrateState;
   stamp: GatewayStamp;
   left: number;
+  rail?: boolean;
   reader: Readers;
   visible: boolean;
   backLabel?: string;
@@ -204,6 +205,7 @@ export function BotProfile({
   state,
   stamp,
   left,
+  rail,
   reader,
   visible,
   backLabel,
@@ -608,6 +610,7 @@ export function BotProfile({
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
           <ScreenFrame
+            rail={rail}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"

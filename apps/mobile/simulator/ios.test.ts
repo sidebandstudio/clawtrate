@@ -5,7 +5,7 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   mkdirSync,
@@ -9777,7 +9777,7 @@ describe("the iOS app", () => {
       }
       return body!;
     };
-    const orderNames = [
+    const roster = [
       "Aster",
       "Birch",
       "Clover",
@@ -9792,37 +9792,36 @@ describe("the iOS app", () => {
       "Nettle",
       "Oak",
       "Rowan",
-    ];
-    const extraBots = Object.fromEntries(
-      orderNames.map((name) => {
-        const id = `frame-${name.toLowerCase()}`;
-        return [id, { name, workspace: workspaceFor(id), model: "scripted/dev-1" }];
-      }),
-    );
+    ].map((name) => ({
+      id: `frame-${name.toLowerCase()}`,
+      name,
+      identity: { name },
+    }));
     const note = "memory/field-notes-for-the-december-equipment-check.md";
-    const noteFile = join(workspaceFor("pip"), note);
     const passage =
       "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
-    const { hash } = await gatewayCall<{ hash: string }>("config.get", {});
-    await gatewayCall("config.patch", {
-      baseHash: hash,
-      raw: JSON.stringify({ agents: { entries: extraBots } }),
+    const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
+    const file = { path: note, hash: createHash("sha256").update(content).digest("hex") };
+    const proofGateway = await relay(env.gateway, {
+      fromPhone: (frame) => {
+        if (!frame.id || frame.params?.agentId !== "pip") return null;
+        if (frame.method === "clawtrate-memory.list")
+          return { type: "res", id: frame.id, ok: true, payload: { files: [file] } };
+        if (frame.method === "clawtrate-memory.read" && frame.params.path === note)
+          return {
+            type: "res",
+            id: frame.id,
+            ok: true,
+            payload: { ...file, agentId: "pip", content },
+          };
+        return null;
+      },
+      fromGateway: (frame, method) => {
+        if (method === "agents.list" && Array.isArray(frame.payload?.agents))
+          frame.payload.agents.push(...roster);
+      },
     });
-    onTestFinished(async () => {
-      const { hash } = await gatewayCall<{ hash: string }>("config.get", {});
-      await gatewayCall("config.patch", {
-        baseHash: hash,
-        raw: JSON.stringify({
-          agents: { entries: Object.fromEntries(Object.keys(extraBots).map((id) => [id, null])) },
-        }),
-      });
-    });
-    mkdirSync(join(workspaceFor("pip"), "memory"), { recursive: true });
-    writeFileSync(
-      noteFile,
-      Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n"),
-    );
-    onTestFinished(() => rmSync(noteFile, { force: true }));
+    onTestFinished(() => proofGateway.close());
     if (canUnfold) await duoPosture("folded");
     if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
     try {
@@ -9839,7 +9838,7 @@ describe("the iOS app", () => {
         tap({ id: "connect-a-gateway" }),
         waitFor({ id: "address-field" }),
       ]);
-      const front = await protectedFront(Number(new URL(env.gateway).port));
+      const front = await protectedFront(Number(new URL(proofGateway.url).port));
       onTestFinished(() => front.close());
       await open("pairing", [
         ...typeAddress(front.url, env.token),
