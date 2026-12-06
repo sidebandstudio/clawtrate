@@ -98,7 +98,8 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
-  const largeText = stacked(useWindowDimensions().fontScale);
+  const { fontScale, width, height } = useWindowDimensions();
+  const largeText = stacked(fontScale);
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
@@ -432,32 +433,34 @@ function NewBot({
               </>
             ) : (
               <>
-                <TextInput
-                  testID="new-bot-name"
-                  accessibilityLabel="Name"
-                  // At accessibility text sizes the keyboard can cover the picker's scroll area.
-                  autoFocus={draft.name.length === 0 && !largeText}
-                  placeholder="Name"
-                  placeholderTextColor={c["text-faint"]}
-                  keyboardAppearance={scheme}
-                  value={draft.name}
-                  onChangeText={(name) => setDraft({ name })}
-                  returnKeyType="next"
-                  submitBehavior="submit"
-                  onSubmitEditing={() =>
-                    hasJob ? changeStep("account") : jobField.current?.focus()
-                  }
-                  style={{
-                    minHeight: 52,
-                    borderRadius: 26,
-                    backgroundColor: c["bg-inset"],
-                    color: c.text,
-                    fontFamily: FONTS.medium,
-                    fontSize: 17,
-                    textAlign: "center",
-                    paddingHorizontal: 16,
-                  }}
-                />
+                <ClockRow clear={width > height}>
+                  <TextInput
+                    testID="new-bot-name"
+                    accessibilityLabel="Name"
+                    // At accessibility text sizes the keyboard can cover the picker's scroll area.
+                    autoFocus={draft.name.length === 0 && !largeText}
+                    placeholder="Name"
+                    placeholderTextColor={c["text-faint"]}
+                    keyboardAppearance={scheme}
+                    value={draft.name}
+                    onChangeText={(name) => setDraft({ name })}
+                    returnKeyType="next"
+                    submitBehavior="submit"
+                    onSubmitEditing={() =>
+                      hasJob ? changeStep("account") : jobField.current?.focus()
+                    }
+                    style={{
+                      minHeight: 52,
+                      borderRadius: 26,
+                      backgroundColor: c["bg-inset"],
+                      color: c.text,
+                      fontFamily: FONTS.medium,
+                      fontSize: 17,
+                      textAlign: "center",
+                      paddingHorizontal: 16,
+                    }}
+                  />
+                </ClockRow>
                 <View style={{ gap: 6 }}>
                   <Txt weight="medium" accessibilityElementsHidden>
                     {JOB_PROMPT}
