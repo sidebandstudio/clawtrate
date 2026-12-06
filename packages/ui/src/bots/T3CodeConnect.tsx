@@ -21,8 +21,8 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import {
+  T3_CARD_WAITING,
   T3_DESKTOP_ADDRESS_WORDS,
-  T3_STATE_WORDS,
   t3Refusal,
   t3Shown,
   type T3Shown,
@@ -71,8 +71,6 @@ const T3_FOR = "Lets your bots send work to your T3 Code threads.";
 const T3_UNREACHABLE = "The gateway couldn't start the sign-in at this address.";
 /** A gateway without the sign-in by link: the card's top line, the state's next step. */
 const T3_UPDATE = "Update OpenClaw in Settings, Updates, then connect.";
-/** The waiting line while the person signs in. */
-const T3_WAITING = `${T3_STATE_WORDS.approving}.`;
 
 /** T3 Code's mark: its own logo, as the chat's cards draw it (`AgentMark`). */
 export function T3Mark() {
@@ -576,7 +574,7 @@ export function T3CodeConnect({
             </div>
           </li>
         </ol>
-        {signing && <CardWait bot={waitBot}>{T3_WAITING}</CardWait>}
+        {signing && <CardWait bot={waitBot}>{T3_CARD_WAITING}</CardWait>}
       </>
     ) : null;
   // The card's foot, for a state with no steps: its one line and its one action.

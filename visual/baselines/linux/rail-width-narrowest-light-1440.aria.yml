@@ -27,7 +27,7 @@
     - listitem:
       - button "Marlow, editing": Marlow
     - listitem:
-      - button "Pip, a run failed, 4 tasks, unread, planning": Pip
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
