@@ -40,6 +40,7 @@ import {
   fetchInstaller,
   INSTALLER_MAX_BYTES,
   installLockFile,
+  LOCK_CANT_CREATE,
   installRequest,
   LOCKF,
   lockFolderUsable,
@@ -131,7 +132,7 @@ function setUpHost(options: { answers?: ClaudeCodeFound[]; lock?: boolean } = {}
       target: 1,
     } as ConnectionState,
   };
-  const at = { proved: true, time: 1_000_000, fetches: 0, looks: 0 };
+  const at = { proved: true, lock: options.lock ?? true, time: 1_000_000, fetches: 0, looks: 0 };
   const events: string[] = [];
   const started: PreparedAttempt[] = [];
   const installs: FakeInstall[] = [];
@@ -150,7 +151,7 @@ function setUpHost(options: { answers?: ClaudeCodeFound[]; lock?: boolean } = {}
       state,
       gatewayOnThisMac: () => at.proved && state.connection.status === "connected",
     },
-    lockUsable: async () => options.lock ?? true,
+    lockUsable: () => at.lock,
     fetch: async () => {
       at.fetches++;
       events.push("fetch");
@@ -363,7 +364,7 @@ describe("the start of an install", () => {
     const lock = join(folder, "the.lock");
     // Where the system has no `lockf` (CI's Linux), there is no lock, and so no install.
     if (!existsSync(LOCKF)) {
-      expect(await lockUsable(join(folder, "kept", "claude-code-install.lock"))).toBe(false);
+      expect(lockUsable(join(folder, "kept", "claude-code-install.lock"))).toBe(false);
       return;
     }
     const marker = join(folder, "ran");
@@ -408,6 +409,21 @@ describe("the start of an install", () => {
     expect(existsSync(marker)).toBe(true);
     expect(statSync(lock).ino).toBe(inode);
   });
+
+  it.skipIf(!existsSync(LOCKF))(
+    "F-644: with the real lockf, a lock file it can't create runs nothing and exits 73",
+    async () => {
+      const folder = tempDir("set-up-lock-");
+      const marker = join(folder, "ran");
+      const run = nodeSpawn(
+        LOCKF,
+        ["-k", "-s", "-t", "0", join(folder, "gone", "the.lock"), "/usr/bin/touch", marker],
+        { stdio: "ignore" },
+      );
+      expect(await new Promise((done) => run.once("exit", done))).toBe(LOCK_CANT_CREATE);
+      expect(existsSync(marker)).toBe(false);
+    },
+  );
 });
 
 describe("the fetch", () => {
@@ -477,27 +493,41 @@ describe("the fetch", () => {
   it("F-644 term 7: one deadline across every redirect and byte", async () => {
     vi.useFakeTimers();
     try {
-      let hops = 0;
-      // Each hop takes 40 of the 100: the second can't finish.
-      const get: InstallerGet = (url, signal) =>
-        new Promise((resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason));
-          setTimeout(() => {
-            hops++;
-            resolve({
-              status: hops === 1 ? 302 : 200,
-              location: hops === 1 ? "https://downloads.claude.ai/install.sh" : null,
-              body: (async function* () {
-                await new Promise((done) => setTimeout(done, 40));
-                yield new Uint8Array(1);
-              })(),
-              close: () => {},
-            });
-          }, 40);
+      // Each answer and each body takes 40 of the 100, and each gives up when the fetch's signal
+      // aborts, as Node's own do: the second hop's body can't finish.
+      const wait = (ms: number, signal: AbortSignal) =>
+        new Promise<void>((done, fail) => {
+          const timer = setTimeout(done, ms);
+          signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            fail(signal.reason);
+          });
         });
-      const fetching = fetchInstaller(get, 100).catch((error: Error) => error.message);
+      let hops = 0;
+      const get: InstallerGet = async (url, signal) => {
+        await wait(40, signal);
+        hops++;
+        return {
+          status: hops === 1 ? 302 : 200,
+          location: hops === 1 ? "https://downloads.claude.ai/install.sh" : null,
+          body: (async function* () {
+            await wait(40, signal);
+            yield new Uint8Array(1);
+          })(),
+          close: () => {},
+        };
+      };
+      const began = Date.now();
+      const fetching = fetchInstaller(get, 100).catch((error: Error) => ({
+        message: error.message,
+        after: Date.now() - began,
+      }));
       await vi.advanceTimersByTimeAsync(200);
-      expect(await fetching).toMatch(/took too long/);
+      // At the deadline itself, not when the body would have answered.
+      expect(await fetching).toEqual({
+        message: expect.stringMatching(/took too long/),
+        after: 100,
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -511,7 +541,7 @@ describe("the fetch", () => {
     expect(basename(script)).toBe("install.sh");
     if (process.platform === "win32")
       // Windows keeps no such modes, and has no lock either: no install is ever started there.
-      expect(await lockUsable(join(root, "claude-code-install.lock"))).toBe(false);
+      expect(lockUsable(join(root, "claude-code-install.lock"))).toBe(false);
     else {
       expect(statSync(join(script, "..")).mode & 0o777).toBe(0o700);
       expect(statSync(script).mode & 0o777).toBe(0o600);
@@ -612,7 +642,7 @@ describe("Set up on the desktop host", () => {
     }
   });
 
-  it("F-644 term 7: a fetch that fails starts nothing and is said; Try again is offered", async () => {
+  it("F-644 term 7: a fetch that fails starts nothing and is said; Try again is offered while the lock is usable", async () => {
     const made = setUpHost();
     made.host.fetch = async () => {
       throw new Error("offline");
@@ -623,6 +653,14 @@ describe("Set up on the desktop host", () => {
     expect(await setUps.state(made.host, page)).toEqual({
       phase: "unfinished",
       retry: true,
+      cause: { kind: "network" },
+    });
+    // The lock no longer usable since: the cause stays, and Try again, which could start nothing,
+    // isn't offered.
+    made.at.lock = false;
+    expect(await setUps.state(made.host, page)).toEqual({
+      phase: "unfinished",
+      retry: false,
       cause: { kind: "network" },
     });
   });
@@ -673,12 +711,46 @@ describe("Set up on the desktop host", () => {
     expect(made.started).toHaveLength(2);
   });
 
+  it("F-644: lockf that couldn't create the lock file ran nothing: the card says the installer wasn't allowed to start", async () => {
+    const made = setUpHost();
+    const setUps = new ClaudeCodeSetUps();
+    await setUps.setUp(STAMP, made.host, page);
+    made.installs[0]!.end(normal(73));
+    await settle();
+    expect(made.removed).toEqual([`${ROOT}/attempt-Fake01/install.sh`]);
+    expect(made.record.value).toBeNull();
+    expect(await setUps.state(made.host, page)).toEqual({
+      phase: "unfinished",
+      retry: true,
+      cause: { kind: "refused" },
+    });
+  });
+
+  it("F-644 term 6: the lock is asked again right before the start: one that stopped being usable during the download starts nothing", async () => {
+    const made = setUpHost();
+    made.host.fetch = async () => {
+      made.at.fetches++;
+      // The lock's folder made writable by others while the installer downloads.
+      made.at.lock = false;
+      return new TextEncoder().encode("#!/bin/bash\necho a stand-in\n");
+    };
+    const setUps = new ClaudeCodeSetUps();
+    expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: false });
+    expect(made.started).toEqual([]);
+    expect(made.events).not.toContain("record");
+    expect(made.record.value).toBeNull();
+    expect(made.removed).toEqual([`${ROOT}/attempt-Fake01/install.sh`]);
+    expect(await setUps.state(made.host, page)).toEqual({ phase: "none", available: false });
+  });
+
   it("F-644 term 5: an end that wasn't normal fails closed: its record and script stay, no start is offered, and Try again never is", async () => {
-    // A signal, no code, and the two exits the installer and `lockf` can both give (70, 75):
-    // the app can't tell, so it never says another copy is installing, nor offers Try again.
+    // A signal, no code, and the exits the installer and `lockf` can both give (70, 75, and 71,
+    // which `lockf` gives when `waitpid` fails while the installer may still run): the app can't
+    // tell, so it never says another copy is installing, nor offers Try again.
     for (const end of [
       { code: null, signal: "SIGKILL", started: true },
       { code: 70, signal: null, started: true },
+      { code: 71, signal: null, started: true },
       { code: 75, signal: null, started: true },
     ]) {
       const made = setUpHost();
@@ -863,33 +935,33 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     const fresh = join(root, "fresh", "claude-code-install.lock");
     if (process.platform === "win32") {
       // No owner to prove on Windows: the folder rule can't hold, so there is no lock, no install.
-      expect(await lockFolderUsable(fresh)).toBe(false);
-      expect(await lockUsable(fresh)).toBe(false);
+      expect(lockFolderUsable(fresh)).toBe(false);
+      expect(lockUsable(fresh)).toBe(false);
       return;
     }
-    expect(await lockFolderUsable(fresh)).toBe(true);
+    expect(lockFolderUsable(fresh)).toBe(true);
     // Usable for an install only where the lock tool is there too (not on CI's Linux).
-    expect(await lockUsable(fresh)).toBe(existsSync(LOCKF) && existsSync(BASH));
+    expect(lockUsable(fresh)).toBe(existsSync(LOCKF) && existsSync(BASH));
     expect(statSync(join(root, "fresh")).mode & 0o777).toBe(0o700);
     expect(statSync(fresh).mode & 0o777).toBe(0o600);
     // A folder others may write to.
     const open = join(root, "open");
     mkdirSync(open);
     chmodSync(open, 0o777);
-    expect(await lockFolderUsable(join(open, "claude-code-install.lock"))).toBe(false);
+    expect(lockFolderUsable(join(open, "claude-code-install.lock"))).toBe(false);
     // A folder that is a link.
     symlinkSync(join(root, "fresh"), join(root, "linked"));
-    expect(await lockFolderUsable(join(root, "linked", "claude-code-install.lock"))).toBe(false);
+    expect(lockFolderUsable(join(root, "linked", "claude-code-install.lock"))).toBe(false);
     // A lock file that is a link, or writable by others.
     const folder = join(root, "kept");
     mkdirSync(folder, { mode: 0o700 });
     symlinkSync(fresh, join(folder, "claude-code-install.lock"));
-    expect(await lockFolderUsable(join(folder, "claude-code-install.lock"))).toBe(false);
+    expect(lockFolderUsable(join(folder, "claude-code-install.lock"))).toBe(false);
     const other = join(root, "other");
     mkdirSync(other, { mode: 0o700 });
     writeFileSync(join(other, "claude-code-install.lock"), "");
     chmodSync(join(other, "claude-code-install.lock"), 0o666);
-    expect(await lockFolderUsable(join(other, "claude-code-install.lock"))).toBe(false);
+    expect(lockFolderUsable(join(other, "claude-code-install.lock"))).toBe(false);
   });
 
   it("F-644 term 6: lockf that can't be started (ENOENT, EACCES) shows today's words, never Try again", async () => {
