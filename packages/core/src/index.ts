@@ -37,6 +37,7 @@ export * from "./bot-label.ts";
 export * from "./bot-picture.ts";
 export * from "./instructions.ts";
 export * from "./bot-job.ts";
+export * from "./starter-bots.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";

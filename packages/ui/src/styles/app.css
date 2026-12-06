@@ -688,6 +688,12 @@ textarea {
   background: var(--danger);
 }
 
+/* OpenClaw updating or restarting as it should: grey, with the pulse. */
+.status-dot[data-status="busy"] {
+  background: var(--text-faint);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
 /* new: a menu. Used for the gateway menu; the conversation components use it
    for the ways to send. */
 .menu {
@@ -1432,6 +1438,11 @@ button.thread-link:hover {
 }
 
 .status-strip[data-tone="warn"] .status-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.status-strip[data-tone="busy"] .status-dot {
+  background: var(--text-faint);
   animation: pulse 1.6s ease-in-out infinite;
 }
 
@@ -3436,19 +3447,14 @@ button.settings-card-open:hover {
   border-radius: 9px;
 }
 
-.b-settings .t3-card > .t3-card-body {
-  display: block;
-}
-
-.t3-field-label {
-  display: block;
-  margin-bottom: 6px;
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.t3-card-body .input {
+/* The address field takes the card's whole width, under the step's number too: an address is cut
+   only where there is no room, and scrolls there. */
+.t3-card .input {
   width: 100%;
+}
+
+.t3-card .b-card-steps > li > .input {
+  grid-column: 1 / -1;
 }
 
 .t3-field-line {
@@ -3461,20 +3467,8 @@ button.settings-card-open:hover {
   color: var(--text);
 }
 
-.b-settings .t3-card > .t3-card-foot {
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 0 14px;
-  border-top: 0;
-}
-
-.t3-card-foot > .settings-note {
-  margin: 0;
-}
-
-/* While T3 Code waits for the sign-in, a light crosses its line, as the working phrase does; and
-   while Claude Code's own sign-in waits (#1657). */
-.t3-line[data-waiting],
+/* While Claude Code's own sign-in waits (#1657), a light crosses its line, as the working phrase
+   does. */
 .b-plan-wait[data-waiting] {
   background: linear-gradient(
       100deg,
@@ -3489,7 +3483,6 @@ button.settings-card-open:hover {
   animation: shimmer var(--loop-shimmer) linear infinite;
 }
 
-[data-motion="reduce"] .t3-line[data-waiting],
 [data-motion="reduce"] .b-plan-wait[data-waiting] {
   animation: none;
   background: none;
@@ -3497,7 +3490,6 @@ button.settings-card-open:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .t3-line[data-waiting],
   .b-plan-wait[data-waiting] {
     animation: none;
     background: none;
@@ -4522,6 +4514,21 @@ button.settings-card-open:hover {
   min-height: 1.4em;
   margin: var(--space-4) 0 0;
   font-size: var(--text-sm);
+}
+
+/* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */
+.help-prompt-text {
+  max-height: min(360px, calc(100dvh - 320px));
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* A check's repair (GetHelp.tsx, F-654): under its line, the app's own picker. */

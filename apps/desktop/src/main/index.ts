@@ -197,7 +197,7 @@ const thisMacHost = computerHost(
  * The pill: small, on top of everything, on every Space, never taking focus from what the person
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
-function makePill(html: string, onStop: () => void): { close(): void } {
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> } {
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
     ...PILL_WINDOW,
@@ -211,9 +211,17 @@ function makePill(html: string, onStop: () => void): { close(): void } {
     event.preventDefault();
     if (url === PILL_STOP) onStop();
   });
-  pill.once("ready-to-show", () => pill.showInactive());
+  // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  const shown = new Promise<boolean>((resolve) => {
+    pill.once("ready-to-show", () => {
+      pill.showInactive();
+      resolve(true);
+    });
+    pill.once("closed", () => resolve(false));
+  });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
+    shown,
     close: () => {
       if (pill.isDestroyed()) return;
       // It fades from here, as it came, then goes; under reduced motion it just goes.
@@ -441,7 +449,7 @@ const claudeFind = LOCAL_CONNECT
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
 const claudeCode = claudeFind
-  ? () => claudeLooks.run(claudeFind).then((found) => found.check)
+  ? (still: () => boolean) => claudeLooks.run(claudeFind, still).then((found) => found.check)
   : null;
 /** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
 const claudeSignIns = new ClaudeCodeSignIns();

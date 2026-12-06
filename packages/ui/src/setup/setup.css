@@ -60,6 +60,11 @@
   margin-top: 0;
 }
 
+/* A line under a found result's facts keeps the gap a note there had. */
+.s-lede.s-after-facts {
+  margin-top: 12px;
+}
+
 .s-links {
   display: flex;
   justify-content: center;

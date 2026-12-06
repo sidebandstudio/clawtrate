@@ -18,7 +18,10 @@ function innerDisplayUI() {
     data: {
       screen: { width: number; height: number };
       display?: { id: number };
-      entries: Array<{ label: string; frame: { y: number; height: number } }>;
+      entries: Array<{
+        label: string;
+        frame: { x: number; y: number; width: number; height: number };
+      }>;
     };
   };
   if (data.display?.id !== 3) throw new Error("Expected the Duo's inner display.");
@@ -32,10 +35,15 @@ export function tapDuo(selector: { id: string } | { label: string }) {
 }
 
 export async function waitForDuoLabels(...patterns: RegExp[]) {
-  await until("the menu rows on the Duo's inner display", async () => {
-    const { entries } = innerDisplayUI();
-    return patterns.every((pattern) => entries.some(({ label }) => pattern.test(label)));
+  return until("the labels on the Duo's inner display", async () => {
+    const { screen, entries } = innerDisplayUI();
+    const found = patterns.map((pattern) => entries.find(({ label }) => pattern.test(label)));
+    return found.every((entry) => entry !== undefined) ? { screen, entries: found } : null;
   });
+}
+
+export function hasDuoLabel(pattern: RegExp) {
+  return innerDisplayUI().entries.some(({ label }) => pattern.test(label));
 }
 
 /** The external tool is supplied by the owner of this local Simulator. */

@@ -11,7 +11,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, ScrollView, Switch, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import {
   notSentNote,
@@ -25,9 +25,10 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -136,12 +137,12 @@ export function Routines({
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
   const page = (id: string | null, content: ReactNode) => (
-    <SafeAreaView
-      edges={["top", "left", "right", "bottom"]}
+    <ScreenFrame
+      pane={backSwipe?.left ? "detail" : undefined}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
     >
-      <View
+      <ClockRow
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -166,16 +167,22 @@ export function Routines({
           </Txt>
           <Txt color="text-muted">{redact(bot.name)}</Txt>
         </View>
-      </View>
+      </ClockRow>
       <ScrollView
         key={id ?? "list"}
-        contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
+        contentContainerStyle={{
+          padding: S["space-4"],
+          gap: S["space-3"],
+          ...(id === null && list.empty && { flexGrow: 1 }),
+        }}
       >
         {routines.schedulerOn === false && (
-          <Txt color="text-muted">
-            The gateway's scheduler is off. Routines don't run on their schedule until it is turned
-            on.
-          </Txt>
+          <ClockRow>
+            <Txt color="text-muted">
+              The gateway's scheduler is off. Routines don't run on their schedule until it is
+              turned on.
+            </Txt>
+          </ClockRow>
         )}
         {list.omitted && <Txt color="text-muted">{list.omitted}</Txt>}
         {list.error && (
@@ -187,31 +194,32 @@ export function Routines({
         )}
         {content}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
   const rows = () => (
     <>
       {list.loading && <Txt>Loading routines…</Txt>}
-      {list.empty && <Txt>No routines yet</Txt>}
-      {list.rows.map((row) => {
+      {list.empty && <EmptyPane testID="routines-empty" {...ROUTINES_EMPTY} />}
+      {list.rows.map((row, index) => {
         const words = routineRow(row, now, redact, redactExcerpt);
         const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
-          <Row
-            key={row.id}
-            testID={`routine-${redact(row.id)}`}
-            spoken={words.spoken}
-            onPress={() => onRoutine(row.id)}
-          >
-            <Txt weight="strong">{words.title}</Txt>
-            <Txt color="text-muted">{words.schedule}</Txt>
-            <Txt
-              size={hasNextTime ? S["text-xs"] : S["text-base"]}
-              color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+          <ClockRow key={row.id} clear={index === 0}>
+            <Row
+              testID={`routine-${redact(row.id)}`}
+              spoken={words.spoken}
+              onPress={() => onRoutine(row.id)}
             >
-              {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
-            </Txt>
-          </Row>
+              <Txt weight="strong">{words.title}</Txt>
+              <Txt color="text-muted">{words.schedule}</Txt>
+              <Txt
+                size={hasNextTime ? S["text-xs"] : S["text-base"]}
+                color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+              >
+                {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+              </Txt>
+            </Row>
+          </ClockRow>
         );
       })}
     </>

@@ -280,7 +280,7 @@ test.describe("settings sections, how they move and where they open", () => {
     const card = settings.getByTestId("t3-connect");
     await expect(card.getByTestId("t3-state")).toHaveText("Not connected");
     await expect(card.locator(".settings-card-dot")).toHaveCount(1);
-    await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Open browser" })).toBeVisible();
     await settings.getByRole("button", { name: "Back to Gateway" }).click();
     await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
   });
@@ -367,7 +367,10 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(work.locator(".settings-card-state")).toHaveText("Connected");
     await expect(work.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
     const copilot = body.getByRole("button", { name: /^GitHub Copilot, Subscription, Expires/ });
-    await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "warn");
+    // A sign-in that still works: its expiry in words, with the ordinary dot; amber only once it
+    // has run out.
+    await expect(copilot.locator(".settings-card-state")).toHaveText("Expires in 3 days");
+    await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
     await expect(copilot.locator(".b-choice-sub")).toHaveText("Not used yet");
     const model = body.getByRole("button", { name: "Default model gpt-5.5, OpenAI" });
     await expect(model).toHaveAccessibleDescription(

@@ -28,6 +28,7 @@
   - contentinfo:
     - button "Reconnect and check again"
     - button "Check again"
+    - button "Copy AI prompt…"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

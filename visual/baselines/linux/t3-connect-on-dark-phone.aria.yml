@@ -5,7 +5,9 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - text: T3 Code On for every bot On
+      - text: T3 Code
+      - button "About T3 Code"
+      - text: code.example.net On
       - button "Turn off"
   - status
 - region "Conversation":

@@ -415,6 +415,13 @@ export type ChatPicture = {
    * message tool is a row of its own, and the picture is drawn with that row's text.
    */
   messageId?: string;
+  /**
+   * A picture the bot only looked at while it worked, which the gateway put on its reply all
+   * the same (F-682): OpenClaw's Codex plugin saves what a Codex tool returns and names its file
+   * `codex-tool-output-image-…`, the name the gateway gives the block as `alt`. Read from that
+   * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
+   */
+  lookedAt?: true;
 };
 
 /**

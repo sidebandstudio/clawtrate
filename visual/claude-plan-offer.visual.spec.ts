@@ -297,7 +297,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
           .toBe(asked + 1);
       });
 
-    test(`F-644: ${place.name}, Claude Code signed out: Sign in starts its own sign-in with the stamp alone, waits with Cancel, a grey pill, and turns to found only by the check after it`, async ({
+    test(`F-644: ${place.name}, Claude Code signed out: Sign in starts its own sign-in with the stamp alone, waits with Cancel, the ordinary button, and turns to found only by the check after it`, async ({
       page,
     }) => {
       await place.open(page, "signed-out");
@@ -313,9 +313,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(offer(page).getByRole("textbox")).toHaveCount(0);
       await signIn.click();
       await expect(status.getByRole("status")).toContainText(W.signInWaiting);
-      await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+      await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
         "data-variant",
-        "pill",
       );
       await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
       const sent = await sentOf(page, "signInClaudeCode");
@@ -415,13 +414,15 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(done(page).getByRole("button", { name: W.undo })).toBeVisible();
       const made = await sentOf(page, "createClaudeCodeBot");
       expect(made).toHaveLength(1);
-      // Its name, and New bot's job, and nothing of an account or model.
+      // Its name, and New bot's job, and nothing of an account or model; with the mode and the
+      // connection its card was shown on, here on this Mac.
       expect(Object.keys(made[0]!).sort()).toEqual(
         place.name === "New bot"
-          ? ["avatar", "job", "name", "stamp", "type"]
-          : ["avatar", "name", "stamp", "type"],
+          ? ["avatar", "job", "name", "shown", "stamp", "type"]
+          : ["avatar", "name", "shown", "stamp", "type"],
       );
       expect(made[0]!.name).toBe(name);
+      expect(made[0]!.shown).toEqual({ mode: "local", hello: expect.any(Number) });
       // Nothing is asked of the bot: what it answers is for its own conversation.
       for (const type of ["sendMessage", "createTask", "sendSetupMessage"])
         expect(await sentOf(page, type)).toEqual([]);
@@ -759,7 +760,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(offer(page)).toContainText(W.offerSignedOut);
   });
 
-  test("F-644: Sign in is the page's one filled button on its card; Check again and Cancel are grey pills", async ({
+  test("F-644: Sign in is the page's one filled button on its card; Check again and Cancel are ordinary buttons", async ({
     page,
   }) => {
     await PLACES[0]!.open(page, "signed-out");
@@ -769,32 +770,21 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
     await status.getByRole("button", { name: W.signIn, exact: true }).click();
-    await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await status.getByRole("button", { name: W.cancel }).click();
-    await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
-    // A pill shows against the card's own fill at rest.
-    const [pill, card] = await Promise.all([
-      status
-        .getByRole("button", { name: W.checkAgain })
-        .evaluate((button) => getComputedStyle(button).backgroundColor),
-      status.evaluate((note) => getComputedStyle(note).backgroundColor),
-    ]);
-    expect(pill).not.toBe(card);
     // The not-found card's Check again too.
     await page.goto("about:blank");
     await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
-    await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(offer(page).getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
   });
 
@@ -863,6 +853,25 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await endSignIn(page, "found");
     await expect(offer(page).getByRole("button", { name: W.useFound, exact: true })).toBeFocused();
   });
+
+  for (const [claude, title, also] of [
+    ["not-found", W.offerNotFound, null],
+    ["nolock", W.offerNotFound, null],
+    ["signed-out", W.signIn, W.signInPrivate],
+    ["setupfailed", W.setUpUnfinished, W.setUpRetryHint],
+  ] as const)
+    test(`F-644: Claude Code ${claude}: the card's one grey sentence ends with an "i" that says the plan's limits`, async ({
+      page,
+    }) => {
+      await PLACES[0]!.open(page, claude);
+      await openCard(page, PLACES[0]!);
+      const status = offer(page).getByTestId("claude-plan-status");
+      await expect(page.getByText(W.planLimits, { exact: false })).toBeHidden();
+      await status.getByRole("button", { name: `About ${title}` }).click();
+      const said = page.getByText(W.planLimits, { exact: false });
+      await expect(said).toBeVisible();
+      if (also) await expect(page.getByText(also, { exact: false }).last()).toBeVisible();
+    });
 
   test("F-644: Check again on Claude's card keeps the card, says it is looking, and keeps focus in it", async ({
     page,
@@ -938,11 +947,14 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(offer(page)).not.toHaveAttribute("data-placed", "first");
   });
 
-  test("F-644: after Use on a bot's Connect page, focus is on the result", async ({ page }) => {
+  test("F-644: after Use on a bot's Connect page, focus is on the result's first action", async ({
+    page,
+  }) => {
     await PLACES[2]!.open(page, "plan");
     await offer(page).getByRole("button", { name: W.useFound, exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
-    await expect(offer(page)).toBeFocused();
+    // Checked here, the pane's card has no Message (the conversation is beside it): Undo.
+    await expect(done(page).getByRole("button", { name: W.undo })).toBeFocused();
   });
 });

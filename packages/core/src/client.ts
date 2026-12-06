@@ -1196,6 +1196,8 @@ export type ClientOptions = {
    * computer, on this computer's loopback (`t3-sign-in.ts`, `T3CatchReturn`).
    */
   catchT3Return?: T3CatchReturn;
+  /** Where Connect first tries T3 Code on the gateway's own computer (`HostInfo.t3CodeAddress`). */
+  t3CodeAddress?: string;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -2800,6 +2802,7 @@ export class ClawtrateClient {
       }
     },
     catchReturn: () => this.options.catchT3Return,
+    offered: () => this.options.t3CodeAddress ?? null,
     now: () => this.now(),
   });
   /**
@@ -10209,8 +10212,8 @@ export class ClawtrateClient {
     return this.accounts.finishBot(botId, await this.requireSameGateway(stamp), account);
   }
 
-  dismissBotCreation(): void {
-    this.accounts.dismissCreation();
+  dismissBotCreation(failedOnly?: boolean): void {
+    this.accounts.dismissCreation(failedOnly);
   }
 
   /**

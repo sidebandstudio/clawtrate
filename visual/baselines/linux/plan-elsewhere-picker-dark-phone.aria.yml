@@ -1,0 +1,29 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Connect an account":
+  - banner:
+    - heading "Connect an account" [level=2]
+    - button "Close"
+  - list "Providers":
+    - listitem:
+      - button "OpenAI"
+    - listitem:
+      - button "Your Claude plan"
+    - listitem:
+      - button "GitHub Copilot"
+    - listitem:
+      - button "xAI"
+    - listitem:
+      - button "MiniMax"
+    - listitem:
+      - button "OpenCode Go"
+  - button "Show more"
+  - group: Use an API key instead
+  - status
+- status

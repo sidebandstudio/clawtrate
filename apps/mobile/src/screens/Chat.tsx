@@ -83,7 +83,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
@@ -139,7 +139,7 @@ import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
@@ -722,13 +722,8 @@ function RowView({
 export function NoChat() {
   const { c } = useTheme();
   return (
-    <View
-      testID="no-chat"
-      style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: c.bg }}
-    >
-      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {W.noChat}
-      </Txt>
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <EmptyPane testID="no-chat" title={W.noChat} body={W.noChatBody} />
     </View>
   );
 }
@@ -1789,11 +1784,12 @@ export function Chat({
     </View>
   );
   const conversation = (
-    <SafeAreaView
+    <ScreenFrame
+      rail={vertical}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}
       importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
-      edges={["top", "bottom", "left", "right"]}
+
       style={{ flex: 1, backgroundColor: c.bg }}
     >
       <View
@@ -2093,7 +2089,7 @@ export function Chat({
       )}
       {actions.sheet}
       {actions.renderThread(shownRows)}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 
   return (

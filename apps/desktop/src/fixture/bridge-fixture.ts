@@ -208,6 +208,7 @@ export const SCENES = [
   "disconnected",
   "offline-unreachable",
   "offline-down",
+  "help-refused",
   "connect-full",
   "pairing-full",
   "access-narrowed",
@@ -371,6 +372,18 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 
 /** The view the fixture's own page is; tests name any other view with `sendFrom`. */
 const PAGE_VIEW = "page";
+
+/**
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
+ * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
+ * Everything here is made up, on documentation-only addresses.
+ */
+const REFUSED_URL = "wss://openclaw.example.com";
+const REFUSED = {
+  code: "AUTH_DEVICE_TOKEN_MISMATCH",
+  message: `unauthorized: device token mismatch from ${["192", "0", "2", "44"].join(".")} for operator ${["pip", "example.com"].join("@")}`,
+  hint: "Pair this device again from the gateway.",
+};
 
 const UNREACHABLE = {
   code: "UNREACHABLE",
@@ -807,6 +820,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-refused":
+      return {
+        initial: withConnection(reconnecting(base), {
+          gatewayUrl: REFUSED_URL,
+          serverVersion: "2026.11.13",
+          error: REFUSED,
+        }),
+        steps: [],
+      };
     case "task-states":
       return { initial: { ...base, tasksByBot: withTaskStates(base.tasksByBot) }, steps: [] };
     default:
@@ -949,6 +971,8 @@ export function createFixtureBridge(
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
   /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
   endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
+  setClaudeElsewhere(on: boolean): void;
   claudeSetUps(): number;
   /** How many sign-ins of Claude Code the host started, and whether one waits. */
   claudeSignIns(): { started: number; waiting: boolean };
@@ -1416,7 +1440,8 @@ export function createFixtureBridge(
     if (command.type === "createClaudeCodeBot") {
       sent.push(command);
       const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
-      if (found.status !== "plan")
+      // Where the host can't check (F-681), nothing is checked first.
+      if (found.status !== "plan" && found.status !== "elsewhere")
         throw new Error(
           "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
         );
@@ -1440,7 +1465,12 @@ export function createFixtureBridge(
         set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
       if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
       const move = claudeCode(
-        { type: "useClaudeCode", botId: made.botId, stamp: gatewayStamp(state.connection) },
+        {
+          type: "useClaudeCode",
+          botId: made.botId,
+          stamp: gatewayStamp(state.connection),
+          shown: command.shown,
+        },
         state,
       ) as ClaudeCodeMove;
       return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
@@ -1594,7 +1624,7 @@ export function createFixtureBridge(
     sent.push(command);
     if (live) return live;
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture") return pictureAnswer();
+    if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -2516,6 +2546,7 @@ export function createFixtureBridge(
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
     endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
     claudeSetUps: () => claudeCode.setUps(),
     sent,
     reads,

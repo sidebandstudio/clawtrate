@@ -350,10 +350,13 @@ test("F-494: the one-time code of a pairing reaches none of the app's output or 
 test("F-515: another version is named, offers Advanced, and runs nothing for the person", async () => {
   const launched = await launch({ scenario: "untested-version" });
   await thisComputer(launched.page).click();
-  await expect(launched.page.getByRole("status").filter({ hasText: "2026.9.37" })).toHaveText(
-    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.",
-    { timeout: 60_000 },
-  );
+  // A plain line on the screen, and said with the screen's title in its polite announcement.
+  const line =
+    "OpenClaw 2026.9.37 isn't the version this Clawtrate is tested with (2026.10.6). Use Advanced to try connecting.";
+  await expect(launched.page.locator(".s-lede").filter({ hasText: "2026.9.37" })).toHaveText(line, {
+    timeout: 60_000,
+  });
+  await expect(launched.page.getByTestId("setup-announced")).toContainText(line);
   await expect(launched.page.getByRole("button", { name: "Connect" })).toHaveCount(0);
   await expect(launched.page.getByRole("button", { name: "Use Advanced" })).toBeVisible();
   expect(await asked(launched.app)).toEqual([]);

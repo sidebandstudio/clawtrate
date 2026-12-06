@@ -37,16 +37,7 @@ import {
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   AppState,
   Image,
@@ -56,14 +47,14 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
 import MARK from "../../assets/logo-mark.png";
 import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
-import { EyeIcon } from "../components/icons.tsx";
+import { BackIcon, EyeIcon } from "../components/icons.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
-import { Button, Dot, Txt } from "../components/ui.tsx";
+import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
 import { checkPairing } from "../gateway-actions.ts";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
@@ -77,54 +68,35 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
-import { VerticalBarHost } from "../components/VerticalBar.tsx";
+import {
+  ClockRow,
+  ScreenContent,
+  ScreenFrame,
+  useScreenBottomInset,
+} from "../components/ScreenFrame.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const HOST = `iPhone ${APP_VERSION}`;
-
-/** How wide a row level with the system's vertical bar may be and stay clear of it; null: any. */
-const BarClear = createContext<number | null>(null);
-
-/** Rows level with the clock and the connection mark: centred, narrow enough to stay clear. */
-function Level({ children }: { children: ReactNode }) {
-  const clear = useContext(BarClear);
-  return (
-    <View
-      style={{
-        width: "100%",
-        maxWidth: clear ?? undefined,
-        alignSelf: "center",
-        gap: S["space-4"],
-      }}
-    >
-      {children}
-    </View>
-  );
-}
 
 function Column({
   children,
   testID,
   onAccessibilityEscape,
+  header,
 }: {
   children: ReactNode;
   testID: string;
   onAccessibilityEscape?: (() => void) | undefined;
+  header?: ReactNode;
 }) {
   const { c } = useTheme();
-  const { height, width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
   const ensemble = showEnsemble(height);
-  const insets = useSafeAreaInsets();
-  const { bottom } = insets;
-  // These screens put nothing in the system's vertical bar (iPhone Duo folded and wide): they are
-  // laid out on the whole screen, centred on its middle with equal margins, the creatures edge to
-  // edge. Only the rows level with the clock and the connection mark keep clear of it (`Level`).
-  const edge = useContext(VerticalBarHost)?.shape?.verticalBarEdge ?? "none";
-  const bar = edge === "right" ? insets.right : edge === "left" ? insets.left : 0;
-  const other = edge === "right" ? insets.left : edge === "left" ? insets.right : 0;
+  const bottom = useScreenBottomInset();
   return (
-    <SafeAreaView
-      edges={bar > 0 ? ["top"] : ["top", "left", "right"]}
+    <ScreenFrame
+      edgeToEdge
+      bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
@@ -135,11 +107,16 @@ function Column({
           // The form is centred in the space above the creatures, which stand on the bottom edge.
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
-          <View
+          {header && (
+            <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
+              {header}
+            </ClockRow>
+          )}
+          <ScreenContent
             style={{
               flexGrow: 1,
               justifyContent: "center",
-              paddingHorizontal: S["space-4"] + (bar > 0 ? other : 0),
+              paddingHorizontal: S["space-4"],
               paddingVertical: S["space-8"],
             }}
           >
@@ -151,15 +128,13 @@ function Column({
                 gap: S["space-4"],
               }}
             >
-              <BarClear.Provider value={bar > 0 ? width - 2 * bar : null}>
-                {children}
-              </BarClear.Provider>
+              {children}
             </View>
-          </View>
+          </ScreenContent>
           {ensemble && <Ensemble />}
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
 
@@ -223,15 +198,11 @@ function Mark({ named }: { named: boolean }) {
 }
 
 function Brand() {
-  const clear = useContext(BarClear);
   return (
-    <View
+    <ClockRow
       style={{
         alignItems: "center",
         gap: S["space-2"],
-        width: "100%",
-        maxWidth: clear ?? undefined,
-        alignSelf: "center",
       }}
     >
       <Mark named={false} />
@@ -246,7 +217,7 @@ function Brand() {
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {SLOGAN}
       </Txt>
-    </View>
+    </ClockRow>
   );
 }
 
@@ -318,6 +289,7 @@ export function UseAnotherGateway({
   rowTone,
   confirm,
   disabled = false,
+  pill = false,
 }: {
   gatewayUrl: string | null;
   onForgotten: () => void;
@@ -326,6 +298,7 @@ export function UseAnotherGateway({
   rowTone?: "text" | "danger";
   confirm?: GatewayStamp;
   disabled?: boolean;
+  pill?: boolean;
 }) {
   const { gateways, client } = useRuntime();
   const { scheme } = useTheme();
@@ -381,7 +354,7 @@ export function UseAnotherGateway({
     },
   };
   return (
-    <View style={{ gap: S["space-2"] }}>
+    <View style={{ gap: S["space-2"], ...(pill && { flex: 1 }) }}>
       {status === "waiting" && (
         <Failure
           testID="forget-error"
@@ -395,7 +368,13 @@ export function UseAnotherGateway({
       {rowTone ? (
         <SettingsRow {...action} tone={rowTone} />
       ) : (
-        <Button {...action} variant="quiet" large />
+        <Button
+          {...action}
+          variant={pill ? "default" : "quiet"}
+          large={!pill}
+          small={pill}
+          style={pill && { alignSelf: "stretch" }}
+        />
       )}
     </View>
   );
@@ -433,6 +412,15 @@ export function Welcome({
   const { send, redact } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
+  const advanced = (
+    <Button
+      label={C.advanced}
+      variant="quiet"
+      large
+      onPress={onConnect}
+      testID="connect-a-gateway"
+    />
+  );
   return (
     <Column testID={onBack ? "add-gateway-choices" : "welcome"} onAccessibilityEscape={onBack}>
       <Brand />
@@ -450,13 +438,7 @@ export function Welcome({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {C.hint}
       </Txt>
-      <Button
-        label={C.advanced}
-        variant="quiet"
-        large
-        onPress={onConnect}
-        testID="connect-a-gateway"
-      />
+      {onBack && advanced}
       {saved && (
         <Button
           label={redact(W.reconnectTo(gatewayTitle(connection)))}
@@ -471,19 +453,14 @@ export function Welcome({
       {gatewayLink}
       {onSample && (
         <View style={{ gap: S["space-1"] }}>
-          <Button
-            label="Try sample bots"
-            variant="quiet"
-            large
-            onPress={onSample}
-            testID="try-sample-bots"
-          />
+          <Button label="Try sample bots" large onPress={onSample} testID="try-sample-bots" />
           <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
             Made-up bots to look around with. No gateway needed.
           </Txt>
         </View>
       )}
-      <Foot>{footWords("connect", connection, HOST)}</Foot>
+      {!onBack && advanced}
+      <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
     </Column>
   );
 }
@@ -665,6 +642,7 @@ export function SetupCodeEntry({
   onSwipeCancel?: () => void;
 }) {
   const { setupCodes } = useRuntime();
+  const { c } = useTheme();
   const [page, setPage] = useState<CodePage>(
     source === "scan" ? { name: "scan" } : { name: "paste" },
   );
@@ -759,10 +737,28 @@ export function SetupCodeEntry({
 
   const address = page.name === "review" ? new URL(page.url).host : null;
   const back = page.name === "review" ? restart : () => leave(onBack);
+  const paste = page.name === "paste";
   const content = (
-    <Column testID={`setup-code-${page.name}`} onAccessibilityEscape={back}>
-      <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
-      <Txt accessibilityRole="header" weight="strong" size={S["text-title"]}>
+    <Column
+      testID={`setup-code-${page.name}`}
+      onAccessibilityEscape={back}
+      header={
+        paste && (
+          <RoundButton label="Back" onPress={back} testID="setup-code-back">
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )
+      }
+    >
+      {!paste && (
+        <Button label="Back" variant="quiet" large onPress={back} testID="setup-code-back" />
+      )}
+      <Txt
+        accessibilityRole="header"
+        weight="strong"
+        size={S["text-title"]}
+        style={paste && { textAlign: "center" }}
+      >
         {address ? C.connectTo(address) : page.name === "scan" ? C.scan : C.paste}
       </Txt>
       {page.name === "scan" && (
@@ -791,7 +787,7 @@ export function SetupCodeEntry({
           <Field
             testID="setup-code-field"
             label={C.field}
-            placeholder={C.paste}
+            placeholder={C.field}
             value={value}
             onChange={setValue}
             onSubmit={() => inspect("paste", value)}
@@ -1155,12 +1151,12 @@ export function Pairing({
   return (
     <Column testID="pairing">
       {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
-      <Level>
+      <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {onCodeBack ? W.waitingStep : W.approveTitle}
         </Txt>
-      </Level>
+      </ClockRow>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {redact(
           onCodeBack
@@ -1285,12 +1281,12 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <Level>
+      <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {W.protocolTitle}
         </Txt>
-      </Level>
+      </ClockRow>
       <Txt
         testID="protocol-lede"
         size={S["text-base"]}

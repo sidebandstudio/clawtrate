@@ -434,8 +434,9 @@ describe("F-591: while OpenClaw updates, the strip and the footer say so", () =>
 
   it("F-591: a run this device follows, running on the gateway on screen: the version and saved messages, no countdown and no Retry", () => {
     const s = state({ run: run({ phase: "restarting" }) });
+    // An ordinary update needs nothing of the person: grey, with its pulse, never amber.
     expect(strip(s)).toEqual({
-      tone: "warn",
+      tone: "busy",
       text: "Updating OpenClaw to 2026.11.6",
       short: "Updating OpenClaw",
       more: "showing saved messages",
@@ -541,7 +542,7 @@ describe("F-614: while the gateway restarts, the strip and the footer say so", (
   it("F-614: announced by the gateway: restarting and saved messages, no countdown and no Retry; past the wait, that it hasn't come back, what to check, and Retry", () => {
     const restarting = state("restarting");
     expect(strip(restarting)).toEqual({
-      tone: "warn",
+      tone: "busy",
       text: "Restarting OpenClaw",
       short: "Restarting OpenClaw",
       more: "showing saved messages",

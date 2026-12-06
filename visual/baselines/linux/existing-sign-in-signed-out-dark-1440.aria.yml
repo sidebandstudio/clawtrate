@@ -17,7 +17,9 @@
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
     - status:
       - paragraph: Claude Code on this Mac isn't signed in.
-      - paragraph: Sign in opens its sign-in page in your browser. Clawtrate never sees your sign-in.
+      - paragraph:
+        - text: Sign in opens its sign-in page in your browser.
+        - button "About Sign in"
     - button "Sign in"
   - status
 - navigation "Bots":

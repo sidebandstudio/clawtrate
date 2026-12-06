@@ -188,7 +188,7 @@ const mac = new ThisMac({
     accessibility: () => true,
     openSettings: () => {},
     signer,
-    onUse: (use) => pills.push(use ? (use.bot ?? "a bot") : null),
+    onUse: (use) => void pills.push(use ? (use.bot ?? "a bot") : null),
     version: "0.0.0",
   },
   storage,

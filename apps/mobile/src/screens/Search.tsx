@@ -19,13 +19,14 @@ import {
 } from "react";
 import {
   AccessibilityInfo,
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import {
   openingOutcome,
   reason,
@@ -36,7 +37,7 @@ import {
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt } from "../components/ui.tsx";
 import {
   drawnHere,
   placeLine,
@@ -61,6 +62,7 @@ export function Search({
   kept,
   now,
   covered,
+  besideChat = false,
   onCancel,
   onOpen,
 }: {
@@ -70,6 +72,7 @@ export function Search({
   now: number;
   /** A place opened from it is over it: it keeps its state and hears nothing. */
   covered: boolean;
+  besideChat?: boolean;
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
@@ -353,8 +356,13 @@ export function Search({
   );
 
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-      <View
+    <ScreenFrame
+      pane={besideChat ? "list" : undefined}
+      bottom={false}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
+      <ClockRow
+        testID="search-controls"
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -406,8 +414,8 @@ export function Search({
           />
         </View>
         <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
-      </View>
-      <View accessibilityRole="tablist" style={{ paddingVertical: S["space-2"] }}>
+      </ClockRow>
+      <ClockRow accessibilityRole="tablist" style={{ paddingVertical: S["space-2"] }}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -443,74 +451,89 @@ export function Search({
             );
           })}
         </ScrollView>
-      </View>
-      <ScrollView
-        testID="search-results"
-        accessibilityLabel={scopeLabel}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
-      >
-        {/* With nothing found the lines come first, above an action that searches further. */}
-        {view.found === 0 && statusLines}
-        {view.groups.map((group) => (
-          <View
-            key={group.id}
-            testID={`search-group-${group.id}`}
-            style={{ marginTop: S["space-3"] }}
-          >
-            <View style={{ paddingHorizontal: 10, paddingVertical: S["space-1"], gap: 2 }}>
-              <Txt
-                accessibilityRole="header"
-                accessibilityLabel={group.spoken}
-                size={S["text-sm"]}
-                weight="medium"
-                color="text-muted"
-              >
-                {group.heading}
-              </Txt>
-              {group.lines.map((line) => (
+      </ClockRow>
+      <KeyboardAvoidingView behavior="padding" enabled={!query} style={{ flex: 1 }}>
+        <ScrollView
+          testID="search-results"
+          accessibilityLabel={scopeLabel}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={
+            query
+              ? { paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }
+              : { flexGrow: 1 }
+          }
+        >
+          {!query && (
+            <EmptyPane testID="search-empty" body="Search bots, tasks, links and messages." />
+          )}
+          {/* With nothing found the lines come first, above an action that searches further. */}
+          {view.found === 0 && statusLines}
+          {view.groups.map((group) => (
+            <View
+              key={group.id}
+              testID={`search-group-${group.id}`}
+              style={{ marginTop: S["space-3"] }}
+            >
+              <View style={{ paddingHorizontal: 10, paddingVertical: S["space-1"], gap: 2 }}>
                 <Txt
-                  key={line}
-                  testID="search-group-line"
+                  accessibilityRole="header"
+                  accessibilityLabel={group.spoken}
                   size={S["text-sm"]}
-                  color={group.tone === "danger" ? "danger" : "text-faint"}
+                  weight="medium"
+                  color="text-muted"
                 >
-                  {line}
+                  {group.heading}
                 </Txt>
-              ))}
-            </View>
-            {group.sections.map((section, i) => (
-              <View key={i}>
-                {section.line !== null && (
+                {group.lines.map((line) => (
                   <Txt
-                    testID="search-section-line"
+                    key={line}
+                    testID="search-group-line"
                     size={S["text-sm"]}
-                    color={section.tone === "danger" ? "danger" : "text-faint"}
-                    style={{ paddingHorizontal: 10, paddingVertical: S["space-1"] }}
+                    color={group.tone === "danger" ? "danger" : "text-faint"}
                   >
-                    {section.line}
+                    {line}
                   </Txt>
-                )}
-                {section.rows.map((row) => (
-                  <Row
-                    key={row.key}
-                    row={row}
-                    state={state}
-                    stack={stack}
-                    onPress={() => press(row)}
-                  />
                 ))}
               </View>
-            ))}
-            {group.actions.map((row) => (
-              <Row key={row.key} row={row} state={state} stack={stack} onPress={() => press(row)} />
-            ))}
-          </View>
-        ))}
-        {view.found > 0 && statusLines}
-      </ScrollView>
-    </SafeAreaView>
+              {group.sections.map((section, i) => (
+                <View key={i}>
+                  {section.line !== null && (
+                    <Txt
+                      testID="search-section-line"
+                      size={S["text-sm"]}
+                      color={section.tone === "danger" ? "danger" : "text-faint"}
+                      style={{ paddingHorizontal: 10, paddingVertical: S["space-1"] }}
+                    >
+                      {section.line}
+                    </Txt>
+                  )}
+                  {section.rows.map((row) => (
+                    <Row
+                      key={row.key}
+                      row={row}
+                      state={state}
+                      stack={stack}
+                      onPress={() => press(row)}
+                    />
+                  ))}
+                </View>
+              ))}
+              {group.actions.map((row) => (
+                <Row
+                  key={row.key}
+                  row={row}
+                  state={state}
+                  stack={stack}
+                  onPress={() => press(row)}
+                />
+              ))}
+            </View>
+          ))}
+          {view.found > 0 && statusLines}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </ScreenFrame>
   );
 }
 

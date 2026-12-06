@@ -27,13 +27,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Presence } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { copyText } from "../clipboard.ts";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
+import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
@@ -980,32 +980,26 @@ export function useConnect({
           ) : (
             // Done, the card is one row: the provider's mark, the account, and its state. Focus
             // comes here first.
-            <div className="b-connect-card" data-testid="connect-done">
-              <div className="b-connect-head" tabIndex={-1} data-b-focus="">
-                {/* What happened, said first to a screen reader; the row shows it as its state. */}
-                <h3 className="visually-hidden">
-                  {where.byKey ? "Key saved" : `Connected to ${doneName}`}
-                </h3>
+            <ConnectCard
+              testId="connect-done"
+              focus
+              heading={where.byKey ? "Key saved" : `Connected to ${doneName}`}
+              mark={
                 <ProviderLogo
                   logo={
                     KNOWN_PROVIDERS.find((each) => each.providers.includes(provider))?.logo ?? null
                   }
                   name={who}
                 />
-                <span className="b-connect-name">
-                  <span className="b-connect-title">{doneName}</span>
-                  <small>
-                    {where.byKey
-                      ? "Your gateway keeps the key."
-                      : "Your gateway keeps the sign-in."}
-                  </small>
-                </span>
-                <span className="settings-card-state">
-                  <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
-                  {where.byKey ? "Key saved" : "Connected"}
-                </span>
-              </div>
-            </div>
+              }
+              title={doneName}
+              line={
+                <small>
+                  {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
+                </small>
+              }
+              state={{ tone: "ok", words: where.byKey ? "Key saved" : "Connected" }}
+            />
           )}
           {landedText && (
             <p
@@ -1291,35 +1285,40 @@ export function useConnect({
     await toKey(provider, live?.id ?? null);
   };
   const card = (content: ReactNode) => (
-    <div className="b-connect-card" data-testid="connect-card">
-      <div className="b-connect-head">
-        <ProviderLogo logo={flowTile?.logo ?? null} name={who} />
-        <span className="b-connect-name">
-          <span className="b-connect-title">{providerTitle}</span>
-          {chosen && <small>{flowWords(chosen.flow)}</small>}
-        </span>
-      </div>
-      <div className="b-connect-body">{content}</div>
-      {keyFor && (
-        <div className="b-connect-key">
-          <span>Have a key instead?</span>
-          <button type="button" className="link-button" onClick={() => void keyInstead(keyFor)}>
-            Use an API key
-          </button>
-        </div>
-      )}
-    </div>
+    <ConnectCard
+      testId="connect-card"
+      mark={<ProviderLogo logo={flowTile?.logo ?? null} name={who} />}
+      title={providerTitle}
+      line={chosen && <small>{flowWords(chosen.flow)}</small>}
+      foot={
+        keyFor && (
+          <>
+            <span>Have a key instead?</span>
+            <button type="button" className="link-button" onClick={() => void keyInstead(keyFor)}>
+              Use an API key
+            </button>
+          </>
+        )
+      }
+    >
+      {content}
+    </ConnectCard>
   );
   // Step one: the provider's page in the browser, its link to copy for another device, and Cancel.
   // Once it has been opened it says so, and the cursor goes to the code's field.
   // Without an address from the gateway, the step still says to open the page; only its button,
   // the copied link and the host need the address.
-  const browserStep = (sign: SignInState, url: string | null, showHost = false) => {
-    const done = opened === sign.id;
+  const browserStep = (
+    sign: SignInState,
+    url: string | null,
+    showHost = false,
+    finished = false,
+  ) => {
+    const done = finished || opened === sign.id;
     return (
       <li data-done={done || undefined}>
         <p>{done ? `Opened ${who}'s sign-in page` : `Open ${who}'s sign-in page`}</p>
-        {url && (
+        {url && !finished && (
           <div className="b-connect-actions">
             <a
               className="button"
@@ -1355,7 +1354,7 @@ export function useConnect({
             {cancelButton}
           </div>
         )}
-        {url && showHost && <p className="b-hint">{hostOf(url)}</p>}
+        {url && showHost && !finished && <p className="b-hint">{hostOf(url)}</p>}
       </li>
     );
   };
@@ -1376,7 +1375,7 @@ export function useConnect({
     foot = cancelButton;
   } else if (current.stage === "busy") {
     body = (
-      <Result tone="warn" mark="clock" title="The gateway is busy">
+      <Result tone="" mark="clock" title="The gateway is busy">
         It is already running a sign-in or a setup, and does one at a time. Try again when that one
         finishes.
       </Result>
@@ -1389,9 +1388,10 @@ export function useConnect({
     );
   } else if (current.stage === "waiting" && current.step) {
     const step = current.step;
-    const saving = current.saving ? (
-      <p className="b-hint">Too late to cancel: the gateway is saving the sign-in.</p>
-    ) : null;
+    // The gateway refused a cancel because it is saving the sign-in: the steps are done, and the
+    // waiting line says that and nothing more.
+    const saving = current.saving;
+    const savingLine = "The gateway is saving the sign-in. It's too late to cancel.";
     if (current.flow === "host" || !step.code) {
       body = card(
         <>
@@ -1400,32 +1400,41 @@ export function useConnect({
             address there. The gateway says:
           </p>
           {step.message && <p className="b-step b-wrap">{step.message}</p>}
-          {step.url && <ol className="b-steps b-card-steps">{browserStep(current, step.url)}</ol>}
+          {step.url && (
+            <ol className="b-steps b-card-steps">
+              {browserStep(current, step.url, false, saving)}
+            </ol>
+          )}
           <CardWait bot={waitBot}>
-            Waiting for {who} to send your browser back to the gateway…
+            {saving ? savingLine : `Waiting for ${who} to send your browser back to the gateway…`}
           </CardWait>
-          {saving}
         </>,
       );
     } else {
       body = card(
         <>
           <ol className="b-steps b-card-steps">
-            {browserStep(current, step.url ?? null, true)}
-            <li>
-              <p>Enter this code there and approve</p>
-              <CodeBlock code={step.code} />
-            </li>
+            {browserStep(current, step.url ?? null, true, saving)}
+            {saving ? (
+              <li data-done>
+                <p>Entered the code there and approved</p>
+              </li>
+            ) : (
+              <li>
+                <p>Enter this code there and approve</p>
+                <CodeBlock code={step.code} />
+              </li>
+            )}
           </ol>
           <CardWait bot={waitBot}>
-            Waiting for {who}.
-            {step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}
+            {saving
+              ? savingLine
+              : `Waiting for ${who}.${step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}`}
           </CardWait>
           <p className="b-hint">
             Keep this open until it finishes. Closing Clawtrate or losing the connection to the
             gateway ends the sign-in.
           </p>
-          {saving}
         </>,
       );
     }
@@ -1866,23 +1875,6 @@ export function useConnect({
     foot,
     onBack: () => void toMethods(),
   };
-}
-
-/**
- * The card's waiting line: the bot's small creature at work, and words a light crosses, as in a
- * running turn. Without a bot, the waiting dot. Reduced motion holds both still.
- */
-function CardWait({ bot, children }: { bot: Bot | null; children: ReactNode }) {
-  return (
-    <p className="b-wait b-connect-wait" role="status">
-      {bot ? (
-        <Presence bot={bot} state="working" hidden />
-      ) : (
-        <span className="status-dot" data-status="connecting" />
-      )}
-      <span className="b-connect-phrase">{children}</span>
-    </p>
-  );
 }
 
 /**

@@ -103,20 +103,25 @@ vi.mock("react-native", async () => {
       visible === false ? null : createElement("Modal", { ...props, animationType }, children),
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 // The address screens' parts Settings shows for a plain address and Use another gateway.
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
   UseAnotherGateway: ({
     rowTone,
+    pill,
     ...props
   }: {
     rowTone?: "text" | "danger";
+    pill?: boolean;
     label: string;
     testID: string;
   }) =>
-    rowTone
+    rowTone || pill
       ? createElement("Pressable", {
           ...props,
           accessibilityRole: "button",
@@ -184,6 +189,7 @@ function settings(
           state: { ...initialState, connection, ...shown },
           now: 0,
           visible,
+          fullScreen: shape?.hasHinge === true,
           onClose,
           onForget: () => {},
           onAddGateway: () => {},
@@ -240,6 +246,11 @@ it("F-622: Settings draws its header controls only when the vertical bar can't h
     const content = byRole(renderer, "button", SETTINGS_WORDS.close);
     expect(content).toHaveLength(vertical ? 0 : 1);
     expect(native).toHaveLength(vertical ? 1 : 0);
+    const frame = renderer.root.findAll(
+      (node) => String(node.type) === "SafeAreaView" && node.props.children,
+    )[0]!;
+    expect(frame.props.edges.includes("left")).toBe(vertical);
+    expect(frame.props.edges.includes("right")).toBe(vertical);
     if (vertical) {
       expect(native[0]?.props.items).toMatchObject([{ id: "settings-close" }]);
       act(() => native[0]?.props.onItemPress({ nativeEvent: { id: "settings-close" } }));
@@ -498,6 +509,8 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
     "licenses-open",
   ]);
   expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
+  expect(visible("settings-gateway-state-dot")).toHaveLength(1);
+  expect(visible("settings-gateway-actions")[0]?.props.style.flexDirection).toBe("row");
   expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
   for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
   native.focus.mockClear();
