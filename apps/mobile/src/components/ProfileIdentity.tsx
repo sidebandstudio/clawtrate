@@ -55,7 +55,8 @@ export function ProfileIdentity({
   };
   return (
     <>
-      <View
+      <ClockRow
+        clear={shown !== null}
         style={{
           flexDirection: "row",
           alignSelf: "stretch",
@@ -83,7 +84,7 @@ export function ProfileIdentity({
           </View>
         )}
         {shown && <Button label="Edit" testID="profile-edit" onPress={() => open("name")} />}
-      </View>
+      </ClockRow>
       <Txt testID="profile-name" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {name}
       </Txt>
