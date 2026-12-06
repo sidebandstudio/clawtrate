@@ -10381,12 +10381,12 @@ describe("the iOS app", () => {
               const at = await layout();
               const pane = at.get("task-info-details")?.[0];
               const row = at.get(model.id)?.[0];
-              if (!pane || !row) return false;
-              if (row.y1 >= pane.y1 - 1 && row.y2 <= pane.y2 + 1) return true;
+              if (!pane) return false;
+              if (row && row.y1 >= pane.y1 - 1 && row.y2 <= pane.y2 + 1) return true;
               const center = (pane.y1 + pane.y2) / 2;
               const x = Math.round((pane.x1 + pane.x2) / 2);
               const limit = (pane.y2 - pane.y1) * 0.7;
-              const shift = center - (row.y1 + row.y2) / 2;
+              const shift = row ? center - (row.y1 + row.y2) / 2 : -limit;
               const travel = Math.max(-limit, Math.min(limit, shift));
               await steps("value-task-info-ax5-scroll", [
                 {
