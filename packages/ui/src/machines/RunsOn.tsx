@@ -7,6 +7,7 @@
 // Each part is read apart and drawn when its own read answers.
 
 import {
+  isRootedPath,
   PLACEMENT_PARTS,
   type ConnectionState,
   type HostInfo,
@@ -26,7 +27,6 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CopyValue } from "../AccessBar.tsx";
-import { shownFolder } from "../work/files-format.ts";
 import { clockTime } from "../format.ts";
 import { BackIcon, ChevronIcon, EyeIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { AdminBar, GrantedBar, Note, Select } from "../bots/parts.tsx";
@@ -45,11 +45,33 @@ type Read<T> =
   { status: "loading" } | { status: "error"; message: string } | { status: "ready"; value: T };
 
 /**
- * The workspace folder as the Files tab names it (#1453): a relative path as the gateway gives
- * it; an absolute one, which may be in the person's home, never, but the bot's workspace.
+ * The workspace folder in words (#1453, #1495): a relative path as the gateway gives it; one
+ * from a root, a home, a drive or a share, which may be in the person's home, never, but the
+ * bot's workspace. Copy folder still copies it whole.
  */
 export function folderWords(path: string, botName: string): string {
-  return shownFolder(path) === null ? `${botName}'s workspace` : path;
+  return isRootedPath(path) ? `${botName}'s workspace` : path;
+}
+
+/**
+ * What a workspace save that the gateway accepted is announced as, the path only when shown. A
+ * rooted path listed differently from the typed one is said as spelled differently, never as
+ * another folder: `D:/Workspaces/Otto` and `D:\Workspaces\Otto` may be the same one.
+ */
+export function savedWords(
+  saved: { workspace: string | null; asTyped: boolean },
+  botName: string,
+): string {
+  const shown = saved.workspace !== null && !isRootedPath(saved.workspace) ? saved.workspace : null;
+  if (saved.asTyped)
+    return shown === null
+      ? `Saved. ${botName}'s workspace is the path you entered.`
+      : `Saved. ${botName}'s workspace: ${shown}`;
+  if (saved.workspace === null)
+    return "The gateway accepted the workspace change. The current workspace could not be confirmed.";
+  return shown === null
+    ? `The gateway accepted the workspace change. The path it now lists for ${botName}'s workspace isn't spelled the way you entered it.`
+    : `The gateway accepted the workspace change. It now lists ${botName}'s workspace as ${shown}.`;
 }
 
 /** The folder in mono only when it is a path; the bot's workspace is words. */
@@ -860,7 +882,11 @@ export function RunsOnPage({
             className="button"
             data-size="sm"
             data-bs="workspace-change"
-            onClick={() => setEditing(workspace.value.workspace ?? "")}
+            onClick={() => {
+              // A path shown in words starts empty: typing replaces it, Copy folder gives it whole.
+              const path = workspace.value.workspace;
+              setEditing(path === null || isRootedPath(path) ? "" : path);
+            }}
           >
             Change…
           </button>
@@ -877,15 +903,7 @@ export function RunsOnPage({
           onDone={(saved) => {
             if (!mounted.current) return;
             setEditing(null);
-            if (saved) {
-              announce(
-                saved.asTyped
-                  ? `Saved. ${botName}'s workspace: ${saved.workspace}`
-                  : saved.workspace === null
-                    ? "The gateway accepted the workspace change. The current workspace could not be confirmed."
-                    : `The gateway accepted the workspace change. It now lists ${botName}'s workspace as ${saved.workspace}.`,
-              );
-            }
+            if (saved) announce(savedWords(saved, botName));
           }}
         />
       )}

@@ -266,9 +266,7 @@ test("F-274: a workspace form stays while its save is pending", async ({ page })
   await field.press("Escape");
   await expect(field).toBeVisible();
   await release(page);
-  await expect(announcer(page)).toHaveText(
-    "Saved. Otto's workspace: /srv/clawtrate/workspaces/otto-3",
-  );
+  await expect(announcer(page)).toHaveText("Saved. Otto's workspace is the path you entered.");
 });
 
 test("#450: a Remove confirmation sends the target of the read its row came from, not the host's now", async ({
@@ -566,13 +564,130 @@ test("F-274: a path is sent as typed for the gateway to judge, beside the bot's 
   expect((await sent(page)).some((c) => c.type === "setBotWorkspace")).toBe(false);
   await field.fill("C:\\Workspaces\\Otto");
   await page.getByRole("button", { name: "Save folder" }).click();
-  await expect(announcer(page)).toHaveText("Saved. Otto's workspace: C:\\Workspaces\\Otto");
+  await expect(announcer(page)).toHaveText("Saved. Otto's workspace is the path you entered.");
   expect((await sent(page)).filter((c) => c.type === "setBotWorkspace")).toEqual([
     { type: "setBotWorkspace", botId: "otto", path: "C:\\Workspaces\\Otto" },
   ]);
   // An absolute Windows path is the bot's workspace in words too; Copy folder copies it.
   await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
   await expect.poll(() => copiedFolder(page)).toBe("C:\\Workspaces\\Otto");
+});
+
+test("F-274: a UNC or root-relative workspace is never written out: Change opens empty, the save says so in words, Copy folder copies it whole (#1495)", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=gatewayhost`, "light");
+  await openRunsOn(page);
+  const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
+  const folder = page.getByTestId("runs-on-workspace");
+  const save = async (path: string, said: string) => {
+    await field.fill(path);
+    await page.getByRole("button", { name: "Save folder" }).click();
+    await expect(announcer(page)).toHaveText(said);
+    // What is sent is the path as typed, never the words the page shows for a folder. Polled: two
+    // saves in a row can announce the same words.
+    await expect
+      .poll(async () => (await sent(page)).filter((c) => c.type === "setBotWorkspace").at(-1))
+      .toEqual({ type: "setBotWorkspace", botId: "otto", path });
+  };
+  const rooted = async (path: string) => {
+    await save(path, "Saved. Otto's workspace is the path you entered.");
+    await expect(folder).toHaveText("Otto's workspace");
+    await expect.poll(() => copiedFolder(page)).toBe(path);
+    await expect(page.getByTestId("runs-on-page")).not.toContainText("sentinel");
+    await page.getByRole("button", { name: "Change…" }).click();
+    await expect(field).toHaveValue("");
+    await expect(field).toHaveAccessibleName(
+      "Otto's folder, as a path on the gateway's machine. Now: Otto's workspace",
+    );
+  };
+  // The fixture's folder starts from a root too, so Change opens with nothing that repeats it.
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(field).toHaveValue("");
+  await rooted("\\\\sentinel-host\\share\\otto");
+  // A relative path is announced, shown and offered to edit as it is.
+  await save("workspaces/otto-2", "Saved. Otto's workspace: workspaces/otto-2");
+  await expect(folder).toHaveText("workspaces/otto-2");
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(field).toHaveValue("workspaces/otto-2");
+  await rooted("\\Users\\sentinel\\otto");
+  // A drive with no slash after it: rooted("…") above waits for Copy folder to give it back.
+  await rooted("D:sentinel\\otto");
+});
+
+test("F-274: a save listed in another spelling says only that the spelling differs; the path sent and Copy folder stay exact (#1495)", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=gatewayhost`, "light");
+  await openRunsOn(page);
+  // As a gateway that writes the folder with forward slashes: D:/… for a typed D:\…, which may be
+  // the same folder.
+  await page.evaluate(() => {
+    const probe = window as unknown as { clawtrateFixture: Fixture; workspaceSends: unknown[] };
+    const original = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
+    probe.workspaceSends = [];
+    probe.clawtrateFixture.invoke = async (command) => {
+      const result = await original(command);
+      const { path, part } = command as { path?: string; part?: string };
+      if (command.type === "setBotWorkspace") {
+        probe.workspaceSends.push(path);
+        return { workspace: "D:/Workspaces/Otto", asTyped: false };
+      }
+      return command.type === "readPlacement" && part === "workspace"
+        ? { ...(result as object), workspace: "D:/Workspaces/Otto" }
+        : result;
+    };
+  });
+  await page.getByRole("button", { name: "Change…" }).click();
+  const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
+  await field.fill("D:\\Workspaces\\Otto");
+  await page.getByRole("button", { name: "Save folder" }).click();
+  await expect(announcer(page)).toHaveText(
+    "The gateway accepted the workspace change. The path it now lists for Otto's workspace isn't spelled the way you entered it.",
+  );
+  expect(
+    await page.evaluate(() => (window as unknown as { workspaceSends: unknown[] }).workspaceSends),
+  ).toEqual(["D:\\Workspaces\\Otto"]);
+  await expect(page.getByTestId("runs-on-workspace")).toHaveText("Otto's workspace");
+  await expect(page.getByTestId("runs-on-page")).not.toContainText("Workspaces");
+  await expect.poll(() => copiedFolder(page)).toBe("D:/Workspaces/Otto");
+  await page.getByRole("button", { name: "Change…" }).click();
+  await expect(field).toHaveValue("");
+});
+
+test("F-274: a refused workspace says the gateway's reason without the path its answer names, keeps what was typed, and Copy folder still gives the folder (#1495)", async ({
+  page,
+}) => {
+  await openFixture(page, `${PANE}&access=admin&machine=gatewayhost&mwrite=refused`, "light");
+  await openRunsOn(page);
+  // Every path sent, a refused one included.
+  await page.evaluate(() => {
+    const probe = window as unknown as { clawtrateFixture: Fixture; workspaceSends: unknown[] };
+    const original = probe.clawtrateFixture.invoke.bind(probe.clawtrateFixture);
+    probe.workspaceSends = [];
+    probe.clawtrateFixture.invoke = (command) => {
+      if (command.type === "setBotWorkspace")
+        probe.workspaceSends.push((command as { path?: unknown }).path);
+      return original(command);
+    };
+  });
+  await page.getByRole("button", { name: "Change…" }).click();
+  const field = page.getByRole("textbox", { name: /path on the gateway's machine/ });
+  await field.fill("workspaces/otto-2/child");
+  await page.getByRole("button", { name: "Save folder" }).click();
+  // The fixture's file error names “D:sentinel\…”, neither the path typed nor Otto's folder, then
+  // advice; the advice stays, and nothing claims what the left-out words were.
+  const refusal =
+    "The gateway answered: EACCES: permission denied, mkdir [not shown] / check folder permissions. It may have created the folder or files before answering. The path the gateway now lists for the workspace isn't spelled the way you entered it.";
+  await expect(page.locator("#m-workspace-error")).toHaveText(refusal);
+  await expect(field).toHaveAccessibleDescription(refusal);
+  await expect(field).toHaveValue("workspaces/otto-2/child");
+  await expect(page.getByTestId("runs-on-page")).not.toContainText(/sentinel|\/srv\/|D:|“|”/);
+  await expect(announcer(page)).not.toContainText(/sentinel|\/srv\/|D:/);
+  expect(
+    await page.evaluate(() => (window as unknown as { workspaceSends: unknown[] }).workspaceSends),
+  ).toEqual(["workspaces/otto-2/child"]);
+  await expect.poll(() => copiedFolder(page)).toBe("/srv/clawtrate/workspaces/otto");
 });
 
 test("F-156: a machine's defaults are one radio group: one tab stop, arrows move and choose, saved only once read back", async ({
@@ -985,7 +1100,7 @@ test("F-046: while the read asked for after a workspace save is out, the command
     .getByRole("textbox", { name: /path on the gateway's machine/ })
     .fill("/srv/clawtrate/workspaces/otto-2");
   await page.getByRole("button", { name: "Save folder" }).click();
-  await expect(announcer(page)).toHaveText(/^Saved\. Otto's workspace: /);
+  await expect(announcer(page)).toHaveText("Saved. Otto's workspace is the path you entered.");
   // A choice made now would be sent over the commands read from before that read, whenever
   // the one still out answers.
   await expect(select).toBeDisabled();
@@ -1012,7 +1127,7 @@ test("F-046: a command menu opened during a workspace save closes when the save 
   await expect(menu).toBeVisible();
   // Let the workspace save finish; its follow-up commands read is held.
   await release(page);
-  await expect(announcer(page)).toHaveText(/^Saved\. Otto's workspace: /);
+  await expect(announcer(page)).toHaveText("Saved. Otto's workspace is the path you entered.");
   await expect(select).toBeDisabled();
   await expect(menu).toHaveCount(0);
   expect((await sent(page)).filter((c) => c.type === "setCommandMachine")).toHaveLength(0);
