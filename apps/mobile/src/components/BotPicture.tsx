@@ -43,7 +43,7 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
         accessibilityRole="button"
         accessibilityLabel={props.thumbnailLabel}
         accessibilityHint="Shows the picture"
-        onPress={slot.show}
+        onPress={() => slot.show()}
         style={[style, { justifyContent: "center", alignItems: "center" }]}
       >
         <EyeIcon color={c["text-muted"]} size={20} />
