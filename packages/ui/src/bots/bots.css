@@ -243,10 +243,9 @@
   padding-block: 11px;
 }
 
-.b-job-fact dd {
+/* Its field, while it is changed, takes the rest of the row. */
+.b-job-fact dd:has(> .b-job-field) {
   flex: 1;
-  white-space: normal;
-  text-align: right;
 }
 
 .b-job-text {
@@ -257,7 +256,7 @@
   background: none;
   color: var(--text);
   font: inherit;
-  text-align: right;
+  text-align: left;
   overflow-wrap: anywhere;
 }
 
@@ -1268,11 +1267,12 @@ select.input {
   display: block;
 }
 
-/* A value that must stay whole wraps instead of being cut. */
+/* A value that must stay whole wraps instead of being cut (rule 6): at the row's right end while it
+   fits beside its name on one line, else under its name, left-aligned. */
 .facts dd.b-wrap-value {
   white-space: normal;
   overflow-wrap: anywhere;
-  text-align: right;
+  text-align: left;
 }
 
 .facts dd.b-wrap-value .b-state {
@@ -1286,9 +1286,37 @@ select.input {
 }
 
 .facts > div:has(> dd.b-wrap-value) {
+  flex-wrap: wrap;
   align-items: flex-start;
+  row-gap: 2px;
   padding: 11px 0;
   line-height: 1.4;
+}
+
+/* A row that opens a page, with a value that must stay whole (Settings' Default model): the same
+   rule, its chevron kept at the right end. */
+.b-open-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px var(--space-3);
+  min-width: 0;
+}
+
+.b-open-body > .b-row-main {
+  flex: 1 1 10rem;
+}
+
+.b-open-body > .b-open-value {
+  margin-left: 0;
+  text-align: left;
+}
+
+.b-open-body > .b-open-value > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .facts .mono {
@@ -2075,6 +2103,12 @@ button.b-open > .icon {
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   color: var(--text-faint);
+}
+
+/* A card of one row that carries the card's name has no label above it (rule 14): it keeps the
+   room a label would have made between it and what comes before. */
+.facts.b-solo {
+  margin-top: 18px;
 }
 
 .b-tab > .b-tabgroup:first-child {

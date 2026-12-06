@@ -82,7 +82,8 @@ export function JobRow({
     <dl className="facts b-job-fact" data-testid="bot-job">
       <div>
         <dt>{JOB_ROW}</dt>
-        <dd>
+        {/* A job longer than the row goes under its name, left-aligned (rule 6). */}
+        <dd className="b-wrap-value">
           {editing && shown ? (
             <InPlaceField
               value={value ?? ""}

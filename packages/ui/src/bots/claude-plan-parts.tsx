@@ -527,6 +527,7 @@ export function MovedNote({
   move,
   shown,
   takeFocus = false,
+  tryIt = true,
   said,
   undoError,
   undoing,
@@ -540,6 +541,8 @@ export function MovedNote({
    * checked here and the gateway is still proven on this Mac; Undo only with an answer to carry.
    */
   shown: ClaudeCodeShown | null;
+  /** "Send a message to try it." where the plan was checked; the pane's card leaves it to Message. */
+  tryIt?: boolean;
   /**
    * It follows a press on this card: focus goes to its first action once it is drawn (Message, or
    * Undo), not to the "i", which opens its card when it takes focus.
@@ -589,7 +592,7 @@ export function MovedNote({
           <InfoCard id={tipId}>{W.elsewhere.costs}</InfoCard>
         </>
       )}
-      {confirmed && checked && <p className="b-hint">{W.tryIt}</p>}
+      {confirmed && checked && tryIt && <p className="b-hint">{W.tryIt}</p>}
       {said !== null && <p>{said}</p>}
       {undoError !== null && <p role="alert">{undoError}</p>}
       <div className="b-actions">

@@ -14,7 +14,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { BackIcon, CheckIcon, ChevronIcon, LockIcon, WarnIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, LockIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
 import { ClaudePlan } from "./ClaudePlan.tsx";
@@ -22,7 +22,7 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
+import { AdminBar, GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
@@ -321,10 +321,7 @@ export function useAccountsSection({
           <div>
             <dt>State</dt>
             <dd>
-              <span className="b-state" data-tone={tone ?? "ok"}>
-                {tone ? <WarnIcon /> : <CheckIcon />}
-                {word}
-              </span>
+              <StateDot tone={tone ?? "ok"} word={word} />
             </dd>
           </div>
           <div>

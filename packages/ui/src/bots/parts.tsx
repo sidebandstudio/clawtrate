@@ -24,6 +24,27 @@ import {
 } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
 
+/**
+ * A state that can be well or unwell (rule 12): a dot and words, at a row's right end. The dot
+ * takes the state's tone; amber only where something needs the person (rule 13).
+ */
+export function StateDot({
+  tone,
+  word,
+  testId,
+}: {
+  tone: "ok" | "warn" | "danger" | null;
+  word: string;
+  testId?: string;
+}) {
+  return (
+    <span className="settings-card-state" data-testid={testId}>
+      <span className="settings-card-dot" data-tone={tone ?? undefined} aria-hidden="true" />
+      {word}
+    </span>
+  );
+}
+
 /** A sentence on a soft fill: neutral, something to act on, or a failure. */
 export function Note({
   tone,
