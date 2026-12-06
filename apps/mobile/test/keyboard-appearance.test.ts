@@ -33,6 +33,7 @@ import { Address, Setup, SetupCodeEntry, Welcome } from "../src/screens/Connect.
 import { SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { LIGHT } from "../src/theme/tokens.ts";
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -608,6 +609,37 @@ describe("the keyboard and the app's appearance", () => {
     const message = find(shown.renderer.root, "Text", "connect-error-message").children.join("");
     expect(message).toBe(SETUP_CODE_WORDS.problems.failed);
     expect(message).not.toMatch(/refused/i);
+    client.stop();
+  });
+
+  it("F-002: a step under way while connecting or loading bots is no warning (rule 13)", async () => {
+    const { client } = await openTask();
+    const fill = async (connection: typeof client.state.connection, loading: boolean) => {
+      const shown = await draw(client, () =>
+        createElement(Setup, {
+          connection,
+          discovery: { ...client.state.discovery, status: loading ? "loading" : "idle" },
+          onAnother: vi.fn(),
+          onNewCode: vi.fn(),
+          onCodeBack: vi.fn(),
+          onSavedGateway: vi.fn(),
+        }),
+      );
+      const step = shown.renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "View" &&
+          node.props.accessibilityState?.selected === true &&
+          /^setup-step-/.test(node.props.testID ?? ""),
+      );
+      const mark = step.find((node) => (node.type as unknown) === "View" && node !== step);
+      return mark.props.style.backgroundColor as string;
+    };
+    const connecting = { ...client.state.connection, status: "connecting" as const, error: null };
+    const connected = { ...client.state.connection, status: "connected" as const, error: null };
+    for (const colour of [await fill(connecting, false), await fill(connected, true)]) {
+      expect(colour).toBe(LIGHT.text);
+      expect(colour).not.toBe(LIGHT.warn);
+    }
     client.stop();
   });
 

@@ -33,6 +33,7 @@ import {
   setupSteps,
   SETUP_CODE_WORDS as C,
   SLOGAN,
+  waitingWords,
 } from "../presentation/connect-words.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
@@ -42,6 +43,7 @@ import {
   AppState,
   Image,
   KeyboardAvoidingView,
+  Pressable,
   ScrollView,
   TextInput,
   useWindowDimensions,
@@ -52,7 +54,7 @@ import MARK from "../../assets/logo-mark.png";
 import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
-import { BackIcon, EyeIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, EyeIcon } from "../components/icons.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
 import { savedConnectAddress } from "../host/gateways.ts";
@@ -221,16 +223,67 @@ function Brand() {
   );
 }
 
-function Foot({ children }: { children: string }) {
+/** The host and its version, with the ids behind a quiet Details (UI standard, rule 18). */
+function Foot({ line, details }: { line: string; details: string | null }) {
+  const { redact } = useRuntime();
+  const { c } = useTheme();
+  const [open, setOpen] = useState(false);
   return (
-    <Txt
-      testID="connect-foot"
-      size={S["text-xs"]}
-      color="text-faint"
-      style={{ textAlign: "center" }}
-    >
-      {children}
-    </Txt>
+    <View style={{ alignItems: "center" }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <Txt
+          testID="connect-foot"
+          size={S["text-xs"]}
+          color="text-faint"
+          style={{ textAlign: "center" }}
+        >
+          {redact(line)}
+        </Txt>
+        {details && (
+          <Pressable
+            testID="connect-details"
+            accessibilityRole="button"
+            accessibilityLabel={W.details}
+            accessibilityState={{ expanded: open }}
+            onPress={() => setOpen(!open)}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              minHeight: TOUCH.taskRow,
+              paddingHorizontal: S["space-3"],
+              borderRadius: 999,
+              backgroundColor: pressed ? c["bg-selected"] : "transparent",
+            })}
+          >
+            <Txt size={S["text-xs"]} color="text-faint">
+              {W.details}
+            </Txt>
+            <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
+              <ChevronIcon color={c["text-faint"]} size={11} />
+            </View>
+          </Pressable>
+        )}
+      </View>
+      {open && details && (
+        <Txt
+          testID="connect-foot-details"
+          selectable
+          size={S["text-xs"]}
+          color="text-faint"
+          style={{ textAlign: "center" }}
+        >
+          {redact(details)}
+        </Txt>
+      )}
+    </View>
   );
 }
 
@@ -460,7 +513,7 @@ export function Welcome({
         </View>
       )}
       {!onBack && advanced}
-      <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
+      <Foot line={`${PRODUCT_NAME} ${APP_VERSION}`} details={null} />
     </Column>
   );
 }
@@ -1004,7 +1057,7 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
         borderWidth: state === "pending" ? 1.6 : 0,
         borderColor: c["text-faint"],
         backgroundColor:
-          state === "done" ? c["accent-line"] : state === "current" ? c.warn : "transparent",
+          state === "done" ? c["accent-line"] : state === "current" ? c.text : "transparent",
       }}
     />
   );
@@ -1013,16 +1066,18 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
 function Steps({
   connection,
   loadingBots,
+  failed,
   pairingText,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  failed?: boolean;
   pairingText?: string;
 }) {
   const { redact } = useRuntime();
   return (
     <View accessibilityLabel={W.setupLabel} testID="setup-steps" style={{ gap: S["space-3"] }}>
-      {setupSteps(connection, loadingBots).map((step, index) => (
+      {setupSteps(connection, loadingBots, failed).map((step, index) => (
         <View
           key={index}
           testID={`setup-step-${index}`}
@@ -1070,7 +1125,7 @@ export function Setup({
   return (
     <Column testID="setup">
       <Brand />
-      {!blocked && <Steps connection={connection} loadingBots={loadingBots} />}
+      {!blocked && <Steps connection={connection} loadingBots={loadingBots} failed={showFailure} />}
       {showFailure && (
         <Failure
           {...(codeProblem || onNewCode
@@ -1098,7 +1153,7 @@ export function Setup({
         <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
       )}
       {gatewayLink}
-      <Foot>{footWords("connect", connection, HOST)}</Foot>
+      <Foot {...footWords("connect", connection, HOST)} />
     </Column>
   );
 }
@@ -1144,13 +1199,18 @@ export function Pairing({
   };
   const checking = checkStatus === "checking";
   const checkFailed = checkStatus === "failed";
-  const pairingText =
-    checking || checkFailed
-      ? W.waitingStep
-      : `${checkStatus === "checked" ? W.notYet : W.waiting}${countdownWords(connection.retryAt, now)}`;
+  const pairingText = waitingWords(
+    checkStatus,
+    countdownWords(connection.retryAt, now),
+    onCodeBack !== undefined,
+  );
   return (
     <Column testID="pairing">
-      {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
+      {onCodeBack && (
+        <ClockRow style={{ gap: S["space-4"] }}>
+          <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />
+        </ClockRow>
+      )}
       <ClockRow style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
@@ -1257,7 +1317,7 @@ export function Pairing({
         <UseAnotherGateway gatewayUrl={connection.gatewayUrl} onForgotten={onAnother} />
       )}
       {gatewayLink}
-      <Foot>{redact(footWords("pairing", connection, HOST))}</Foot>
+      <Foot {...footWords("pairing", connection, HOST)} />
     </Column>
   );
 }
@@ -1319,7 +1379,7 @@ export function Protocol({
         />
       )}
       {gatewayLink}
-      <Foot>{redact(footWords("protocol", connection, HOST))}</Foot>
+      <Foot {...footWords("protocol", connection, HOST)} />
     </Column>
   );
 }
