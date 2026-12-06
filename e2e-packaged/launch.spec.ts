@@ -54,7 +54,7 @@ import {
   askToClose,
   integrityLevels,
   mainWindowTitle,
-  taskbarOverlayDescription,
+  taskbarOverlayReader,
   windowsProcesses,
 } from "./windows.ts";
 import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
@@ -328,6 +328,8 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
         window as unknown as { clawtrateHost: { setBadge(n: number): void } }
       ).clawtrateHost.setBadge(value);
     }, count);
+  // One reader for both phases: UI Automation loads once, and an answer that comes late still counts.
+  const taskbar = taskbarOverlayReader(APP_ID);
   const steps = overlay.begin();
   const phase = async (name: OverlayStep["phase"], count: number, expected: string) => {
     const step: OverlayStep = {
@@ -340,17 +342,19 @@ test("shows unread tasks as an overlay on its taskbar button, and clears it at z
     steps.push(step);
     await setBadge(count);
     step.badgeCallReturned = true;
-    await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
-      .toBe(expected);
+    await expect.poll(() => taskbar.read(step.reads), { timeout: 15_000 }).toBe(expected);
   };
   try {
     await phase("set", 3, "3 unread");
     await phase("clear", 0, "");
   } catch (error) {
+    // The read still waiting when the poll's time ran out goes in the report, as unanswered.
+    taskbar.close();
     // A report CI keeps, in this test's output folder; the test fails with its own error.
     await overlay.failed(test.info());
     throw error;
+  } finally {
+    taskbar.close();
   }
 });
 
