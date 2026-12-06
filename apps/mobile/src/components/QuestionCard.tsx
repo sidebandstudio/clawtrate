@@ -409,12 +409,18 @@ function Pending({
   const instant = answersAtOnce(items);
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
   const drafts = entry.choices;
+  const defaulted = late?.state === "went-default";
   const readOnly =
-    source.kind === "late"
+    defaulted ||
+    (source.kind === "late"
       ? !canWrite(connection) || source.sessionId === null
-      : readsOnly(connection.status === "connected", connection.canAnswer);
+      : readsOnly(connection.status === "connected", connection.canAnswer));
   const busy = submitting || entry.sending;
-  const line = late ? lateQuestionLine(late, name) : null;
+  const line = defaulted
+    ? `No answer in time. ${name} went with ${items[0]!.options[0]!.label}.`
+    : late
+      ? lateQuestionLine(late, name)
+      : null;
   // Send's wait (`sendWait`), and offline too: Send goes to core's outbox then, which holds a
   // message until the connection is back, but core holds no answer.
   const wait = sends ?? (connection.status === "connected" ? null : "waiting");
@@ -573,6 +579,11 @@ function Pending({
           </Pressable>
         )}
       </View>
+      {line !== null && (
+        <Txt testID="late-question-line" size={S["text-sm"]} color="text-muted">
+          {redact(line)}
+        </Txt>
+      )}
       {items.map((item, number) => {
         const draft = draftOf(drafts, item.id);
         const typed = draft.own.trim() !== "";
@@ -606,6 +617,7 @@ function Pending({
                     accessibilityRole="button"
                     accessibilityLabel={optionSpoken(letter, option)}
                     accessibilityState={{ selected: chosen, disabled: busy || readOnly }}
+                    disabled={busy || readOnly}
                     onPress={() => choose(item, index)}
                     style={({ pressed }) => ({
                       flexDirection: "row",
@@ -705,6 +717,7 @@ function Pending({
         );
       })}
       {readOnly &&
+        !defaulted &&
         (!late && canWrite(connection) ? (
           <Access connection={connection} need="answer" testID="question-access" />
         ) : (
@@ -760,11 +773,6 @@ function Pending({
             />
           )}
         </View>
-      )}
-      {line !== null && (
-        <Txt testID="late-question-line" size={S["text-sm"]} color="text-muted">
-          {redact(line)}
-        </Txt>
       )}
       {!instant && !readOnly && (
         <View style={{ gap: S["space-2"] }}>

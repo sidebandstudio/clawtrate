@@ -816,6 +816,7 @@ async function checkProfileEffort(available: boolean) {
         provider: "demo",
         id: "one",
         available,
+        ...(available ? { name: "Demo One" } : {}),
         thinkingLevels: [{ id: "low" }, { id: "high" }, "high"],
       },
       { provider: "demo", id: "two", thinkingLevels: ["medium"] },
@@ -862,6 +863,7 @@ async function checkProfileEffort(available: boolean) {
     const hosts = (id: string) =>
       view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
     const change = () => hosts("profile-change-effort");
+    const modelName = () => hosts("profile-model")[0]?.props.children;
     const choices = () => hosts("profile-effort-choice");
     const press = async (n: ReactTestInstance) =>
       act(async () => n.props.onPress({ nativeEvent: {} }));
@@ -897,6 +899,7 @@ async function checkProfileEffort(available: boolean) {
     await press(change()[0]!);
     const before = await client.readProfileSettings(botId, stamp);
     expect(before.model.text).toBe(boundModel);
+    expect(modelName()).toBe(available ? "Demo One" : "one");
     expect(before.effort.text).toBe("low");
     const reads = gateway.calls("config.get").length;
     // An acknowledged write alone doesn't establish the displayed value.

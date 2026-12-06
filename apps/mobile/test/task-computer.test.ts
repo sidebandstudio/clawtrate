@@ -159,7 +159,7 @@ it("F-660: the row explains setup before enabling screen viewing", async () => {
   const view = await mount({ ...connecting, status: "off" });
   expect(view.item("phone-computer-state").props.children).toBe("Not set up");
   expect(view.item("phone-computer-line").props.children).toBe(
-    "Press to show this computer's screen here. Turns on screen viewing on the gateway.",
+    "Press to show this computer's screen here.",
   );
   expect(view.send).not.toHaveBeenCalledWith({ type: "desktopSetUp" });
   await act(() => view.item("phone-computer-open").props.onPress({ nativeEvent: {} }));
@@ -171,11 +171,9 @@ it("F-660: the row explains setup before enabling screen viewing", async () => {
 it("F-660: the account card explains the login and labels both fields", async () => {
   const view = await mount(accountSignIn);
   expect(view.item("phone-computer-state").props.children).toBe("Needs its login");
-  expect(view.item("phone-computer-line").props.children).toBe(
-    "Shows this computer's screen while your bots work.",
-  );
+  expect(view.shown("phone-computer-line")).toBe(false);
   expect(view.item("phone-computer-sign-in-why").props.children).toBe(
-    "Studio asks for a login before it shares its screen. It goes only to the gateway, and Clawtrate stores it nowhere but this device.",
+    "Studio asks for a login before it shares its screen.",
   );
   expect(view.item("phone-computer-name-label").props.children).toBe("Account name on Studio");
   expect(view.item("phone-computer-name").props).toMatchObject({
@@ -184,20 +182,22 @@ it("F-660: the account card explains the login and labels both fields", async ()
   });
   expect(view.item("phone-computer-password-label").props.children).toBe("Password");
   expect(view.item("phone-computer-password").props.accessibilityLabel).toBe("Password");
+  await view.update({ ...accountSignIn, refused: true });
+  expect(view.item("phone-computer-refused").props.children).toBe(
+    "That account name or password didn't work.",
+  );
 });
 
-it("F-660: the password card explains where the password stays and shows a refusal below it", async () => {
+it("F-660: the password card explains what password to use and names only the password in a refusal", async () => {
   const pane = { ...accountSignIn, asks: "password" } as const;
   const view = await mount(pane);
   expect(view.item("phone-computer-sign-in-why").props.children).toBe(
-    "Studio asks for its screen-sharing password before it shares its screen. It stays on this device.",
+    "Studio asks for its screen-sharing password before it shares its screen.",
   );
   expect(view.shown("phone-computer-name")).toBe(false);
   expect(view.item("phone-computer-password-label").props.children).toBe("Password");
   await view.update({ ...pane, refused: true });
-  expect(view.item("phone-computer-refused").props.children).toBe(
-    "That account name or password didn't work.",
-  );
+  expect(view.item("phone-computer-refused").props.children).toBe("That password wasn't accepted.");
 });
 
 it("F-660: Not now leaves the login closed until the row is pressed", async () => {
