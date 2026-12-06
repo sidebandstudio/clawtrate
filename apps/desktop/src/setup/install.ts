@@ -1166,9 +1166,10 @@ export type InstallRecord = {
   stateDir: string;
   service: string;
   port: number | null;
+  /** The profile folder's device and inode; from a removal's start, its `removalIdentity`. */
   profileIdentity?: string;
   ownerIdentity?: string;
-  /** From a removal's start: the program folder's identity, which only it may delete (F-514). */
+  /** From a removal's start: the program folder's `removalIdentity`, which only it may delete (F-514). */
   programIdentity?: string;
   /** A later attempt can clear only an early leftover. The active attempt can prove its own profile. */
   stage: Stage;
@@ -1183,6 +1184,18 @@ type FolderRecord = { id: string; version: string; profile: string };
 type ProfileProof = { dir: Stats; owner: Stats };
 
 const identity = (stat: Stats) => `${stat.dev}:${stat.ino}`;
+
+/**
+ * What a removal proves a folder by (F-514): its device, inode and birth time, since a filesystem
+ * such as ext4 gives a folder made in another's place the inode just freed. Null where the
+ * platform reports no birth time: such a folder is never deleted.
+ */
+const removalIdentity = (stat: Stats) =>
+  stat.birthtimeMs > 0 ? `${identity(stat)}:${stat.birthtimeMs}` : null;
+
+/** Whether a folder is the one a removal recorded: never without a birth time on both. */
+const isRecorded = (stat: Stats, recorded: string | null | undefined) =>
+  !!recorded && removalIdentity(stat) === recorded;
 
 type PendingInstall = {
   id: string;
@@ -1250,6 +1263,8 @@ type OwnedInstall = {
   /** The profile's folder and, before a removal, its owner file; null once gone. */
   profile: Stats | null;
   owner: Stats | null;
+  /** The profile folder's identity as the record has it, or will once the removal starts. */
+  profileId: string | null;
   /** The profile's service file runs this install. */
   service: boolean;
 };
@@ -2211,6 +2226,9 @@ export class Installer {
     program?: Stats,
   ): InstallRecord {
     const { place, pins } = this.options;
+    const profileIdentity =
+      profile && (stage === "removing" ? removalIdentity(profile.dir) : identity(profile.dir));
+    const programIdentity = program && removalIdentity(program);
     return {
       id,
       version: this.attemptVersion ?? pins.version,
@@ -2220,10 +2238,9 @@ export class Installer {
       service: place.service,
       port,
       stage,
-      ...(profile
-        ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
-        : {}),
-      ...(program ? { programIdentity: identity(program) } : {}),
+      ...(profileIdentity ? { profileIdentity } : {}),
+      ...(profile ? { ownerIdentity: identity(profile.owner) } : {}),
+      ...(programIdentity ? { programIdentity } : {}),
       // Only a run whose commands are kept under keepers says so (`watched`).
       ...(this.options.watched !== false && !this.unwatched ? { lock: 1 as const } : {}),
     };
@@ -3001,7 +3018,7 @@ export class Installer {
       version: own.version,
       port: own.port,
       removing: own.stage === "removing",
-      profileIdentity: own.profileIdentity,
+      profileIdentity: typeof own.profileIdentity === "string" ? own.profileIdentity : null,
       programIdentity: typeof own.programIdentity === "string" ? own.programIdentity : null,
     };
   }
@@ -3020,7 +3037,7 @@ export class Installer {
     return {
       version: own.version,
       unfinished: own.removing,
-      profileLeft: !!profile?.isDirectory() && identity(profile) === own.profileIdentity,
+      profileLeft: !!profile?.isDirectory() && isRecorded(profile, own.profileIdentity),
     };
   }
 
@@ -3062,7 +3079,7 @@ export class Installer {
         marker.id !== own.id ||
         marker.version !== own.version ||
         marker.profile !== INSTALL_PROFILE ||
-        (removing && identity(dir) !== own.programIdentity)
+        (removing && !isRecorded(dir, own.programIdentity))
       )
         return "program";
     }
@@ -3070,7 +3087,7 @@ export class Installer {
     if (profile === "unreadable") return profile;
     let owner: Stats | null = null;
     if (removing) {
-      if (profile && (!profile.isDirectory() || identity(profile) !== own.profileIdentity))
+      if (profile && (!profile.isDirectory() || !isRecorded(profile, own.profileIdentity)))
         return "profile";
     } else {
       const file = await readOwn(this.at.owner);
@@ -3093,9 +3110,10 @@ export class Installer {
       port: own.port,
       removing,
       dir,
-      program: removing ? own.programIdentity : identity(dir!),
+      program: removing ? own.programIdentity : removalIdentity(dir!),
       profile,
       owner,
+      profileId: removing ? own.profileIdentity : removalIdentity(profile!),
       service: written === "ours",
     };
   }
@@ -3103,6 +3121,11 @@ export class Installer {
   /** Where a removal sets the program folder aside before deleting it: named by the install's id. */
   private programAside(id: string): string {
     return join(dirname(this.options.place.programDir), `.openclaw-uninstalling-${id}`);
+  }
+
+  /** Where a removal sets the profile's folder aside before deleting it, beside it: by the id. */
+  private profileAside(id: string): string {
+    return join(dirname(this.options.place.stateDir), `.openclaw-clawtrate-removing-${id}`);
   }
 
   /**
@@ -3213,8 +3236,10 @@ export class Installer {
       // uninstall, which first proves no gateway still uses the profile, so its folder is left
       // (`data`).
       if (!failure && !keepData)
-        if (owned.dir) failure = (await this.removeProfile(owned.profile)) ? null : "profile";
+        if (owned.dir) failure = (await this.removeProfile(id, owned.profileId)) ? null : "profile";
         else if ((await presence(place.stateDir)) !== "absent") failure = "data";
+      // Kept now: a profile an earlier removal set aside to delete goes back where it was.
+      if (!failure && keepData) await this.profileBack(id, owned.profileId);
     }
     if (!failure) {
       progress(2);
@@ -3243,18 +3268,47 @@ export class Installer {
   }
 
   /**
-   * What OpenClaw's uninstall left of the profile's folder, its workspaces, deleted only while it
-   * is the folder proved (`owned`). Resolves whether it is gone.
+   * What OpenClaw's uninstall left of the profile's folder, its workspaces: set aside by name in
+   * one rename, then deleted only while what was set aside is the folder the record names by
+   * identity (`expected`), so a folder put in its place meanwhile is never deleted. Anything else
+   * goes back where its place is free, or stays set aside. Without a recorded identity nothing
+   * moves. Resolves whether the profile is gone.
    */
-  private async removeProfile(proved: Stats | null): Promise<boolean> {
+  private async removeProfile(id: string, expected: string | null): Promise<boolean> {
     const { stateDir } = this.options.place;
-    const now = await lstat(stateDir).catch((error: unknown) =>
-      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
-    );
-    if (now === null) return true;
-    if (now === "unreadable" || !proved || !now.isDirectory() || !same(now, proved)) return false;
-    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
-    return (await presence(stateDir)) === "absent";
+    const aside = this.profileAside(id);
+    const look = (path: string) =>
+      lstat(path).catch((error: unknown) =>
+        errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
+      );
+    const [now, held] = [await look(stateDir), await look(aside)];
+    if (now === "unreadable" || held === "unreadable") return false;
+    if (!now && !held) return true;
+    if (expected === null) return false;
+    if (held && (!held.isDirectory() || !isRecorded(held, expected))) return false;
+    if (now) {
+      try {
+        await rename(stateDir, aside);
+      } catch {
+        return false;
+      }
+      const moved = await lstat(aside).catch(() => null);
+      if (!moved?.isDirectory() || !isRecorded(moved, expected)) {
+        if ((await presence(stateDir)) === "absent") await rename(aside, stateDir).catch(() => {});
+        return false;
+      }
+    }
+    await rm(aside, { recursive: true, force: true }).catch(() => {});
+    return (await presence(stateDir)) === "absent" && (await presence(aside)) === "absent";
+  }
+
+  /** The profile an earlier removal set aside, put back while its place is free and it is the one. */
+  private async profileBack(id: string, expected: string | null): Promise<void> {
+    const aside = this.profileAside(id);
+    const held = await lstat(aside).catch(() => null);
+    if (!held?.isDirectory() || !isRecorded(held, expected)) return;
+    if ((await presence(this.options.place.stateDir)) === "absent")
+      await rename(aside, this.options.place.stateDir).catch(() => {});
   }
 
   /**
@@ -3271,8 +3325,8 @@ export class Installer {
     const held = await lstat(aside).catch((error: unknown) =>
       errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
     );
-    if (held === "unreadable") return "program";
-    if (held && (!held.isDirectory() || identity(held) !== program)) return "aside";
+    if (held === "unreadable" || (dir && program === null)) return "program";
+    if (held && (!held.isDirectory() || !isRecorded(held, program))) return "aside";
     if (dir) {
       try {
         await rename(place.programDir, aside);
@@ -3280,9 +3334,10 @@ export class Installer {
         return "program";
       }
       const moved = await lstat(aside).catch(() => null);
-      if (!moved || !same(moved, dir)) {
-        // Not the folder that was proved: put back, nothing of it deleted.
-        await rename(aside, place.programDir).catch(() => {});
+      if (!moved || !isRecorded(moved, program)) {
+        // Not the folder that was proved: put back while its place is free, nothing of it deleted.
+        if ((await presence(place.programDir)) === "absent")
+          await rename(aside, place.programDir).catch(() => {});
         return "program";
       }
     }
@@ -3310,7 +3365,12 @@ export class Installer {
     report.push(
       {
         item: "profile",
-        state: (await gone(place.stateDir)) ? "removed" : keepData ? "kept" : "left",
+        state:
+          (await gone(place.stateDir)) && (await gone(this.profileAside(id)))
+            ? "removed"
+            : keepData
+              ? "kept"
+              : "left",
       },
       {
         item: "program",

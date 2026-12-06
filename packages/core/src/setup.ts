@@ -397,6 +397,8 @@ export type SetupRemoval = {
   failure: RemovalFailure | null;
   /** What is left, item by item, once it has stopped or finished. */
   report: Array<{ item: RemovalItem; state: RemovalItemState }>;
+  /** The gateway it removed, while that couldn't be forgotten: the report's Forget tries again. */
+  forget?: string;
 };
 
 export type SetupState = {

@@ -1,16 +1,21 @@
 // Remove OpenClaw… (docs/parity.md F-514) in the fixture mode: Settings › Gateway's row for the
 // OpenClaw Clawtrate set up on this Mac, the sheet that asks first, with and without keeping the
 // data, its steps, a failure with Try again, refusals, an earlier removal that stopped part way,
-// deleting the data once the program is gone, and what is left afterwards. The fixture's host plays the removal
+// deleting the data once the program is gone, a profile folder it couldn't delete, a gateway it
+// couldn't forget, and what is left afterwards. The fixture's host plays the removal
 // (`removal.ts` in the fixture). Dark, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
-const sent = (page: Page) =>
-  page.evaluate(() =>
-    (
-      window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
-    ).clawtrateFixture.sent.filter((command) => command.type.startsWith("setup")),
+const sent = (page: Page, also: string[] = []) =>
+  page.evaluate(
+    (also) =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter(
+        (command) => command.type.startsWith("setup") || also.includes(command.type),
+      ),
+    also,
   );
 
 /** Settings › Gateway, scrolled to the row. */
@@ -216,6 +221,49 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       expect((await sent(page)).filter((command) => command.type === "setupRemove")).toEqual([
         { type: "setupRemove", keepData: false },
         { type: "setupRemove", keepData: true },
+      ]);
+    });
+
+    test("F-514: a profile folder Clawtrate couldn't delete is named, with what is left and Try again", async ({
+      page,
+    }) => {
+      const dialog = await sheet(page, "profile");
+      await dialog
+        .getByRole("checkbox", { name: "Keep the gateway's settings, bots and conversations" })
+        .uncheck();
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(
+        dialog.getByRole("heading", { name: "OpenClaw wasn't fully removed" }),
+      ).toBeVisible();
+      await expect(dialog).toContainText(
+        "Clawtrate couldn't delete the .openclaw-clawtrate folder.",
+      );
+      await expect(dialog.getByTestId("remove-openclaw-report")).toContainText(
+        "The .openclaw-clawtrate folderStill there",
+      );
+      await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-profile-${size.name}.png`);
+    });
+
+    test("F-514: a gateway that couldn't be forgotten is listed, and Forget tries only that again", async ({
+      page,
+    }) => {
+      const dialog = await sheet(page, "gateway");
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(dialog.getByRole("heading", { name: "OpenClaw was removed" })).toBeVisible();
+      const row = dialog.getByTestId("remove-openclaw-report").locator("div").last();
+      await expect(row).toHaveText("Clawtrate's connection to this gatewayStill thereForget");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-gateway-${size.name}.png`);
+      await row.getByRole("button", { name: "Forget this gateway" }).click();
+      await expect(row).toHaveText("Clawtrate's connection to this gatewayForgotten");
+      const commands = await sent(page, ["disconnect"]);
+      expect(commands.filter((command) => command.type === "setupRemove")).toHaveLength(1);
+      expect(commands.filter((command) => command.type === "disconnect")).toEqual([
+        { type: "disconnect", gatewayUrl: expect.stringMatching(/^wss?:\/\//) },
       ]);
     });
 

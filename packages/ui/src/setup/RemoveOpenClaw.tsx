@@ -19,6 +19,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useForget } from "../forget.ts";
 import { CloseIcon } from "../icons.tsx";
 
 const KEEP = "Keep the gateway's settings, bots and conversations";
@@ -143,6 +144,28 @@ export function RemoveOpenClaw({ info, onRemoved }: { info: HostInfo; onRemoved:
         />
       )}
     </>
+  );
+}
+
+/** The removed gateway, which couldn't be forgotten: Forget tries that again, and nothing else. */
+function ForgetAgain({ url }: { url: string }) {
+  const { forget, failure } = useForget();
+  const [forgotten, setForgotten] = useState(false);
+  if (forgotten) return <dd>Forgotten</dd>;
+  return (
+    <dd className="b-wrap-value b-label-value">
+      <span>{failure ?? "Still there"}</span>
+      <button
+        type="button"
+        className="button"
+        data-variant="quiet"
+        data-size="sm"
+        aria-label="Forget this gateway"
+        onClick={() => void forget(url).then(setForgotten)}
+      >
+        Forget
+      </button>
+    </dd>
   );
 }
 
@@ -331,7 +354,11 @@ function RemovalSheet({
             {removal.report.map(({ item, state }) => (
               <div key={item} data-state={state}>
                 <dt>{ITEM[item]}</dt>
-                <dd>{itemState(item, state)}</dd>
+                {item === "gateway" && removal.forget ? (
+                  <ForgetAgain url={removal.forget} />
+                ) : (
+                  <dd>{itemState(item, state)}</dd>
+                )}
               </div>
             ))}
           </dl>

@@ -1106,18 +1106,24 @@ export class SetupController implements SetupHost {
     const { port, ...ended } = outcome;
     this.log(`removing OpenClaw ${outcome.phase}${outcome.refusal ? `: ${outcome.refusal}` : ""}`);
     // Forgotten before the report shows, so Done knows whether a gateway is left to look past.
-    if (outcome.phase === "done" && port !== null && !(await this.forgetRemoved(port)))
-      ended.report = [...ended.report, { item: "gateway", state: "left" }];
+    const url = port === null ? null : `ws://127.0.0.1:${port}`;
+    const stayed = outcome.phase === "done" && url !== null && !(await this.forgetRemoved(url));
     this.publish({
       ...this.state,
-      removal: { ...base, step: this.state.removal?.step ?? 0, ...ended },
+      removal: {
+        ...base,
+        step: this.state.removal?.step ?? 0,
+        ...ended,
+        ...(stayed
+          ? { report: [...ended.report, { item: "gateway", state: "left" }], forget: url }
+          : {}),
+      },
     });
   }
 
   /** The gateway a removal took away, forgotten when it is the selected one; false if it stayed. */
-  private async forgetRemoved(port: number): Promise<boolean> {
-    const url = this.options.client.state.connection.gatewayUrl;
-    if (url !== `ws://127.0.0.1:${port}`) return true;
+  private async forgetRemoved(url: string): Promise<boolean> {
+    if (this.options.client.state.connection.gatewayUrl !== url) return true;
     return this.options.client.disconnect(url).then(
       () => true,
       () => {

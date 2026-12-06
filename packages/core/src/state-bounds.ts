@@ -1790,6 +1790,7 @@ const setup = object<SetupState>()({
       MAX_REMOVAL_ITEMS,
       object<SetupRemoval["report"][number]>()({ item: ENUM, state: ENUM }),
     ),
+    forget: text(MAX_GATEWAY_URL_CHARS),
   }),
 });
 
