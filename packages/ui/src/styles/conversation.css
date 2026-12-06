@@ -2278,3 +2278,48 @@ button.reaction {
 .code-card-said {
   color: var(--text-muted);
 }
+
+/* The pictures a bot only looked at (F-678): one quiet line under the reply, words and a chevron
+   with no fill, that opens to them small in a row that wraps. The row comes in with a short fade
+   and rise; still under reduced motion. */
+.looked-at-pictures {
+  margin: 6px 0 2px;
+  animation: looked-at-in var(--dur-quick) var(--ease-out);
+}
+
+.picture.picture-thumb {
+  width: auto;
+  height: 96px;
+  min-height: 0;
+  max-width: 160px;
+}
+
+/* A thumbnail keeps its More, smaller, so it covers less of a small picture. */
+.picture-thumb .picture-more {
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+}
+
+.picture-thumb .picture-note {
+  padding: 8px;
+  font-size: var(--text-xs);
+}
+
+@keyframes looked-at-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .looked-at-pictures {
+    animation: none;
+  }
+}
+
+[data-motion="reduce"] .looked-at-pictures {
+  animation: none;
+}

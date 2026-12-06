@@ -22,6 +22,7 @@ export const PICTURE_SCENES = [
   "pictures-message",
   "pictures-sent",
   "pictures-sent-back",
+  "pictures-looked",
 ] as const;
 export type PictureScene = (typeof PICTURE_SCENES)[number];
 
@@ -189,6 +190,65 @@ function messageRows(start: number) {
   ];
 }
 
+/**
+ * `pictures-looked` (F-678): two replies of a bot on Codex, as OpenClaw's Codex plugin and the
+ * gateway record them. The first carries four pictures the bot only looked at (its tool's
+ * `codex-tool-output-image-…` files); the second, a picture Codex made
+ * (`codex-image-generation-…`) and one more it looked at.
+ */
+function lookedRows(start: number) {
+  const picture = (n: number, alt: string) => ({
+    type: "image",
+    artifactId: `artifact_managed_image_5a0c1e2d-7b3f-4c8a-9d6e-0f1b2c3d4e${String(n).padStart(2, "0")}`,
+    // Never loaded: the picture comes only through the download the gateway issues.
+    url: `/api/chat/media/outgoing/agent%3Aotto%3Adisk-space/5a0c1e2d${n}/full`,
+    alt,
+    mimeType: "image/png",
+    width: 256,
+    height: 256,
+    sizeBytes: PICTURE_BYTES,
+  });
+  const looked = (n: number) => picture(n, `codex-tool-output-image-${n}---0f3b2d4c.png`);
+  return [
+    {
+      role: "user",
+      content: "Pull four frames from the clip and tell me where the cut is.",
+      timestamp: start,
+      __openclaw: { id: "row-1", seq: 1 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "The cut is between the second and third frame." },
+        looked(1),
+        looked(2),
+        looked(3),
+        looked(4),
+      ],
+      timestamp: start + 30 * SECOND,
+      model: "codex/gpt-6.2",
+      __openclaw: { id: "row-2", seq: 2, runId: "looked-1" },
+    },
+    {
+      role: "user",
+      content: "Make a title card for it.",
+      timestamp: start + 60 * SECOND,
+      __openclaw: { id: "row-3", seq: 3 },
+    },
+    {
+      role: "assistant",
+      content: [
+        { type: "text", text: "Here is the title card, in the clip's colours." },
+        picture(5, "codex-image-generation-1---7d0e1a3c.png"),
+        looked(6),
+      ],
+      timestamp: start + 90 * SECOND,
+      model: "codex/gpt-6.2",
+      __openclaw: { id: "row-4", seq: 4, runId: "looked-2" },
+    },
+  ];
+}
+
 /** A picture the fixture's person sent (#451): made here, 240 × 160. */
 const SENT_PICTURE =
   "iVBORw0KGgoAAAANSUhEUgAAAPAAAACgCAIAAAC9uXYyAAACNklEQVR42u3csQ2EMBBFQRdGQFnU5DacuAiKcOKcAoi9wstIP3/SMtJd5HJet1maFScwoM2ANgPaDGgD2gxoM6DNgDYD2oA2A9oMaDOgzYA2oM2ANgPaDGgzoA1oM6DNgDYD2gxoA9oMaDOgzYA2A9qANtsAdO/NLM2Atoyg5xzB09VdMaB1gXZoXaB9YF2gdXWB1gXaoXWBdmhdoH1gXaB1dYHWBdqhdYF2aF2gfWBdoHV1gdYF2qF1gXZoXaB1dYHW1QVaF2iH1gXaoXWB1tUFWlcXaF2gHVoXaIfWBVpXF2hd3TdoM+9Dm3kf+hs/haMeYfOXw39ooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaKCBBhpooIEGGmiggQYaaO9Dm3kf2sz70Lr+Qzu0LtAOrQu0ri7QurpA6wLt0LpAO7Qu0Lq6QOsC7dC6QDu0LtA+sC7QurpA6wLt0LpAO7Qu0D6wLtC6ukDrAu3QukA7tC7QurpA6+oCrQu0Q+sC7dC6QOvqAq2rC7Tun0CbeR/azPvQfoJ1/YfW1QVaF2iH1gXaoXWB9oF1gdbVBVoXaIfWBdqhdYHW1QVaVxdoXaAdWhdoh9YFWlcXaF1doHWBdmhdoB1aF2hdXaB1dYHWBdqhdYF2aF2gdXWB1tUFWhdoh9YF2qF1g/YAenFpZ9y1lUgAAAAASUVORK5CYII=";
@@ -289,7 +349,9 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
         ? sentRows(start)
         : name === "pictures-sent-back"
           ? sentBackRows(start)
-          : rows(start);
+          : name === "pictures-looked"
+            ? lookedRows(start)
+            : rows(start);
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
   return {
