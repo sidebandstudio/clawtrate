@@ -65,10 +65,10 @@ export function GatewayNameDialog({
             >
               {address}
             </Txt>
+            <Txt color="text-muted">
+              The name stays on this iPhone. Leave it empty to show the address.
+            </Txt>
           </ClockRow>
-          <Txt color="text-muted">
-            The name stays on this iPhone. Leave it empty to show the address.
-          </Txt>
           <TextInput
             testID="gateway-name-field"
             accessibilityLabel="Gateway name"

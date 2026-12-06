@@ -172,10 +172,12 @@ export function Routines({
         contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
       >
         {routines.schedulerOn === false && (
-          <Txt color="text-muted">
-            The gateway's scheduler is off. Routines don't run on their schedule until it is turned
-            on.
-          </Txt>
+          <ClockRow>
+            <Txt color="text-muted">
+              The gateway's scheduler is off. Routines don't run on their schedule until it is
+              turned on.
+            </Txt>
+          </ClockRow>
         )}
         {list.omitted && <Txt color="text-muted">{list.omitted}</Txt>}
         {list.error && (
@@ -193,25 +195,26 @@ export function Routines({
     <>
       {list.loading && <Txt>Loading routines…</Txt>}
       {list.empty && <Txt>No routines yet</Txt>}
-      {list.rows.map((row) => {
+      {list.rows.map((row, index) => {
         const words = routineRow(row, now, redact, redactExcerpt);
         const hasNextTime = words.status === null && row.nextRunAt !== null;
         return (
-          <Row
-            key={row.id}
-            testID={`routine-${redact(row.id)}`}
-            spoken={words.spoken}
-            onPress={() => onRoutine(row.id)}
-          >
-            <Txt weight="strong">{words.title}</Txt>
-            <Txt color="text-muted">{words.schedule}</Txt>
-            <Txt
-              size={hasNextTime ? S["text-xs"] : S["text-base"]}
-              color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+          <ClockRow key={row.id} clear={index === 0}>
+            <Row
+              testID={`routine-${redact(row.id)}`}
+              spoken={words.spoken}
+              onPress={() => onRoutine(row.id)}
             >
-              {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
-            </Txt>
-          </Row>
+              <Txt weight="strong">{words.title}</Txt>
+              <Txt color="text-muted">{words.schedule}</Txt>
+              <Txt
+                size={hasNextTime ? S["text-xs"] : S["text-base"]}
+                color={words.status || hasNextTime ? "text-faint" : "text-muted"}
+              >
+                {words.status ?? (hasNextTime ? `Next ${words.next}` : words.next)}
+              </Txt>
+            </Row>
+          </ClockRow>
         );
       })}
     </>

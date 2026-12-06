@@ -149,16 +149,18 @@ export function SelectText({
               </View>
             )}
             {whole ? (
-              <View testID="select-text" style={{ flex: 1, paddingHorizontal: S["space-4"] }}>
+              <ClockRow testID="select-text" style={{ flex: 1, paddingHorizontal: S["space-4"] }}>
                 {field}
-              </View>
+              </ClockRow>
             ) : (
-              <ScrollView
-                testID="select-text"
-                contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
-              >
-                {field}
-              </ScrollView>
+              <ClockRow style={{ flex: 1 }}>
+                <ScrollView
+                  testID="select-text"
+                  contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
+                >
+                  {field}
+                </ScrollView>
+              </ClockRow>
             )}
           </>
         )}

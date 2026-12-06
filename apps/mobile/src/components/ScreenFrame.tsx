@@ -91,13 +91,13 @@ export function ScreenContent({ style, ...props }: ViewProps) {
 }
 
 /** Keep a row at the height of the clock and connection mark centred as it gets narrower. */
-export function ClockRow({ style, ...props }: ViewProps) {
+export function ClockRow({ clear = true, style, ...props }: ViewProps & { clear?: boolean }) {
   const { clockWidth } = useContext(Frame);
   return (
     <View
       {...props}
       style={
-        clockWidth === undefined
+        !clear || clockWidth === undefined
           ? style
           : [style, { width: "100%", maxWidth: clockWidth, alignSelf: "center" }]
       }

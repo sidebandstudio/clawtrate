@@ -3,7 +3,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { expect, it } from "vitest";
 
-it("F-622: iPhone screens and their components get their insets from ScreenFrame", () => {
+it("F-678: iPhone screens and their components get their insets from ScreenFrame", () => {
   const offenders: string[] = [];
   for (const dir of ["screens", "components"]) {
     const root = join(import.meta.dirname, "../src", dir);

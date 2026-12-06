@@ -22,7 +22,7 @@ const duo: WindowShape = {
 };
 
 it.each(["left", "right"] as const)(
-  "F-622: a %s system rail without controls narrows only the clock row",
+  "F-678: a %s system rail without controls narrows only the clock row",
   async (edge) => {
     const shape: WindowShape = {
       ...duo,

@@ -9725,7 +9725,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-622: the iPhone screen frame centers Search and gives its body the whole display", async () => {
+  it("F-678: the iPhone screen frame centers Search and gives its body the whole display", async () => {
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const take = async (name: string) => {

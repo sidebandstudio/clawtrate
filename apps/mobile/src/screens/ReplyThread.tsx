@@ -207,21 +207,23 @@ export function ReplyThread({
           testID="reply-thread"
           contentContainerStyle={{ padding: S["space-4"], paddingTop: 0, gap: S["space-3"] }}
         >
-          {parent ? (
-            parents.map((row) => line(row, "thread-parent"))
-          ) : (
-            <>
-              <Txt color="text-muted">This message is no longer in the loaded history.</Txt>
-              {preview?.text && (
-                <Message
-                  testID="thread-preview"
-                  author={redactExcerpt(preview.sender ?? "A message")}
-                  text={shownSource(redactExcerpt(preview.text), redact)}
-                  note="Quoted excerpt"
-                />
-              )}
-            </>
-          )}
+          <ClockRow style={{ gap: S["space-3"] }}>
+            {parent ? (
+              parents.map((row) => line(row, "thread-parent"))
+            ) : (
+              <>
+                <Txt color="text-muted">This message is no longer in the loaded history.</Txt>
+                {preview?.text && (
+                  <Message
+                    testID="thread-preview"
+                    author={redactExcerpt(preview.sender ?? "A message")}
+                    text={shownSource(redactExcerpt(preview.text), redact)}
+                    note="Quoted excerpt"
+                  />
+                )}
+              </>
+            )}
+          </ClockRow>
           <Txt accessibilityRole="header" weight="strong" color="text-muted">
             {replyCount(thread?.count ?? 0)}
           </Txt>

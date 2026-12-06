@@ -29,6 +29,7 @@ export function BotOrderEditor({
   const centers = useRef(new Map<string, number>());
   const start = useRef<{ id: string; pageY: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; dy: number; target: string } | null>(null);
+  const firstRows = draft.flatMap(({ bots }) => bots).slice(0, 2);
   const endDrag = () => {
     start.current = null;
     setDrag(null);
@@ -113,8 +114,9 @@ export function BotOrderEditor({
               const lifted = drag?.id === id;
               const target = drag?.target === id && !lifted;
               return (
-                <View
+                <ClockRow
                   key={id}
+                  clear={firstRows.includes(bot)}
                   onLayout={({ nativeEvent: { layout } }) =>
                     centers.current.set(id, layout.y + layout.height / 2)
                   }
@@ -195,7 +197,7 @@ export function BotOrderEditor({
                       <HandleIcon color={c["text-muted"]} size={22} />
                     </View>
                   )}
-                </View>
+                </ClockRow>
               );
             })}
           </View>

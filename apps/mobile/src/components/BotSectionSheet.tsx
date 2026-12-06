@@ -42,6 +42,7 @@ export function BotSectionSheet({
   const create = () => {
     if (name.trim()) choose({ kind: "new", name: sectionName(name) });
   };
+  const destinations = sections.filter((section) => section !== current);
   return (
     <Modal
       visible
@@ -74,49 +75,55 @@ export function BotSectionSheet({
             <Button label={W.cancel} variant="quiet" onPress={onCancel} />
           </ClockRow>
           {local && <Txt color="text-faint">{W.deviceOnly}</Txt>}
-          {sections
-            .filter((s) => s !== current)
-            .map((s) => (
+          {destinations.map((section, index) => (
+            <ClockRow key={section.name} clear={index < 2}>
               <Button
-                key={s.name}
-                label={redact(s.name)}
-                spoken={redact(`Move to ${s.name}`)}
+                label={redact(section.name)}
+                spoken={redact(`Move to ${section.name}`)}
                 large
-                onPress={() => choose({ kind: "existing", name: s.name })}
+                onPress={() => choose({ kind: "existing", name: section.name })}
               />
-            ))}
+            </ClockRow>
+          ))}
           {current && (
-            <Button
-              label={redact(`Remove from ${current.name}`)}
-              large
-              onPress={() => choose({ kind: "remove", name: current.name })}
-            />
+            <ClockRow clear={destinations.length < 2}>
+              <Button
+                label={redact(`Remove from ${current.name}`)}
+                large
+                onPress={() => choose({ kind: "remove", name: current.name })}
+              />
+            </ClockRow>
           )}
-          <Txt size={S["text-sm"]} color="text-muted">
-            New section
-          </Txt>
-          <TextInput
-            testID="section-name"
-            accessibilityLabel="Section name"
-            placeholder="Section name"
-            value={name}
-            onChangeText={setName}
-            maxLength={MAX_SECTION_NAME_CHARS}
-            keyboardAppearance={scheme}
-            autoCorrect={false}
-            returnKeyType="done"
-            onSubmitEditing={create}
-            placeholderTextColor={c["text-faint"]}
-            style={{
-              minHeight: TOUCH.large,
-              borderRadius: S["radius-md"],
-              paddingHorizontal: S["space-3"],
-              backgroundColor: c["bg-inset"],
-              color: c.text,
-              fontFamily: FONTS.regular,
-              fontSize: TOUCH.bodyText,
-            }}
-          />
+          <ClockRow
+            clear={destinations.length + Number(Boolean(current)) < 2}
+            style={{ gap: S["space-3"] }}
+          >
+            <Txt size={S["text-sm"]} color="text-muted">
+              New section
+            </Txt>
+            <TextInput
+              testID="section-name"
+              accessibilityLabel="Section name"
+              placeholder="Section name"
+              value={name}
+              onChangeText={setName}
+              maxLength={MAX_SECTION_NAME_CHARS}
+              keyboardAppearance={scheme}
+              autoCorrect={false}
+              returnKeyType="done"
+              onSubmitEditing={create}
+              placeholderTextColor={c["text-faint"]}
+              style={{
+                minHeight: TOUCH.large,
+                borderRadius: S["radius-md"],
+                paddingHorizontal: S["space-3"],
+                backgroundColor: c["bg-inset"],
+                color: c.text,
+                fontFamily: FONTS.regular,
+                fontSize: TOUCH.bodyText,
+              }}
+            />
+          </ClockRow>
           <Button
             label="Create section"
             large
