@@ -135,10 +135,16 @@ function failingStage(facts: HelpPromptFacts): string {
       return "None: the person disconnected from this gateway in Settings.";
     case "pairing":
       return "Pairing: the gateway hasn't approved this device yet.";
-    case "connected":
-      return help.checks.some((each) => each.id === "connection" && each.outcome === "problem")
-        ? "After the greeting: the gateway greeted this device, then didn't answer a read."
-        : "None in the connection: the gateway greeted this device and answered a read.";
+    case "connected": {
+      // Only a read Help recorded on this connection says how it went; a refusal is a reply.
+      const onThis =
+        help.checkedAt !== null && help.checkedAt >= (connection.connectedAt ?? Infinity);
+      const read = onThis ? help.checks.find((each) => each.id === "connection") : undefined;
+      if (read?.outcome === "ok")
+        return "None in the connection: the gateway greeted this device and answered a read.";
+      if (read?.outcome === "problem") return `After the greeting. ${read.reason}`;
+      return "Not known: the gateway greeted this device, and Help has no read of it on this connection.";
+    }
     default:
       if (connection.restart) return "Reconnecting after a restart the gateway announced.";
       // Without an announced restart, the restart check's problem is a pairing or protocol refusal.

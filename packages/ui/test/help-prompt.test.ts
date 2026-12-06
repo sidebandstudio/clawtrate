@@ -6,6 +6,7 @@ import {
   initialSetupState,
   initialState,
   type ConnectionState,
+  type HelpRead,
   type HelpState,
   type HostInfo,
   type SetupState,
@@ -22,13 +23,17 @@ const down: ConnectionState = {
   serverVersion: "2026.10.6",
   error: { code: "UNAVAILABLE", message: "connect ECONNREFUSED 127.0.0.1:18789", hint: null },
 };
-const helpFor = (connection: ConnectionState, setup?: SetupState): HelpState => ({
+const helpFor = (
+  connection: ConnectionState,
+  setup?: SetupState,
+  read: HelpRead = { kind: "not-sent" },
+): HelpState => ({
   status: "ready",
   origin: { gatewayId: connection.gatewayId, target: 1 },
   checks: helpChecks({
     connection,
     origin: { gatewayId: connection.gatewayId, target: 1 },
-    read: { kind: "not-sent" },
+    read,
     setup,
   }),
   repair: "not-restored",
@@ -172,6 +177,34 @@ describe("F-677: the AI troubleshooting prompt", () => {
       "- Failing stage: The greeting: the gateway answered this device's greeting with a refusal.",
     );
     expect(prompt).toContain("- Problem: This device needs approval again.");
+  });
+
+  it("F-677: a connected gateway's stage is what Help's read on this connection recorded: an answer, a refusal, no answer in time, or nothing known", () => {
+    const up: ConnectionState = {
+      ...down,
+      status: "connected",
+      error: null,
+      connectedAt: Date.UTC(2026, 11, 5, 11, 59),
+    };
+    const answered: HelpRead = { kind: "answered", gatewayId: null };
+    const stage = (read: HelpRead, over: Partial<HelpState> = {}) =>
+      helpPrompt(facts({ connection: up, help: { ...helpFor(up, undefined, read), ...over } }))
+        .split("\n")
+        .find((line) => line.startsWith("- Failing stage: "));
+    expect(stage(answered)).toBe(
+      "- Failing stage: None in the connection: the gateway greeted this device and answered a read.",
+    );
+    expect(stage({ kind: "refused", words: null })).toBe(
+      "- Failing stage: After the greeting. The gateway greeted this device, then refused one read of who it is.",
+    );
+    expect(stage({ kind: "no-answer" })).toBe(
+      "- Failing stage: After the greeting. The gateway greeted this device, then didn't answer one read within 10 seconds.",
+    );
+    // Still checking, or a read made before this connection came up: neither says how it went.
+    const unknown =
+      "- Failing stage: Not known: the gateway greeted this device, and Help has no read of it on this connection.";
+    expect(stage(answered, { status: "checking", checks: [], checkedAt: null })).toBe(unknown);
+    expect(stage(answered, { checkedAt: Date.UTC(2026, 11, 5, 11, 0) })).toBe(unknown);
   });
 
   it("F-677: works with no gateway chosen, no bot and no account", () => {
