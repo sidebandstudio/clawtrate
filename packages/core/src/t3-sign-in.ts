@@ -55,8 +55,11 @@ export type T3CodeState = {
    * read; null when the person has to give an address.
    */
   planned: string | null;
-  /** The open window's sign-in has started: the gateway gave its link. */
-  started: boolean;
+  /**
+   * The address the open window's sign-in started at, once the gateway gave its link: the one this
+   * attempt sent. Null before, and once the attempt or the connection ends.
+   */
+  started: string | null;
 };
 
 export const initialT3Code: T3CodeState = {
@@ -67,7 +70,7 @@ export const initialT3Code: T3CodeState = {
   tried: null,
   away: false,
   planned: null,
-  started: false,
+  started: null,
 };
 
 export type T3StartAnswer =
@@ -379,7 +382,7 @@ export class T3SignInEngine {
     };
     this.live = live;
     this.watch(live);
-    this.patch({ waiting: true, started: false });
+    this.patch({ waiting: true, started: null });
     const shutMeanwhile = () => this.live !== live || live.closing !== null;
     const opened = await switchT3Code(gateway, true, {}, (seen) => sameAttempt(seen, attempt));
     if (shutMeanwhile()) return { status: "ended" };
@@ -435,7 +438,7 @@ export class T3SignInEngine {
     }
     live.link = login.link;
     live.listening = listening;
-    this.patch({ started: true });
+    this.patch({ started: live.url });
     if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
     else this.tick(live);
     return { status: "link", link: login.link, url: chosen };
@@ -662,6 +665,6 @@ export class T3SignInEngine {
     this.timers.clear(live.bound);
     live.listening?.abort();
     live.closing?.settle();
-    this.patch({ waiting: false, started: false });
+    this.patch({ waiting: false, started: null });
   }
 }
