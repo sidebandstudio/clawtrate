@@ -2758,9 +2758,9 @@ describe("the iOS app", () => {
       agents: Array<{ id: string; identity?: { theme?: string } }>;
     }>("agents.list", {});
     const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
-    /** The bot's row on Home, as it is spoken. */
+    /** The bot's row on Home, as it is spoken: its time, when it shows one, comes last. */
     const spoken = (count: number, unread: boolean) =>
-      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}`;
+      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}(, .*)?`;
     const task = (sessionKey: string) => ({ id: `task-${lit(sessionKey)}` });
 
     const hidden: Step[] = [
@@ -4264,7 +4264,8 @@ describe("the iOS app", () => {
       devGateway("approve");
       // The tries take about 15 seconds before the failure shows; the wait covers them.
       await steps("tasks-failed-home", [
-        waitFor({ id: "bot-otto", text: "Otto" }, 120_000),
+        // Spoken with its job tag (and its time, if one shows): "Otto, operations".
+        waitFor({ id: "bot-otto", text: "Otto(, .*)?" }, 120_000),
         waitFor({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }, 120_000),
         notSee(".*, 0 tasks.*"),
       ]);
