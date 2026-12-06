@@ -55,9 +55,11 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const checked = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck(connection.hello);
   const { check, again: checkAgain } = checked;
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The bot this page's own press moved: its result takes focus once drawn. */
+  const [pressedFor, setPressedFor] = useState<string | null>(null);
   /** A move asked and not answered yet. */
   const [pointing, setPointing] = useState<Bot | null>(null);
   /** Why the last move wasn't made. */
@@ -94,6 +96,7 @@ export function ClaudePlan({
     const shown = check?.shown;
     if (!bot || !shown) return;
     setPointing(bot);
+    setPressedFor(bot.id);
     setFailure(null);
     setUndone(null);
     setUndoError(null);
@@ -103,20 +106,25 @@ export function ClaudePlan({
     } catch (error) {
       if (live.current) setFailure(errorText(error));
     }
-    const found = await ask();
-    if (!live.current) return;
-    setPointing(null);
-    const move = found.findLast((each) => each.botId === bot.id);
-    if (move?.applied === "yes")
-      announce(move.onThisMac ? W.setToRun(bot.name, move.plan) : W.elsewhere.setToRun(bot.name));
+    await ask();
+    // The result card says it, once, in its own status line; focus goes to its first control.
+    if (live.current) setPointing(null);
   };
 
   const undo = async (move: ClaudeCodeMove) => {
+    // Held to what the card shows now (F-681): no answer, nothing to carry.
+    const cardShown = check?.shown;
+    if (!cardShown) return;
     setUndoing(true);
     setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      const done = await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+      const done = await bridge.invoke({
+        type: "undoClaudeCode",
+        id: move.id,
+        stamp,
+        shown: cardShown,
+      });
       if (!live.current) return;
       setUndone({ id: move.id, name: nameOf(move.botId), undo: done });
       announce(W.undone(nameOf(move.botId), done));
@@ -248,6 +256,8 @@ export function ClaudePlan({
     <MovedNote
       name={nameOf(move.botId)}
       move={move}
+      shown={check?.shown ?? null}
+      takeFocus={pressedFor === move.botId}
       said={undone?.id === move.id ? W.undone(undone.name, undone.undo) : null}
       undoError={undoError?.id === move.id ? undoError.message : null}
       undoing={undoing}
@@ -289,7 +299,8 @@ export function ClaudePlan({
 
   return (
     <div className="b-plan-page" data-testid="claude-plan" data-plan-box="" ref={box}>
-      <p className="b-lead">{elsewhere ? W.elsewhere.line : W.lead}</p>
+      {/* Before the host has answered, nothing names this Mac, a plan or a check (the desk's words). */}
+      {check && <p className="b-lead">{elsewhere ? W.elsewhere.line : W.lead}</p>}
       {/* Elsewhere, the card after Use takes the first card's place, as in the dialog and the pane. */}
       {!(elsewhere && (pointing || shown)) && status()}
       {check?.status === "plan" && choosing && (

@@ -393,6 +393,8 @@ export function Shell({
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
+  /** Counts asks for that handoff, so one for the bot already open is taken too. */
+  const [composerAsks, setComposerAsks] = useState(0);
   const [firstConversation, setFirstConversation] = useState<{
     botId: string;
     target: number;
@@ -624,7 +626,7 @@ export function Shell({
       if (composer && document.activeElement === composer) focusCreatedComposer.current = null;
     });
     return () => cancelAnimationFrame(frame);
-  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view]);
+  }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
   const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
   const opens = useRef({ count: 0, latest: new Map<string, number>() });
   const setRefusal = useCallback((key: string, error: string | null) => {
@@ -899,9 +901,14 @@ export function Shell({
   });
   useEffect(() => {
     if (!botLinkRef) return;
+    // Settings' "Message <Bot>" (#1657): that bot's conversation, with the cursor in its message
+    // field, as after first-run setup, once Settings is closed and the conversation is shown.
     botLinkRef.current = (botId) => {
       setRoutines(null);
+      focusCreatedComposer.current = { botId, target: firstTarget };
+      setComposerAsks((n) => n + 1);
       selection.selectBot(botId);
+      if (onePane) setView("detail");
     };
     return () => {
       botLinkRef.current = null;

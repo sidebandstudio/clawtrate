@@ -12,8 +12,11 @@ export const CLAUDE_PLAN_WORDS = {
   title: "Your Claude plan",
   /** Under the title of the tile's card, checked on this Mac: one grey sentence (rule 20). */
   entryLine: "Runs Claude Code on the Mac that runs your gateway.",
+  /** Behind the "i" of every face of a card checked on this Mac (the desk's words). */
+  planLimits: "Uses your Claude plan and its limits.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
-  checking: "Looking for Claude Code on this Mac…",
+  /** Until the host has answered: nothing of this Mac, a plan or a check (the desk's words). */
+  checking: "Checking…",
   signedIn: (plan: ClaudePlanName | null) =>
     plan
       ? `Claude Code on this Mac is signed in to your Claude ${capitalised(plan)} plan.`
@@ -144,5 +147,12 @@ export const CLAUDE_PLAN_WORDS = {
     costsAbout: "what it costs",
     /** The plan chosen as the account of a bot not made yet: its row's grey line. */
     chosenLine: "Through Claude Code on the computer that runs your gateway.",
+    /** First-bot setup's and New bot's outcomes where nothing was checked (the desk's words). */
+    undoneMade: (name: string) =>
+      `${name} is no longer set to run through Claude Code, and has no account that can answer yet.`,
+    undoneMadeDefault: (name: string) =>
+      `${name} no longer has its own setting for Claude Code. It is still set to run through Claude Code, because that is this gateway's default.`,
+    madeNotMoved: (name: string) =>
+      `${name} isn't set to run through Claude Code, and has no account that can answer yet.`,
   },
 } as const;

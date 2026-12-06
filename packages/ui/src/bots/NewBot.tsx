@@ -241,9 +241,12 @@ export function NewBot({
     shown: ClaudeCodeShown;
   } | null>(null);
   // The bot Create made on the plan: the host's card for it takes the sheet's place.
-  const [madeOnPlan, setMadeOnPlan] = useState<{ botId: string; notMoved: string | null } | null>(
-    null,
-  );
+  /** With the mode the plan was chosen in at Create (F-681), which its words are held to. */
+  const [madeOnPlan, setMadeOnPlan] = useState<{
+    botId: string;
+    notMoved: string | null;
+    chosen: ClaudeCodeShown["mode"];
+  } | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const chooseFirstAccount = (account: string) => {
     setOnPlan(null);
@@ -818,21 +821,23 @@ export function NewBot({
       // Made on the plan (the engine's record of the creation): whole now, it is moved onto the
       // plan as the Create it finishes would have, and the made bot's card says how that went.
       if (partial.onPlan) {
+        // Finish carries the choice made at Create (F-681), never a fresh one: where that no longer
+        // holds (another mode or connection since), the host writes nothing for the plan, and the
+        // card says the bot isn't on it, with Connect an account to choose again.
+        const chosen = onPlan?.shown ?? null;
         let notMoved: string | null = null;
         try {
-          // Finish shows no card of its own: it is held to what the host's check says now.
-          const { shown } = await bridge.invoke({ type: "checkClaudeCode" });
-          if (!shown) throw new Error(CLAUDE_CODE_ELSEWHERE);
+          if (!chosen) throw new Error(CLAUDE_CODE_ELSEWHERE);
           await bridge.invoke({
             type: "useClaudeCode",
             botId,
             stamp: { gatewayId: now$.current.gatewayId, target },
-            shown,
+            shown: chosen,
           });
         } catch (error) {
           notMoved = errorText(error);
         }
-        if (stands()) setMadeOnPlan({ botId, notMoved });
+        if (stands()) setMadeOnPlan({ botId, notMoved, chosen: chosen?.mode ?? "elsewhere" });
         return;
       }
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
@@ -882,7 +887,7 @@ export function NewBot({
         return;
       }
       if (first) remember(FIRST_KEPT, null);
-      setMadeOnPlan({ botId: made.botId, notMoved: made.notMoved });
+      setMadeOnPlan({ botId: made.botId, notMoved: made.notMoved, chosen: onPlan.shown.mode });
     } catch (error) {
       if (stands()) {
         setPlanError(errorText(error));
@@ -949,6 +954,7 @@ export function NewBot({
     <PlanMadeCard
       botId={madeOnPlan.botId}
       name={name}
+      chosen={madeOnPlan.chosen}
       notMoved={madeOnPlan.notMoved}
       connection={connection}
       announce={announce}

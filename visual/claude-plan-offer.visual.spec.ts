@@ -854,6 +854,25 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(offer(page).getByRole("button", { name: W.useFound, exact: true })).toBeFocused();
   });
 
+  for (const [claude, title, also] of [
+    ["not-found", W.offerNotFound, null],
+    ["nolock", W.offerNotFound, null],
+    ["signed-out", W.signIn, W.signInPrivate],
+    ["setupfailed", W.setUpUnfinished, W.setUpRetryHint],
+  ] as const)
+    test(`F-644: Claude Code ${claude}: the card's one grey sentence ends with an "i" that says the plan's limits`, async ({
+      page,
+    }) => {
+      await PLACES[0]!.open(page, claude);
+      await openCard(page, PLACES[0]!);
+      const status = offer(page).getByTestId("claude-plan-status");
+      await expect(page.getByText(W.planLimits, { exact: false })).toBeHidden();
+      await status.getByRole("button", { name: `About ${title}` }).click();
+      const said = page.getByText(W.planLimits, { exact: false });
+      await expect(said).toBeVisible();
+      if (also) await expect(page.getByText(also, { exact: false }).last()).toBeVisible();
+    });
+
   test("F-644: Check again on Claude's card keeps the card, says it is looking, and keeps focus in it", async ({
     page,
   }) => {
