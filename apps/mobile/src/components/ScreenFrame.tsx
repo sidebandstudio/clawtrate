@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentProps } from "react";
+import { createContext, useContext, useMemo, type ComponentProps } from "react";
 import { View, type ViewProps } from "react-native";
 import { SafeAreaView, useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
 import { panes } from "../presentation/panes.ts";
@@ -63,6 +63,8 @@ export function ScreenFrame({
     !rail && clockInset > 0 && width
       ? Math.max(0, width - 2 * Math.max(clockInset, margin))
       : undefined;
+  const contentMargin = edgeToEdge ? margin : 0;
+  const frame = useMemo(() => ({ margin: contentMargin, clockWidth }), [contentMargin, clockWidth]);
   if (useNativeSides) {
     if (left) edges.push("left");
     if (right) edges.push("right");
@@ -77,9 +79,7 @@ export function ScreenFrame({
           : (style ?? { flex: 1 })
       }
     >
-      <Frame.Provider value={{ margin: edgeToEdge ? margin : 0, clockWidth }}>
-        {children}
-      </Frame.Provider>
+      <Frame.Provider value={frame}>{children}</Frame.Provider>
     </SafeAreaView>
   );
 }
