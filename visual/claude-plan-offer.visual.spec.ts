@@ -293,9 +293,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       await expect(offer(page).getByRole("textbox")).toHaveCount(0);
       await signIn.click();
       await expect(status.getByRole("status")).toContainText(W.signInWaiting);
-      await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+      await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
         "data-variant",
-        "pill",
       );
       await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
       const sent = await sentOf(page, "signInClaudeCode");
@@ -749,18 +748,16 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
     await status.getByRole("button", { name: W.signIn, exact: true }).click();
-    await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.cancel })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await status.getByRole("button", { name: W.cancel }).click();
-    await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
     await expect(primary).toHaveCount(1);
     await expect(primary).toHaveText(W.signIn);
-    // A pill shows against the card's own fill at rest.
+    // An ordinary button shows against the card's own fill at rest.
     const [pill, card] = await Promise.all([
       status
         .getByRole("button", { name: W.checkAgain })
@@ -772,9 +769,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await page.goto("about:blank");
     await PLACES[0]!.open(page, "not-found");
     await openCard(page, PLACES[0]!);
-    await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+    await expect(offer(page).getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
       "data-variant",
-      "pill",
     );
   });
 
