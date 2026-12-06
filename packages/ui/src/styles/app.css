@@ -1183,7 +1183,8 @@ button.thread-link:hover {
   height: 14px;
 }
 
-/* Short of room, the title gives way and the words saying why it can't open stay whole. */
+/* Short of room, the words saying why it can't open give way first; the title keeps its room
+   and is cut only once they are gone. */
 .thread-link b {
   min-width: 0;
   overflow: hidden;
@@ -1193,8 +1194,11 @@ button.thread-link:hover {
 }
 
 .thread-link span {
-  flex: none;
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-muted);
 }
 
