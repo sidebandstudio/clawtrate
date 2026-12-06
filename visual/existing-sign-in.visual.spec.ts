@@ -163,6 +163,22 @@ for (const size of [WIDE, PHONE])
       await picture(page, `existing-sign-in-set-up-unseen-dark-${size.name}.png`);
     });
 
+    test("F-644: a failure this run saw, with the lock no longer usable: its cause, and no Try again", async ({
+      page,
+    }) => {
+      await existing(page, "setupnolock");
+      const status = plan(page).getByTestId("claude-plan-status");
+      await expect(status).toContainText(W.setUpUnfinished);
+      await expect(status).toContainText(W.setUpCause({ kind: "network" }));
+      await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
+      await expect(status.getByRole("button", { name: W.checkAgain })).not.toHaveAttribute(
+        "data-variant",
+      );
+      await expect(filled(page)).toHaveCount(0);
+      await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();
+      await picture(page, `existing-sign-in-set-up-no-lock-dark-${size.name}.png`);
+    });
+
     test("F-644: Claude Code signed out: Sign in, waiting with a quiet Cancel, and not finished", async ({
       page,
     }) => {

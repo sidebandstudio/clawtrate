@@ -13,7 +13,8 @@
 // refused, as the host refuses them, when the mode or the connection their card showed has
 // changed. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
 // (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
-// whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a
+// whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause),
+// `setupnolock` the same with the lock no longer usable (its cause, no Try again); a
 // press installs until the test ends it (`endSetUp`: found turns the check to signed out), and
 // `failSetUpRead` makes the next read of its state fail.
 
@@ -45,7 +46,9 @@ const STATUSES: ClaudeCodeStatus[] = [
 /** The route's commands, answered as the host does; undefined for any other command. */
 export function claudeCodeFixture(param: string | null) {
   const moves: ClaudeCodeMove[] = [];
-  const setUpParam = ["nolock", "installing", "unseen", "setupfailed"].includes(param ?? "");
+  const setUpParam = ["nolock", "installing", "unseen", "setupfailed", "setupnolock"].includes(
+    param ?? "",
+  );
   /** `elsewhere-viadefault`: elsewhere, and after Undo the gateway's default still routes it. */
   const viaDefault = param === "viadefault" || param === "elsewhere-viadefault";
   let status: ClaudeCodeStatus =
@@ -63,8 +66,8 @@ export function claudeCodeFixture(param: string | null) {
         ? { phase: "installing" }
         : param === "unseen"
           ? { phase: "unfinished", retry: false, cause: null }
-          : param === "setupfailed"
-            ? { phase: "unfinished", retry: true, cause: { kind: "network" } }
+          : param === "setupfailed" || param === "setupnolock"
+            ? { phase: "unfinished", retry: param === "setupfailed", cause: { kind: "network" } }
             : { phase: "none", available: true };
   let setUpsStarted = 0;
   let setUpReadFails = false;
