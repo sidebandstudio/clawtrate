@@ -57,8 +57,8 @@ async function afterUse(card: Locator, name: string) {
   await expect(card.locator("p.b-hint")).toHaveText([W.elsewhere.signedWith]);
   await expect(card).not.toContainText(W.tryIt);
   await expect(card.getByText(W.elsewhere.costs)).toBeHidden();
-  await expect(card.getByRole("button")).toHaveText([
-    `About ${W.elsewhere.costsAbout}`,
+  await expect(card.getByRole("button", { name: `About ${W.elsewhere.costsAbout}` })).toBeVisible();
+  await expect(card.locator(".b-actions").getByRole("button")).toHaveText([
     W.message(name),
     W.undo,
   ]);

@@ -2886,6 +2886,12 @@ pre.instructions-text {
   padding: 4px 0 0;
 }
 
+/* The card's words take the card's width, so the row's menu sits at its right edge. */
+.b-note > div:has(> .b-plan-bot-row) {
+  flex: 1;
+  min-width: 0;
+}
+
 .b-plan-bot-row .b-select {
   min-width: 160px;
   background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
