@@ -8,15 +8,18 @@ import {
   ScrollView,
   View,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
+import { SettingsHeader, settingsColumn } from "../components/SettingsRows.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { GatewayNameDialog } from "../components/GatewayNameDialog.tsx";
-import { BackIcon, ChevronIcon } from "../components/icons.tsx";
+import { BackIcon, MoreIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { HOLD_MS } from "../components/TaskActions.tsx";
-import { Button, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { GATEWAY_LIMIT, MAX_GATEWAYS } from "../host/gateways.ts";
 import { addressWords, GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { barBack } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -70,6 +73,9 @@ export function GatewaysPage({
   vertical?: boolean;
   settingsBackLabel?: string;
 }) {
+  const ownRail = useFoldedVerticalBar(!inSettings);
+  const usesBar = vertical || ownRail;
+  const backLabel = inSettings ? settingsBackLabel : "Back";
   const { gateways, client, send, redact } = useRuntime();
   const { c, scheme } = useTheme();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
@@ -121,35 +127,31 @@ export function GatewaysPage({
   };
   return (
     <ScreenFrame
-      rail={vertical}
+      rail={usesBar}
       top={!inSettings || fullScreen}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onBack}
     >
-      <ClockRow
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-3"],
-          padding: S["space-4"],
-        }}
-      >
-        {!vertical && (
-          <RoundButton
-            label={inSettings ? settingsBackLabel : "Back"}
-            onPress={onBack}
-            testID="gateways-back"
-          >
-            <BackIcon color={c.text} />
-          </RoundButton>
-        )}
-        <Txt accessibilityRole="header" size={22} weight="strong" style={{ flex: 1 }}>
-          Gateways
-        </Txt>
-      </ClockRow>
+      {ownRail && <VerticalBar actions={[barBack(backLabel, onBack, "gateways-back")]} />}
+      <ScreenScrollHeader bodyID="gateways">
+        <SettingsHeader>
+          {!usesBar && (
+            <RoundButton label={backLabel} onPress={onBack} testID="gateways-back">
+              <BackIcon color={c.text} />
+            </RoundButton>
+          )}
+          <PageTitle testID="gateways-title" style={{ flex: 1 }}>
+            Gateways
+          </PageTitle>
+        </SettingsHeader>
+      </ScreenScrollHeader>
       <ScrollView
         testID="gateways"
-        contentContainerStyle={{ gap: S["space-3"], padding: S["space-4"] }}
+        contentContainerStyle={{
+          ...settingsColumn,
+          gap: S["space-3"],
+          paddingBottom: S["space-4"],
+        }}
         onScrollBeginDrag={() => dismissSheet(sheet.current)}
       >
         <GatewayFeedback removal />
@@ -198,6 +200,7 @@ export function GatewaysPage({
           };
           const row = (
             <SwipeRow
+              key={url}
               open={!busy && swiped === url}
               onOpenChange={(open) => setSwiped(open ? url : null)}
               actions={[
@@ -212,9 +215,15 @@ export function GatewaysPage({
               <Pressable
                 testID={`saved-gateway-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={[title, subtitle, state?.label].filter(Boolean).join(". ")}
+                accessibilityLabel={[
+                  title,
+                  subtitle,
+                  state?.label,
+                  selected && "Open gateway options",
+                ]
+                  .filter(Boolean)
+                  .join(". ")}
                 accessibilityState={{ selected, disabled: busy }}
-                accessibilityHint={selected ? "Opens the gateway menu" : undefined}
                 accessibilityActions={[
                   ...(nameAddress ? [{ name: "rename", label: "Rename gateway" }] : []),
                   { name: "remove", label: "Remove gateway" },
@@ -257,29 +266,23 @@ export function GatewaysPage({
                   />
                   {subtitle && <Txt color="text-muted">{subtitle}</Txt>}
                 </View>
-                {selected && <ChevronIcon color={c["text-faint"]} />}
+                {selected && <MoreIcon color={c["text-muted"]} />}
               </Pressable>
             </SwipeRow>
           );
-          return (
-            <ClockRow key={url} clear={index === 0}>
-              {row}
-            </ClockRow>
-          );
+          return row;
         })}
         {entries.length >= MAX_GATEWAYS ? (
           <Txt color="text-muted">{GATEWAY_LIMIT}</Txt>
         ) : (
-          <ClockRow clear={entries.length === 0}>
-            <Button
-              label="Add gateway"
-              variant="primary"
-              large
-              disabled={busy || problem === "load"}
-              onPress={onAdd}
-              testID="add-gateway"
-            />
-          </ClockRow>
+          <Button
+            label="Add gateway"
+            variant="primary"
+            large
+            disabled={busy || problem === "load"}
+            onPress={onAdd}
+            testID="add-gateway"
+          />
         )}
       </ScrollView>
       {editor && (

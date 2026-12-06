@@ -31,7 +31,7 @@ import {
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
-import { contextWords, stampTime } from "../../../../packages/ui/src/format.ts";
+import { contextValue, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ChevronIcon, FileIcon, FolderIcon } from "../components/icons.tsx";
@@ -42,7 +42,7 @@ import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { TaskComputer } from "../components/TaskComputer.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
 import { createViewer } from "../host/share.ts";
 import { canLoadFiles } from "../presentation/bot-files.ts";
@@ -166,9 +166,7 @@ function LevelTitle({ text, active }: { text: string; active: boolean }) {
   }, [active]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Txt size={S["text-lg"]} weight="strong">
-        {text}
-      </Txt>
+      <PageTitle size={S["text-lg"]}>{text}</PageTitle>
     </View>
   );
 }
@@ -683,7 +681,7 @@ export function TaskInfo({
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
   const summary = task ? taskModelSummary(task, redactExcerpt) : "";
-  const context = contextWords(task?.context);
+  const context = contextValue(task?.context);
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -816,17 +814,19 @@ export function TaskInfo({
               <NameValueRow label="Model" labelProps={{ color: "text-muted" }} value={summary} />
             )}
             {context && (
-              <Txt
-                testID="task-context"
-                color="text-muted"
-                style={{ fontVariant: ["tabular-nums"] }}
-              >
-                {context}
-              </Txt>
+              <NameValueRow
+                label="Context"
+                labelProps={{ color: "text-muted" }}
+                value={context}
+                valueProps={{ testID: "task-context", style: { fontVariant: ["tabular-nums"] } }}
+              />
             )}
-            <Txt color="text-muted">
-              Last activity · {task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
-            </Txt>
+            <NameValueRow
+              label="Last activity"
+              labelProps={{ color: "text-muted" }}
+              value={task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}
+              valueProps={{ testID: "task-last-activity" }}
+            />
             <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
               Files
             </Txt>

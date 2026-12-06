@@ -28,7 +28,9 @@ import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
-import { Button, EmptyPane, Txt } from "../components/ui.tsx";
+import { useFoldedVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { barBack } from "../presentation/vertical-bar.ts";
+import { Button, EmptyPane, PageTitle, Txt } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
   canActOnRoutine,
@@ -81,6 +83,7 @@ export function Routines({
   covered?: boolean;
 }) {
   const { c } = useTheme();
+  const foldedBar = useFoldedVerticalBar(!covered);
   const { client, send, redact, redactExcerpt } = useRuntime();
   const { connection, routines } = state;
   const scoped = routines.omitted > 0;
@@ -136,8 +139,10 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
+  const backToList = listBackLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const page = (id: string | null, content: ReactNode) => (
     <ScreenFrame
+      rail={foldedBar}
       pane={backSwipe?.left ? "detail" : undefined}
       style={{ flex: 1, backgroundColor: c.bg }}
       testID="routines-screen"
@@ -147,24 +152,16 @@ export function Routines({
           flexDirection: "row",
           alignItems: "center",
           gap: S["space-3"],
-          padding: S["space-3"],
+          padding: S["space-4"],
         }}
       >
-        <BackButton
-          label={
-            id === null ? (listBackLabel ?? redact(`Back to ${bot.name}'s tasks`)) : ROUTINES_BACK
-          }
-          onPress={onBack}
-        />
+        {!foldedBar && (
+          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+        )}
         <View style={{ flex: 1 }}>
-          <Txt
-            accessibilityRole="header"
-            size={TOUCH.bodyText}
-            weight="medium"
-            testID="routines-title"
-          >
+          <PageTitle size={TOUCH.bodyText} weight="medium" testID="routines-title">
             {id === null ? "Routines" : title}
-          </Txt>
+          </PageTitle>
           <Txt color="text-muted">{redact(bot.name)}</Txt>
         </View>
       </ClockRow>
@@ -247,7 +244,7 @@ export function Routines({
       <Txt>This routine is no longer listed.</Txt>
     ) : null,
   );
-  return backSwipe ? (
+  const screen = backSwipe ? (
     <SwipeBack
       {...backSwipe}
       onBack={covered ? undefined : onBack}
@@ -257,6 +254,14 @@ export function Routines({
     </SwipeBack>
   ) : (
     current
+  );
+  return foldedBar ? (
+    <View style={{ flex: 1 }}>
+      <VerticalBar actions={[barBack(id === null ? backToList : ROUTINES_BACK, onBack)]} />
+      {screen}
+    </View>
+  ) : (
+    screen
   );
 }
 

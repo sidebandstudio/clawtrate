@@ -1115,6 +1115,7 @@ describe("the iOS app", () => {
 
   const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const canUnfold = isDuo && Boolean(foldTool);
+  const phonePosture = isDuo ? "folded" : "iphone";
   // Capture the same screen on every display that can show it, then return to the cover.
   const shootPostures = async (name: string) => {
     if (!(await shoot())) return;
@@ -1998,7 +1999,7 @@ describe("the iOS app", () => {
       notSee({ id: "draft-card" }),
       notSee({ id: "reaction" }),
     ]);
-    await shoot("draft-discarded");
+    await shootPostures("draft-discarded");
     const reactions = async () =>
       (
         await gatewayCall<{ reactions: Record<string, Array<{ emoji: string; count: number }>> }>(
@@ -2148,7 +2149,19 @@ describe("the iOS app", () => {
 
     await checkChat("accent", "bubbles-default");
     await steps("bubbles-choose-neutral", [...openChooser, tap({ id: "bubbles-neutral" })]);
-    await shoot("bubbles-chooser");
+    await shootPostures("your-messages");
+    if (phonePosture === "iphone" && (await shoot())) {
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("messages-largest-title", [
+          see("Your messages"),
+          see({ id: "bubbles-neutral" }),
+        ]);
+        await shoot("your-messages-largest-iphone");
+      } finally {
+        textSize("large");
+      }
+    }
     await steps("bubbles-close", closeChooser);
     await checkChat("neutral", "bubbles-neutral");
     launch({ devGateway: gateway, switcherProbePort: Number(new URL(browserUrl).port) });
@@ -3695,13 +3708,13 @@ describe("the iOS app", () => {
       ]);
       await steps("switch-gateway", [
         ...openSavedGateways,
-        see({ id: "saved-gateway-1", text: lit(`${address}. Connected`) }),
+        see({ id: "saved-gateway-1", text: lit(`${address}. Connected. Open gateway options`) }),
         tap({ id: "saved-gateway-0" }),
         waitFor({ id: "home" }, 60_000),
       ]);
       await steps("remove-gateway", [
         ...openSavedGateways,
-        see({ id: "saved-gateway-0", text: lit(`${gateway}. Connected`) }),
+        see({ id: "saved-gateway-0", text: lit(`${gateway}. Connected. Open gateway options`) }),
         { longPressOn: { id: "saved-gateway-1" } },
         tap(lit("Remove")),
         waitGone({ id: "saved-gateway-1" }, 20_000),
@@ -3742,14 +3755,42 @@ describe("the iOS app", () => {
         ...typeAddress(address, env.token),
         waitFor({ id: "home" }, 120_000),
         ...open,
-        see({ ...secondRow, text: lit(`${address}. Connected`) }),
+        see({ ...secondRow, text: lit(`${address}. Connected. Open gateway options`) }),
       ]);
-      await shoot("gateway-name-before");
+      await shootPostures("gateways");
+      if (phonePosture === "iphone" && (await shoot())) {
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("gateways-largest-title", [
+            see({ id: "gateways-title", text: "Gateways" }),
+            see({ id: "gateways-back" }),
+          ]);
+          await shoot("gateways-largest-iphone");
+        } finally {
+          textSize("large");
+        }
+      }
       await steps("gateway-name-edit", [...edit, typeInto("gateway-name-field", name)]);
-      await shoot("gateway-name-dialog");
+      await shootPostures("gateway-name");
+      if (phonePosture === "iphone" && (await shoot())) {
+        try {
+          textSize("accessibility-extra-extra-extra-large");
+          await steps("gateway-name-largest", [
+            "hideKeyboard",
+            scrollTo({ id: "gateway-name-save" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
+            see({ id: "gateway-name-cancel", text: "Cancel" }),
+          ]);
+          await shoot("gateway-name-largest-iphone");
+        } finally {
+          textSize("large");
+        }
+      }
       await steps("gateway-name-save", [
         tap({ id: "gateway-name-save" }),
-        waitFor({ ...secondRow, text: lit(`${name}. ${address}. Connected`) }),
+        waitFor({
+          ...secondRow,
+          text: lit(`${name}. ${address}. Connected. Open gateway options`),
+        }),
         see({ ...firstRow, text: lit(gateway) }),
       ]);
       await shoot("gateway-name-after");
@@ -3766,14 +3807,14 @@ describe("the iOS app", () => {
       await steps("gateway-name-relaunch", [
         waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
         tap({ id: "connect-gateways" }),
-        waitFor({ ...secondRow, text: lit(`${name}. Disconnected`) }),
+        waitFor({ ...secondRow, text: lit(`${name}. Disconnected. Open gateway options`) }),
         see({ ...firstRow, text: lit(gateway) }),
         ...edit,
         see({ id: "gateway-name-field", text: lit(name) }),
         tap({ id: "gateway-name-field" }),
         { eraseText: 80 },
         tap({ id: "gateway-name-save" }),
-        waitFor({ ...secondRow, text: lit(`${address}. Disconnected`) }),
+        waitFor({ ...secondRow, text: lit(`${address}. Disconnected. Open gateway options`) }),
         tap({ id: "gateways-back" }),
         waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${new URL(address).host}`) }),
       ]);
@@ -3783,7 +3824,7 @@ describe("the iOS app", () => {
         tap(firstRow),
         waitFor({ id: "home" }, 120_000),
         ...open,
-        see({ ...firstRow, text: lit(`${gateway}. Connected`) }),
+        see({ ...firstRow, text: lit(`${gateway}. Connected. Open gateway options`) }),
         { longPressOn: secondRow },
         tap(lit("Remove")),
         waitGone(secondRow),
@@ -3891,13 +3932,16 @@ describe("the iOS app", () => {
         scrollTo(bot, "DOWN", SETTINGS_SCROLL_MS),
         still,
       ]);
-      await shoot("usage-overview");
+      await shootPostures("usage-overview");
       await steps("usage-bot", [
         tap(bot),
         waitFor({ id: "usage-input", text: lit(`${full(figure.tokens.input)} tokens`) }, 60_000),
         see({ id: "usage-output", text: lit(`${full(figure.tokens.output)} tokens`) }),
         see({ id: "usage-cacheRead", text: lit(`${full(figure.tokens.cacheRead)} tokens`) }),
         see({ id: "usage-cacheWrite", text: lit(`${full(figure.tokens.cacheWrite)} tokens`) }),
+      ]);
+      await shootPostures("usage-bot");
+      await steps("usage-bot-cost", [
         scrollTo(
           { id: "usage-cost", text: lit(costValue(figure.cost)) },
           "DOWN",
@@ -3912,7 +3956,7 @@ describe("the iOS app", () => {
         see("Messages from other bots"),
         still,
       ]);
-      await shoot("usage-bot");
+      await shootPostures("usage-bot-cost");
       await steps("usage-back", [
         tap({ id: "usage-back" }),
         waitFor(limits, 60_000),
@@ -3957,7 +4001,15 @@ describe("the iOS app", () => {
       notSee({ id: "show-commands" }),
       scrollTo(summary, "UP", SETTINGS_SCROLL_MS),
     ]);
-    await shoot("settings-rows");
+    if (phonePosture === "iphone") {
+      const boxes = await layout();
+      const title = boxes.get("settings-title")![0]!;
+      const close = boxes.get("settings-close")![0]!;
+      const card = boxes.get(summary.id)![0]!;
+      expect(Math.abs(title.x1 - card.x1)).toBeLessThanOrEqual(2);
+      expect(Math.abs(close.x2 - card.x2)).toBeLessThanOrEqual(2);
+    }
+    await shootPostures("settings");
     await steps("settings-gateway-details", [
       ...gatewayDetails,
       see({ id: "gateways-open" }),
@@ -3970,22 +4022,23 @@ describe("the iOS app", () => {
         SETTINGS_SCROLL_MS,
       ),
       scrollTo({ id: "gateway-device", text: "Clawtrate iPhone" }, "DOWN", SETTINGS_SCROLL_MS),
-      scrollTo(
-        { id: "gateway-device-id", text: lit(deviceId.slice(0, 8)) },
-        "DOWN",
-        SETTINGS_SCROLL_MS,
-      ),
-      scrollTo({ id: "gateway-device-copy" }, "DOWN", SETTINGS_SCROLL_MS),
+      scrollTo({ id: "gateway-device-id", text: "[a-f0-9]{8}" }, "DOWN", SETTINGS_SCROLL_MS),
+      see({ id: "gateway-device-copy", text: "Copy device ID" }),
+      tap({ id: "gateway-device-copy" }),
+    ]);
+    await until("the full device ID to be copied", async () => pasteboard() === deviceId);
+    await shootPostures("gateway-details");
+    await steps("settings-gateway-forget", [
       scrollTo({ id: "granted-scopes", text: "operator\\.read" }, "DOWN", SETTINGS_SCROLL_MS),
       see(lit(scopeWords("operator.read"))),
       scrollTo({ id: "settings-access", text: lit("Read-only") }, "DOWN", SETTINGS_SCROLL_MS),
       scrollTo({ id: "gateway-forget" }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: "gateway-forget" }),
+      tap({ id: "gateway-forget", text: "Forget" }),
       waitFor(lit("Forget?")),
       tap(lit("Cancel")),
       waitFor({ id: "gateway-details" }),
     ]);
-    await shoot("settings-gateway-details");
+    await shootPostures("gateway-forget");
     await steps("settings-gateway-back", [
       tap({ id: "gateway-details-back" }),
       waitFor(summary),
@@ -4016,11 +4069,13 @@ describe("the iOS app", () => {
       waitFor({ id: "licenses" }, 20_000),
       see("Figtree"),
       see("(?s).*SIL OPEN FONT LICENSE Version 1\\.1.*"),
+    ]);
+    await shootPostures("licenses");
+    await steps("licenses-next", [
       // Figtree's whole license comes first: five swipes, each taking seconds
       // more on a slow runner.
       scrollTo({ text: "JetBrains Mono" }, "DOWN", 180_000),
     ]);
-    await shoot("licenses");
     await steps("licenses-back", [
       tap({ id: "licenses-back" }),
       waitFor({ id: "settings" }, 20_000),
@@ -5261,7 +5316,7 @@ describe("the iOS app", () => {
       // run, is the healthy baseline; a later tap often would point at the app.
       const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
       await annotate(opened.message, opened.type);
-      await shoot("sent-picture-larger");
+      await shootPostures("picture-viewer");
       await steps("picture-larger-closed", [
         tap({ id: "picture-viewer-close" }),
         waitGone({ id: "picture-viewer-close" }, 20_000),
@@ -5505,14 +5560,14 @@ describe("the iOS app", () => {
     const inferred = `https://${new URL(front.url).hostname}/mcp`;
     const row = { id: "t3-code-row" };
     const connect = { id: "t3-code-connect" };
-    const disconnect = { id: "t3-code-disconnect" };
+    const disconnect = { id: "t3-code-disconnect", text: lit("Disconnect T3 Code") };
     const sheet = { id: "t3-code-approval" };
     const status = (id: string, action: string, text: string) => ({
       id,
       text: lit(`${action} T3 Code, ${text}`),
     });
     const notConnected = status(connect.id, "Connect", T3_STATE_WORDS["not-connected"]);
-    const connected = status(disconnect.id, "Disconnect", T3_STATE_WORDS.connected);
+    const connected = { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.connected}`) };
     const access = { id: "t3-code-access-ask" };
     const approve = lit(T3_APPROVE_LABEL);
     const settings = [
@@ -5670,7 +5725,7 @@ describe("the iOS app", () => {
       windowAt: null,
       signedInAt: expect.any(Number),
     });
-    await shoot("t3-code-connected");
+    await shootPostures("t3-code-connected");
 
     await steps("t3-code-disconnect", [
       tap(disconnect),
@@ -7596,7 +7651,13 @@ describe("the iOS app", () => {
         scrollTo({ id: "question-own" }, "DOWN"),
         scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
       ]);
-      await shoot("question-pending");
+      if (await shoot()) {
+        await steps("questions-pending-picture", [
+          ...scrollToChat({ id: "question-dismiss" }, "UP"),
+          still,
+        ]);
+        await shootPostures("question-pending");
+      }
 
       // A tap answers it: the card folds to the letter and the answer, and the run goes on to its end.
       await steps("questions-answer", [
@@ -8527,7 +8588,7 @@ describe("the iOS app", () => {
             return null;
           const used = reported.totalTokens.toLocaleString("en-US");
           const window = reported.contextTokens.toLocaleString("en-US");
-          return `Context: ${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
+          return `${reported.totalTokensFresh === false ? "about " : ""}${used} of ${window} tokens`;
         });
         await annotate(`The gateway reported "${words}" after the ${name} run.`);
         await answered(`context-${name}-details`, key, [
@@ -8535,8 +8596,9 @@ describe("the iOS app", () => {
           notSee({ id: "task-context" }),
           ...chatAction("Task details"),
           waitFor({ id: "task-context", text: lit(words) }),
+          see({ id: "task-last-activity" }),
         ]);
-        await shoot(`task-context-${name}`);
+        if (name === "first") await shootPostures("task-context");
         await steps(`context-${name}-back`, [
           tap({ id: "back", text: "Back to chat" }),
           waitFor({ id: "chat-more" }),
@@ -9149,7 +9211,7 @@ describe("the iOS app", () => {
         notSee(password),
       ]);
       expect(front.desktopObservers()).toBe(1);
-      await shoot("computer-row");
+      await shootPostures("computer-awake");
 
       const click = { tapOn: { point: "50%,45%" } };
       const before = inputs().length;
@@ -10204,6 +10266,16 @@ describe("the iOS app", () => {
         const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
         expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
       };
+    const alignSettingsHeader = (gateway: RegExp) => async () => {
+      if (!duoTouchTool) return;
+      const {
+        entries: [title, close, card],
+      } = await waitForDuoLabels(/^Settings$/, /^Close$/, gateway);
+      expect(Math.abs(title!.frame.x - card!.frame.x)).toBeLessThanOrEqual(2);
+      expect(
+        Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
+      ).toBeLessThanOrEqual(2);
+    };
     const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
     const welcome = { id: "welcome" };
     const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
@@ -10235,7 +10307,10 @@ describe("the iOS app", () => {
           see({ id: "gateway-details-open", text: "Sample bots" }),
           see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
         ],
-        centerSettings(/^Connect your gateway$/),
+        async (posture) => {
+          await centerSettings(/^Connect your gateway$/)(posture);
+          await alignSettingsHeader(/^Sample bots$/)();
+        },
       );
       await open("paste-code", [
         tap({ id: "settings-leave-sample-bots" }),
@@ -10275,7 +10350,10 @@ describe("the iOS app", () => {
           see({ id: "disconnect", text: "Disconnect" }),
           see({ id: "forget", text: "Use another gateway" }),
         ],
-        centerSettings(/^Disconnect$/, /^Use another gateway$/),
+        async (posture) => {
+          await centerSettings(/^Disconnect$/, /^Use another gateway$/)(posture);
+          await alignSettingsHeader(/, Connected$/)();
+        },
       );
       await open("add-gateway", [
         ...gatewayDetails,
@@ -10283,6 +10361,7 @@ describe("the iOS app", () => {
         waitFor({ id: "gateways" }),
         tap({ id: "add-gateway" }),
         waitFor({ id: "add-gateway-choices" }),
+        see({ id: "add-gateway-back", text: "Back" }),
         see(footer),
       ]);
 
@@ -10748,15 +10827,27 @@ describe("the iOS app", () => {
         await steps(`frame-${name}`, flow);
         await take(name);
       };
-      const viewport = async (id: string, frameId: string, contentId?: string, gutter = 0) => {
+      const viewport = async (
+        id: string,
+        frameId: string,
+        contentId?: string,
+        gutter = 0,
+        protectsRail = false,
+      ) => {
         const boxes = await layout();
         const body = boxes.get(id)?.[0];
         expect(body, id).toBeDefined();
         const frame = boxes.get(frameId)?.[0];
         expect(frame, frameId).toBeDefined();
-        expect(Math.abs(body!.x1 + body!.x2 - frame!.x1 - frame!.x2)).toBeLessThanOrEqual(2);
-        expect(body!.x1 - frame!.x1).toBeLessThanOrEqual(18);
-        if (duo) {
+        if (duo && protectsRail) {
+          const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+          expect(body!.x1).toBeGreaterThanOrEqual(shape.safe.left - 2);
+          expect(body!.x2).toBeLessThanOrEqual(shape.width - shape.safe.right + 2);
+        } else {
+          expect(Math.abs(body!.x1 + body!.x2 - frame!.x1 - frame!.x2)).toBeLessThanOrEqual(2);
+          expect(body!.x1 - frame!.x1).toBeLessThanOrEqual(18);
+        }
+        if (duo && !protectsRail) {
           const recent = appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS);
           const window = [...recent.matchAll(/window (\d+x\d+) hinge=/g)].at(-1)?.[1];
           expect(window, "the window dimensions").toBeDefined();
@@ -10913,7 +11004,7 @@ describe("the iOS app", () => {
             {
               runFlow: {
                 when: { visible: { id: "gateway-name-field" } },
-                commands: [tap("Cancel")],
+                commands: [tap({ id: "gateway-name-cancel" })],
               },
             },
             waitFor({ id: "gateways" }),
@@ -10977,10 +11068,24 @@ describe("the iOS app", () => {
           tap(noteRow),
           waitFor({ id: "profile-document" }),
         ]);
-        await viewport("profile-detail-body", "profile-detail", "profile-document", 16);
+        await viewport("profile-detail-body", "profile-detail", "profile-document", 16, true);
         await take("profile-detail");
+        await steps("frame-profile-back", [tap({ id: "back", text: "Back to profile" })]);
+        if (pictures) {
+          await open("profile-usage", [
+            scrollTo({ id: "profile-usage" }, "UP", SETTINGS_SCROLL_MS),
+            tap({ id: "profile-usage" }),
+            waitFor({ id: "usage-screen" }),
+          ]);
+          await open("profile-files", [
+            tap({ id: "back", text: "Back to profile" }),
+            scrollTo({ id: "profile-files" }, "DOWN", SETTINGS_SCROLL_MS),
+            tap({ id: "profile-files" }),
+            waitFor({ id: "bot-files" }),
+          ]);
+          await steps("frame-profile-files-back", [tap({ id: "back", text: "Back to profile" })]);
+        }
         await open("routines", [
-          tap({ id: "back", text: "Back to profile" }),
           tap({ id: "back", text: lit("Back to Pip's tasks") }),
           scrollTo({ id: "bot-routines" }, "DOWN"),
           tap({ id: "bot-routines" }),

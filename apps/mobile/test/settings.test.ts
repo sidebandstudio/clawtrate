@@ -112,16 +112,16 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("../src/screens/Connect.tsx", () => ({
   Cleartext: () => null,
   UseAnotherGateway: ({
-    rowTone,
+    destructive,
     pill,
     ...props
   }: {
-    rowTone?: "text" | "danger";
+    destructive?: boolean;
     pill?: boolean;
     label: string;
     testID: string;
   }) =>
-    rowTone || pill
+    destructive || pill
       ? createElement("Pressable", {
           ...props,
           accessibilityRole: "button",
@@ -520,6 +520,7 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
   expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
   expect(rows()).toContain("gateways-open");
   expect(rows()).toContain("gateway-forget");
+  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
   expect(rows()).not.toContain("disconnect");
   expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
   await act(async () => press(renderer, "gateway-device-copy"));
@@ -947,7 +948,7 @@ it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is
 });
 
 it.each(["horizontal", "vertical"] as const)(
-  "F-622: split Usage and Gateways each keep their Back control with the %s bar",
+  "F-622: split Usage and Gateways each keep a Back control with the %s bar",
   async (bar) => {
     const close = vi.fn();
     const screen = await usageSettings(undefined, undefined, close);
@@ -987,8 +988,8 @@ it.each(["horizontal", "vertical"] as const)(
       await pressUsageControl("usage-back");
       expect(() => byId("usage-screen")).toThrow();
       expect(byId("gateways")).toBeDefined();
-      await (vertical ? pressBar : button)("gateways-back");
-      await (vertical ? pressBar : button)("gateway-details-back");
+      await button("gateways-back");
+      await button("gateway-details-back");
 
       await button("usage-open");
       await button("gateway-details-open");
