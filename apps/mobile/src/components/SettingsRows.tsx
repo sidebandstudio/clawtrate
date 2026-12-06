@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Dot, Txt, type DotTone } from "./ui.tsx";
+import { NameValueRow, StateValue } from "./NameValueRow.tsx";
+import { Txt, type DotTone } from "./ui.tsx";
 
 export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
   const { c } = useTheme();
@@ -83,58 +84,34 @@ export function SettingsRow({
   const { c } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const below = stacked(fontScale) || width < 350;
-  const wrapRow = wrapValue && !below;
-  const name = (
-    <Txt
-      color={tone}
-      weight={strong ? "strong" : "regular"}
-      style={wrapRow ? { flexGrow: 1, flexShrink: 0 } : undefined}
-    >
-      {label}
-    </Txt>
+  const labelProps = { color: tone, weight: strong ? "strong" : "regular" } as const;
+  const valueProps = { testID: valueID, color: valueTone } as const;
+  const state = value && valueDot ? { label: value, tone: valueDot } : undefined;
+  const valueText = state ? (
+    <StateValue state={state} valueProps={valueProps} gap={S["space-1"]} />
+  ) : (
+    value && (
+      <Txt {...valueProps} size={S["text-sm"]} style={below ? undefined : { flexShrink: 0 }}>
+        {value}
+      </Txt>
+    )
   );
-  const valueLabel = value && (
-    <Txt
-      testID={valueID}
-      size={S["text-sm"]}
-      color={valueTone}
-      style={
-        valueDot
-          ? { flexShrink: 1 }
-          : below
-            ? undefined
-            : { flexShrink: 0, ...(wrapValue && { maxWidth: "100%" }) }
-      }
-    >
-      {value}
-    </Txt>
-  );
-  const valueText =
-    valueLabel && valueDot ? (
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-1"],
-          ...(wrapRow && { maxWidth: "100%" }),
-        }}
-      >
-        <Dot tone={valueDot} {...(valueID && { testID: `${valueID}-dot` })} />
-        {valueLabel}
-      </View>
-    ) : (
-      valueLabel
-    );
-  const content = (
+  const content = wrapValue ? (
+    <View style={{ flex: 1 }}>
+      <NameValueRow
+        label={label}
+        value={value}
+        state={state}
+        labelProps={labelProps}
+        valueProps={valueProps}
+      />
+    </View>
+  ) : (
     <>
-      {wrapRow ? (
-        name
-      ) : (
-        <View style={{ flex: 1, gap: 2 }}>
-          {name}
-          {below && valueText}
-        </View>
-      )}
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt {...labelProps}>{label}</Txt>
+        {below && valueText}
+      </View>
       {!below && valueText}
     </>
   );
@@ -144,7 +121,7 @@ export function SettingsRow({
         testID={testID}
         accessible
         accessibilityLabel={value ? `${label}, ${value}` : label}
-        style={[settingsRowStyle, wrapValue && { flexWrap: "wrap", rowGap: 2 }]}
+        style={settingsRowStyle}
       >
         {content}
       </View>
@@ -160,7 +137,6 @@ export function SettingsRow({
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...settingsRowStyle,
-        ...(wrapValue && { flexWrap: "wrap", rowGap: 2 }),
         ...(pressed && { backgroundColor: c["bg-selected"] }),
       })}
     >

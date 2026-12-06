@@ -30,6 +30,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import { contextWords, stampTime } from "../../../../packages/ui/src/format.ts";
 import { folderOf, formatSize } from "../../../../packages/ui/src/work/files-format.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
@@ -807,13 +808,12 @@ export function TaskInfo({
                 }}
               >
                 <View style={{ flex: 1 }}>
-                  <Txt weight="medium">Model</Txt>
-                  <Txt color="text-muted">{summary}</Txt>
+                  <NameValueRow label="Model" labelProps={{ weight: "medium" }} value={summary} />
                 </View>
                 <ChevronIcon color={c["text-muted"]} size={14} />
               </Pressable>
             ) : (
-              <Txt color="text-muted">Model · {summary}</Txt>
+              <NameValueRow label="Model" labelProps={{ color: "text-muted" }} value={summary} />
             )}
             {context && (
               <Txt
