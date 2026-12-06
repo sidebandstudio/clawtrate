@@ -15,6 +15,7 @@ import {
   FlatList,
   Pressable,
   RefreshControl,
+  StyleSheet,
   useWindowDimensions,
   View,
   type FlatListProps,
@@ -260,7 +261,7 @@ export function Home({
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, sample } = useRuntime();
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
@@ -418,7 +419,7 @@ export function Home({
         <VerticalBar
           actions={[
             barAction("settings-button", "slider.horizontal.3", "Settings", "leading", onSettings, {
-              label: settingsButtonLabel(state),
+              label: sample ? "Settings" : settingsButtonLabel(state),
             }),
             ...(sort
               ? [barAction("home-sort", "line.3.horizontal.decrease", "Sort", "pinned", sort)]
@@ -435,7 +436,11 @@ export function Home({
         vertical={vertical}
         state={state}
         showStatus={showStatus}
-        left={!vertical && <SettingsButton state={state} onPress={onSettings} />}
+        left={
+          !vertical && (
+            <SettingsButton state={state} onPress={onSettings} showConnection={!sample} />
+          )
+        }
         right={
           !vertical && (
             <View style={{ flexDirection: "row", gap: 12 }}>
@@ -454,6 +459,37 @@ export function Home({
           )
         }
       />
+      {sample && (
+        <View
+          testID="sample-bots-strip"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            columnGap: S["space-2"],
+            rowGap: S["space-1"],
+            paddingHorizontal: S["space-3"],
+            paddingVertical: S["space-2"],
+            marginHorizontal: S["space-3"],
+            marginBottom: S["space-2"],
+            borderRadius: S["radius-sm"],
+            // The pill's fill would not show on a raised fill: a hairline, no fill.
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: c.border,
+          }}
+        >
+          <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
+            Sample bots. Nothing here is real.
+          </Txt>
+          <Button
+            label="Connect your gateway"
+            small
+            onPress={sample.leave}
+            testID="leave-sample-bots"
+          />
+        </View>
+      )}
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}
       <FlatList

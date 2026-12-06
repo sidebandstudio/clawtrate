@@ -37,7 +37,16 @@ import {
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import { addressWords } from "../presentation/gateway-state.ts";
 import * as Clipboard from "expo-clipboard";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AppState,
   Image,
@@ -68,9 +77,30 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
+import { VerticalBarHost } from "../components/VerticalBar.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const HOST = `iPhone ${APP_VERSION}`;
+
+/** How wide a row level with the system's vertical bar may be and stay clear of it; null: any. */
+const BarClear = createContext<number | null>(null);
+
+/** Rows level with the clock and the connection mark: centred, narrow enough to stay clear. */
+function Level({ children }: { children: ReactNode }) {
+  const clear = useContext(BarClear);
+  return (
+    <View
+      style={{
+        width: "100%",
+        maxWidth: clear ?? undefined,
+        alignSelf: "center",
+        gap: S["space-4"],
+      }}
+    >
+      {children}
+    </View>
+  );
+}
 
 function Column({
   children,
@@ -82,12 +112,19 @@ function Column({
   onAccessibilityEscape?: (() => void) | undefined;
 }) {
   const { c } = useTheme();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const ensemble = showEnsemble(height);
-  const { bottom } = useSafeAreaInsets();
+  const insets = useSafeAreaInsets();
+  const { bottom } = insets;
+  // These screens put nothing in the system's vertical bar (iPhone Duo folded and wide): they are
+  // laid out on the whole screen, centred on its middle with equal margins, the creatures edge to
+  // edge. Only the rows level with the clock and the connection mark keep clear of it (`Level`).
+  const edge = useContext(VerticalBarHost)?.shape?.verticalBarEdge ?? "none";
+  const bar = edge === "right" ? insets.right : edge === "left" ? insets.left : 0;
+  const other = edge === "right" ? insets.left : edge === "left" ? insets.right : 0;
   return (
     <SafeAreaView
-      edges={["top", "left", "right"]}
+      edges={bar > 0 ? ["top"] : ["top", "left", "right"]}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
@@ -102,7 +139,7 @@ function Column({
             style={{
               flexGrow: 1,
               justifyContent: "center",
-              paddingHorizontal: S["space-4"],
+              paddingHorizontal: S["space-4"] + (bar > 0 ? other : 0),
               paddingVertical: S["space-8"],
             }}
           >
@@ -114,7 +151,9 @@ function Column({
                 gap: S["space-4"],
               }}
             >
-              {children}
+              <BarClear.Provider value={bar > 0 ? width - 2 * bar : null}>
+                {children}
+              </BarClear.Provider>
             </View>
           </View>
           {ensemble && <Ensemble />}
@@ -129,7 +168,11 @@ function Column({
  * the screen's bottom edge. Decoration only; below 640 points of height they
  * are not shown, so the form fits by itself.
  */
+/** The creatures side by side at 60%, each overlapping its neighbours by 6 points a side. */
+const ENSEMBLE_WIDTH = ENSEMBLE.reduce((sum, { size }) => sum + Math.round(size * 0.6) - 12, 0);
+
 function Ensemble() {
+  const { width } = useWindowDimensions();
   return (
     <View
       testID="ensemble"
@@ -138,7 +181,9 @@ function Ensemble() {
       pointerEvents="none"
       style={{
         flexDirection: "row",
-        justifyContent: "center",
+        // Edge to edge: spread across a screen wider than they are, centred and cut off on one
+        // narrower.
+        justifyContent: width > ENSEMBLE_WIDTH ? "space-between" : "center",
         alignItems: "flex-end",
         overflow: "hidden",
         height: 90,
@@ -178,8 +223,17 @@ function Mark({ named }: { named: boolean }) {
 }
 
 function Brand() {
+  const clear = useContext(BarClear);
   return (
-    <View style={{ alignItems: "center", gap: S["space-2"] }}>
+    <View
+      style={{
+        alignItems: "center",
+        gap: S["space-2"],
+        width: "100%",
+        maxWidth: clear ?? undefined,
+        alignSelf: "center",
+      }}
+    >
       <Mark named={false} />
       <Txt
         size={S["text-title"]}
@@ -189,7 +243,7 @@ function Brand() {
       >
         {PRODUCT_NAME}
       </Txt>
-      <Txt size={S["text-base"]} color="text-muted">
+      <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {SLOGAN}
       </Txt>
     </View>
@@ -365,12 +419,14 @@ export function Welcome({
   onConnect,
   onCode,
   onBack,
+  onSample,
   connection,
   gatewayLink,
 }: {
   onConnect: () => void;
   onCode: (source: SetupCodeSource) => void;
   onBack?: (() => void) | undefined;
+  onSample?: (() => void) | undefined;
   gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
@@ -413,6 +469,20 @@ export function Welcome({
         <Button label="Back" variant="quiet" large onPress={onBack} testID="add-gateway-back" />
       )}
       {gatewayLink}
+      {onSample && (
+        <View style={{ gap: S["space-1"] }}>
+          <Button
+            label="Try sample bots"
+            variant="quiet"
+            large
+            onPress={onSample}
+            testID="try-sample-bots"
+          />
+          <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+            Made-up bots to look around with. No gateway needed.
+          </Txt>
+        </View>
+      )}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -1085,10 +1155,12 @@ export function Pairing({
   return (
     <Column testID="pairing">
       {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
-      <Mark named />
-      <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {onCodeBack ? W.waitingStep : W.approveTitle}
-      </Txt>
+      <Level>
+        <Mark named />
+        <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {onCodeBack ? W.waitingStep : W.approveTitle}
+        </Txt>
+      </Level>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {redact(
           onCodeBack
@@ -1213,10 +1285,12 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <Mark named />
-      <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {W.protocolTitle}
-      </Txt>
+      <Level>
+        <Mark named />
+        <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {W.protocolTitle}
+        </Txt>
+      </Level>
       <Txt
         testID="protocol-lede"
         size={S["text-base"]}
