@@ -10,6 +10,7 @@ import {
 } from "@clawtrate/core";
 
 export const SAMPLE_NAME = "Sample bots";
+export const SAMPLE_ROW_PROOF_ARG = "ClawtrateSampleRowProof";
 
 const cleanupResult = "Removed temporary previews. The video library was left in place.";
 const cleanupCall = { callId: "clear-previews", name: "clear_previews" };
@@ -166,7 +167,7 @@ function previewCleanup(at: number): Step {
   };
 }
 
-export function sampleState(now: number, visit: number): ClawtrateState {
+export function sampleState(now: number, visit: number, rowProof = false): ClawtrateState {
   const state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -187,7 +188,7 @@ export function sampleState(now: number, visit: number): ClawtrateState {
   state.bots = bots.map(({ id, name, theme }) => ({
     id,
     name,
-    theme,
+    theme: rowProof && id === "otto" ? "Home server maintenance and backups" : theme,
     avatarUrl: null,
     emoji: null,
     isDefault: false,
@@ -197,7 +198,11 @@ export function sampleState(now: number, visit: number): ClawtrateState {
     state.tasksByBot[id] = chats.map(([slug, title, prompt, reply], i) => {
       // Each visit gets new task keys so the existing run disclosures start folded again.
       const key = `agent:${id}:sample-${visit}-${slug}`;
-      const at = now - (i + 1) * 60 * 60_000;
+      // The Simulator proof uses the same long time even if it runs around midnight.
+      const at =
+        rowProof && id === "otto" && slug === "main"
+          ? new Date(now).setHours(22, 27, 0, 0)
+          : now - (i + 1) * 60 * 60_000;
       const question = slug === "picnic";
       const activity = slug === "disk-space";
       const runId = `${key}:run`;
