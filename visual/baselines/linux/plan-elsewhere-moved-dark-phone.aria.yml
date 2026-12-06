@@ -96,8 +96,10 @@
     - region "Your Claude plan":
       - paragraph: Runs Claude Code on the computer that runs your gateway.
       - status: Otto is set to run through Claude Code on the computer that runs your gateway.
-      - paragraph: It uses whatever Claude Code is signed in with there. A Claude plan uses the plan's limits; an API key is billed per token.
-      - paragraph: Send a message to try it.
+      - paragraph:
+        - text: It uses whatever Claude Code is signed in with there.
+        - button "About what it costs"
+      - button "Message Otto"
       - button "Undo"
   - status: Otto is set to run through Claude Code on the computer that runs your gateway.
 - status

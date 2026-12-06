@@ -7,7 +7,8 @@
     - paragraph: Runs Claude Code on the computer that runs your gateway.
     - paragraph: Clawtrate can't check Claude Code on the gateway's computer.
     - paragraph: If Claude Code is installed and signed in there, a bot can run on it.
-    - 'button "Bot: Juniper"': Bot Juniper
+    - text: Bot
+    - 'button "Bot: Juniper"': Juniper
     - button "Use"
   - status
 - region "Conversation":
