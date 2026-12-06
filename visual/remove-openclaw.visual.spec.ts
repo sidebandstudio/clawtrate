@@ -1,6 +1,7 @@
 // Remove OpenClaw… (docs/parity.md F-514) in the fixture mode: Settings › Gateway's row for the
-// OpenClaw Clawtrate set up on this Mac, the sheet that asks first, its steps, a failure with Try
-// again, a refusal, and what is left afterwards. The fixture's host plays the removal
+// OpenClaw Clawtrate set up on this Mac, the sheet that asks first, with and without keeping the
+// data, its steps, a failure with Try again, refusals, an earlier removal that stopped part way,
+// and what is left afterwards. The fixture's host plays the removal
 // (`removal.ts` in the fixture). Dark, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
@@ -73,9 +74,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByTestId("remove-openclaw-goes")).toContainText(
         "The gateway's settings, bots and conversations",
       );
-      await expect(dialog.getByTestId("remove-openclaw-keep")).toHaveText(
-        "They're deleted and can't be brought back.",
-      );
+      // Deleting them can't be undone: the warning triangle says so.
+      const deleted = dialog.getByTestId("remove-openclaw-keep");
+      await expect(deleted).toHaveText("They're deleted and can't be brought back.");
+      await expect(deleted).toHaveAttribute("data-tone", "danger");
+      await expect(deleted.locator("svg")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-delete-${size.name}.png`);
     });
 
     test("F-514: the removal's steps, one at a time, with nothing to press while it runs", async ({
@@ -96,7 +102,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByRole("heading", { name: "OpenClaw was removed" })).toBeVisible();
     });
 
-    test("F-514: a failure says what went wrong and what is left, and Try again finishes the removal", async ({
+    test("F-514: a failure says what went wrong and what is left, and offers Try again", async ({
       page,
     }) => {
       const dialog = await sheet(page, "logs");
@@ -109,7 +115,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       );
       const report = dialog.getByTestId("remove-openclaw-report");
       await expect(report).toContainText("The program");
-      await expect(report).toContainText("Still there");
+      await expect(report).toContainText("The .openclaw-clawtrate folderStill there");
+      // It promises nothing about what a retry does.
+      await expect(dialog).not.toContainText("finishes");
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`remove-openclaw-failed-${size.name}.png`);
@@ -131,7 +139,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(report.locator("div")).toHaveText([
         "The gateway's serviceRemoved",
         "The service's fileIn the Trash",
-        "Settings, bots and conversationsKept",
+        "The .openclaw-clawtrate folderKept",
         "The programRemoved",
         "Clawtrate's recordRemoved",
         "The service's log fileStill there",
@@ -153,6 +161,23 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.getByTestId("installed-openclaw")).toHaveCount(0);
     });
 
+    test("F-514: an earlier removal that stopped part way is named on the row, and the sheet names the folder still there", async ({
+      page,
+    }) => {
+      const row = await gateway(page, "unfinished");
+      await expect(row).toContainText("An earlier removal stopped part way.");
+      await row.getByRole("button", { name: "Remove OpenClaw…" }).click();
+      await expect(page.getByTestId("remove-openclaw-unfinished")).toHaveText(
+        "An earlier removal stopped part way. The .openclaw-clawtrate folder is still in your home folder.",
+      );
+      await expect(
+        page.getByTestId("remove-openclaw").getByRole("button", { name: "Remove OpenClaw" }),
+      ).toBeEnabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-unfinished-${size.name}.png`);
+    });
+
     if (size.phone) return;
 
     test("F-514: a refusal says Clawtrate can't prove it set this OpenClaw up, and why, and removes nothing", async ({
@@ -169,15 +194,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
     });
 
-    test("F-514: an earlier removal that stopped part way is named on the row and the sheet", async ({
+    test("F-514: without the install's lock nothing is removed, the sheet says so, and offers Try again", async ({
       page,
     }) => {
-      const row = await gateway(page, "unfinished");
-      await expect(row).toContainText("An earlier removal stopped part way.");
-      await row.getByRole("button", { name: "Remove OpenClaw…" }).click();
-      await expect(page.getByTestId("remove-openclaw-unfinished")).toHaveText(
-        "An earlier removal stopped part way. Removing again finishes it.",
+      const dialog = await sheet(page, "lock");
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(dialog.getByRole("heading", { name: "Nothing was removed" })).toBeVisible();
+      await expect(dialog.getByTestId("remove-openclaw-refused")).toHaveText(
+        "Clawtrate couldn't lock OpenClaw's setup against other changes.",
       );
+      await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
     });
   });
 }

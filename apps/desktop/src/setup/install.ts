@@ -2245,7 +2245,13 @@ export class Installer {
       await unlinkIfSame(next, made);
       throw error;
     }
-    this.stageAt = { id, stage, port, ...(profile ? { profile } : {}), ...(program ? { program } : {}) };
+    this.stageAt = {
+      id,
+      stage,
+      port,
+      ...(profile ? { profile } : {}),
+      ...(program ? { program } : {}),
+    };
   }
 
   /** The record written again as it stands, its flags brought up to date; a failure leaves it. */
@@ -2998,16 +3004,18 @@ export class Installer {
   /**
    * The OpenClaw this install finished here, by Clawtrate's record alone (F-514), or null: what
    * Settings offers to remove. Reads the record and, after a removal that stopped, whether the
-   * profile's folder is there. `remove` proves the rest before it changes anything.
+   * profile's folder is the one the record names by identity. `remove` proves the rest before it
+   * changes anything.
    */
   async installed(): Promise<InstalledOpenClaw | null> {
     const { place } = this.options;
     const own = this.finished(await readOwn(place.recordFile));
     if (!own) return null;
+    const profile = own.removing ? await lstat(place.stateDir).catch(() => null) : null;
     return {
       version: own.version,
       unfinished: own.removing,
-      profileLeft: own.removing && (await presence(place.stateDir)) === "there",
+      profileLeft: !!profile?.isDirectory() && identity(profile) === own.profileIdentity,
     };
   }
 
@@ -3109,6 +3117,8 @@ export class Installer {
       personsApp: this.options.personsApp,
       accountHome: this.options.accountHome,
       env: this.options.env ?? process.env,
+      // Setup's macOS minimum: an install made here is removed on any macOS.
+      macOSVersion: undefined,
     });
     // Proved first without the lock, whose taking makes its file: a refusal changes nothing.
     const owned = await this.owned(id);
@@ -3217,7 +3227,8 @@ export class Installer {
       phase: failure ? "failed" : "done",
       refusal: null,
       failure,
-      report: await this.removalReport(id, keepData, trashed),
+      // After a failure, a kept profile is only still there: what of it survived isn't known.
+      report: await this.removalReport(id, keepData && !failure, trashed),
       port,
     };
   }
@@ -3234,9 +3245,10 @@ export class Installer {
     const { place } = this.options;
     const aside = this.programAside(id);
     const held = await lstat(aside).catch((error: unknown) =>
-      errorCode(error) === "ENOENT" ? null : undefined,
+      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
     );
-    if (held !== null && (!held?.isDirectory() || identity(held) !== program)) return "aside";
+    if (held === "unreadable") return "program";
+    if (held && (!held.isDirectory() || identity(held) !== program)) return "aside";
     if (dir) {
       try {
         await rename(place.programDir, aside);

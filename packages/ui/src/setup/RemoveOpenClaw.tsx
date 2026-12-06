@@ -1,9 +1,10 @@
 // Remove OpenClaw… (docs/design/setup.md §11, F-514): Settings › Gateway's row for the OpenClaw
 // that Clawtrate set up on this Mac, and its one sheet. The row shows only what the host's record
 // names; a gateway Clawtrate didn't set up is never offered. The sheet lists what goes and asks
-// whether to keep the gateway's settings, bots and conversations, on by default. The host proves
-// the install is its own before anything goes; its steps, a refusal or a failure with Try again,
-// and what is left afterwards, item by item, are what `SetupState.removal` says.
+// whether to keep the gateway's settings, bots and conversations, on by default, and marks
+// deleting them with the warning triangle. The host proves the install is its own before anything
+// goes; its steps, a refusal or a failure with Try again, and what is left afterwards, item by
+// item, are what `SetupState.removal` says.
 
 import type {
   HostInfo,
@@ -41,8 +42,8 @@ const REFUSED: Record<Exclude<RemovalRefusal, "busy">, string> = {
   profile: "The gateway's folder isn't the one Clawtrate set up.",
   service: "The gateway's service doesn't run the program Clawtrate set up.",
   unreadable: "Clawtrate couldn't read everything it checks.",
-  lock: "Clawtrate couldn't lock its setup of OpenClaw, so nothing was removed.",
-  replaced: "OpenClaw was set up here again after you confirmed, so nothing was removed.",
+  lock: "Clawtrate couldn't lock OpenClaw's setup against other changes.",
+  replaced: "Clawtrate's record now names another setup of OpenClaw than the one you confirmed.",
 };
 
 const FAILED: Record<RemovalFailure, string> = {
@@ -52,7 +53,7 @@ const FAILED: Record<RemovalFailure, string> = {
   program: "Clawtrate couldn't remove the program folder.",
   record: "Clawtrate couldn't update its record of the setup.",
   aside:
-    "Something Clawtrate didn't put there is where it moves the program before deleting it. Clawtrate left it alone.",
+    "Where Clawtrate sets the program aside to delete it, there is a folder it can't prove is the program. Clawtrate left it alone.",
 };
 
 const ITEM: Record<RemovalItem, string> = {
@@ -263,7 +264,7 @@ function RemovalSheet({
         ? "OpenClaw is being set up"
         : unproved
           ? "Clawtrate won't remove this OpenClaw"
-          : "OpenClaw wasn't removed";
+          : "Nothing was removed";
     body =
       refusal === "busy" ? (
         <p className="b-delete-lead" data-testid="remove-openclaw-refused">

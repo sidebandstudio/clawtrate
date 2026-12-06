@@ -12,7 +12,7 @@
     - text: Disconnect Stop using this gateway on this device.
     - button "Disconnect"
     - heading "Connected services" [level=4]
-    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
+    - button "T3 Code Not connected": T3 Code Lets your bots send work to your T3 Code threads. Not connected
     - dialog "OpenClaw was removed":
       - heading "OpenClaw was removed" [level=2]
       - button "Close"
@@ -21,7 +21,7 @@
       - definition: Removed
       - term: The service's file
       - definition: In the Trash
-      - term: Settings, bots and conversations
+      - term: The .openclaw-clawtrate folder
       - definition: Kept
       - term: The program
       - definition: Removed

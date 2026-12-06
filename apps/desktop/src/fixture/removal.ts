@@ -1,7 +1,8 @@
 // Removing the OpenClaw Clawtrate set up, in the fixture mode (F-514, `?removal=`): Settings ›
 // Gateway offers it, and the host's removal plays its steps. `ok` removes it; `refused` refuses on
-// the gateway's folder; `logs` stops at OpenClaw's logs folder, and Try again finishes it;
-// `unfinished` is an earlier removal that stopped part way. Every value is made up.
+// the gateway's folder; `lock` refuses without the install's lock; `logs` stops at OpenClaw's logs
+// folder, and Try again finishes it; `unfinished` is an earlier removal that stopped part way.
+// Every value is made up.
 
 import {
   INSTALL_OPENCLAW_VERSION,
@@ -12,13 +13,12 @@ import {
   type SetupRemoval,
 } from "@clawtrate/core";
 
-export type RemovalParam = "ok" | "refused" | "logs" | "unfinished";
+const PARAMS = ["ok", "refused", "lock", "logs", "unfinished"] as const;
+export type RemovalParam = (typeof PARAMS)[number];
 
 export function removalParam(params: URLSearchParams): RemovalParam | null {
   const value = params.get("removal");
-  return value === "ok" || value === "refused" || value === "logs" || value === "unfinished"
-    ? value
-    : null;
+  return PARAMS.find((each) => each === value) ?? null;
 }
 
 /** The fixture host's removal: what its record names and how each press goes. */
@@ -61,9 +61,10 @@ export function removalFixture(
         report: [],
       });
       // Checking is the fixture's at once: the picture of progress shows a step done.
-      publish(at(param === "refused" ? 0 : 1));
-      if (param === "refused") {
-        later(300, () => publish({ ...at(0), phase: "refused", refusal: "profile" }));
+      const refusal = param === "refused" ? "profile" : param === "lock" ? "lock" : null;
+      publish(at(refusal ? 0 : 1));
+      if (refusal) {
+        later(300, () => publish({ ...at(0), phase: "refused", refusal }));
         return true;
       }
       if (param === "logs" && presses === 1) {

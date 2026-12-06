@@ -372,14 +372,7 @@ export type RemovalItemState = "removed" | "kept" | "left" | "trash";
  * (`lock`); or the install is another one than the person confirmed (`replaced`).
  */
 export type RemovalRefusal =
-  | "record"
-  | "program"
-  | "profile"
-  | "service"
-  | "unreadable"
-  | "busy"
-  | "lock"
-  | "replaced";
+  "record" | "program" | "profile" | "service" | "unreadable" | "busy" | "lock" | "replaced";
 
 /**
  * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log

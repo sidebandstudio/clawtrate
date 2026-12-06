@@ -7,18 +7,22 @@
 import { ClawtrateClient, type SetupRemoval } from "@clawtrate/core";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeGateway, memoryStorage, testHost } from "../../../packages/core/test/fake-gateway.ts";
+import { takeLock } from "../src/setup/attempt-lock.ts";
 import {
+  messageBoxOptions,
   removalConfirmation,
   SetupController,
   type Confirmation,
@@ -75,9 +79,15 @@ async function installedPins(): Promise<StandIn> {
   return stand;
 }
 
-async function remove(stand: StandIn, keepData = false) {
+/** The install id Clawtrate's record names now, as the host reads it before its dialog asks. */
+const recordId = (stand: StandIn) =>
+  existsSync(stand.place.recordFile) ? String(json(stand.place.recordFile).id) : "";
+
+async function remove(stand: StandIn, keepData = false, extra: Partial<InstallOptions> = {}) {
   const steps: number[] = [];
-  const outcome = await installer(stand).remove(keepData, (step) => steps.push(step));
+  const outcome = await installer(stand, extra).remove(recordId(stand), keepData, (step) =>
+    steps.push(step),
+  );
   return { outcome, steps };
 }
 
@@ -109,7 +119,11 @@ function inventory(dir: string): string {
 describe("F-514: removing the OpenClaw Clawtrate set up", () => {
   it("F-514: offers only what its record names, removes the service, the profile, the program and the record, and reports each", async () => {
     const stand = await installed();
-    expect(await installer(stand).installed()).toEqual({ version: "2026.10.6", unfinished: false });
+    expect(await installer(stand).installed()).toEqual({
+      version: "2026.10.6",
+      unfinished: false,
+      profileLeft: false,
+    });
     const { outcome, steps } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", refusal: null, failure: null });
     expect(steps).toEqual([1, 2, 3]);
@@ -199,7 +213,12 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     // The race took the profile's owner file: the record's identity proves the folder instead.
     expect(existsSync(layout(stand.place, stand.pins).owner)).toBe(false);
     expect(json(stand.place.recordFile).stage).toBe("removing");
-    expect(await installer(stand).installed()).toEqual({ version: "2026.10.6", unfinished: true });
+    // The profile's folder is named as left only while it is the one the record names.
+    expect(await installer(stand).installed()).toEqual({
+      version: "2026.10.6",
+      unfinished: true,
+      profileLeft: true,
+    });
     unlinkSync(join(stand.home, "stand-in-uninstall"));
     const { outcome, steps } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", failure: null });
@@ -211,6 +230,68 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
       record: "removed",
     });
     expect(readdirSync(stand.appData)).toEqual([]);
+  });
+
+  it("F-514: without the install's lock nothing is removed: a held lock is busy, and one that can't be taken says so", async () => {
+    const stand = await installed();
+    const before = inventory(stand.root);
+    // Off this computer's own disk a lock can't be trusted, so none is taken.
+    const { outcome, steps } = await remove(stand, false, { onLocalDisk: async () => false });
+    expect(outcome).toEqual({
+      phase: "refused",
+      refusal: "lock",
+      failure: null,
+      report: [],
+      port: null,
+    });
+    expect(steps).toEqual([]);
+    expect(inventory(stand.root)).toBe(before);
+    const lock = join(dirname(stand.place.recordFile), "openclaw-install.lock");
+    const held = await takeLock(lock, process.platform, 0);
+    if (typeof held === "string") throw new Error(`not taken: ${held}`);
+    try {
+      const busy = await remove(stand);
+      expect(busy.outcome.refusal).toBe("busy");
+      expect(busy.steps).toEqual([]);
+    } finally {
+      await held.release();
+    }
+    expect(uninstalls(stand)).toEqual([]);
+    expect(json(stand.place.recordFile).stage).toBe("installed");
+  });
+
+  it("F-514: a folder where the program is set aside that isn't the program is left alone, at the start and when a stopped removal is taken up", async () => {
+    const stand = await installed();
+    const aside = join(
+      dirname(stand.place.programDir),
+      `.openclaw-uninstalling-${recordId(stand)}`,
+    );
+    const plant = () => {
+      mkdirSync(aside);
+      writeFileSync(join(aside, "not-openclaw"), "kept");
+    };
+    plant();
+    const first = (await remove(stand)).outcome;
+    expect(first).toMatchObject({ phase: "failed", failure: "aside" });
+    expect(states(first).program).toBe("left");
+    expect(readFileSync(join(aside, "not-openclaw"), "utf8")).toBe("kept");
+    expect(existsSync(stand.place.programDir)).toBe(true);
+
+    rmSync(aside, { recursive: true });
+    // As a removal stopped after setting the program aside leaves it, then another folder there.
+    const program = join(stand.root, "program-elsewhere");
+    renameSync(stand.place.programDir, program);
+    plant();
+    const resumed = (await remove(stand)).outcome;
+    expect(resumed).toMatchObject({ phase: "failed", failure: "aside" });
+    expect(readFileSync(join(aside, "not-openclaw"), "utf8")).toBe("kept");
+
+    // The program itself, set aside, is the folder the record names, and goes.
+    rmSync(aside, { recursive: true });
+    renameSync(program, aside);
+    const finished = (await remove(stand)).outcome;
+    expect(finished).toMatchObject({ phase: "done", failure: null });
+    expect(existsSync(aside)).toBe(false);
   });
 
   it("F-514: keeping the gateway's settings, bots and conversations leaves the profile's folder as it was", async () => {
@@ -253,7 +334,9 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
         accountHome: homedir(),
         env: {},
       });
-      await expect(install.remove(false, () => {})).rejects.toBeInstanceOf(InstallRefusedError);
+      await expect(install.remove("none", false, () => {})).rejects.toBeInstanceOf(
+        InstallRefusedError,
+      );
       expect(ran).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -274,8 +357,9 @@ describe("F-514: the host's removal, as the page sees it", () => {
     const asked: Confirmation[] = [];
     const removals: boolean[] = [];
     const fake = {
-      installed: async () => ({ version: "2026.11.13", unfinished: false }),
-      remove: (keepData: boolean, progress: (step: number) => void) =>
+      installed: async () => ({ version: "2026.11.13", unfinished: false, profileLeft: false }),
+      installedId: async () => "install-1",
+      remove: (_id: string, keepData: boolean, progress: (step: number) => void) =>
         new Promise<RemovalOutcome>((done) => {
           removals.push(keepData);
           progress(1);
@@ -306,11 +390,46 @@ describe("F-514: the host's removal, as the page sees it", () => {
     expect(removalConfirmation(false).detail).toContain("can't be brought back");
     expect(removals).toEqual([]);
     expect(seen).toEqual([]);
+    // Return in the host's dialog is Cancel: removing takes a press of Remove OpenClaw itself.
+    for (const keepData of [true, false]) {
+      const options = messageBoxOptions(removalConfirmation(keepData));
+      expect(options.buttons[options.defaultId]).toBe("Cancel");
+      expect(options.cancelId).toBe(options.defaultId);
+    }
+  });
+
+  it("F-514: an install set up again while the host's dialog asked is refused and left as it is", async () => {
+    const stand = await installed();
+    const confirmed = recordId(stand);
+    const setup = new SetupController({
+      client: new ClawtrateClient(testHost(new FakeGateway(), memoryStorage())),
+      open: async () => {
+        throw new Error("no look here");
+      },
+      stopPrograms: () => {},
+      confirm: async () => {
+        // Meanwhile, removed and set up again from another window: a new install.
+        expect((await remove(stand)).outcome.phase).toBe("done");
+        expect((await installer(stand).run(() => {})).ok).toBe(true);
+        return true;
+      },
+      installer: () => installer(stand),
+    });
+    await setup.remove(false);
+    expect(recordId(stand)).not.toBe(confirmed);
+    expect(setup.current.removal).toMatchObject({ phase: "refused", refusal: "replaced" });
+    expect(uninstalls(stand)).toHaveLength(1);
+    expect(await installer(stand).installed()).toMatchObject({ unfinished: false });
+    expect(existsSync(stand.place.programDir)).toBe(true);
   });
 
   it("F-514: each step is published, a second press while one runs changes nothing, and the report stays until closed", async () => {
     const { setup, seen, removals, finish } = controller();
-    expect(await setup.installed()).toEqual({ version: "2026.11.13", unfinished: false });
+    expect(await setup.installed()).toEqual({
+      version: "2026.11.13",
+      unfinished: false,
+      profileLeft: false,
+    });
     const removing = setup.remove(true);
     await new Promise((done) => setTimeout(done, 0));
     await setup.remove(false);

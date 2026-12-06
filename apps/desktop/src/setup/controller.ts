@@ -113,8 +113,10 @@ type PendingStart = {
   request: Promise<{ accepted: boolean; until: number }>;
 };
 
-/** What the host's own dialog shows: its words, nothing the page wrote. */
-/** `destructive`: the dialog's default button is Cancel, so Return removes nothing. */
+/**
+ * What the host's own dialog shows: its words, nothing the page wrote. `destructive`: its default
+ * button is Cancel, so Return changes nothing.
+ */
 export type Confirmation = { message: string; detail: string; confirm: string; destructive?: true };
 
 /** The host's dialog for a confirmation, as Electron's `dialog.showMessageBox` takes it. */
