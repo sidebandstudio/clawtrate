@@ -1,4 +1,4 @@
-// "Use an existing sign-in" in Settings → Accounts (#1657): a bot on the person's Claude plan,
+// "Your Claude plan" in Settings → Accounts (#1657): a bot on the person's Claude plan,
 // through the Claude Code already on the Mac that runs their gateway. In the fixture mode `claude=`
 // gives what the host's check finds and how the move and its Undo go
 // (apps/desktop/src/fixture/claude-code.ts); every name is made up. Each status is said in its own
@@ -25,6 +25,18 @@ async function existing(page: Page, claude: string, access = "admin", open = tru
   await settings(page).getByTestId("existing-sign-in").click();
   await expect(settings(page).getByRole("heading", { name: W.title, level: 3 })).toBeVisible();
 }
+
+/** The fixture's own hooks this file uses. */
+type Fixture = {
+  clawtrateFixture: {
+    sent: Array<{ type: string } & Record<string, unknown>>;
+    endClaudeSetUp(ended: "found" | "failed"): void;
+    claudeSetUps(): number;
+  };
+};
+
+/** The page's filled buttons: one at most on each face. */
+const filled = (page: Page) => plan(page).locator('button[data-variant="primary"]');
 
 /** Otto chosen, as a person chooses a bot, then "Use this sign-in". */
 async function use(page: Page) {
@@ -58,23 +70,73 @@ for (const size of [WIDE, PHONE])
       await page.keyboard.press("Escape");
     });
 
-    test("F-644: Claude Code not found says so plainly, then what to do, with Claude Code's own setup page and Check again", async ({
+    test("F-644: Claude Code not found offers Set up; it installs, and it says what the app saw of its end", async ({
       page,
     }) => {
       await existing(page, "not-found");
       const status = plan(page).getByTestId("claude-plan-status");
       await expect(status).toContainText(W.offerNotFound);
-      await expect(status).toContainText(W.offerNotFoundHint);
+      await expect(status).toContainText(W.setUpHint);
+      // A state, not a warning; Set up is the page's one filled button, as Sign in is.
+      await expect(status).not.toHaveAttribute("data-tone", /.+/);
+      await expect(status.getByRole("button", { name: W.setUp })).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(filled(page)).toHaveCount(1);
+      await expect(status.getByRole("link")).toHaveCount(0);
+      await expect(plan(page).getByRole("button", { name: W.use })).toHaveCount(0);
+      await picture(page, `existing-sign-in-not-found-dark-${size.name}.png`);
+      await status.getByRole("button", { name: W.setUp }).click();
+      await expect(status.getByRole("status")).toContainText(W.installing);
+      await expect(status).toContainText(W.installingHint);
+      // No Cancel: the install is the one thing that outlives the card.
+      await expect(status.getByRole("button")).toHaveCount(0);
+      await expect(filled(page)).toHaveCount(0);
+      await picture(page, `existing-sign-in-installing-dark-${size.name}.png`);
+      await page.evaluate(() =>
+        (window as unknown as Fixture).clawtrateFixture.endClaudeSetUp("failed"),
+      );
+      await expect(status.getByRole("status")).toContainText(W.setUpUnfinished, {
+        timeout: 15_000,
+      });
+      // An end with an error: no cause line, which would say the title again.
+      await expect(status).not.toContainText("The installer");
+      await expect(status).toContainText(W.setUpRetryHint);
+      // Try again filled, as Sign in is on its own not-finished face; Check again a grey pill.
+      await expect(status.getByRole("button", { name: W.tryAgain })).toHaveAttribute(
+        "data-variant",
+        "primary",
+      );
+      await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+        "data-variant",
+        "pill",
+      );
+      await expect(filled(page)).toHaveCount(1);
       await expect(status.getByRole("link", { name: W.offerSetupLink })).toHaveAttribute(
         "href",
         "https://code.claude.com/docs/en/setup",
       );
-      // A state, not a warning.
-      await expect(status).not.toHaveAttribute("data-tone", /.+/);
-      await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
-      // Nothing to use: no bot choice and no Use this sign-in.
-      await expect(plan(page).getByRole("button", { name: W.use })).toHaveCount(0);
-      await picture(page, `existing-sign-in-not-found-dark-${size.name}.png`);
+      await picture(page, `existing-sign-in-set-up-failed-dark-${size.name}.png`);
+    });
+
+    test("F-644: an install whose end no run of the app saw, nothing found: no Try again, and the grey line doesn't offer one", async ({
+      page,
+    }) => {
+      await existing(page, "unseen");
+      const status = plan(page).getByTestId("claude-plan-status");
+      await expect(status).toContainText(W.setUpUnfinished);
+      await expect(status).toContainText(W.setUpNoRetryHint);
+      await expect(status).not.toContainText("Try again");
+      await expect(status.getByRole("button", { name: W.tryAgain })).toHaveCount(0);
+      // The thing to do is outside the app: Check again stays a grey pill, nothing filled.
+      await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+        "data-variant",
+        "pill",
+      );
+      await expect(filled(page)).toHaveCount(0);
+      await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();
+      await picture(page, `existing-sign-in-set-up-unseen-dark-${size.name}.png`);
     });
 
     test("F-644: Claude Code signed out: Sign in, waiting with a quiet Cancel, and not finished", async ({
@@ -170,7 +232,7 @@ test.describe("use an existing sign-in, each answer", () => {
   test("F-644: Check again keeps focus on the page: on the look while it is out, then on Check again", async ({
     page,
   }) => {
-    await existing(page, "not-found");
+    await existing(page, "nolock");
     await page.evaluate(() =>
       (
         window as unknown as { clawtrateFixture: { holdClaudeChecks(): void } }
@@ -187,6 +249,83 @@ test.describe("use an existing sign-in, each answer", () => {
     await expect(plan(page).getByRole("button", { name: W.checkAgain })).toBeFocused();
   });
 
+  test("F-644: by keyboard, Set up gives focus to the installing line, and the end gives it to Try again", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.setUp }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status.getByText(W.installing)).toBeFocused();
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.endClaudeSetUp("failed"),
+    );
+    await expect(status.getByRole("button", { name: W.tryAgain })).toBeFocused({
+      timeout: 15_000,
+    });
+  });
+
+  test("F-644: no lock on this Mac, no Set up: not found keeps today's words, Claude Code's setup page and Check again", async ({
+    page,
+  }) => {
+    await existing(page, "nolock");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status).toContainText(W.offerNotFound);
+    await expect(status).toContainText(W.offerNotFoundHint);
+    await expect(status.getByRole("button", { name: W.setUp })).toHaveCount(0);
+    await expect(status.getByRole("link", { name: W.offerSetupLink })).toBeVisible();
+    await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
+  });
+
+  test("F-644: Set up sends the stamp alone, once; the card turns to signed out only by the check", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.setUp }).click();
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    const asked = await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter(
+        (each: { type: string }) => each.type === "setUpClaudeCode",
+      ),
+    );
+    expect(asked).toHaveLength(1);
+    expect(Object.keys(asked[0]!).sort()).toEqual(["stamp", "type"]);
+    expect(
+      await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeSetUps()),
+    ).toBe(1);
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.endClaudeSetUp("found"),
+    );
+    await expect(status).toContainText(W.offerSignedOut, { timeout: 15_000 });
+    await expect(status.getByRole("button", { name: W.signIn, exact: true })).toBeVisible();
+  });
+
+  test("F-644: an install under way in another copy of the app: the card says installing, with nothing to press", async ({
+    page,
+  }) => {
+    await existing(page, "installing");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeSetUps()),
+    ).toBe(0);
+  });
+
+  test("F-644: a failure this run saw says its cause, and Try again installs again", async ({
+    page,
+  }) => {
+    await existing(page, "setupfailed");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status).toContainText(W.setUpCause({ kind: "network" }));
+    await status.getByRole("button", { name: W.tryAgain }).click();
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    expect(
+      await page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeSetUps()),
+    ).toBe(1);
+  });
+
   test("F-644: away from a gateway on this Mac it says where it works, and offers nothing", async ({
     page,
   }) => {
@@ -196,7 +335,7 @@ test.describe("use an existing sign-in, each answer", () => {
   });
 
   test("F-644: Check again asks Claude Code again", async ({ page }) => {
-    await existing(page, "not-found");
+    await existing(page, "nolock");
     const asks = () =>
       page.evaluate(
         () =>

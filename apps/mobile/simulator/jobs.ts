@@ -179,6 +179,7 @@ export const OWN_START: readonly string[] = [
   "F-068 F-073 F-097 F-106:", // pairs with write at a protected address of its own
   "F-647:", // pairs with write at a protected address of its own
   "F-670 F-671:", // pairs with write to paste and send a task's link
+  "F-649: task picker:", // pairs with write to choose and send a task
   "F-022 F-056 F-277 F-278:", // pairs with write at a protected address of its own
   "F-648:", // pairs with write at a protected address of its own
   "F-112 F-113 F-114 F-292 F-302 F-303:", // pairs with write at a protected address of its own

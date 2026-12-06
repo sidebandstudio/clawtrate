@@ -6,6 +6,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { useBotActions } from "../components/BotActions.tsx";
 import { PlusIcon, SearchIcon } from "../components/icons.tsx";
+import { PriorityRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { homeArrangement } from "../lists.ts";
@@ -26,6 +27,22 @@ const ConversationCell = memo(function ConversationCell({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
+  const title = redact(item.title);
+  const name = (
+    <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={stack ? undefined : 1}>
+      {title}
+    </Txt>
+  );
+  const time = item.time ? (
+    <Txt
+      size={S["text-xs"]}
+      color="text-faint"
+      numberOfLines={stack ? undefined : 1}
+      style={{ fontVariant: ["tabular-nums"] }}
+    >
+      {item.time}
+    </Txt>
+  ) : null;
   return (
     <Pressable
       testID={item.nested ? `pane-task-${redact(item.key)}` : `pane-bot-${redact(item.bot.id)}`}
@@ -54,21 +71,14 @@ const ConversationCell = memo(function ConversationCell({
         state={item.state === "done-with-failures" ? "done" : (item.state ?? "idle")}
       />
       <View style={{ flex: 1, gap: 2 }}>
-        <View style={{ flexDirection: stack ? "column" : "row", gap: S["space-1"] }}>
-          <Txt
-            size={TOUCH.bodyText}
-            weight="strong"
-            numberOfLines={stack ? undefined : 1}
-            style={{ flex: stack ? undefined : 1 }}
-          >
-            {redact(item.title)}
-          </Txt>
-          {item.time !== "" && (
-            <Txt size={S["text-xs"]} color="text-faint" style={{ fontVariant: ["tabular-nums"] }}>
-              {item.time}
-            </Txt>
-          )}
-        </View>
+        {stack ? (
+          <View style={{ gap: S["space-1"] }}>
+            {name}
+            {time}
+          </View>
+        ) : (
+          <PriorityRow name={name} nameKey={title} time={time} gap={S["space-1"]} alignTimeRight />
+        )}
         <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
           {item.state && <StateMark state={item.state} />}
           {item.preview && (

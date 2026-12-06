@@ -6,10 +6,12 @@ import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index
 import { expect, test, type Page } from "@playwright/test";
 import {
   contextFor,
+  hold,
   moveTarget,
   NOW,
   openFixture,
   OTTO_DISK,
+  release,
   sentStamp,
   settle,
   SIZES,
@@ -662,8 +664,9 @@ test("F-474: a pasted code is a password field, cleared as it is sent", async ({
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeVisible();
   expect(await page.content()).not.toContain("made-up-code-0001");
-  // The label step: another OpenAI account exists, so a label is required.
-  await expect(page.getByRole("textbox", { name: "Label" })).toBeFocused();
+  // The label step, under the finished row, which takes focus: another OpenAI account exists, so
+  // a label is required.
+  await expect(page.getByTestId("connect-done").locator(".b-connect-head")).toBeFocused();
   await expect(page.getByRole("button", { name: "Done" })).toBeDisabled();
   await page.getByRole("textbox", { name: "Label" }).fill("Studio");
   await page.getByRole("button", { name: "Done" }).click();
@@ -3397,4 +3400,306 @@ test("F-474: a label saved after its Connect has gone leaves the next Connect on
   await page.getByRole("button", { name: /^Connect an account/ }).click();
   await expect(page.getByRole("textbox", { name: "Label" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^xAI\b/ })).toBeVisible();
+});
+
+// Connecting, in one card. The code's field: a paste that is recognisably a whole answer sends it
+// once, with the waiting face drawn at once; anything else stays as text until Enter or Continue.
+// No code already sent for the sign-in goes again; one the bridge refused before it went may. The
+// cursor is in the field when the step shows, and comes back to it from the browser.
+const CODE_A = "made-up-code-0001-fixture";
+const CODE_B = "made-up-code-0002-fixture";
+const CALLBACK = "http://localhost:1455/auth/callback?code=ac-made-up-0003&state=fixture";
+
+/** New bot, connecting `provider` by `method` (when the tile has several), from `query`. */
+async function flowStep(page: Page, provider: string, method: string | null, query = ADMIN) {
+  await openFixture(page, query, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const tile = newBot(page).getByRole("button", { name: new RegExp(`^${provider}\\b`) });
+  const more = newBot(page).getByRole("button", { name: "Show more" });
+  if (!(await tile.isVisible()) && (await more.isVisible())) await more.click();
+  await tile.click();
+  if (method) await newBot(page).getByRole("button", { name: method }).click();
+}
+async function pasteStep(page: Page, query = ADMIN) {
+  await flowStep(page, "OpenAI", "Sign in with a browser", query);
+  const field = page.getByTestId("paste");
+  await expect(field).toBeVisible();
+  return field;
+}
+/**
+ * A paste of `text` into the field, as the system's paste delivers it; whether the card's waiting
+ * face is in the page before the browser draws its next frame (React commits a paste's update in
+ * the microtask after it). A paste the page doesn't take is left to the browser, which inserts it.
+ */
+const systemPaste = (page: Page, text: string) =>
+  page.getByTestId("paste").evaluate(async (input: HTMLInputElement, text) => {
+    let painted = false;
+    requestAnimationFrame(() => (painted = true));
+    const data = new DataTransfer();
+    data.setData("text/plain", text);
+    const event = new ClipboardEvent("paste", {
+      clipboardData: data,
+      bubbles: true,
+      cancelable: true,
+    });
+    if (input.dispatchEvent(event)) input.setRangeText(text, 0, input.value.length, "end");
+    await new Promise<void>((done) => queueMicrotask(done));
+    return !painted && document.querySelector(".b-connect-wait") !== null;
+  }, text);
+const answers = async (page: Page) =>
+  (await sent(page)).filter((each) => each.type === "answerSignIn");
+
+test("the connect card: a whole pasted code goes once, with the waiting face before the next frame", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("placeholder", "Paste the code");
+  await expect(page.getByTestId("connect-card")).toContainText("Code from the OpenAI page");
+  await hold(page);
+  expect(await systemPaste(page, CODE_A)).toBe(true);
+  expect(await answers(page)).toHaveLength(1);
+  // While it is out, no field takes another, and Enter or Continue sends nothing more.
+  await expect(page.locator('[data-testid="paste"]:not([disabled])')).toHaveCount(0);
+  await expect(newBot(page).locator("button:not([disabled])", { hasText: "Continue" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Enter");
+  expect(await answers(page)).toHaveLength(1);
+  await release(page);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+  expect(await page.content()).not.toContain(CODE_A);
+});
+
+test("the connect card: a callback address goes at once; words, paths and addresses without a code wait for Enter", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  for (const near of ["/", "hello", "https://example.invalid/", "made-up-code", "two words"]) {
+    await field.fill("");
+    expect(await systemPaste(page, near)).toBe(false);
+    // Left to the browser: the text is in the field, and nothing went.
+    await expect(field).toHaveValue(near);
+    expect(await answers(page)).toHaveLength(0);
+  }
+  await field.fill("");
+  expect(await systemPaste(page, CALLBACK)).toBe(true);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: the system's own paste of a word stays text; of a whole code, sends it once", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("hello"));
+  await field.focus();
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(field).toHaveValue("hello");
+  expect(await answers(page)).toHaveLength(0);
+  await field.fill("");
+  await page.evaluate((code) => navigator.clipboard.writeText(code), CODE_A);
+  await page.keyboard.press("ControlOrMeta+V");
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: a typed code goes by Enter, once", async ({ page }) => {
+  const field = await pasteStep(page);
+  await field.fill("made-up-0004");
+  expect(await answers(page)).toHaveLength(0);
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+  expect(await answers(page)).toHaveLength(1);
+});
+
+test("the connect card: asked again after a refusal, A, A, B, A sends A then B, once each", async ({
+  page,
+}) => {
+  await pasteStep(page, `${ADMIN}&signin=reask`);
+  const field = page.locator('[data-testid="paste"]:not([disabled])');
+  const card = page.getByTestId("connect-card");
+  await expect(field).toBeVisible();
+  await systemPaste(page, CODE_A);
+  await expect(field).toBeVisible();
+  expect(await answers(page)).toHaveLength(1);
+  // The same code again, by paste, by Enter, by Continue: nothing goes, and the card says why.
+  await systemPaste(page, CODE_A);
+  await expect(card.getByRole("alert")).toHaveText("That code was sent already.");
+  await field.fill(` ${CODE_A} `);
+  await field.press("Enter");
+  await field.fill(CODE_A);
+  await newBot(page).getByRole("button", { name: "Continue" }).click();
+  expect(await answers(page)).toHaveLength(1);
+  await field.fill("");
+  await systemPaste(page, CODE_B);
+  await expect(field).toBeVisible();
+  expect(await answers(page)).toHaveLength(2);
+  await systemPaste(page, CODE_A);
+  expect(await answers(page)).toHaveLength(2);
+});
+
+test("the connect card: a code the bridge refuses before it goes leaves the field free, says why, and a corrected one goes", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  const long = `${"a1".repeat(4096)}b`;
+  await systemPaste(page, long);
+  await expect(page.getByTestId("connect-card").getByRole("alert")).toHaveText(
+    "That can't be sent.",
+  );
+  await expect(field).toBeEnabled();
+  await expect(newBot(page).getByRole("button", { name: "Continue" })).toBeEnabled();
+  await systemPaste(page, CODE_A);
+  await expect(page.getByRole("heading", { name: "Connected to OpenAI" })).toBeAttached();
+});
+
+test("the connect card: Use an API key while the sign-in is starting starts nothing behind the key form", async ({
+  page,
+}) => {
+  // Claude's tile also takes a key; its browser sign-in shows the card with the key row. The
+  // gateway's replies are held from before the tile is pressed, which starts the sign-in.
+  await openFixture(page, `${ADMIN}&claudepaste=1`, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  const before = (await sent(page)).filter((each) => each.type === "startSignIn").length;
+  const tile = await claudeTile(page);
+  await hold(page);
+  await tile.click();
+  const way = newBot(page).getByRole("button", { name: "Claude in the browser" });
+  if (await way.isVisible()) await way.click();
+  await expect(page.getByText("Asking the gateway to start the sign-in…")).toBeVisible();
+  await page.getByTestId("connect-card").getByRole("button", { name: "Use an API key" }).click();
+  await release(page);
+  await expect(page.getByTestId("api-key")).toBeFocused();
+  // Give a late start every chance to go. A start already sent when the key was chosen was
+  // waited for and cancelled before the key form opened; none is left going behind it.
+  await settle(page);
+  const after = (await sent(page)).map((each) => each.type as string);
+  const starts = after.flatMap((type, at) => (type === "startSignIn" ? [at] : [])).slice(before);
+  for (const at of starts) expect(after.slice(at + 1)).toContain("cancelSignIn");
+  expect(starts.length).toBeLessThanOrEqual(1);
+});
+
+test("the connect card: the cursor comes back to the code's field from the browser, and never takes focus from another control", async ({
+  page,
+}) => {
+  const field = await pasteStep(page);
+  await expect(field).toBeFocused();
+  const card = page.getByTestId("connect-card");
+  const leaveAndReturn = () =>
+    page.evaluate(() => {
+      window.dispatchEvent(new Event("blur"));
+      window.dispatchEvent(new Event("focus"));
+    });
+  // Not to the browser yet: a control the person moved to keeps focus.
+  const copy = card.getByRole("button", { name: "Copy the sign-in link" });
+  await copy.focus();
+  await leaveAndReturn();
+  await expect(copy).toBeFocused();
+  // To the browser and back: the cursor is in the field.
+  const popup = page.waitForEvent("popup");
+  await card.getByTestId("open-page").click();
+  await (await popup).close();
+  await card.getByTestId("open-page").focus();
+  await leaveAndReturn();
+  await expect(field).toBeFocused();
+  // After that, another control the person chose keeps focus.
+  const cancel = card.getByRole("button", { name: "Cancel" });
+  await cancel.focus();
+  await leaveAndReturn();
+  await expect(cancel).toBeFocused();
+});
+
+test("the connect card: Copy link writes the sign-in link, Open browser opens it, and Cancel cancels once", async ({
+  page,
+}) => {
+  await pasteStep(page);
+  const card = page.getByTestId("connect-card");
+  const open = card.getByTestId("open-page");
+  await expect(open).toHaveText("Open browser");
+  await expect(open).toHaveAttribute("target", "_blank");
+  const href = await open.getAttribute("href");
+  // What the page writes to the clipboard, spied on: the link, and nothing else.
+  await page.evaluate(() => {
+    const written: string[] = [];
+    (window as unknown as { written: string[] }).written = written;
+    navigator.clipboard.writeText = async (text: string) => {
+      written.push(text);
+    };
+  });
+  await card.getByRole("button", { name: "Copy the sign-in link" }).click();
+  expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toEqual([
+    href,
+  ]);
+  const before = (await sent(page)).filter((each) => each.type === "cancelSignIn").length;
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("heading", { name: "Sign-in cancelled" })).toBeVisible();
+  expect((await sent(page)).filter((each) => each.type === "cancelSignIn")).toHaveLength(
+    before + 1,
+  );
+});
+
+test("the connect card: a code shown with no page address keeps its first step, without the button", async ({
+  page,
+}) => {
+  await flowStep(page, "xAI", null, `${ADMIN}&signinurl=none`);
+  const card = page.getByTestId("connect-card");
+  await expect(card.locator(".b-code")).toBeVisible();
+  await expect(card.locator("li").first()).toContainText("Open xAI's sign-in page");
+  await expect(card.getByTestId("open-page")).toHaveCount(0);
+  await expect(card.getByRole("button", { name: "Copy the sign-in link" })).toHaveCount(0);
+  await expect(card.locator("li").nth(1)).toContainText("Enter this code there and approve");
+});
+
+test("the connect card: the finished row names the provider, with the account's label and never its id", async ({
+  page,
+}) => {
+  // A second OpenAI account, unlabelled: the provider alone; the Label field tells them apart.
+  await pasteStep(page);
+  await systemPaste(page, CODE_A);
+  const done = page.getByTestId("connect-done");
+  await expect(done.locator(".b-connect-title")).toHaveText("OpenAI");
+  await expect(done).not.toContainText("openai:second");
+  await expect(
+    done.getByRole("heading", { name: "Connected to OpenAI", exact: true }),
+  ).toBeAttached();
+  await expect(page.getByRole("textbox", { name: "Label" })).toBeVisible();
+  // Labelled by the gateway: the provider and the label.
+  await pasteStep(page, `${ADMIN}&newlabel=Studio`);
+  await systemPaste(page, CODE_A);
+  await expect(done.locator(".b-connect-title")).toHaveText("OpenAI · Studio");
+  await expect(
+    done.getByRole("heading", { name: "Connected to OpenAI · Studio", exact: true }),
+  ).toBeAttached();
+  // The first account of a provider Clawtrate has no name for: the gateway's name for it.
+  await flowStep(page, "Nimbus Cloud", "Nimbus in the browser", `${ADMIN}&plugin=1`);
+  await systemPaste(page, CODE_A);
+  await expect(done.locator(".b-connect-title")).toHaveText("Nimbus Cloud");
+});
+
+test("the connect card: the sheet's title names the provider for every kind of sign-in, the plan's excepted", async ({
+  page,
+}) => {
+  const title = () => newBot(page).getByRole("heading", { level: 2 });
+  for (const [provider, method, name, query] of [
+    ["OpenAI", "Sign in with a browser", "OpenAI", ADMIN],
+    ["OpenAI", "Sign in with ChatGPT", "OpenAI", ADMIN],
+    ["OpenAI", "Use a device code", "OpenAI", ADMIN],
+    ["xAI", null, "xAI", ADMIN],
+    ["GitHub Copilot", "GitHub Enterprise", "GitHub Copilot", ADMIN],
+    // A provider Clawtrate has no name for: the gateway's name for it, never the method's label.
+    ["Nimbus Cloud", "Nimbus in the browser", "Nimbus Cloud", `${ADMIN}&plugin=1`],
+  ] as const) {
+    await flowStep(page, provider, method, query);
+    await expect(page.getByTestId("connect-card")).toBeVisible();
+    await expect(title()).toHaveText(`Sign in to ${name}`);
+  }
 });

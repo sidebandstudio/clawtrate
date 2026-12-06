@@ -35,6 +35,7 @@ import {
 } from "../../../../packages/ui/src/search/rules.ts";
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
+import { PriorityRow } from "../components/PriorityRow.tsx";
 import { Button, Txt } from "../components/ui.tsx";
 import {
   drawnHere,
@@ -537,7 +538,7 @@ function Row({
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
   const taskTitle = row.kind === "task" || row.kind === "message";
   const time = row.time ? (
-    <Txt size={S["text-xs"]} color="text-faint">
+    <Txt size={S["text-xs"]} color="text-faint" numberOfLines={stack ? undefined : 1}>
       {` · ${row.time}`}
     </Txt>
   ) : null;
@@ -553,6 +554,35 @@ function Row({
         {row.first.slice(row.mark[1])}
       </>
     );
+  const sender =
+    row.sender !== undefined ? (
+      <Txt size={TOUCH.bodyText} color="text-muted" numberOfLines={stack ? undefined : 1}>
+        {` · ${row.sender}`}
+      </Txt>
+    ) : null;
+  const name = (
+    <Txt
+      size={row.kind === "action" ? S["text-base"] : TOUCH.bodyText}
+      weight={taskTitle ? "strong" : row.kind === "action" ? "medium" : "regular"}
+      color={row.mark === null ? "text" : "text-muted"}
+      numberOfLines={stack ? undefined : 1}
+    >
+      {first}
+      {stack && sender}
+      {stack && row.kind === "message" && time}
+    </Txt>
+  );
+  const second =
+    row.second !== null ? (
+      <Txt
+        size={S["text-md"]}
+        color="text-muted"
+        numberOfLines={stack ? undefined : row.kind === "message" ? 2 : 1}
+      >
+        {row.second}
+        {stack && row.kind === "task" && time}
+      </Txt>
+    ) : null;
   return (
     <Pressable
       testID={`search-option-${redact(row.key)}`}
@@ -587,20 +617,19 @@ function Row({
         </View>
       ) : null}
       <View style={{ flex: 1, gap: 2 }}>
-        <Txt
-          size={row.kind === "action" ? S["text-base"] : TOUCH.bodyText}
-          weight={taskTitle ? "strong" : row.kind === "action" ? "medium" : "regular"}
-          color={row.mark === null ? "text" : "text-muted"}
-          numberOfLines={stack ? undefined : 1}
-        >
-          {first}
-          {row.sender !== undefined && (
-            <Txt size={TOUCH.bodyText} color="text-muted">
-              {` · ${row.sender}`}
-            </Txt>
-          )}
-          {row.kind === "message" && time}
-        </Txt>
+        {!stack && row.kind === "message" ? (
+          <PriorityRow
+            name={name}
+            nameKey={row.first}
+            time={time}
+            gap={0}
+            {...(sender && row.sender
+              ? { tag: { text: row.sender, prefix: " · ", node: sender, padding: 0 } }
+              : {})}
+          />
+        ) : (
+          name
+        )}
         {row.address !== null && (
           <Txt
             size={S["text-xs"]}
@@ -611,15 +640,10 @@ function Row({
             {row.address}
           </Txt>
         )}
-        {row.second !== null && (
-          <Txt
-            size={S["text-md"]}
-            color="text-muted"
-            numberOfLines={stack ? undefined : row.kind === "message" ? 2 : 1}
-          >
-            {row.second}
-            {row.kind === "task" && time}
-          </Txt>
+        {!stack && row.kind === "task" && second && row.second !== null ? (
+          <PriorityRow name={second} nameKey={row.second} time={time} gap={0} />
+        ) : (
+          second
         )}
         {row.note && (
           <Txt

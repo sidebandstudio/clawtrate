@@ -38,7 +38,7 @@ Two starting points: OpenClaw already runs on this computer (the usual case), or
 
 So: **1 click to a named Main Bot that has said hello**, nothing typed into setup, no approval, no read-and-agree screen. That click, Connect, is the one thing asked, because it lets this device control the gateway. The name and what to help with are two answers typed to the bot, both optional; the tour adds no click.
 
-On `main` today the same person types the address and token under Advanced, since "This computer" declines every version _(on `main`: `apps/desktop/src/setup/look.ts:130`)_, presses Connect, and approves three access requests, each with `openclaw devices approve` in a terminal: at the first send, the first admin action and the first visit to Machines. No Main Bot is made: the gateway's own bot wears the star _(on `main`: F-015)_.
+On `main` today the packaged Mac app connects with Connect alone, through local connect, which pairs asking for full control _(on `main`: `setup-effortless.md` §3, `LOCAL_CONNECT` in `apps/desktop/src/main/index.ts`)_. With TLS on in OpenClaw's settings, or on Windows and Linux, the person types the address and token under Advanced, which asks for read access only at a localhost address, and approves further access requests as they need them. No Main Bot is made: the gateway's own bot wears the star _(on `main`: F-015)_.
 
 **No OpenClaw yet**
 

@@ -12,6 +12,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { PriorityRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
@@ -160,79 +161,93 @@ export function BotTasks({
             />
           )}
         </View>
-        {rows.map((row) => (
-          <Pressable
-            key={row.task.key}
-            testID={`task-${redact(row.task.key)}`}
-            accessibilityRole="button"
-            accessibilityLabel={redact(row.spoken)}
-            accessibilityState={{
-              selected: row.task.key === openKey,
-              busy: row.regenerating || actions.busy(row.task.key),
-            }}
-            {...actions.row(row.task, row.unread)}
-            onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
-            style={({ pressed }) => ({
-              minHeight: TOUCH.taskRow,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: S["space-3"],
-              paddingHorizontal: S["space-3"],
-              paddingVertical: stack ? S["space-2"] : 0,
-              borderRadius: S["radius-sm"],
-              backgroundColor: pressed
-                ? c["bg-hover"]
-                : row.task.key === openKey
-                  ? c["bg-selected"]
-                  : "transparent",
-            })}
-          >
-            {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
-            <View style={{ flex: 1, gap: 2 }}>
-              <Txt
-                testID={`task-title-${redact(row.task.key)}`}
-                size={S["text-base"]}
-                weight="strong"
-                color={row.unread || row.state === "working" ? "text" : "text-muted"}
-                numberOfLines={stack ? undefined : 1}
-              >
-                {redact(row.title)}
+        {rows.map((row) => {
+          const key = redact(row.task.key);
+          const title = redact(row.title);
+          const name = (
+            <Txt
+              testID={`task-title-${key}`}
+              size={S["text-base"]}
+              weight="strong"
+              color={row.unread || row.state === "working" ? "text" : "text-muted"}
+              numberOfLines={stack ? undefined : 1}
+            >
+              {title}
+            </Txt>
+          );
+          const waiting =
+            row.state === "waiting" ? (
+              <Txt size={S["text-sm"]} color="warn">
+                {actionWords.PHRASES.waitingForYou}
               </Txt>
-              {row.state === "waiting" && (
-                <Txt size={S["text-sm"]} color="warn">
-                  {actionWords.PHRASES.waitingForYou}
-                </Txt>
-              )}
-              {stack && row.time !== "" && (
-                <Txt
-                  testID={`task-time-${redact(row.task.key)}`}
-                  size={S["text-xs"]}
-                  color="text-faint"
-                  style={{ fontVariant: ["tabular-nums"] }}
-                >
-                  {row.time}
-                </Txt>
-              )}
-            </View>
-            {!stack && row.time !== "" && (
-              <Txt
-                testID={`task-time-${redact(row.task.key)}`}
-                size={S["text-xs"]}
-                color="text-faint"
-                style={{ fontVariant: ["tabular-nums"] }}
-              >
-                {row.time}
-              </Txt>
-            )}
-            <View style={{ width: 12, alignItems: "center" }}>
-              {row.state ? (
-                <StateMark state={row.state} pulse={row.regenerating} />
-              ) : row.unread ? (
-                <UnreadDot />
-              ) : null}
-            </View>
-          </Pressable>
-        ))}
+            ) : null;
+          const time = row.time ? (
+            <Txt
+              testID={`task-time-${key}`}
+              size={S["text-xs"]}
+              color="text-faint"
+              numberOfLines={stack ? undefined : 1}
+              style={{ fontVariant: ["tabular-nums"] }}
+            >
+              {row.time}
+            </Txt>
+          ) : null;
+          return (
+            <Pressable
+              key={row.task.key}
+              testID={`task-${key}`}
+              accessibilityRole="button"
+              accessibilityLabel={redact(row.spoken)}
+              accessibilityState={{
+                selected: row.task.key === openKey,
+                busy: row.regenerating || actions.busy(row.task.key),
+              }}
+              {...actions.row(row.task, row.unread)}
+              onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
+              style={({ pressed }) => ({
+                minHeight: TOUCH.taskRow,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-3"],
+                paddingHorizontal: S["space-3"],
+                paddingVertical: stack ? S["space-2"] : 0,
+                borderRadius: S["radius-sm"],
+                backgroundColor: pressed
+                  ? c["bg-hover"]
+                  : row.task.key === openKey
+                    ? c["bg-selected"]
+                    : "transparent",
+              })}
+            >
+              {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
+              <View style={{ flex: 1, gap: 2 }}>
+                {stack ? (
+                  <>
+                    {name}
+                    {waiting}
+                    {time}
+                  </>
+                ) : (
+                  <PriorityRow
+                    name={name}
+                    nameKey={title}
+                    time={time}
+                    gap={S["space-3"]}
+                    alignTimeRight
+                    belowName={waiting}
+                  />
+                )}
+              </View>
+              <View style={{ width: 12, alignItems: "center" }}>
+                {row.state ? (
+                  <StateMark state={row.state} pulse={row.regenerating} />
+                ) : row.unread ? (
+                  <UnreadDot />
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        })}
         {rows.every((row) => row.task.isMain) &&
           (state.discovery.status === "ready" ? (
             <View style={{ padding: S["space-3"], gap: S["space-1"] }}>

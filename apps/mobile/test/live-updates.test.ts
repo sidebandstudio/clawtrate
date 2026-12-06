@@ -1213,8 +1213,12 @@ describe("#652: the iPhone strip for VoiceOver and at large text sizes", () => {
     expect(stops(buttons).map(said)).toEqual([STRIP_DETAIL_LABEL, "Retry now"]);
     // The action grows with its words.
     const action = byId(buttons, "status-strip-action")!;
-    expect(flat(action.props.style)).toMatchObject({ minHeight: STRIP_BUTTON_HEIGHT });
-    expect(flat(action.props.style).height).toBeUndefined();
+    expect(typeof action.props.style).toBe("function");
+    const actionStyle = action.props.style as (state: { pressed: boolean }) => unknown;
+    const resting = flat(actionStyle({ pressed: false }));
+    expect(resting).toMatchObject({ minHeight: STRIP_BUTTON_HEIGHT });
+    expect(resting.height).toBeUndefined();
+    expect(flat(actionStyle({ pressed: true })).backgroundColor).not.toBe(resting.backgroundColor);
   });
 
   it("at the larger sizes keeps the dot beside the first line and grows the chevron with the text, as tall as the action", () => {
