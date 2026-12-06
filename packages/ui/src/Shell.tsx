@@ -1391,7 +1391,6 @@ export function Shell({
         <Rail
           id="bots-rail"
           pictures={railWidth === RAIL_PICTURES}
-          defaultWidth={railWidth === null ? null : railDefault(shellWidth)}
           bots={selection.listed}
           knownBotIds={state.bots.map((bot) => bot.id)}
           tasksByBot={state.tasksByBot}
