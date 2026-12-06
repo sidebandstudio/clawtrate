@@ -346,6 +346,42 @@ describe("F-569: Settings › Models", () => {
     expect(html).toContain('aria-label="Remove Globex One, Globex from the backups"');
     expect(html.match(/>Remove</g)).toHaveLength(1);
   });
+
+  it("says a bot is waiting for the gateway to apply a change instead of naming the default model", () => {
+    const html = render({
+      ...accounts,
+      bindings: [
+        {
+          botId: "otto",
+          primary: null,
+          provider: null,
+          model: null,
+          account: null,
+          mode: "waiting",
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: {
+            status: "none",
+            checkedAt: 1,
+            lastMatchAt: null,
+            lostAt: null,
+            readSeq: null,
+            attemptSeq: null,
+            startedSeq: null,
+            readGateway: null,
+            providerRead: false,
+            error: null,
+          },
+          fallbacksUnwritten: false,
+        },
+      ],
+    });
+    expect(html).toContain("Waiting for the gateway to apply a change");
+    expect(html).not.toContain("The default:");
+  });
 });
 
 describe("Accounts' Default model row", () => {

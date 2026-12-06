@@ -212,13 +212,14 @@ export class ClaudeCodeSignIns {
     // A look in its turn: skipped when the attempt is over or gone by the time its turn comes.
     const look = () => host.looks.run(async () => (going() ? find() : null)).catch(() => null);
     let clear = () => {};
-    // The connection itself, watched: the proof, the gateway or the target gone, the attempt is
-    // over at that moment, whatever a look is doing; a look that answers after, even once the same
-    // gateway is back, finds it over.
-    const unwatch = host.watch(() => {
-      if (!here()) this.end(attempt, { ended: "stopped" });
-    });
+    let unwatch = () => {};
     try {
+      // The connection itself, watched: the proof, the gateway or the target gone, the attempt is
+      // over at that moment, whatever a look is doing; a look that answers after, even once the same
+      // gateway is back, finds it over.
+      unwatch = host.watch(() => {
+        if (!here()) this.end(attempt, { ended: "stopped" });
+      });
       // The look and the start in one turn of the queue: no other look runs between them.
       const started = host.looks.run(async () => {
         if (!going()) return null;

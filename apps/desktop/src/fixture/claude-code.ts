@@ -8,7 +8,10 @@
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
 // which stand, the latest for each bot. Sign in waits, as the host's does, until the test ends it
 // (`endSignIn`: found turns the check to the plan) or the page cancels it; a press while one waits
-// joins it.
+// joins it. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
+// (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
+// whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a
+// press installs until the test ends it (`endSetUp`: found turns the check to signed out).
 
 import {
   gatewayStamp,
@@ -16,6 +19,7 @@ import {
   type BridgeCommand,
   type ClaudeCodeCheck,
   type ClaudeCodeMove,
+  type ClaudeCodeSetUpState,
   type ClaudeCodeSignInEnd,
   type ClaudeCodeStatus,
   type ClaudeCodeUndo,
@@ -34,10 +38,31 @@ const STATUSES: ClaudeCodeStatus[] = [
 /** The route's commands, answered as the host does; undefined for any other command. */
 export function claudeCodeFixture(param: string | null) {
   const moves: ClaudeCodeMove[] = [];
+  const setUpParam = ["nolock", "installing", "unseen", "setupfailed"].includes(param ?? "");
   let status: ClaudeCodeStatus =
     param === "pro"
       ? "plan"
-      : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
+      : setUpParam
+        ? "not-found"
+        : (STATUSES.find((each) => each === param) ?? (param ? "plan" : "unavailable"));
+  let setUp: ClaudeCodeSetUpState =
+    param === "nolock"
+      ? { phase: "none", available: false }
+      : param === "installing"
+        ? { phase: "installing" }
+        : param === "unseen"
+          ? { phase: "unfinished", retry: false, cause: null }
+          : param === "setupfailed"
+            ? { phase: "unfinished", retry: true, cause: { kind: "network" } }
+            : { phase: "none", available: true };
+  let setUpsStarted = 0;
+  /** Ends the install under way: found, Claude Code is there and signed out. */
+  const endSetUp = (ended: "found" | "failed") => {
+    if (ended === "found") {
+      status = "signed-out";
+      setUp = { phase: "none", available: true };
+    } else setUp = { phase: "unfinished", retry: true, cause: null };
+  };
   let plan: ClaudeCodeMove["plan"] = status !== "plan" ? null : param === "pro" ? "pro" : "max";
   /** The sign-in waiting, and how many the host was asked to start. */
   let signIn: {
@@ -70,6 +95,20 @@ export function claudeCodeFixture(param: string | null) {
           signIn = { end, ended };
         }
         return signIn.ended;
+      }
+      case "claudeCodeSetUp":
+        return status === "not-found" ? setUp : { phase: "none", available: true };
+      case "setUpClaudeCode": {
+        here(state, command.stamp);
+        // As the host: one at a time; none without the lock or after an end no run saw.
+        const may =
+          status === "not-found" &&
+          ((setUp.phase === "none" && setUp.available) ||
+            (setUp.phase === "unfinished" && setUp.retry));
+        if (!may) return { started: false };
+        setUpsStarted++;
+        setUp = { phase: "installing" };
+        return { started: true };
       }
       case "cancelClaudeCodeSignIn":
         if (signIn && sameStamp(command.stamp, gatewayStamp(state.connection)))
@@ -122,6 +161,9 @@ export function claudeCodeFixture(param: string | null) {
   };
   return Object.assign(answer, {
     endSignIn,
+    endSetUp,
+    /** How many installs the host started. */
+    setUps: () => setUpsStarted,
     /** How many sign-ins the host started, and whether one waits. */
     signIns: () => ({ started, waiting: signIn !== null }),
   });
