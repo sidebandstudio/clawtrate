@@ -35,6 +35,7 @@ import {
   ownsDevice,
   readRecord,
   runnerAlive,
+  startFlags,
   startTime,
   writeRecord,
   type CheckRecord,
@@ -358,15 +359,12 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
           record.instance,
           "--run-id",
           run,
-          ...group.flags,
-          ...(t3Tls && t3Approval
-            ? [
-                "--ios-t3-proof-ca",
-                t3Tls.ca,
-                "--ios-t3-proof-origin",
-                new URL(t3Approval.url).origin,
-              ]
-            : []),
+          ...startFlags(
+            group.flags,
+            t3Tls && t3Approval
+              ? { ca: t3Tls.ca, origin: new URL(t3Approval.url).origin }
+              : undefined,
+          ),
         );
       let started = start();
       // These are the gateway health wait's two failures (startProblem in the dev tool).
