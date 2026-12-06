@@ -511,6 +511,42 @@ const SCENES: Scene[] = [
     },
   },
   {
+    // The gateway's yes, then another device's model over it: changed since, not switched.
+    name: "bot-claude-code-since",
+    query: `${page$("bound")}&claudecode=since`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // A press after a reconnect sends nothing, and the page offers Choose again.
+    name: "bot-claude-code-stale",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(f: (s: { connection: { connectedAt: number | null } }) => unknown): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+        })),
+      );
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Choose again" })).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
     name: "signin-unconfirmed",
     query: `${ADMIN}&signin=unconfirmed`,
     ready: signIn("xAI", null, (page) =>

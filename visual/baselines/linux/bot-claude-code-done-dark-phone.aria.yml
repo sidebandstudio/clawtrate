@@ -86,7 +86,6 @@
     - heading "Switched to Claude Code" [level=3]
     - paragraph: Claude Code on this computer answered the gateway's test, so Otto now runs on its sign-in.
     - status: Otto now uses Claude Opus 5.5 instead of GPT-5.5.
-    - button "Undo"
     - button "Done"
   - status: Switched to Claude Code
 - status

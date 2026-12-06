@@ -125,7 +125,6 @@
     - heading "Switch not confirmed" [level=3]
     - paragraph: The gateway didn't answer, but its settings show Otto on Claude Opus 5.5.
     - status: Otto now uses Claude Opus 5.5 instead of GPT-5.5.
-    - button "Undo"
     - button "Done"
   - status
 - status
