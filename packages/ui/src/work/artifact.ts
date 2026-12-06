@@ -399,9 +399,11 @@ export type Preview = {
  * The first part of `text` the pane may draw: at most `MAX_PREVIEW_LINES` lines and
  * `MAX_PREVIEW_CHARS` characters, cut before any Markdown is parsed or any line is built. A line
  * ends at `\r\n`, `\r` or `\n`, and a last line end ends the last line; the part drawn has its
- * line ends as `\n`, so the code view numbers the lines the file has.
+ * line ends as `\n`, so the code view numbers the lines the file has. The part a table is read
+ * from (`crlf` "kept") keeps each `\r\n`, so a quoted cell copies with the line ends the file
+ * gave it (#1514); a `\r` alone is still `\n` there, since a cell draws it as no break at all.
  */
-export function previewOf(text: string): Preview {
+export function previewOf(text: string, crlf: "as-lf" | "kept" = "as-lf"): Preview {
   let lines = 0;
   let lineCut: number | null = null;
   const ends = /\r\n|\r|\n/g;
@@ -425,7 +427,8 @@ export function previewOf(text: string): Preview {
     if (code >= 0xd800 && code <= 0xdbff) end -= 1;
     cut = { by: "chars", shown: end, total: text.length };
   }
-  return { text: (cut ? text.slice(0, end) : text).replace(/\r\n?/g, "\n"), cut };
+  const part = cut ? text.slice(0, end) : text;
+  return { text: part.replace(crlf === "kept" ? /\r(?!\n)/g : /\r\n?/g, "\n"), cut };
 }
 
 /**
