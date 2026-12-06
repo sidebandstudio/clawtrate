@@ -1,4 +1,4 @@
-// The AI troubleshooting prompt (#1756, F-676): what Get help found, put into words a person can
+// The AI troubleshooting prompt (#1756, F-677): what Get help found, put into words a person can
 // paste into the assistant of their choice, with no gateway, bot or model account needed. Every
 // line is Clawtrate's own, or a fact checked against a fixed form; the gateway's words go in only
 // through Get help's own scrubber (`gatewayWords`) with its `addresses` pass, quoted and labelled
@@ -41,7 +41,8 @@ export const SOURCE_URL = "https://github.com/sidebandstudio/clawtrate";
 export type HelpPromptFacts = {
   info: HostInfo;
   /** The running build's date and commit, where the host gives them (desktop). */
-  build?: { readonly releaseDate: string | null; readonly commit: string | null } | null | undefined;
+  build?:
+    { readonly releaseDate: string | null; readonly commit: string | null } | null | undefined;
   /** The system, in fixed words (`systemName`), or null when it can't be told. */
   os: string | null;
   connection: ConnectionState;
@@ -72,24 +73,21 @@ const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const KIND = /^[a-z][a-z-]{0,39}$/;
 
-const hostOf = (url: string | null | undefined) => {
+const parsed = (url: string | null | undefined) => {
   try {
-    return url ? new URL(url).hostname.replace(/^\[|\]$/g, "") : null;
+    return url ? new URL(url) : null;
   } catch {
     return null;
   }
 };
+const hostOf = (url: string | null | undefined) =>
+  parsed(url)?.hostname.replace(/^\[|\]$/g, "") ?? null;
 
 /** What the address is, never the address: its kind of WebSocket and whether it is loopback. */
 function arrangement(facts: HelpPromptFacts): string[] {
   const { connection, setup, info } = facts;
   const lines: string[] = [];
-  let url: URL | null = null;
-  try {
-    url = connection.gatewayUrl ? new URL(connection.gatewayUrl) : null;
-  } catch {
-    url = null;
-  }
+  const url = parsed(connection.gatewayUrl);
   if (connection.gatewayUrl === null) lines.push("No gateway is chosen on this device yet.");
   else if (url === null) lines.push("This device has a gateway address Clawtrate can't read.");
   else {
@@ -99,15 +97,16 @@ function arrangement(facts: HelpPromptFacts): string[] {
         : url.protocol === "ws:"
           ? "an unencrypted WebSocket address (ws)"
           : "an address that isn't a WebSocket one";
-    const host = url.hostname.replace(/^\[|\]$/g, "");
-    const loopback = /^(?:localhost|127(?:\.\d{1,3}){3}|::1)$/i.test(host);
+    const loopback = /^(?:localhost|127(?:\.\d{1,3}){3}|::1)$/i.test(
+      url.hostname.replace(/^\[|\]$/g, ""),
+    );
     lines.push(
       loopback
         ? `This device connects to ${scheme} on loopback, this computer's own address. OpenClaw on this computer, or a forward to another computer such as an SSH tunnel, can answer there; Clawtrate can't tell which.`
         : `This device connects to ${scheme} on another computer. The address is left out.`,
     );
   }
-  if (setup?.code) lines.push("This connection was made with a setup code.");
+  if (setup?.code) lines.push("This device is connecting with a pasted setup code.");
   if (info.devGateway) lines.push("The app was started against a development gateway.");
   lines.push(
     "This build of Clawtrate keeps no SSH route of its own, so none is recorded for this connection.",

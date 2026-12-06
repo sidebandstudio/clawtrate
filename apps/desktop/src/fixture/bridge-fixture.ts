@@ -372,7 +372,7 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 const PAGE_VIEW = "page";
 
 /**
- * A remote gateway refusing this device's token (#1756, F-676), its words with an address and an
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
  * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
  * Everything here is made up, on documentation-only addresses.
  */

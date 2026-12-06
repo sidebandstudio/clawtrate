@@ -1,4 +1,4 @@
-// The AI troubleshooting prompt (#1756, docs/parity.md F-676), in the fixture mode: Get help over a
+// The AI troubleshooting prompt (#1756, docs/parity.md F-677), in the fixture mode: Get help over a
 // gateway refusing this device's token, then Copy AI prompt…, which shows the exact text first and
 // copies only when asked. Dark, at 1440 and phone width. Every name and address here is made up.
 import { test, type Page } from "@playwright/test";
@@ -25,7 +25,7 @@ for (const size of SHOWN) {
   test.describe(`dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-676: the AI prompt's preview, with the gateway refusing this device", async ({
+    test("F-677: the AI prompt's preview, with the gateway refusing this device", async ({
       page,
     }) => {
       await openFixture(page, "scene=help-refused", "dark");
@@ -46,7 +46,7 @@ for (const size of SHOWN) {
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
-  test("F-676: Copy prompt copies exactly what the preview shows, sends nothing, and Back returns to the checks", async ({
+  test("F-677: Copy prompt copies exactly what the preview shows, sends nothing, and Back returns to the checks", async ({
     page,
   }) => {
     await openFixture(page, "scene=offline-down", "dark");

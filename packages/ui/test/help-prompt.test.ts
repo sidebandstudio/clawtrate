@@ -1,4 +1,4 @@
-// The AI troubleshooting prompt (#1756, F-676): Clawtrate's own facts in fixed words, Get help's
+// The AI troubleshooting prompt (#1756, F-677): Clawtrate's own facts in fixed words, Get help's
 // checks as the panel says them, the gateway's words as labelled, quoted evidence, and public
 // links; and nothing that names a person, a machine, a gateway, a device or a bot.
 import {
@@ -129,8 +129,8 @@ function planted(marker: string): HelpPromptFacts {
   };
 }
 
-describe("F-676: the AI troubleshooting prompt", () => {
-  it("F-676: says the versions, the connection as far as known, the stage, the code, each check in the panel's words, the repair and public links", () => {
+describe("F-677: the AI troubleshooting prompt", () => {
+  it("F-677: says the versions, the connection as far as known, the stage, the code, each check in the panel's words, the repair and public links", () => {
     const prompt = helpPrompt(facts());
     expect(prompt).toContain(
       "- Clawtrate: 0.9.4 (desktop app), commit a08bea1df, built 2026-12-01 10:20 UTC",
@@ -162,7 +162,7 @@ describe("F-676: the AI troubleshooting prompt", () => {
     expect(prompt).toContain("https://github.com/sidebandstudio/clawtrate");
   });
 
-  it("F-676: works with no gateway chosen, no bot and no account", () => {
+  it("F-677: works with no gateway chosen, no bot and no account", () => {
     const none: ConnectionState = { ...initialState.connection };
     const prompt = helpPrompt(facts({ connection: none, setup: undefined, help: helpFor(none) }));
     expect(prompt).toContain("- No gateway is chosen on this device yet.");
@@ -171,7 +171,7 @@ describe("F-676: the AI troubleshooting prompt", () => {
     expect(prompt).toContain("- Not known: This device hasn't been given a gateway to reach yet.");
   });
 
-  it("F-676: a token, credential, device id, gateway id, private host, IP address, username, email or home folder planted in every field never reaches the prompt", () => {
+  it("F-677: a token, credential, device id, gateway id, private host, IP address, username, email or home folder planted in every field never reaches the prompt", () => {
     for (const [kind, marker] of Object.entries(MARKERS)) {
       const prompt = helpPrompt(planted(marker)).toLowerCase();
       expect(prompt, kind).not.toContain(marker.toLowerCase());
@@ -179,10 +179,11 @@ describe("F-676: the AI troubleshooting prompt", () => {
         expect(prompt, `${kind}: ${other}`).not.toContain(other.toLowerCase());
       // The evidence is still there, quoted, with the marker taken out.
       expect(prompt, kind).toContain("> failed near password=[removed]");
+      expect(prompt, kind).toContain("- this device is connecting with a pasted setup code.");
     }
   });
 
-  it("F-676: the system is named in fixed words only", () => {
+  it("F-677: the system is named in fixed words only", () => {
     expect(systemName({ platform: "MacIntel" })).toBe("macOS");
     expect(systemName({ userAgentData: { platform: "Windows" } })).toBe("Windows");
     expect(systemName({ platform: "Linux x86_64" })).toBe("Linux");

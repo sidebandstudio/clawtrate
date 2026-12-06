@@ -5,9 +5,9 @@
 // Opened from a bot's failure (step 2, F-654), it adds that bot's account, sign-in, model, last
 // attempt and routine, each with the app's own repair opened for the person: Change model, Change
 // account, Connect an account (the gateway's own sign-in), or reading the accounts again. Its
-// AI prompt (#1756, F-676) shows exactly what it would copy, then copies it.
+// AI prompt (#1756, F-677) shows exactly what it would copy, then copies it.
 
-import type { HelpCheck, HelpFix, HelpRepair, HelpState, HelpSubject } from "@clawtrate/core";
+import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -340,8 +340,7 @@ function PromptSheet({
       </header>
       <div className="b-body">
         <p className="help-lead">
-          This is exactly what Copy prompt copies. Addresses, names, ids and credentials are taken
-          out.
+          Exactly what Copy prompt copies, with addresses, names, ids and credentials taken out.
         </p>
         <pre
           ref={text}

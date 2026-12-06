@@ -296,7 +296,7 @@ describe("F-653: what the gateway said is data", () => {
     expect(Array.from(gatewayWords("x ".repeat(400))!)).toHaveLength(300);
   });
 
-  it("F-676: for words that leave this device, the scrubber also takes out addresses and known names, and keeps loopback and file names recognisable", () => {
+  it("F-677: for words that leave this device, the scrubber also takes out addresses and known names, and keeps loopback and file names recognisable", () => {
     const out = (text: string, known: string[] = []) => gatewayWords(text, [], { known });
     const ip = ["192", "0", "2", "9"].join(".");
     const email = ["pip", "example.com"].join("@");
@@ -306,9 +306,8 @@ describe("F-653: what the gateway said is data", () => {
     expect(out(`ws://localhost:19001 wss://gw.example.com/x [::1]:80`)).toBe(
       "ws://[loopback address]:19001 wss://[address]/x [loopback address]:80",
     );
-    expect(out(`fd00:0:0:0:0:0:0:9 and 2001:db8::9 at 12:30:45`)).toBe(
-      "[address] and [address] at 12:30:45",
-    );
+    const ula = ["fd00", "0", "0", "0", "0", "0", "0", "9"].join(":");
+    expect(out(`${ula} and 2001:db8::9 at 12:30:45`)).toBe("[address] and [address] at 12:30:45");
     expect(out(`mail ${email} via box.internal`)).toBe("mail [email] via [address]");
     expect(out("getaddrinfo ENOTFOUND pipnas", ["pipnas"])).toBe("getaddrinfo ENOTFOUND [address]");
     // A known name only as a whole word, and the method names, files and versions around it stay.
