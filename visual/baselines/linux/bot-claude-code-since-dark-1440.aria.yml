@@ -122,8 +122,8 @@
   - tabpanel "Settings":
     - button "Back to sign-in methods"
     - heading "Claude Code's sign-in" [level=3]
-    - heading "Otto's model changed since" [level=3]
-    - paragraph: Claude Code on this computer answered the gateway's test, but Otto's model has changed since the switch.
+    - heading "Otto's settings changed since" [level=3]
+    - paragraph: Claude Code on this computer answered the gateway's test, but Otto's settings have changed since the switch.
     - status: Otto now uses gpt-5.5-mini. Before the switch, Clawtrate last saw Otto on GPT-5.5.
     - button "Done"
   - status: Switched to Claude Code
