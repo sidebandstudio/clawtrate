@@ -208,6 +208,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page).toHaveScreenshot(`remove-openclaw-data-${size.name}.png`);
       await dialog.getByRole("button", { name: "Finish removing" }).click();
       await expect(dialog.getByRole("heading", { name: "OpenClaw was removed" })).toBeVisible();
+      // What the stopped removal deleted from the folder isn't known: it is only still there.
+      await expect(dialog.getByTestId("remove-openclaw-report")).toContainText(
+        "The .openclaw-clawtrate folderStill there",
+      );
+      await expect(dialog.getByTestId("remove-openclaw-again")).toBeVisible();
       expect((await sent(page)).filter((command) => command.type === "setupRemove")).toEqual([
         { type: "setupRemove", keepData: false },
         { type: "setupRemove", keepData: true },

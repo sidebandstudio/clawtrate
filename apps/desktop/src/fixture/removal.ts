@@ -111,7 +111,10 @@ export function removalFixture(
           report: [
             { item: "service", state: "removed" },
             { item: "service-file", state: "trash" },
-            { item: "profile", state: keepData ? "kept" : "removed" },
+            {
+              item: "profile",
+              state: !keepData ? "removed" : param === "unfinished" ? "left" : "kept",
+            },
             { item: "program", state: "removed" },
             { item: "record", state: "removed" },
             { item: "log", state: "left" },

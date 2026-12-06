@@ -254,9 +254,10 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
       profileLeft: true,
     });
 
-    // Finishing without deleting them leaves the folder as it is.
+    // Finishing without deleting them leaves the folder as it is, and never says it was kept whole.
     const finished = (await remove(stand, true)).outcome;
     expect(finished).toMatchObject({ phase: "done", failure: null });
+    expect(states(finished).profile).toBe("left");
     expect(inventory(stand.place.stateDir)).toBe(left);
     expect(existsSync(stand.place.recordFile)).toBe(false);
   });

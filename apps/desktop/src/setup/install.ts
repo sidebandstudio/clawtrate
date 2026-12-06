@@ -3229,8 +3229,9 @@ export class Installer {
       phase: failure ? "failed" : "done",
       refusal: null,
       failure,
-      // After a failure, a kept profile is only still there: what of it survived isn't known.
-      report: await this.removalReport(id, keepData && !failure, trashed),
+      // After a failure, or a removal that stopped part way, a kept profile is only still there:
+      // what of it survived isn't known.
+      report: await this.removalReport(id, keepData && !failure && !owned.removing, trashed),
       port,
     };
   }
