@@ -33,7 +33,7 @@ The row comes from `probeLocalCommand("claude")`, which only checks that the pro
 
 It writes no auth profile, keeps no credential and turns on no session catalogue unless asked. The credential stays with Claude Code on the gateway's computer.
 
-There is no method that undoes an activation. Clawtrate puts it back with one `config.patch` held to the config it read: the bot's earlier model, the runtime entry removed (or set back to what it was), and the list entry removed when the activation added it and it is still empty (`AccountsEngine.putBackModel`). Each is put back only while it is still as the activation left it.
+There is no method that undoes an activation. Clawtrate puts it back with one `config.patch` held to the config it read: the bot's earlier model, the runtime entry removed (or set back to what it was), and the list entry removed when the activation added it and it is still empty (`AccountsEngine.undoSwitchToClaudeCode`). Each is put back only while it is still as the activation left it.
 
 ## When it doesn't switch
 
