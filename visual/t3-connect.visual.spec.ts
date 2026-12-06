@@ -129,6 +129,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const part = await t3Part(page);
         if (scene.press) await part.getByRole("button", { name: "Open browser" }).click();
         await expect(part.getByTestId("t3-state")).toHaveText(scene.state);
+        // Waiting, the picture is of the sign-in started: step one found, the approval asked for.
+        if (scene.name === "approving")
+          await expect(part.getByTestId("t3-where")).toHaveText(/^Found /);
         if (size.phone) await whole(page);
         await picture(page, `t3-connect-${scene.name}-dark-${size.name}.png`);
       });

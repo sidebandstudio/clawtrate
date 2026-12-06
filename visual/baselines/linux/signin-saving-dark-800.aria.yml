@@ -120,7 +120,7 @@
     - listitem:
       - text: ✓
       - paragraph: Entered the code there and approved
-  - status: "Too late to cancel: the gateway is saving the sign-in."
+  - status: The gateway is saving the sign-in. It's too late to cancel.
   - paragraph: Keep this open until it finishes. Closing Clawtrate or losing the connection to the gateway ends the sign-in.
   - status
 - status

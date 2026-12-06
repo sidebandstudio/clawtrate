@@ -3418,10 +3418,14 @@ button.settings-card-open:hover {
   border-radius: 9px;
 }
 
-/* The address field takes the step's whole width: an address is cut only where there is no room,
-   and scrolls there. */
+/* The address field takes the card's whole width, under the step's number too: an address is cut
+   only where there is no room, and scrolls there. */
 .t3-card .input {
   width: 100%;
+}
+
+.t3-card .b-card-steps > li > .input {
+  grid-column: 1 / -1;
 }
 
 .t3-field-line {
