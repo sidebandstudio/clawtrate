@@ -498,6 +498,12 @@ export const CLIENT_OWNERS: Record<string, Owner> = {
     each: 2 * ID + 3 * MAX_PUT_BACK_MODEL_CHARS + SHORT,
     row: "bookkeeping",
   },
+  // The applied config revision each bot's current binding was read from (#1279).
+  "accounts.bindingRevisions": {
+    max: MAX_ACCOUNTS,
+    each: ID + MAX_PREF_ID_CHARS,
+    row: "bookkeeping",
+  },
   // The bots there before the first Create of the bot being made, while its answer is in doubt.
   "accounts.before": { max: MAX_BOTS, each: ID, row: "bookkeeping" },
   // What the person typed into the one sign-in under way, in the forms it may come back in, while

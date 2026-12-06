@@ -81,4 +81,21 @@ describe("lock claims", () => {
       asOf: NOW - 5_000,
     });
   });
+
+  it("a waiting binding says waiting to apply and is not listed under any account", () => {
+    const waiting: BotBinding = {
+      ...locked({}),
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+      mode: "waiting",
+      fallbacks: null,
+      order: null,
+    };
+    const bot = { id: "otto", name: "Otto" };
+    expect(bindingWord(waiting, fresh)).toBe("Waiting to apply");
+    expect(lockClaim(waiting, fresh)).toBeNull();
+    expect(usedBy("acme:work", [waiting], [bot as never], fresh)).toEqual([]);
+  });
 });

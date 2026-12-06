@@ -780,3 +780,27 @@ test.describe("1440 dark", () => {
     await picture(page, "settings-accounts-found-dark-1440.png");
   });
 });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`${size.name} dark waiting binding`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("accounts: bot-settings-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await expect(page.getByTestId("account-word")).toHaveText("Waiting to apply");
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Model" })).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-settings-waiting-dark-${size.name}.png`);
+    });
+
+    test("accounts: bot-account-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await accountPage(page);
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByText("The gateway's default model.")).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-account-waiting-dark-${size.name}.png`);
+    });
+  });
+}
