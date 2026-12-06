@@ -9945,6 +9945,8 @@ function anotherGateway(): Step[] {
  * Duo with a posture tool, the screen is also checked unfolded, upright and wide.
  */
 async function otherGatewayApproval(shot: string, postures: readonly DuoPosture[] = []) {
+  // A request an earlier, cut-short launch left pending would name another request id.
+  const before = new Set((await devices()).pending.map((entry) => entry.requestId));
   launch({ fresh: true, devGateway: env.gateway });
   try {
     await steps(`${shot}-connect`, [
@@ -9954,7 +9956,9 @@ async function otherGatewayApproval(shot: string, postures: readonly DuoPosture[
       waitFor({ id: "pairing" }, 90_000),
     ]);
     const request = await until("the app's pairing request", async () =>
-      (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
+      (await devices()).pending.find(
+        (r) => r.displayName === "Clawtrate iPhone" && r.requestId && !before.has(r.requestId),
+      ),
     );
     const words = defaultApprovalInstructions(gateway, request.requestId!);
     const shown = [
