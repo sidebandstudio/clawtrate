@@ -82,6 +82,34 @@ describe("the use cases page (site/use-cases/index.html)", () => {
     }
   });
 
+  it("gives each card one short grey line, and its longer words behind a named info control", () => {
+    const list = /<ul class="uc-adds-list[^"]*">([\s\S]*?)<\/ul>/.exec(page)![1]!;
+    const cards = [...list.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((match) => match[1]!);
+    expect(cards.length).toBeGreaterThan(0);
+    const text = (html: string) =>
+      html
+        .replace(/<[^>]+>/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    for (const card of cards) {
+      const title = text(/<h3>([\s\S]*?)<\/h3>/.exec(card)![1]!);
+      const control = /<details class="uc-more">([\s\S]*?)<\/details>/.exec(card);
+      expect(control, title).not.toBeNull();
+      const lines = [...card.replace(control![0], "").matchAll(/<p>([\s\S]*?)<\/p>/g)];
+      expect(lines.length, title).toBe(1);
+      expect(text(lines[0]![1]!).length, title).toBeLessThanOrEqual(50);
+      const summary = /<summary>([\s\S]*?)<\/summary>/.exec(control![1]!)![1]!;
+      expect(text(/<span class="uc-sr">([\s\S]*?)<\/span>/.exec(summary)![1]!), title).toBe(
+        `More about ${title[0]!.toLowerCase()}${title.slice(1)}`,
+      );
+      expect(text(control![1]!.split("</summary>")[1]!).length, title).toBeGreaterThan(12);
+    }
+  });
+
+  it("draws nothing on the page in the warning's colour, since nothing on it is a fault", () => {
+    expect(read("use-cases/use-cases.css")).not.toMatch(/--warn/);
+  });
+
   it("holds no template token, so the Site workflow deploys it as written", () => {
     expect(page).not.toMatch(/__CLAWTRATE_[A-Z0-9_]+__/);
   });
