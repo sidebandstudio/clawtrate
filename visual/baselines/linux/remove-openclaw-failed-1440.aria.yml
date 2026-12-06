@@ -28,12 +28,10 @@
     - dialog "OpenClaw wasn't fully removed":
       - heading "OpenClaw wasn't fully removed" [level=2]
       - button "Close"
-      - paragraph: OpenClaw's uninstall couldn't delete the gateway's logs folder, twice.
+      - paragraph: OpenClaw's uninstall didn't finish.
       - heading "What is left" [level=3]
       - term: The gateway's service
-      - definition: Removed
-      - term: The service's file
-      - definition: In the Trash
+      - definition: Still there
       - term: The .openclaw-clawtrate folder
       - definition: Still there
       - term: The program

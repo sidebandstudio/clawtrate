@@ -1,7 +1,8 @@
 // Remove OpenClaw… (docs/parity.md F-514) in the fixture mode: Settings › Gateway's row for the
 // OpenClaw Clawtrate set up on this Mac, the sheet that asks first, with and without keeping the
-// data, its steps, a failure with Try again, refusals, an earlier removal that stopped part way,
-// a profile folder it couldn't delete, a gateway it couldn't forget, and what is left afterwards. The fixture's host plays the removal
+// data, its steps, a failure with Try again, refusals, an earlier removal that stopped part way
+// and finishing it without Keep, a profile folder it couldn't delete, a gateway it couldn't
+// forget, and what is left afterwards. The fixture's host plays the removal
 // (`removal.ts` in the fixture). Dark, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
@@ -182,6 +183,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`remove-openclaw-unfinished-${size.name}.png`);
+    });
+
+    test("F-514: an earlier removal that stopped after the program went, taken up without Keep, deletes the data and says so", async ({
+      page,
+    }) => {
+      const dialog = await sheet(page, "unfinished");
+      await dialog
+        .getByRole("checkbox", { name: "Keep the gateway's settings, bots and conversations" })
+        .uncheck();
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(dialog.getByRole("heading", { name: "OpenClaw was removed" })).toBeVisible();
+      await expect(dialog.getByTestId("remove-openclaw-report")).toContainText(
+        "The .openclaw-clawtrate folderDeleted",
+      );
+      await expect(dialog.getByTestId("remove-openclaw-again")).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-resumed-${size.name}.png`);
     });
 
     test("F-514: a profile folder Clawtrate couldn't delete is named, with what is left and Try again", async ({
