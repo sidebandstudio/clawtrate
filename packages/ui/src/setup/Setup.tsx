@@ -688,7 +688,9 @@ function LookResult({
             </InfoCard>
             <Actions>
               <Primary onClick={onAnother}>Use another computer</Primary>
-              <Quiet onClick={lookAgain}>Look again</Quiet>
+              <button type="button" className="button" data-size="lg" onClick={lookAgain}>
+                Look again
+              </button>
             </Actions>
             <p className="s-links">
               <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
