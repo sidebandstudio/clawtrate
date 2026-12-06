@@ -22,6 +22,7 @@ export const expect = baseExpect.extend({
   ) {
     const failures: string[] = [];
     let pictureFailed = false;
+    failures.push(...(await bareButtons(target, name)));
     try {
       await baseExpect(target).toHaveScreenshot(name, options);
     } catch (error) {
@@ -92,6 +93,77 @@ async function standardBreaks(page: Page): Promise<string[]> {
     }
     return found;
   });
+}
+
+/**
+ * `expect` for a picture whose words are not compared (a scene whose text moves between runs):
+ * the picture and rule 8's check, as `expect`'s `toHaveScreenshot` without its `.aria.yml`.
+ */
+export const pictureOnly = baseExpect.extend({
+  async toHaveScreenshot(
+    target: Page | Locator,
+    name: string,
+    options?: PageAssertionsToHaveScreenshotOptions,
+  ) {
+    const failures = await bareButtons(target, name);
+    try {
+      await baseExpect(target).toHaveScreenshot(name, options);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+    return {
+      pass: failures.length === 0,
+      name: "toHaveScreenshot",
+      message: () => failures.join("\n\n"),
+    };
+  },
+});
+
+/**
+ * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
+ * surface (rule 8 of docs/design/standard.md), each with what is broken. A prefix of the
+ * picture's name.
+ */
+const BARE_BUTTON_SCENES: Record<string, string> = {};
+
+/**
+ * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
+ * fill that differs from the surface under it. Colours are compared as they land: each fill from
+ * the page down to the element is drawn over the one before, so a transparent or half-transparent
+ * fill that lets its surface through counts as that surface, and `color-mix()` and `rgb()` of one
+ * grey are the same.
+ */
+export async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
+  if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
+  const region = "goto" in target ? target.locator("body") : target;
+  const bare = await region.evaluate((root) => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    /** The colour drawn where `element` is: its fill and every ancestor's, over a white page. */
+    const landed = (element: Element) => {
+      const chain: Element[] = [];
+      for (let each: Element | null = element; each; each = each.parentElement) chain.unshift(each);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      for (const each of chain) {
+        context.fillStyle = getComputedStyle(each).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return context.getImageData(0, 0, 1, 1).data.join(",");
+    };
+    const buttons = [root, ...root.querySelectorAll(".button")].filter(
+      (button): button is HTMLElement =>
+        button instanceof HTMLElement &&
+        button.matches(".button:not([data-variant='quiet'])") &&
+        button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    );
+    return buttons
+      .filter((button) => button.parentElement && landed(button) === landed(button.parentElement))
+      .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
+  });
+  return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
 }
 
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a

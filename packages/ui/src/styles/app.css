@@ -133,7 +133,8 @@ textarea {
   padding: 0 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-bubble);
+  /* A button looks like a button at rest: a grey that shows on the page and on a card. */
+  background: color-mix(in srgb, var(--bg-bubble) 84%, var(--text));
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
   text-decoration: none;
@@ -143,7 +144,7 @@ textarea {
 }
 
 .button:hover {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+  background: color-mix(in srgb, var(--bg-bubble) 76%, var(--text));
 }
 
 /* The primary action is neutral and high contrast, never the accent. */
@@ -178,12 +179,15 @@ textarea {
   font-size: var(--text-sm);
 }
 
-/* Disabled keeps readable text: a grey fill and faint text, never opacity. */
+/* Disabled keeps readable text: a lighter grey that still shows on a card, never opacity.
+   It holds under the pointer too, over any variant's hover. */
 .button:disabled,
 .button[aria-disabled="true"],
-.button[data-variant="primary"]:disabled {
-  background: var(--bg-bubble);
-  color: var(--text-faint);
+.button[data-variant="primary"]:disabled,
+.button:disabled:hover,
+.button[aria-disabled="true"]:hover {
+  background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
+  color: var(--text-muted);
   cursor: default;
 }
 
@@ -1477,15 +1481,18 @@ button.thread-link:hover {
   padding-right: 13px;
 }
 
+/* Ordinary buttons (`.button`, its fill, hover and disabled), at the strip's own size: as a
+   button it would also be a flex box with its own colour, so those stay the strip's. */
 .status-strip button {
   position: relative;
+  display: inline-block;
   flex: none;
   height: 26px;
   padding: 0 11px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-bubble);
   font-size: var(--text-sm);
+  color: inherit;
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
@@ -3269,18 +3276,6 @@ button.thread-link:hover {
   padding: 0 16px;
   font-size: var(--text-md);
   font-weight: var(--weight-strong);
-}
-
-.settings-card .button:not([data-variant]) {
-  background: color-mix(in srgb, var(--bg-bubble) 88%, var(--text));
-}
-
-.settings-card .button:not([data-variant]):hover {
-  background: color-mix(in srgb, var(--bg-bubble) 80%, var(--text));
-}
-
-.settings-card .button:not([data-variant]):disabled {
-  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
 }
 
 /* A connected service's row: its mark, its name and line, its state, and "Open ›", the line kept
