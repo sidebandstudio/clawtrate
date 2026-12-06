@@ -22,6 +22,7 @@ import {
   startedTaskSince,
   tailHoldsRow,
 } from "./mapping.ts";
+import { SESSION_NOTICE_PREVIEW } from "./session-notices.ts";
 import { MAX_SKILL_CHANGES, reviewNotes, reviewWrote, skillNoteOf } from "./skill-notes.ts";
 import type { ClawtrateState, QuietTail, Task } from "./types.ts";
 import { updateNoticeScope } from "./update-notice.ts";
@@ -108,7 +109,9 @@ export class QuietTailReads {
       if (task.preview === null || task.updatedAt === null) continue;
       if (best && (best.updatedAt ?? 0) >= task.updatedAt) continue;
       const shaped =
-        task.preview.startsWith(NOTE_PREVIEW_START) || (followed && task.key === scope.mainKey);
+        task.preview.startsWith(NOTE_PREVIEW_START) ||
+        SESSION_NOTICE_PREVIEW.test(task.preview) ||
+        (followed && task.key === scope.mainKey);
       if (!shaped || tailHoldsRow(task, state.quietTails?.[task.key], gatewayId)) continue;
       if (!this.ctx.hasRead(gatewayId, task.key)) continue;
       // A history read after the list held this row already says.

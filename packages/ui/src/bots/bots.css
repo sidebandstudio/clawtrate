@@ -857,10 +857,12 @@ button.b-choice:hover {
 /* Sign-in stages ------------------------------------------------------------------ */
 
 /* new: the code a person types on the provider's page. Large, in mono, on an inset. */
+/* The code at the left of its block, its copy button at the block's right end (inside a card,
+   everything is left-aligned). */
 .b-code {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 4px 0 0;
   padding: 14px 10px 14px 18px;
@@ -1005,6 +1007,36 @@ button.b-choice:hover {
 .b-card-steps > li > p:first-child {
   font-weight: var(--weight-strong);
   color: var(--text);
+}
+
+/* What a step asks, under its title: ordinary text, since the step is the next thing to do. */
+.b-card-steps .b-step-line {
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text);
+}
+
+/* A step's title with its one action at the row's right end; or a field's label as its title. */
+.b-card-steps .b-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  grid-row: 1;
+}
+
+.b-card-steps .b-step-head > p,
+.b-card-steps > li > .b-step-title {
+  min-width: 0;
+  margin: 0;
+  padding-top: 2px;
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.b-card-steps > li > .b-step-title {
+  grid-row: 1;
 }
 
 .b-card-steps > li[data-done]::before {
@@ -1779,6 +1811,73 @@ button.b-open > .icon {
 
 .b-copy-lead {
   margin: 8px 0 0;
+}
+
+/* First setup's starter bots (#1879): the box, a small creature, the name over its line, and,
+   once Create is pressed, the starter's progress at the end of its row. */
+.b-starters .b-copy-checks > li > .b-starter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.b-starters .b-copy-checks > li:first-child > .b-starter {
+  margin-top: 0;
+}
+
+.b-starter input {
+  margin: 0;
+}
+
+.b-starter-pic {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.b-starter-pic svg {
+  width: 100%;
+  height: 100%;
+}
+
+.b-starter-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-starter-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.b-starter-state[data-tone="ok"] {
+  color: var(--text);
+}
+
+.b-starter-state[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.b-starter-state svg {
+  width: 14px;
+  height: 14px;
+}
+
+.b-starter-failed {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 6px 0 0 42px;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 
 .b-copy-rows {
@@ -2894,6 +2993,12 @@ pre.instructions-text {
 .b-hint.b-team {
   text-align: center;
   text-wrap: balance;
+}
+
+/* Settings → Accounts → Your Claude plan (#1657): its intro reads as every other grey line,
+   from the left. */
+.b-plan-page > .b-lead {
+  text-align: left;
 }
 
 .b-hint.b-team[data-in-card] {

@@ -30,12 +30,13 @@ import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts"
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
-import { PictureSaveRefused } from "./accounts-engine.ts";
+import { PictureSaveRefused, type CreatedBot } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
 import type {
   ClaudeCodeCheck,
   ClaudeCodeMade,
   ClaudeCodeMove,
+  ClaudeCodeSetUpState,
   ClaudeCodeSignInEnd,
   ClaudeCodeUndo,
 } from "./claude-code.ts";
@@ -94,7 +95,6 @@ import type {
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
-import type { MissingStep } from "./accounts.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type InstallAction,
@@ -135,7 +135,7 @@ import {
   type MessageSearch,
   type RoutineSearch,
 } from "./search.ts";
-import type { MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
 import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
@@ -301,7 +301,7 @@ export type BridgeCommand =
    * What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070).
    * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
    */
-  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
+  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@"; query?: string }
   /**
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
    * the connected gateway whose titles carry no credential the client holds.
@@ -549,6 +549,14 @@ export type BridgeCommand =
   /** Cancel of that sign-in: the host ends what it started. Nothing anywhere else. */
   | { type: "cancelClaudeCodeSignIn"; stamp: GatewayStamp }
   /**
+   * Set up: the host fetches Anthropic's installer and starts it under its lock, where its own
+   * check has just found no Claude Code. Only the stamp crosses. Answered only by the desktop host,
+   * for a gateway on its own Mac; every other host refuses it.
+   */
+  | { type: "setUpClaudeCode"; stamp: GatewayStamp }
+  /** What the card shows of Set up. `none`, not available, from every other host. */
+  | { type: "claudeCodeSetUp" }
+  /**
    * Read one provider's full list for "View more" (bots.md section 9). The answer is this
    * command's result, kept nowhere.
    */
@@ -600,7 +608,11 @@ export type BridgeCommand =
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
     }
-  | { type: "dismissBotCreation" }
+  /**
+   * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
+   * whose record may have landed after the caller's answer.
+   */
+  | { type: "dismissBotCreation"; failedOnly?: true }
   /**
    * New bot's first message, in the new bot's open main conversation: sent only while the host
    * still has the gateway and target `stamp` names, and the connection may write.
@@ -1131,6 +1143,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
   cancelClaudeCodeSignIn: void;
+  setUpClaudeCode: { started: boolean };
+  claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
@@ -1144,14 +1158,14 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   saveApiKey: { profileId: string | null };
   setAccountLabel: void;
   disconnectAccount: void;
-  createBot: { botId: string; missing: MissingStep[] };
+  createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string };
   undoNewBot: void;
   dismissNewBot: void;
   readBotJob: { job: string | null; stamp: GatewayStamp };
   setBotJob: { job: string };
-  finishBot: { botId: string; missing: MissingStep[] };
+  finishBot: CreatedBot;
   changeBotAccount: void;
   setBotModel: void;
   removeBotFallbacks: void;
@@ -2126,7 +2140,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     // The stamp alone: nothing the page sends names a program, an argument or a variable.
     case "signInClaudeCode":
     case "cancelClaudeCodeSignIn":
+    case "setUpClaudeCode":
       return { type: command.type, stamp: gatewayStampOf(command.stamp) };
+    case "claudeCodeSetUp":
+      return { type: "claudeCodeSetUp" };
     case "createClaudeCodeBot":
       return {
         type: "createClaudeCodeBot",
@@ -2143,8 +2160,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "refreshAccounts":
     case "findAccounts":
     case "recheckSignIn":
-    case "dismissBotCreation":
       return { type: command.type };
+    case "dismissBotCreation":
+      return command.failedOnly === true
+        ? { type: "dismissBotCreation", failedOnly: true }
+        : { type: "dismissBotCreation" };
     case "loadModelCatalog":
       return { type: "loadModelCatalog", provider: providerId(command.provider) };
     case "refreshModels":
@@ -2645,13 +2665,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setShowGatewayBot":
       if (typeof command.on !== "boolean") throw new Error("invalid gateway bot setting");
       return { type: "setShowGatewayBot", on: command.on };
-    case "readComposerMenu":
+    case "readComposerMenu": {
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
+      const query =
+        command.query === undefined
+          ? undefined
+          : shortText(command.query, MAX_MENU_QUERY_CHARS, "query");
       return {
         type: "readComposerMenu",
         key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
         trigger: command.trigger,
+        ...(query !== undefined ? { query } : {}),
       };
+    }
     case "linkTasks":
       if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
         throw new Error("invalid task list");
@@ -3677,9 +3703,12 @@ class ViewerSession implements BridgeSession {
       case "undoClaudeCode":
       case "createClaudeCodeBot":
       case "signInClaudeCode":
+      case "setUpClaudeCode":
         throw new Error(CLAUDE_CODE_ELSEWHERE);
       case "cancelClaudeCodeSignIn":
         return;
+      case "claudeCodeSetUp":
+        return { phase: "none", available: false } satisfies ClaudeCodeSetUpState;
       case "claudeCodeMoves":
         return [];
       case "findAccounts":
@@ -3739,7 +3768,7 @@ class ViewerSession implements BridgeSession {
       case "setBotJob":
         return client.setBotJob(command.botId, command.job, command.stamp, command.expected);
       case "dismissBotCreation":
-        return client.dismissBotCreation();
+        return client.dismissBotCreation(command.failedOnly);
       case "finishBot":
         return client.finishBot(command.botId, command.stamp, command.account);
       case "changeBotAccount":
@@ -3987,6 +4016,7 @@ class ViewerSession implements BridgeSession {
         return client.readComposerMenu(
           command.key === null ? null : this.mine(command.key),
           command.trigger,
+          command.query,
         );
       case "attachLibrarySkill":
         return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);

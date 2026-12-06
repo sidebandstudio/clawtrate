@@ -10,10 +10,10 @@
     - button "Gateway"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
-  - region "Use an existing sign-in":
+  - region "Your Claude plan":
     - button "Close settings"
     - button "Back to accounts"
-    - heading "Use an existing sign-in" [level=3]
+    - heading "Your Claude plan" [level=3]
     - paragraph: A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.
     - status:
       - paragraph: Sign-in didn't finish.

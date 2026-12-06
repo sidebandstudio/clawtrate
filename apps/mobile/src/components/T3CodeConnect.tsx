@@ -19,7 +19,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import {
   T3_ADDRESS_WORDS,
   T3_STATE_WORDS,
@@ -288,13 +288,16 @@ export function T3CodeConnect({
     }
   }
 
-  const status = isConnecting
-    ? "Connecting…"
-    : failed
-      ? "Couldn't read"
-      : shown
-        ? T3_STATE_WORDS[shown]
-        : "Reading…";
+  const status =
+    shown === "approving"
+      ? T3_STATE_WORDS.approving
+      : isConnecting
+        ? "Connecting…"
+        : failed
+          ? "Couldn't read"
+          : shown
+            ? T3_STATE_WORDS[shown]
+            : "Reading…";
   const shortStatus =
     shown === "needs-update"
       ? "Update needed"
@@ -327,6 +330,8 @@ export function T3CodeConnect({
         onPress={() => (action ? act() : setShowStatus(true))}
         disabled={disabled || busy !== null || isConnecting}
         busy={busy !== null || isConnecting}
+        navigates={shown !== "approving"}
+        wrapValue={shown === "approving"}
       />
       <Modal
         visible={setup || openSheet !== null}
@@ -335,12 +340,12 @@ export function T3CodeConnect({
         onRequestClose={openSheet ? cancel : closeSetup}
       >
         {openSheet ? (
-          <SafeAreaView
+          <ScreenFrame
             testID="t3-code-approval"
-            edges={["bottom", "left", "right"]}
+            top={false}
             style={{ flex: 1, backgroundColor: c.bg }}
           >
-            <View
+            <ClockRow
               style={{
                 flexDirection: "row",
                 flexWrap: "wrap",
@@ -361,7 +366,7 @@ export function T3CodeConnect({
                 style={{ minHeight: 44 }}
                 onPress={cancel}
               />
-            </View>
+            </ClockRow>
             {browserFailed ? (
               <Txt accessibilityRole="alert" style={{ padding: S["space-3"] }}>
                 Couldn't open the approval page.
@@ -387,14 +392,11 @@ export function T3CodeConnect({
                 onLoadFailed={() => setBrowserFailed(true)}
               />
             )}
-          </SafeAreaView>
+          </ScreenFrame>
         ) : (
           setup && (
-            <SafeAreaView
-              edges={["bottom", "left", "right"]}
-              style={{ flex: 1, backgroundColor: c.bg }}
-            >
-              <View
+            <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+              <ClockRow
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
@@ -412,7 +414,7 @@ export function T3CodeConnect({
                 >
                   <CloseIcon color={c.text} />
                 </RoundButton>
-              </View>
+              </ClockRow>
               <ScrollView
                 keyboardShouldPersistTaps="handled"
                 automaticallyAdjustKeyboardInsets
@@ -475,7 +477,7 @@ export function T3CodeConnect({
                   </Txt>
                 )}
               </ScrollView>
-            </SafeAreaView>
+            </ScreenFrame>
           )
         )}
       </Modal>

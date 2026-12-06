@@ -3,7 +3,7 @@
 // the instance's own block (tools/dev-gateway/src/t3-code-http.ts). The preview host names only
 // that stand-in as T3 Code's address, so nothing here reaches T3 Code's own port.
 //
-// On OpenClaw 2026.12.1 and later: the person presses Connect T3 Code, the page asks to open the
+// On OpenClaw 2026.12.1 and later: the person presses Open browser, the page asks to open the
 // gateway's sign-in link (the test approves on the stand-in's page itself, as the person's browser
 // would), the app shows Connected, the server is switched off again with nothing else written, and
 // the sign-in is kept; Disconnect takes out exactly that entry. On an earlier gateway (the pin): the
@@ -249,12 +249,12 @@ test("F-482 F-487: one press connects T3 Code, switched off again with the sign-
     return;
   }
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
-  await part.getByRole("button", { name: "Connect T3 Code" }).click();
+  await part.getByRole("button", { name: "Open browser" }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you", {
     timeout: 30_000,
   });
-  await expect(part.getByTestId("t3-window")).toHaveText(
-    "Choose Full access in T3 Code, then approve.",
+  await expect(part.getByTestId("t3-step-two")).toHaveText(
+    "Choose Full access in T3 Code, then approve",
   );
   expect(await t3Entry()).toMatchObject({ enabled: true, url: standIn });
   const [link] = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
@@ -346,8 +346,7 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
     await page.keyboard.press("Escape");
     return;
   }
-  const LINE =
-    "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.";
+  const LINE = "The gateway couldn't start the sign-in at this address.";
   const nobody = `http://127.0.0.1:${gatewayPort + 6}/mcp`;
   await expect(fetchOwn(nobody)).rejects.toThrow();
   // An address that answers, but not as an MCP sign-in server: every request seen, each a 404.
@@ -366,25 +365,25 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
   ];
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
-  const field = part.getByRole("textbox", {
-    name: "Address of T3 Code on the gateway's computer",
-  });
+  const field = part.getByRole("textbox", { name: "T3 Code's address" });
   try {
     for (const [index, address] of addresses.entries()) {
       // The first press carries its address as the card's own would; after it the field is there.
       if (index === 0) await hostCommand({ type: "connectT3Code", address }, true);
       else {
         await field.fill(address);
-        await part.getByRole("button", { name: "Connect T3 Code" }).click();
+        await part.getByRole("button", { name: "Open browser" }).click();
       }
       // This press's entry, switched off again, before anything shown is read as its answer.
       await expect
         .poll(t3Entry, { timeout: 30_000 })
         .toMatchObject({ enabled: false, url: address });
-      await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeEnabled();
+      await expect(part.getByRole("button", { name: "Open browser" })).toBeEnabled();
       await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
       await expect(part.locator(".t3-line")).toHaveText(LINE);
-      await expect(field).toHaveValue(address);
+      // What the person typed stays as typed; an address only tried shows as T3 Code's page, the
+      // `/mcp` a press goes to left out.
+      await expect(field).toHaveValue(index === 0 ? address.replace(/\/mcp$/, "") : address);
       await expect(part).not.toContainText("MCP sign-in");
     }
   } finally {
@@ -406,7 +405,7 @@ test("F-482: a T3 Code server entry Clawtrate didn't write, one of exactly its s
   await expect(part.getByTestId("t3-url")).toHaveText(standIn);
   await expect(
     part.getByRole("button", {
-      name: /^(Connect T3 Code|Connect again|Disconnect|Turn off)$/,
+      name: /^(Open browser|Connect again|Disconnect|Turn off)$/,
     }),
   ).toHaveCount(0);
   expect(await t3Entry()).toEqual(ENTRY());

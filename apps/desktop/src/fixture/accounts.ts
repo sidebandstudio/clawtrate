@@ -8,7 +8,7 @@
 //   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
 //                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
-//        |configured|unavailable|elsewhere
+//        |configured|unavailable|elsewhere|waiting
 //                             the open bot's binding and evidence
 //   signin=<stage>            where a sign-in that starts goes: waiting (default),
 //                             failed, expired, cancelled, ended, busy, unconfirmed, saving,
@@ -123,6 +123,12 @@ export type AccountParams = {
   saved: boolean;
   kept: boolean;
   create: string | null;
+  /**
+   * One starter bot's Create (#1879), as `<how>:<name>`: `hold` never answers, `fail` is refused
+   * by the gateway, `partial` makes it without its first task. Every other bot is made as
+   * `create` says.
+   */
+  starter: string | null;
   /** Every bot's job as Settings reads it (#1444); none when absent. */
   job: string | null;
   /** Every bot has no job, as one made before #1444 has none. */
@@ -233,6 +239,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     saved: params.get("saved") === "1",
     kept: params.get("kept") === "1",
     create: params.get("create"),
+    starter: params.get("starter"),
     job: params.get("job"),
     nojob: params.get("nojob") === "1",
     newbot: params.get("newbot"),
@@ -348,6 +355,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   saved: false,
   kept: false,
   create: null,
+  starter: null,
   job: null,
   nojob: false,
   newbot: null,
@@ -1235,6 +1243,17 @@ function withLock(state: AccountsState, params: AccountParams, now: number): Acc
           lastMatchAt: now - 9 * MINUTE,
         }),
       });
+    case "waiting":
+      return patch({
+        primary: null,
+        account: null,
+        provider: null,
+        model: null,
+        mode: "waiting",
+        fallbacks: null,
+        order: null,
+        evidence: evidence({ status: "none", checkedAt: at }),
+      });
     case "gateway":
       return patch({
         primary: "openai/gpt-5.5",
@@ -1917,6 +1936,28 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       const name = command.name.trim() || "New bot";
+      const starter = params.starter?.endsWith(`:${name}`)
+        ? params.starter.slice(0, -name.length - 1)
+        : null;
+      if (starter === "hold" || starter === "fail") {
+        put((a) => ({
+          ...a,
+          creation: {
+            name,
+            status: starter === "hold" ? "creating" : "failed",
+            slow: false,
+            botId: null,
+            error: starter === "fail" ? "The gateway didn't answer in time." : null,
+            missing: [],
+            uncertain: false,
+          },
+        }));
+        return starter === "hold"
+          ? new Promise(() => {})
+          : new Promise((_, reject) =>
+              later(500, () => reject(new Error("The gateway didn't answer in time."))),
+            );
+      }
       const check =
         (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
         (params.create === "account-unusable" || params.create === "account-unchecked")
@@ -2018,16 +2059,20 @@ export function accountCommand(
               .replace(/[^a-z0-9]+/g, "-")
               .replace(/^-|-$/g, "") || "new-bot";
           const ref = `${command.provider}/${command.model}${command.account ? `@${command.account}` : ""}`;
-          const missing: MissingStep[] =
-            params.create === "partial"
-              ? ["task"]
-              : params.create === "partial-identity"
-                ? ["identity"]
-                : // create=account-model: a gateway without the probe, whose catalogue read for
-                  // the new conversation didn't complete; Finish checks it again.
-                  params.create === "account-model"
-                  ? ["account-model"]
-                  : [];
+          // create=partial-first: only first setup's bot, which asks for the account check.
+          const partly =
+            params.create === "partial" ||
+            starter === "partial" ||
+            (params.create === "partial-first" && command.verifyAccountModel === true);
+          const missing: MissingStep[] = partly
+            ? ["task"]
+            : params.create === "partial-identity"
+              ? ["identity"]
+              : // create=account-model: a gateway without the probe, whose catalogue read for
+                // the new conversation didn't complete; Finish checks it again.
+                params.create === "account-model"
+                ? ["account-model"]
+                : [];
           const state = get();
           set({
             ...state,
@@ -2054,12 +2099,11 @@ export function accountCommand(
                 status: missing.length > 0 ? "partial" : "created",
                 slow: false,
                 botId: id,
-                error:
-                  params.create === "partial"
-                    ? `${name} was created, but its first task was not made: the gateway did not answer.`
-                    : params.create === "partial-identity"
-                      ? `${name} was created, but OpenClaw's first-run questions were not turned off: the gateway did not answer.`
-                      : null,
+                error: partly
+                  ? `${name} was created, but its first task was not made: the gateway did not answer.`
+                  : params.create === "partial-identity"
+                    ? `${name} was created, but OpenClaw's first-run questions were not turned off: the gateway did not answer.`
+                    : null,
                 missing,
                 uncertain: false,
               },

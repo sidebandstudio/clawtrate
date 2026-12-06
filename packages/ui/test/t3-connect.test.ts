@@ -1,7 +1,13 @@
 // T3 Code in Settings › Gateway: the words an address and a write are refused with, and the part's
 // state in a few words (docs/design/bots.md section 16).
 import { describe, expect, it } from "vitest";
-import { T3_ADDRESS_WORDS, T3_STATE_WORDS, t3Refusal, t3Shown } from "../src/bots/t3-code-words.ts";
+import {
+  T3_ADDRESS_WORDS,
+  T3_DESKTOP_ADDRESS_WORDS,
+  T3_STATE_WORDS,
+  t3Refusal,
+  t3Shown,
+} from "../src/bots/t3-code-words.ts";
 
 describe("T3 Code in Settings", () => {
   it("F-482: an address is refused in a person's words", () => {
@@ -13,6 +19,17 @@ describe("T3 Code in Settings", () => {
       "not-secure": "Use an https address, or http on the gateway's own machine.",
       "not-plain": "Use the address alone, with no name, password, ? or #.",
     });
+  });
+
+  it("F-482: the desktop asks for T3 Code's address, not its MCP URL; the phone's words stay", () => {
+    expect(T3_DESKTOP_ADDRESS_WORDS).toEqual({
+      ...T3_ADDRESS_WORDS,
+      empty: "Enter T3 Code's address.",
+    });
+    expect(t3Refusal({ status: "refused", reason: "address" }, T3_DESKTOP_ADDRESS_WORDS)).toBe(
+      "Enter T3 Code's address.",
+    );
+    expect(t3Refusal({ status: "refused", reason: "address" })).toBe("Enter T3 Code's MCP URL.");
   });
 
   it("F-482: a write that can't go ahead says why, and that nothing changed", () => {
@@ -48,7 +65,7 @@ describe("T3 Code in Settings", () => {
   };
   const NOW = 100 * 24 * 60 * 60_000;
 
-  it("says on for every bot whenever the gateway has the server on, whoever switched it on", () => {
+  it("says when the gateway has the server on for the current sign-in", () => {
     for (const entry of ["ours", "theirs"] as const)
       for (const approving of [false, true])
         for (const ended of [null, "not-completed", "unreachable"] as const)
@@ -58,8 +75,8 @@ describe("T3 Code in Settings", () => {
               true,
             );
           }
-    expect(T3_STATE_WORDS.on).toBe("On for every bot");
-    expect(T3_STATE_WORDS.approving).toBe("Open to every bot only while you sign in");
+    expect(T3_STATE_WORDS.on).toBe("On");
+    expect(T3_STATE_WORDS.approving).toBe("T3 Code is on at this gateway for the sign-in");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
@@ -78,8 +95,8 @@ describe("T3 Code in Settings", () => {
     expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
     expect(T3_STATE_WORDS).toEqual({
       "not-connected": "Not connected",
-      approving: "Open to every bot only while you sign in",
-      on: "On for every bot",
+      approving: "T3 Code is on at this gateway for the sign-in",
+      on: "On",
       connected: "Connected",
       expired: "Sign-in expired",
       "not-completed": "Sign-in wasn't completed",

@@ -1,0 +1,34 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Pull four frames from the clip and tell me where the cut is.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: The cut is between the second and third frame.
+    - group: Looked at 4 pictures
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Make a title card for it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here is the title card, in the clip's colours.
+    - figure:
+      - button "A picture the bot handed over":
+        - img "A picture the bot handed over"
+      - button "More"
+      - status
+    - group: Looked at 1 picture
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- status
