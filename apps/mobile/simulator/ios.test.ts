@@ -10058,6 +10058,163 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-684: iPhone first-run choices and empty panes make it clear what to do next", async () => {
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const phone = duo ? "folded" : "iphone";
+    const take = async (name: string, check?: (posture: "upright" | "wide") => Promise<void>) => {
+      if (pictures) await shoot(`${name}-${phone}`, "dark");
+      if (!canUnfold || (!pictures && !check)) return;
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await pause(1200);
+          if (pictures) await shoot(`${name}-${posture}`, "dark");
+          await check?.(posture);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    };
+    const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
+      await steps(`first-run-${name}`, flow);
+      await take(name, check);
+    };
+    const centerSettings =
+      (...labels: RegExp[]) =>
+      async (posture: "upright" | "wide") => {
+        if (posture !== "wide" || !duoTouchTool) return;
+        const { screen, entries } = await waitForDuoLabels(...labels);
+        const start = Math.min(...entries.map(({ frame }) => frame.x));
+        const end = Math.max(...entries.map(({ frame }) => frame.x + frame.width));
+        expect(Math.abs(start + end - screen.width)).toBeLessThanOrEqual(2);
+      };
+    const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
+    const welcome = { id: "welcome" };
+    const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
+    try {
+      launch({ fresh: true, devGateway: gateway });
+      if (canUnfold) await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      await open("welcome", [waitFor(welcome), see(footer), see({ id: "try-sample-bots" })]);
+      await open("sample-home", [
+        tap({ id: "try-sample-bots" }),
+        waitFor({ id: "home" }),
+        see(lit("Sample bots. Nothing here is real.")),
+      ]);
+      if (pictures) {
+        try {
+          if (canUnfold) await duoPosture("upright");
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+          await pause(1200);
+          await shoot(`home-${canUnfold ? "upright" : phone}`, "light");
+        } finally {
+          simctlOnce(["ui", env.device, "appearance", "dark"]);
+          if (canUnfold) await duoPosture("folded");
+        }
+      }
+      await open(
+        "settings-sample",
+        [
+          ...openSettings,
+          see({ id: "gateway-details-open", text: "Sample bots" }),
+          see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
+        ],
+        centerSettings(/^Connect your gateway$/),
+      );
+      await open("paste-code", [
+        tap({ id: "settings-leave-sample-bots" }),
+        waitFor(welcome),
+        tap({ id: "paste-setup-code" }),
+        waitFor({ id: "setup-code-field" }),
+        see({ id: "setup-code-back", text: "Back" }),
+      ]);
+
+      const front = await protectedFront(Number(new URL(env.gateway).port));
+      onTestFinished(() => front.close());
+      await steps("first-run-pair", [
+        tap({ id: "setup-code-back" }),
+        waitFor(welcome),
+        tap({ id: "connect-a-gateway" }),
+        ...typeAddress(front.url, env.token),
+        waitFor({ id: "pairing" }, 90_000),
+      ]);
+      await until("the app's pairing request", async () =>
+        (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
+      );
+      devGateway("approve");
+      await open("home-idle", [waitFor({ id: "home" }, 120_000)], async () => {
+        if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
+      });
+      await open("search", [
+        tap({ id: "search-button" }),
+        waitFor({ id: "search-field" }),
+        { pressKey: "Enter" },
+        see(lit("Search bots, tasks, links and messages.")),
+      ]);
+      await open(
+        "settings",
+        [
+          tap({ id: "search-cancel" }),
+          ...openSettings,
+          see({ id: "gateway-details-open", text: ".+, Connected" }),
+          see({ id: "disconnect", text: "Disconnect" }),
+          see({ id: "forget", text: "Use another gateway" }),
+        ],
+        centerSettings(/^Disconnect$/, /^Use another gateway$/),
+      );
+      await open("add-gateway", [
+        ...gatewayDetails,
+        tap({ id: "gateways-open" }),
+        waitFor({ id: "gateways" }),
+        tap({ id: "add-gateway" }),
+        waitFor({ id: "add-gateway-choices" }),
+        see(footer),
+      ]);
+
+      const { key, title } = await gatewayTask(
+        "pip",
+        "Check the spare batteries and label every cable before packing the field notebook",
+      );
+      onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+      await inject(key, "The backup finished at noon.");
+      const timedTask = new RegExp(`^${lit(title)}.*\\d{1,2}:\\d{2}\\s*[AP]M`);
+      await open(
+        "bot-tasks",
+        [
+          tap({ id: "add-gateway-back" }),
+          waitFor({ id: "gateways" }),
+          tap({ id: "gateways-back" }),
+          waitFor({ id: "home" }, 120_000),
+          ...openBotTasks("pip"),
+          waitFor({ id: "task-time-" + lit(key) }),
+        ],
+        async () => {
+          if (duoTouchTool) await waitForDuoLabels(timedTask, idleChat);
+        },
+      );
+      await open(
+        "new-task",
+        [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
+        async () => {
+          if (duoTouchTool) await waitForDuoLabels(timedTask);
+        },
+      );
+      await open("routines", [
+        tap({ id: "back" }),
+        waitFor({ id: "bot-tasks-pip" }),
+        tap({ id: "bot-routines" }),
+        waitFor({ id: "routines-screen" }),
+        see(lit("No routines yet")),
+        see(
+          lit("A routine runs one of your bots on a schedule: a morning summary, a weekly check."),
+        ),
+      ]);
+    } finally {
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+    }
+  });
+
   it(
     "F-678: iPhone frames center search and keep scroll bodies clear of the status items",
     // Every framed screen in turn, and on the Duo each posture, share this deadline.
@@ -10065,32 +10222,23 @@ describe("the iOS app", () => {
     async () => {
       const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
       const pictures = await shoot();
-      const take = async (name: string, check?: (posture: "upright" | "wide") => Promise<void>) => {
-        if (pictures) await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
-        if (!canUnfold || (!pictures && !check)) return;
+      const take = async (name: string) => {
+        if (!pictures) return;
+        await shoot(`frame-${name}-${duo ? "folded" : "iphone"}`, "dark");
+        if (!canUnfold) return;
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
             await pause(1200);
-            await check?.(posture);
-            if (pictures) await shoot(`${name}-${posture}`, "dark");
+            await shoot(`frame-${name}-${posture}`, "dark");
           }
         } finally {
           await duoPosture("folded");
         }
       };
-      const open = async (name: string, flow: Step[], check?: Parameters<typeof take>[1]) => {
+      const open = async (name: string, flow: Step[]) => {
         await steps(`frame-${name}`, flow);
-        await take(name, check);
-      };
-      const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
-      const centerSettings = async (posture: "upright" | "wide") => {
-        if (posture !== "wide") return;
-        const actions = (await layout()).get("settings-gateway-actions")?.[0];
-        const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1);
-        expect(actions).toBeDefined();
-        expect(shape).toBeDefined();
-        expect(Math.abs(actions!.x1 + actions!.x2 - shape!.width)).toBeLessThanOrEqual(2);
+        await take(name);
       };
       const viewport = async (id: string, frameId: string, contentId?: string, gutter = 0) => {
         const boxes = await layout();
@@ -10169,7 +10317,7 @@ describe("the iOS app", () => {
       try {
         launch({ fresh: true, devGateway: gateway });
         const welcome = { id: "welcome" };
-        await steps("frame-welcome", [waitFor(welcome), see(footer)]);
+        await steps("frame-welcome", [waitFor(welcome)]);
         if (
           canUnfold &&
           !displays().some((d) => d.id === 1 && d.active && d.on && d.rotation === "rot0")
@@ -10177,39 +10325,9 @@ describe("the iOS app", () => {
           await duoPosture("folded");
         if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
         await take("welcome");
-        await open("sample-home", [
-          tap({ id: "try-sample-bots" }),
-          waitFor({ id: "home" }),
-          see(lit("Sample bots. Nothing here is real.")),
-        ]);
-        if (pictures) {
-          try {
-            if (canUnfold) await duoPosture("upright");
-            simctlOnce(["ui", env.device, "appearance", "light"]);
-            await pause(1200);
-            await shoot(`home-${duo ? "upright" : "iphone"}`, "light");
-          } finally {
-            simctlOnce(["ui", env.device, "appearance", "dark"]);
-            if (canUnfold) await duoPosture("folded");
-          }
-        }
-        await open(
-          "settings-sample",
-          [
-            ...openSettings,
-            see({ id: "gateway-details-open", text: "Sample bots" }),
-            see({ id: "settings-leave-sample-bots", text: "Connect your gateway" }),
-          ],
-          centerSettings,
-        );
-        await steps("frame-sample-back", [
-          tap({ id: "settings-leave-sample-bots" }),
-          waitFor(welcome),
-        ]);
         await open("paste-code", [
           tap({ id: "paste-setup-code" }),
           waitFor({ id: "setup-code-field" }),
-          see({ id: "setup-code-back", text: "Back" }),
         ]);
         await open("address", [
           tap({ id: "setup-code-back" }),
@@ -10227,18 +10345,11 @@ describe("the iOS app", () => {
           (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
         );
         devGateway("approve");
-        await steps("frame-paired-home", [waitFor({ id: "home" }, 120_000)]);
-        await take("home-idle", async () => {
-          await steps("frame-idle-chat", [
-            see(lit("No chat open")),
-            see(lit("Choose a bot or a task and its chat opens here.")),
-          ]);
-        });
         await steps("frame-search", [
+          waitFor({ id: "home" }, 120_000),
           tap({ id: "search-button" }),
           waitFor({ id: "search-field" }),
           { pressKey: "Enter" },
-          see(lit("Search bots, tasks, links and messages.")),
         ]);
         const boxes = await layout();
         const body = boxes.get("search-results")?.[0];
@@ -10256,28 +10367,16 @@ describe("the iOS app", () => {
         }
         await take("search");
 
-        const { key } = await gatewayTask(
-          "pip",
-          "Check the spare batteries and label every cable before packing the field notebook",
-        );
+        const { key } = await gatewayTask("pip", "Screen frame check");
         const answer = "The backup finished at noon.";
         await inject(key, [answer, ...Array(4).fill(passage)].join("\n\n"));
         const task = { id: `task-${lit(key)}` };
         onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
         // Also capture the other screens that use the frame when pictures were requested.
-        await open(
-          "settings",
-          [
-            tap({ id: "search-cancel" }),
-            ...openSettings,
-            see({ id: "gateway-details-open", text: ".+, Connected" }),
-            see({ id: "disconnect", text: "Disconnect" }),
-            see({ id: "forget", text: "Use another gateway" }),
-          ],
-          centerSettings,
-        );
         if (pictures) {
           await open("t3-code", [
+            tap({ id: "search-cancel" }),
+            ...openSettings,
             scrollTo({ id: "t3-code-row" }, "DOWN", SETTINGS_SCROLL_MS),
             waitFor({ id: "t3-code-status", text: lit("T3 Code, Update needed") }),
             tap({ id: "t3-code-status" }),
@@ -10312,7 +10411,6 @@ describe("the iOS app", () => {
             waitFor({ id: "gateways" }),
             tap({ id: "add-gateway" }),
             waitFor({ id: "add-gateway-choices" }),
-            see(footer),
           ]);
           await steps("frame-return-home", [
             tap({ id: "add-gateway-back" }),
@@ -10323,8 +10421,8 @@ describe("the iOS app", () => {
           await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
           await steps("frame-close-new-bot", [tap({ id: "new-bot-close" })]);
         } else {
-          await steps("frame-close-settings", [
-            tap({ id: "settings-close" }),
+          await steps("frame-close-search", [
+            tap({ id: "search-cancel" }),
             waitFor({ id: "home" }),
           ]);
         }
@@ -10353,23 +10451,12 @@ describe("the iOS app", () => {
           tap(lit("Move to…")),
           waitFor({ id: "section-name" }),
         ]);
-        await open(
-          "bot-tasks",
-          [tap("Cancel"), ...openBotTasks("pip"), waitFor({ id: "bot-tasks-pip" })],
-          async () => {
-            await steps("frame-task-time", [
-              see({ id: `task-time-${lit(key)}` }),
-              see(lit("Choose a bot or a task and its chat opens here.")),
-            ]);
-          },
-        );
-        await open(
-          "new-task",
-          [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
-          async () => {
-            await steps("frame-new-task-time", [see({ id: `pane-task-time-${lit(key)}` })]);
-          },
-        );
+        await open("bot-tasks", [
+          tap("Cancel"),
+          ...openBotTasks("pip"),
+          waitFor({ id: "bot-tasks-pip" }),
+        ]);
+        await open("new-task", [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })]);
         await open("bot-profile", [
           tap({ id: "back" }),
           waitFor({ id: "bot-tasks-pip" }),
@@ -10390,12 +10477,6 @@ describe("the iOS app", () => {
           scrollTo({ id: "bot-routines" }, "DOWN"),
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
-          see(lit("No routines yet")),
-          see(
-            lit(
-              "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
-            ),
-          ),
         ]);
         await open("task-rename", [
           tap({ id: "back" }),
