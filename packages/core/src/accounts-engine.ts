@@ -467,6 +467,8 @@ export class AccountsEngine {
     /** Finish moved the bot to another account: an effort set for the old one is removed. */
     clearEffort?: boolean;
     verifyAccountModel?: boolean;
+    /** The first bot's account check was asked: its result names what the check left it on. */
+    checked?: true;
     intent: BindingIntent;
     /** A picture was chosen in New bot, and the gateway keeps it with the bot. */
     picture: boolean;
@@ -3324,7 +3326,7 @@ export class AccountsEngine {
       botId: null,
       ref,
       effort: input.effort,
-      ...(input.verifyAccountModel ? { verifyAccountModel: true } : {}),
+      ...(input.verifyAccountModel ? { verifyAccountModel: true, checked: true as const } : {}),
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
       ...(job ? { job } : {}),
@@ -3430,27 +3432,36 @@ export class AccountsEngine {
     }
     if (!botId) return failed(new Error("The gateway did not say which bot it made."), true);
     assertCreating();
-    const plan = { ...this.planned, botId };
-    this.planned = plan;
-    const made = await this.complete(
-      ctx,
-      name,
-      botId,
-      [
-        "identity",
-        ...(plan.job ? ["job" as const] : []),
-        "preference",
-        "fallbacks",
-        "listed",
-        "task",
-        ...(plan.verifyAccountModel ? ["account-model" as const] : []),
-      ],
-      mark,
+    this.planned = { ...this.planned, botId };
+    return this.withConfirmed(
+      await this.complete(
+        ctx,
+        name,
+        botId,
+        [
+          "identity",
+          ...(this.planned.job ? ["job" as const] : []),
+          "preference",
+          "fallbacks",
+          "listed",
+          "task",
+          ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
+        ],
+        mark,
+      ),
     );
-    // The check, before the bot was made or after, corrects the plan in place.
-    return input.verifyAccountModel && !made.missing.includes("account-model")
-      ? { ...made, confirmed: { model: plan.ref.model, effort: plan.effort } }
-      : made;
+  }
+
+  /**
+   * `made`, naming what the first bot's account check left it on once that check has passed. The
+   * check (before the bot was made or after) and a Finish on another account correct the plan.
+   */
+  private withConfirmed(made: CreatedBot): CreatedBot {
+    const plan = this.planned;
+    if (!plan?.checked || plan.botId !== made.botId || made.missing.includes("account-model"))
+      return made;
+    const { account, provider, model } = plan.ref;
+    return { ...made, confirmed: { account, provider, model, effort: plan.effort } };
   }
 
   /** Check the chosen account once, before making a bot or conversation. */
@@ -3956,7 +3967,7 @@ export class AccountsEngine {
       ctx.update((a) =>
         a.creation ? { ...a, creation: { ...a.creation, status: "creating", error: null } } : a,
       );
-      return await this.complete(ctx, creation.name, botId, steps, mark);
+      return this.withConfirmed(await this.complete(ctx, creation.name, botId, steps, mark));
     } finally {
       if (this.finishing === creation) this.finishing = null;
     }
@@ -5562,10 +5573,11 @@ export type CreatedBot = {
   botId: string;
   missing: MissingStep[];
   /**
-   * The model and effort the account check left the bot on, which may differ from those asked
-   * for. Given here because the bot list that shows them can reach an interface after this result.
+   * The account, model and effort the first bot's account check left it on, which may differ
+   * from those asked for. Given here because the bot list that shows them can reach an interface
+   * after this result.
    */
-  confirmed?: { model: string; effort: string | null };
+  confirmed?: { account: string | null; provider: string; model: string; effort: string | null };
 };
 
 /**

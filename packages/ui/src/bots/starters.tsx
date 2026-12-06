@@ -24,6 +24,8 @@ export type StarterRow =
    * bot until it is finished.
    */
   | { at: "unfinished"; botId: string; reason?: string }
+  /** Not tried yet: made once the unfinished one before it is finished. */
+  | { at: "waiting" }
   | { at: "failed"; reason: string };
 
 export const STARTERS_HEADING = "Add starter bots too";
@@ -145,15 +147,22 @@ export async function tryStarterAgain(
   );
 }
 
-/** The rows, with each ticked starter a sequence cut short left unsettled given to try again. */
+/**
+ * The rows, with each ticked starter a sequence cut short left unsettled given to try again, or,
+ * while one is unfinished, left waiting for its Finish.
+ */
 export function settleCutShort(
   ticked: readonly StarterBotId[],
   rows: Partial<Record<StarterBotId, StarterRow>>,
 ): Partial<Record<StarterBotId, StarterRow>> {
+  const held = ticked.some((id) => rows[id]?.at === "unfinished");
   const settled = { ...rows };
-  for (const id of ticked)
-    if (!rows[id] || rows[id].at === "creating")
+  for (const id of ticked) {
+    const at = rows[id]?.at;
+    if (held && (!at || at === "waiting")) settled[id] = { at: "waiting" };
+    else if (!at || at === "creating" || at === "waiting")
       settled[id] = { at: "failed", reason: NOT_CONFIRMED };
+  }
   return settled;
 }
 
@@ -195,18 +204,18 @@ export async function createFirstAndStarters({
   const botId = await first();
   if (botId === null) return null;
   let allAdded = true;
-  let unfinished: string | null = null;
+  let unfinished = false;
   for (const id of starters) {
     if (!goOn()) return { botId, allAdded: false };
     const starter = STARTER_BOTS.find((each) => each.id === id)!;
     if (unfinished) {
-      report(id, { at: "failed", reason: `Not tried while ${unfinished} was unfinished.` });
+      report(id, { at: "waiting" });
       continue;
     }
     report(id, { at: "creating" });
     const row = await make(starter);
     if (row.at !== "added") allAdded = false;
-    if (row.at === "unfinished") unfinished = starter.name;
+    if (row.at === "unfinished") unfinished = true;
     // Reported even once the sheet's gateway has gone: an unfinished one keeps its id for Finish.
     report(id, row);
   }
@@ -232,7 +241,7 @@ export function StarterGroup({
 }) {
   const shown = rows ? STARTER_BOTS.filter((starter) => ticked.includes(starter.id)) : STARTER_BOTS;
   // The gateway makes no other bot while one is unfinished.
-  const waiting = shown.some((starter) => rows?.[starter.id]?.at === "unfinished");
+  const held = shown.some((starter) => rows?.[starter.id]?.at === "unfinished");
   return (
     <div
       className="b-starters"
@@ -286,7 +295,7 @@ export function StarterGroup({
                       ? `Couldn’t add ${starter.name}. ${row.reason}`
                       : `${starter.name} was added but not finished.${row.reason ? ` ${row.reason}` : ""}`}
                   </span>
-                  {(row.at === "unfinished" || !waiting) && (
+                  {(row.at === "unfinished" || !held) && (
                     <button
                       type="button"
                       className="button"
@@ -328,6 +337,12 @@ function StarterState({ name, row }: { name: string; row: StarterRow }) {
     return (
       <span className="b-starter-state" role="status">
         Not finished
+      </span>
+    );
+  if (row.at === "waiting")
+    return (
+      <span className="b-starter-state" role="status">
+        Waiting
       </span>
     );
   return (

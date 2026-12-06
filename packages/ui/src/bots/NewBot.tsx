@@ -22,6 +22,7 @@ import {
   type StarterBotId,
 } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -131,6 +132,8 @@ type FirstDraft = {
   name: string;
   account: string | null;
   unsure?: readonly UnsureSignIn[];
+  /** The starter bots ticked: made once the first bot is whole, by a Finish too. */
+  starters?: readonly StarterBotId[];
 };
 
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
@@ -220,7 +223,9 @@ export function NewBot({
   // First setup's starter bots (#1879): those ticked, and once the first bot is made whole, that
   // bot and each starter's progress. Their pictures are drawn as Create is pressed, while the
   // rows that draw them are shown, and kept for a Try again.
-  const [ticked, setTicked] = useState<readonly StarterBotId[]>([]);
+  const [ticked, setTicked] = useState<readonly StarterBotId[]>(
+    () => (first ? firstDraftFor(connection)?.starters : null) ?? [],
+  );
   const [madeFirst, setMadeFirst] = useState<{ botId: string; name: string } | null>(null);
   const [starterRows, setStarterRows] = useState<Partial<Record<StarterBotId, StarterRow>>>({});
   const [startersBusy, setStartersBusy] = useState(false);
@@ -252,7 +257,12 @@ export function NewBot({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const [now] = useState(() => Date.now());
-  const keepFirstDraft = (name: string, account: string | null, kept = unsureNow) => {
+  const keepFirstDraft = (
+    name: string,
+    account: string | null,
+    kept = unsureNow,
+    starters = ticked,
+  ) => {
     remember(FIRST_KEPT, {
       target,
       url: gateway,
@@ -260,6 +270,7 @@ export function NewBot({
       name,
       account,
       ...(kept.length > 0 ? { unsure: kept } : {}),
+      ...(starters.length > 0 ? { starters } : {}),
     });
   };
   // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
@@ -706,16 +717,16 @@ export function NewBot({
       if (open.current) setPreparing(false);
     }
   };
+  /** The first bot as Create sends it: the account and model first setup chose. */
+  const firstSent = (): Draft => ({
+    ...draft,
+    name,
+    account: firstChoice?.account.id ?? null,
+    model: firstChoice?.model ?? null,
+    effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+  });
   const create = async () => {
-    const sent = first
-      ? {
-          ...draft,
-          name,
-          account: firstChoice?.account.id ?? null,
-          model: firstChoice?.model ?? null,
-          effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
-        }
-      : { ...draft, effort: shownEffort };
+    const sent = first ? firstSent() : { ...draft, effort: shownEffort };
     if (!sent.account || !(first || listedChoice) || !provider || !sent.model || busy) return;
     if (!first && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the gateway it was opened on.
@@ -749,7 +760,7 @@ export function NewBot({
       const made = await createFirstAndStarters({
         first: async () => {
           const bot = await send(sent, avatar, false);
-          if (bot) beginStarters(bot, sent);
+          if (bot) beginStarters(bot, sent, name);
           return bot?.botId ?? null;
         },
         starters,
@@ -821,21 +832,46 @@ export function NewBot({
       );
     }
   };
-  // Each starter on the account the first bot was made with, and the model and effort its account
-  // check left it on.
-  const beginStarters = (made: CreatedBot, sent: Draft) => {
-    if (!sent.account || !provider || !sent.model) return;
-    const { model, effort } = made.confirmed ?? { model: sent.model, effort: sent.effort };
+  // Each starter on the account, model and effort the first bot's account check left it on (a
+  // Finish on another account moves it), else those Create sent. Its rows are shown at once, so
+  // their pictures can be drawn.
+  const beginStarters = (made: CreatedBot, sent: Draft, botName: string): boolean => {
+    const used =
+      made.confirmed ??
+      (sent.account && provider && sent.model
+        ? { account: sent.account, provider, model: sent.model, effort: sent.effort }
+        : null);
+    if (!used?.account) return false;
     starterUse.current = {
-      account: sent.account,
-      provider,
-      model,
-      effort,
+      account: used.account,
+      provider: used.provider,
+      model: used.model,
+      effort: used.effort,
       stamp: { gatewayId: now$.current.gatewayId, target },
     };
-    setMadeFirst({ botId: made.botId, name });
+    flushSync(() => setMadeFirst({ botId: made.botId, name: botName }));
     setStartersBusy(true);
-    announce(`Created ${name}. Adding the starter bots`);
+    announce(`Created ${botName}. Adding the starter bots`);
+    return true;
+  };
+  // The starters ticked before a first bot left to finish, made once its Finish makes it whole.
+  const finishStarters = async (made: CreatedBot, botName: string): Promise<boolean> => {
+    if (!admin || ticked.length === 0 || !beginStarters(made, firstSent(), botName)) return false;
+    pending.current = true;
+    try {
+      await drawStarters(ticked);
+      const done = await createFirstAndStarters({
+        first: async () => made.botId,
+        starters: ticked,
+        make: makeOne,
+        report: setRow,
+        goOn: stands,
+      });
+      if (done) endStarters(done.botId, done.allAdded);
+    } finally {
+      pending.current = false;
+    }
+    return true;
   };
   const makeOne = async (starter: StarterBot): Promise<StarterRow> => {
     const use = starterUse.current;
@@ -880,7 +916,17 @@ export function NewBot({
         finish: (botId) => finishStarter(bridge, botId, use.stamp),
         report: setRow,
       });
-      if (!stands()) return;
+      // Finishing the starter the others waited for makes them, in turn.
+      const waiting = ticked.filter((each) => rows$.current[each]?.at === "waiting");
+      if (stands() && rows$.current[id]?.at === "added" && waiting.length > 0)
+        await createFirstAndStarters({
+          first: async () => madeFirst.botId,
+          starters: waiting,
+          make: makeOne,
+          report: setRow,
+          goOn: stands,
+        });
+      // Settles what a dropped connection left unsettled, and opens nothing unless it still stands.
       endStarters(
         madeFirst.botId,
         ticked.every((each) => rows$.current[each]?.at === "added"),
@@ -963,13 +1009,14 @@ export function NewBot({
     if (!partial?.botId || finishing || !stands()) return;
     setFinishing(true);
     try {
-      const { botId, missing } = await bridge.invoke({
+      const made = await bridge.invoke({
         type: "finishBot",
         botId: partial.botId,
         ...(account ? { account } : {}),
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
+      const { botId, missing } = made;
       if (!stands() || missing.length > 0) return;
       if (first) remember(FIRST_KEPT, null);
       announce(`Created ${partial.name}`);
@@ -990,8 +1037,8 @@ export function NewBot({
         return;
       }
       void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
-      if (first) onCreated(botId);
-      else onCreated(botId, undefined, setupFor(botId, draft.job, null));
+      if (!first) onCreated(botId, undefined, setupFor(botId, draft.job, null));
+      else if (!(await finishStarters(made, partial.name))) onCreated(botId);
     } catch {
       if (stands()) announce(`Could not finish ${partial.name}`);
     } finally {
@@ -1315,7 +1362,11 @@ export function NewBot({
                 ticked={ticked}
                 rows={null}
                 disabled={busy || preparing}
-                onTick={(id, on) => setTicked((was) => withStarter(was, id, on))}
+                onTick={(id, on) => {
+                  const next = withStarter(ticked, id, on);
+                  setTicked(next);
+                  keepFirstDraft(draft.name, signedIn, unsureNow, next);
+                }}
                 onRetry={() => {}}
                 groupRef={startersRef}
               />

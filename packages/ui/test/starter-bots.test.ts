@@ -224,8 +224,9 @@ describe("F-676: starter bots at first setup", () => {
     expect(made).toEqual({ botId: "juniper", allAdded: false });
     expect(rows).toEqual({
       sol: { at: "unfinished", botId: "sol" },
-      keeper: { at: "failed", reason: "Not tried while Sol was unfinished." },
+      keeper: { at: "waiting" },
     });
+    expect(settleCutShort(["sol", "keeper"], rows)).toEqual(rows);
     // Sol's creation is the gateway's record for Finish: it isn't let go, and Keeper isn't sent.
     expect(sent.map((command) => command.type)).toEqual(["createBot"]);
 
@@ -241,6 +242,9 @@ describe("F-676: starter bots at first setup", () => {
     expect(html).toContain("Sol was added but not finished.");
     expect(html).toContain('aria-label="Finish adding Sol"');
     expect(html).not.toContain("Try again to add Keeper");
+    // Keeper isn't at fault: it waits, in no warning colour, with nothing to do.
+    expect(html).toContain(">Waiting<");
+    expect(html).not.toContain("Couldn’t add Keeper");
   });
 
   it("F-676: Finish finishes an unfinished starter by its id, and lets its creation go once whole", async () => {
@@ -293,6 +297,13 @@ describe("F-676: starter bots at first setup", () => {
     expect(made).toEqual({ botId: "juniper", allAdded: false });
     expect(settleCutShort(["sol", "keeper"], rows)).toEqual({
       sol: { at: "unfinished", botId: "sol" },
+      keeper: { at: "waiting" },
+    });
+    // Once nothing is unfinished, one still waiting can only be tried again.
+    expect(
+      settleCutShort(["sol", "keeper"], { sol: { at: "added" }, keeper: { at: "waiting" } }),
+    ).toEqual({
+      sol: { at: "added" },
       keeper: { at: "failed", reason: NOT_CONFIRMED },
     });
   });

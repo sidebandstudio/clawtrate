@@ -1238,7 +1238,7 @@ describe("a bot left half-made", () => {
     await expect(client.createBot({ ...input, verifyAccountModel: true })).resolves.toEqual({
       botId: "viral",
       missing: [],
-      confirmed: { model: "dev-2", effort: null },
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-2", effort: null },
     });
     expect(fake.gateway.calls("agents.create")).toEqual([
       expect.objectContaining({ model: "acme/dev-2@acme:work" }),
@@ -1333,7 +1333,7 @@ describe("a bot left half-made", () => {
     ).resolves.toEqual({
       botId: "viral",
       missing: [],
-      confirmed: { model: "dev-1", effort: "low" },
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: "low" },
     });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     client.stop();
@@ -1356,6 +1356,7 @@ describe("a bot left half-made", () => {
     expect(await client.finishBot("viral", undefined, "acme:work")).toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: null },
     });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     expect(fake.gateway.calls("sessions.create")).toHaveLength(1);
@@ -1389,7 +1390,11 @@ describe("a bot left half-made", () => {
       expect(made.missing).toEqual(["account-model"]);
       expect(accounts().creation?.accountChecked).toBeUndefined();
       complete = true;
-      expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+      expect(await client.finishBot("viral")).toEqual({
+        botId: "viral",
+        missing: [],
+        confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: null },
+      });
       expect(fake.gateway.calls("agents.create")).toHaveLength(1);
       client.stop();
     },
@@ -1421,7 +1426,11 @@ describe("a bot left half-made", () => {
       const made = await client.createBot({ ...input, verifyAccountModel: true });
       expect(made.missing).toEqual(projected ? [] : ["account-model"]);
       // The result names the model the check moved the bot to, before any list read shows it.
-      expect(made.confirmed).toEqual(projected ? { model: "dev-2", effort: null } : undefined);
+      expect(made.confirmed).toEqual(
+        projected
+          ? { account: "acme:work", provider: "acme", model: "dev-2", effort: null }
+          : undefined,
+      );
       const created = (fake.config.agents as { entries: Record<string, { model: unknown }> })
         .entries.viral!;
       expect(created.model).toEqual({
@@ -1527,7 +1536,11 @@ describe("a bot left half-made", () => {
     fake.failPatch = "the gateway refused the patch";
     const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
     expect(made.missing).toEqual(["fallbacks"]);
-    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    expect(await client.finishBot("viral")).toEqual({
+      botId: "viral",
+      missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: "low" },
+    });
     const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
       .entries;
     expect(entries.viral).toMatchObject({
@@ -1548,9 +1561,11 @@ describe("a bot left half-made", () => {
     const entries = () =>
       (fake.config.agents as { entries: Record<string, Record<string, unknown>> }).entries;
     expect(entries().viral?.thinkingDefault).toBe("high");
+    // Finish on another account names that account, which the starters made after it use.
     expect(await client.finishBot("viral", undefined, "acme:home")).toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { account: "acme:home", provider: "acme", model: "dev-1", effort: null },
     });
     expect(entries().viral?.model).toEqual({ primary: "acme/dev-1@acme:home", fallbacks: [] });
     expect(entries().viral).not.toHaveProperty("thinkingDefault");

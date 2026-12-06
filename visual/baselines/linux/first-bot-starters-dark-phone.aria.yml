@@ -21,17 +21,17 @@
     - heading "Add starter bots too" [level=3]
     - list:
       - listitem:
-        - checkbox "Scout Researches questions and answers with sources"
-        - text: Scout Researches questions and answers with sources
+        - checkbox "Scout Ask it to research a question and cite its sources"
+        - text: Scout Ask it to research a question and cite its sources
       - listitem:
-        - checkbox "Sol Runs a morning brief and the check-ins you set up" [checked]
-        - text: Sol Runs a morning brief and the check-ins you set up
+        - checkbox "Sol Ask it for a morning brief and regular check-ins" [checked]
+        - text: Sol Ask it for a morning brief and regular check-ins
       - listitem:
-        - checkbox "Patch Helps with code, and hands bigger work to T3 Code"
-        - text: Patch Helps with code, and hands bigger work to T3 Code
+        - checkbox "Patch Ask it to explain code and write or review changes"
+        - text: Patch Ask it to explain code and write or review changes
       - listitem:
-        - checkbox "Keeper Watches this computer’s disks, logs and backups" [checked]
-        - text: Keeper Watches this computer’s disks, logs and backups
+        - checkbox "Keeper Ask it about its machine’s disks, logs and backups" [checked]
+        - text: Keeper Ask it about its machine’s disks, logs and backups
   - contentinfo:
     - button "Create 3 bots"
   - status: Connected to OpenAI

@@ -407,6 +407,22 @@ const finishedWith = (page: Page) =>
     );
   });
 
+/** Every bot Create sent, by name, and every bot Finish sent, by id. */
+const madeAndFinished = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return {
+      made: clawtrateFixture.sent.flatMap((command) =>
+        command.type === "createBot" ? [command.name] : [],
+      ),
+      finished: clawtrateFixture.sent.flatMap((command) =>
+        command.type === "finishBot" ? [command.botId] : [],
+      ),
+    };
+  });
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`first bot at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -511,7 +527,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ["Keeper", false],
       ]);
       expect(sent[1]!.job).toMatch(/^Run my routines\./);
-      expect(sent[2]!.job).toMatch(/^Look after this computer's health/);
+      expect(sent[2]!.job).toMatch(/^Look after the health of the machine you run on/);
     });
 
     test("F-676: each starter shows its progress, and one that fails offers Try again without stopping the next", async ({
@@ -549,6 +565,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await dialog.getByRole("button", { name: "Open Juniper" }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByTestId("composer-input")).toBeFocused();
+    });
+
+    test("F-676: a starter left unfinished offers Finish, and the next waits for it and is made after", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&starter=partial:Sol`);
+      const dialog = await signIn(page);
+      let starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      starters = dialog.getByRole("group", { name: "Starter bots" });
+      await expect(starters.locator('[data-starter="sol"]')).toContainText(
+        "Sol was added but not finished.",
+      );
+      await expect(starters.locator('[data-starter="keeper"]')).toHaveText(
+        /Ask it about its machine’s disks, logs and backupsWaiting$/,
+      );
+      await expect(dialog.getByRole("button", { name: "Try again to add Keeper" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-unfinished-dark-${size.name}.png`);
+      // Its Finish goes on to make Keeper, then opens the first bot.
+      await dialog.getByRole("button", { name: "Finish adding Sol" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Sol", "Keeper"],
+        finished: ["sol"],
+      });
+    });
+
+    test("F-676: starters ticked before a first bot left unfinished are made after its Finish, once each", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=partial-first`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await dialog.getByRole("button", { name: "Finish Juniper" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Sol", "Keeper"],
+        finished: ["juniper"],
+      });
     });
 
     test("F-676: a connection without admin access is offered no starter bots", async ({

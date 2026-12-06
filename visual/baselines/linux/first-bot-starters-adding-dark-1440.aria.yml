@@ -36,10 +36,10 @@
     - heading "Starter bots" [level=3]
     - list:
       - listitem:
-        - text: Sol Runs a morning brief and the check-ins you set up
+        - text: Sol Ask it for a morning brief and regular check-ins
         - status: Added
       - listitem:
-        - text: Keeper Watches this computer’s disks, logs and backups
+        - text: Keeper Ask it about its machine’s disks, logs and backups
         - status "Adding Keeper": Adding…
   - contentinfo:
     - button "Adding starter bots…" [disabled]
