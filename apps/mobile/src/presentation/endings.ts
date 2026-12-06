@@ -400,7 +400,8 @@ function placeRuns(transcript: Transcript): EndPlaces {
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
         const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
-        if (atFoot && run.anchorItemId === null) return { foot: true, next: null, cut: null };
+        if (atFoot && (run.anchorItemId === null || run.state !== "failed"))
+          return { foot: true, next: null, cut: null };
         const ending = historyEnding(run, history);
         if (atFoot)
           return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };

@@ -1140,14 +1140,22 @@ describe("#55: the failed turn's card, pressed", () => {
       gateway.handlers["chat.history"] = () => ({
         messages: [
           person("u-1", 1, ASK, `${id}:user`),
-          { ...reply("a-2", 2, id, [words(reason)], "error"), errorMessage: escaped },
+          reply("a-2", 2, id, [words(PARTIAL), call("c1")], "toolUse"),
+          { role: "toolResult", toolCallId: "c1", content: "Disk notes" },
+          {
+            ...reply("a-4", 4, id, [words(escaped)], "error"),
+            idempotencyKey: `${id}:terminal-error`,
+          },
         ],
         hasMore: false,
       });
       gateway.emit("session.message", { sessionKey: KEY });
-      await until(() => transcript().items.length === 2 && transcript().outbox.length === 0);
-      expect(shown(transcript()).some((row) => row.kind === "bot")).toBe(false);
+      await until(() => transcript().items.length === 3 && transcript().outbox.length === 0);
+      expect(shown(transcript()).filter((row) => row.kind === "bot")).toHaveLength(1);
       const drawn = await draw(client);
+      const chat = one(drawn, "transcript");
+      expect(textOf(chat)).toContain(PARTIAL);
+      expect(textOf(chat)).not.toContain("LLM request rejected");
       expect(textOf(one(drawn, "turn-error-reason"))).toBe(
         "The model's provider refused the request.",
       );
@@ -1156,7 +1164,7 @@ describe("#55: the failed turn's card, pressed", () => {
       expect(textOf(details)).toBe("Details");
       await press(details);
       expect(textOf(one(drawn, "turn-error-details"))).toBe(reason);
-      expect(textOf(one(drawn, "transcript")).split(reason)).toHaveLength(2);
+      expect(textOf(chat).split("LLM request rejected")).toHaveLength(2);
     } finally {
       client.stop();
     }
