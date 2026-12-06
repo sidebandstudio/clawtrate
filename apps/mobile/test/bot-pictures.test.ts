@@ -6,7 +6,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
 import { createInlinePictures } from "../src/inline-pictures.ts";
-import { handedOverFiles } from "../src/transcript.ts";
+import { handedOverFiles, splitBotFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
@@ -50,6 +50,28 @@ const [turn] = mapHistory([
   { role: "assistant", content: [image, image], __openclaw: { id: "carrier" } },
 ]);
 const files = handedOverFiles(turn!);
+
+it("F-683: splits the pictures by the gateway's label and keeps the order of each group", () => {
+  const looked = (id: string | number) => ({
+    ...image,
+    artifactId: `looked-${id}`,
+    alt: `codex-tool-output-image-${id}.png`,
+  });
+  const sent = { ...image, artifactId: "sent-picture" };
+  const made = { ...image, artifactId: "made-picture", alt: "codex-image-generation-1.png" };
+  const [reply] = mapHistory([{ role: "assistant", content: [looked(1), made, looked(2), sent] }]);
+  const mixed = handedOverFiles(reply!);
+  const document = { artifactId: "doc", name: "Notes.txt", mimeType: null, sizeBytes: null };
+  const { shown, lookedAt } = splitBotFiles([document, ...mixed]);
+  expect(shown.map(({ artifactId }) => artifactId)).toEqual([
+    "doc",
+    "made-picture",
+    "sent-picture",
+  ]);
+  expect(lookedAt.map(({ artifactId }) => artifactId)).toEqual(["looked-1", "looked-2"]);
+  expect(splitBotFiles(files)).toEqual({ shown: files, lookedAt: [] });
+  expect(splitBotFiles([])).toEqual({ shown: [], lookedAt: [] });
+});
 
 let tree: ReactTestRenderer | undefined;
 afterEach(async () => {

@@ -61,6 +61,7 @@ export function SettingsRow({
   valueTone = "text-muted",
   strong = false,
   navigates = true,
+  wrapValue = false,
   rowRef,
 }: {
   label: string;
@@ -74,6 +75,7 @@ export function SettingsRow({
   valueTone?: ColorToken;
   strong?: boolean;
   navigates?: boolean;
+  wrapValue?: boolean;
   rowRef?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const { c } = useTheme();
@@ -84,14 +86,14 @@ export function SettingsRow({
       testID={valueID}
       size={S["text-sm"]}
       color={valueTone}
-      style={below ? undefined : { flexShrink: 0 }}
+      style={below ? undefined : { flexShrink: 0, ...(wrapValue && { maxWidth: "100%" }) }}
     >
       {value}
     </Txt>
   );
   const content = (
     <>
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={[{ flex: 1, gap: 2 }, wrapValue && !below && { flexBasis: "auto" }]}>
         <Txt color={tone} weight={strong ? "strong" : "regular"}>
           {label}
         </Txt>
@@ -106,7 +108,7 @@ export function SettingsRow({
         testID={testID}
         accessible
         accessibilityLabel={value ? `${label}, ${value}` : label}
-        style={settingsRowStyle}
+        style={[settingsRowStyle, wrapValue && { flexWrap: "wrap", rowGap: 2 }]}
       >
         {content}
       </View>
@@ -122,6 +124,7 @@ export function SettingsRow({
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...settingsRowStyle,
+        ...(wrapValue && { flexWrap: "wrap", rowGap: 2 }),
         ...(pressed && { backgroundColor: c["bg-selected"] }),
       })}
     >

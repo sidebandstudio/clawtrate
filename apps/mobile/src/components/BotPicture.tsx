@@ -18,6 +18,7 @@ type Props = {
   picture: ChatPicture;
   drawnOn: ShownStamp;
   canLoad: boolean;
+  thumbnailLabel?: string;
 };
 type Size = { width: number; height: number };
 const offScreen = () => () => {};
@@ -27,7 +28,8 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
   const { c } = useTheme();
   const { width, height } = props.picture;
   const [size, setSize] = useState<Size | null>(width && height ? { width, height } : null);
-  const style = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
+  const frame = pictureFrame(c, size ? pictureRatio(size.width, size.height) : 4 / 3);
+  const style = props.thumbnailLabel ? { ...frame, width: 96, height: 96, aspectRatio: 1 } : frame;
   const { inlinePictures, redact } = useRuntime();
   const slot = useMemo(() => inlinePictures.slot(), [inlinePictures]);
   const granted = useSyncExternalStore(onScreen ? slot.subscribe : offScreen, slot.granted);
@@ -39,7 +41,10 @@ export function BotPicture({ onScreen, ...props }: Props & { onScreen: boolean }
           testID="bot-picture-show"
           label="Show picture"
           spoken={
-            props.picture.prompt ? `Show picture: ${redact(props.picture.prompt)}` : "Show picture"
+            props.thumbnailLabel ??
+            (props.picture.prompt
+              ? `Show picture: ${redact(props.picture.prompt)}`
+              : "Show picture")
           }
           onPress={slot.show}
         />
@@ -53,6 +58,7 @@ function VisiblePicture({
   picture,
   drawnOn,
   canLoad,
+  thumbnailLabel,
   size,
   onSize,
   slot,
@@ -131,9 +137,11 @@ function VisiblePicture({
     attempt,
     canLoad,
   ]);
-  const alt = picture.prompt
-    ? `Picture made from the description: ${redact(picture.prompt)}`
-    : "A picture the bot handed over";
+  const alt =
+    thumbnailLabel ??
+    (picture.prompt
+      ? `Picture made from the description: ${redact(picture.prompt)}`
+      : "A picture the bot handed over");
   if (result && "error" in result)
     return (
       <View style={{ maxWidth: "86%", gap: 6, alignItems: "flex-start" }}>
@@ -169,7 +177,9 @@ function VisiblePicture({
   return (
     <>
       <Pressable
-        testID={decoded ? "bot-picture" : "bot-picture-loading"}
+        testID={
+          decoded ? (thumbnailLabel ? "looked-at-thumbnail" : "bot-picture") : "bot-picture-loading"
+        }
         disabled={!decoded}
         accessibilityState={{ busy: !decoded, disabled: !decoded }}
         accessibilityRole="imagebutton"
