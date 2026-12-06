@@ -7,6 +7,7 @@
 import { ClawtrateClient, type SetupRemoval } from "@clawtrate/core";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -128,7 +129,7 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(outcome).toMatchObject({ phase: "done", refusal: null, failure: null });
     expect(steps).toEqual([1, 2, 3]);
     expect(uninstalls(stand)).toEqual([
-      "openclaw --profile clawtrate uninstall --service --state --workspace --yes --non-interactive",
+      "openclaw --profile clawtrate uninstall --service --state --yes --non-interactive",
     ]);
     expect(outcome.report).toEqual([
       { item: "service", state: "removed" },
@@ -141,6 +142,55 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(readdirSync(stand.appData)).toEqual([]);
     expect(existsSync(stand.place.stateDir)).toBe(false);
     expect(await installer(stand).installed()).toBeNull();
+  });
+
+  it("F-514: deleting the data never touches a workspace outside the profile's folder, and deletes the ones inside it", async () => {
+    const stand = await installed();
+    const inside = join(stand.place.stateDir, "workspace");
+    // Another install's workspace, which the profile's settings name too.
+    const shared = join(stand.home, ".openclaw", "workspace");
+    for (const dir of [inside, shared]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "AGENTS.md"), "a bot's notes");
+    }
+    writeFileSync(join(stand.home, "stand-in-workspaces"), `${inside}\n${shared}\n`);
+    const before = inventory(shared);
+    const { outcome } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(states(outcome).profile).toBe("removed");
+    expect(inventory(shared)).toBe(before);
+    expect(existsSync(stand.place.stateDir)).toBe(false);
+  });
+
+  it("F-514: a folder that takes the profile's place during the removal isn't deleted, and the record stays", async () => {
+    const stand = await installed();
+    writeFileSync(join(stand.home, "stand-in-uninstall"), "replaced");
+    const { outcome } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "profile" });
+    expect(states(outcome).profile).toBe("left");
+    expect(readFileSync(join(stand.place.stateDir, "keep-me"), "utf8")).toBe("someone's\n");
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
+  it("F-514: a record write stopped before it was put in place leaves its file, and the next removal goes ahead", async () => {
+    const stand = await installed();
+    const kept = join(stand.root, "kept-scratch");
+    let left = "";
+    const stopped = await remove(stand, false, {
+      beforeWrite: (path, at) => {
+        if (at !== "write" || !path.includes(".removing.")) return;
+        // The app stops here, so the file it made stays where it is.
+        linkSync(path, kept);
+        left = path;
+        throw new Error("stopped");
+      },
+    });
+    expect(stopped.outcome).toMatchObject({ phase: "failed", failure: "record" });
+    renameSync(kept, left);
+    expect(json(stand.place.recordFile).stage).toBe("installed");
+    const { outcome } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(existsSync(left)).toBe(true);
   });
 
   it("F-514: a record, program folder, profile or service that doesn't prove the same install refuses, says which, and changes nothing", async () => {
@@ -376,7 +426,10 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
 
 describe("F-514: the host's removal, as the page sees it", () => {
   /** A controller over a stand-in installer whose removal waits for `finish`; its dialog says `answer`. */
-  function controller(answer = true) {
+  function controller(
+    answer = true,
+    extra: Partial<ConstructorParameters<typeof SetupController>[0]> = {},
+  ) {
     const client = new ClawtrateClient(testHost(new FakeGateway(), memoryStorage()));
     const seen: SetupRemoval[] = [];
     client.store.subscribe((state) => {
@@ -408,9 +461,81 @@ describe("F-514: the host's removal, as the page sees it", () => {
         return answer;
       },
       installer: () => fake,
+      ...extra,
     });
     return { setup, seen, asked, removals, finish: (outcome: RemovalOutcome) => finish(outcome) };
   }
+
+  const tick = () => new Promise((done) => setTimeout(done, 0));
+
+  /** A client whose selected gateway is `url` until `disconnect` forgets it. */
+  function selected(url: string, disconnect: () => Promise<void>) {
+    const at = { url: url as string | null };
+    const client = {
+      setSetup: () => {},
+      store: { subscribe: () => () => {} },
+      get state() {
+        return { connection: { gatewayUrl: at.url, status: "connected" } };
+      },
+      disconnect: () => disconnect().then(() => void (at.url = null)),
+    };
+    return client as unknown as ClawtrateClient;
+  }
+
+  it("F-514: a second press while the host's dialog asks changes nothing, and Cancel leaves no refusal", async () => {
+    let answer: (yes: boolean) => void = () => {};
+    const { setup, seen, removals } = controller(true, {
+      confirm: () => new Promise<boolean>((done) => (answer = done)),
+    });
+    const first = setup.remove(true);
+    await tick();
+    await setup.remove(true);
+    answer(false);
+    await first;
+    expect(seen).toEqual([]);
+    expect(removals).toEqual([]);
+  });
+
+  it("F-514: a look that ends after a removal failed leaves the report and its Try again", async () => {
+    let endLook: (error: Error) => void = () => {};
+    const { setup, finish } = controller(true, {
+      open: () => new Promise((_, fail) => (endLook = fail)),
+    });
+    const looking = setup.look();
+    const removing = setup.remove(false);
+    await tick();
+    const report: RemovalOutcome["report"] = [{ item: "program", state: "left" }];
+    finish({ phase: "failed", refusal: null, failure: "program", report, port: null });
+    await removing;
+    endLook(new Error("the look stopped"));
+    await looking;
+    expect(setup.current.phase).not.toBe("looking");
+    expect(setup.current.removal).toMatchObject({ phase: "failed", failure: "program", report });
+  });
+
+  it("F-514: the removed gateway is forgotten before the report shows, and one that couldn't be is listed", async () => {
+    let forget: () => void = () => {};
+    const waiting = controller(true, {
+      client: selected("ws://127.0.0.1:41234", () => new Promise<void>((done) => (forget = done))),
+    });
+    const removing = waiting.setup.remove(false);
+    await tick();
+    waiting.finish({ phase: "done", refusal: null, failure: null, report: [], port: 41234 });
+    await tick();
+    expect(waiting.setup.current.removal?.phase).toBe("removing");
+    forget();
+    await removing;
+    expect(waiting.setup.current.removal).toMatchObject({ phase: "done", report: [] });
+
+    const failing = controller(true, {
+      client: selected("ws://127.0.0.1:41234", () => Promise.reject(new Error("kept"))),
+    });
+    const ended = failing.setup.remove(false);
+    await tick();
+    failing.finish({ phase: "done", refusal: null, failure: null, report: [], port: 41234 });
+    await ended;
+    expect(failing.setup.current.removal?.report).toEqual([{ item: "gateway", state: "left" }]);
+  });
 
   it("F-514: nothing is removed until the host's own dialog says yes, and it names what goes and the data's fate", async () => {
     const { setup, seen, asked, removals } = controller(false);

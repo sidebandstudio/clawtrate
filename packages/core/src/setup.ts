@@ -357,10 +357,12 @@ export type RemovalItem =
   | "program"
   | "record"
   /** macOS: the service's log file, which nothing of the removal owns. */
-  | "log";
+  | "log"
+  /** Clawtrate's connection to the gateway removed, when it couldn't be forgotten. */
+  | "gateway";
 
 /** Every item a removal's report can list, once each. */
-export const MAX_REMOVAL_ITEMS = 6;
+export const MAX_REMOVAL_ITEMS = 7;
 
 /** Where an item stands after a removal: gone, kept by choice, still there, or in the Trash. */
 export type RemovalItemState = "removed" | "kept" | "left" | "trash";
@@ -378,11 +380,12 @@ export type RemovalRefusal =
  * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log
  * folder (`logs`); the service was still there after it; the program folder or Clawtrate's
  * record couldn't be removed; a folder that isn't the program is where the program is set
- * aside (`aside`), and is left alone; or the profile's folder was to be deleted and is there,
- * with the program already gone, so OpenClaw's uninstall can't delete it (`data`).
+ * aside (`aside`), and is left alone; the profile's folder couldn't be deleted (`profile`); or it
+ * was to be deleted and is there, with the program already gone, so OpenClaw's uninstall can't
+ * run first (`data`).
  */
 export type RemovalFailure =
-  "uninstall" | "logs" | "service" | "program" | "record" | "aside" | "data";
+  "uninstall" | "logs" | "service" | "program" | "record" | "aside" | "profile" | "data";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {

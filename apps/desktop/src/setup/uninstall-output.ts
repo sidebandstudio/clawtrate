@@ -2,7 +2,9 @@
 // 2026.11.10's uninstall logs each "Removed …" line to the profile's own log file through a
 // background queue, so one of its own appends can land in `<stateDir>/logs` while it removes that
 // folder. It then fails with ENOTEMPTY. Only that failure, with exactly the lines it prints, is
-// retried, and only once.
+// retried, and only once. The hosted runs passed `--workspace`; without it (`uninstallArgs`) its
+// "Workspace cleanup blocked" summary isn't printed and its tip that workspaces were kept is
+// (OpenClaw's `uninstall` in 2026.10.6 and 2026.11.13).
 
 import { join } from "node:path";
 
@@ -10,16 +12,15 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Whether an uninstall's output is exactly the logs-folder failure: the `rmdir` ENOTEMPTY error on
- * `<stateDir>/logs` and the two clean-up summaries it causes, each once, at most one "log file
+ * `<stateDir>/logs` and the state clean-up summary it causes, each once, at most one "log file
  * append failed" warning for this profile's log, and otherwise only the lines a normal uninstall
- * of a running gateway prints before it reaches that folder (from the hosted runs' job logs).
+ * of a running gateway prints (from the hosted runs' job logs, and the tip from OpenClaw's source).
  */
 export function onlyLogsNotEmpty(output: string, stateDir: string, profile: string): boolean {
   const shown = `~/.openclaw-${profile}`;
   const required = [
     `Failed to remove ${shown}/logs: Error: ENOTEMPTY: directory not empty, rmdir '${join(stateDir, "logs")}'`,
     "State cleanup failed: Failed to remove non-preserved OpenClaw state while ownership was held.",
-    "Workspace cleanup blocked because state cleanup could not safely complete.",
   ];
   const appendFailed = new RegExp(
     `^\\[openclaw\\] log file append failed; records dropped; check that the path is a writable regular file; file=openclaw-${escape(profile)}-\\d{4}-\\d{2}-\\d{2}\\.log$`,
@@ -31,6 +32,7 @@ export function onlyLogsNotEmpty(output: string, stateDir: string, profile: stri
       `^Moved LaunchAgent to Trash: /\\S.*/ai\\.openclaw\\.${escape(profile)}-\\d+\\.plist$`,
     ),
     new RegExp(`^Removed ${escape(shown)}/\\S.*$`),
+    /^Tip: workspaces were preserved\. Re-run with --workspace to remove them\.$/,
   ];
   const lines = output
     .split("\n")

@@ -586,15 +586,18 @@ export const QUIET_DISCOVERY_ARGS = [
 ];
 
 /**
- * OpenClaw's own uninstall for the profile (research §6.8): its service always, and its state and
- * workspace unless they are kept. Never another profile.
+ * OpenClaw's own uninstall for the profile (research §6.8): its service always, and its state
+ * unless it is kept. Never another profile, and never `--workspace`, which deletes every workspace
+ * the profile's settings name, wherever it is (`cleanup-utils` in 2026.10.6 and 2026.11.13).
+ * `--state` keeps every workspace; the removal then deletes the profile's folder, with the ones
+ * inside it (`removeProfile`).
  */
 export function uninstallArgs(keepData: boolean): string[] {
   return [
     ...PROFILE_ARGS,
     "uninstall",
     "--service",
-    ...(keepData ? [] : ["--state", "--workspace"]),
+    ...(keepData ? [] : ["--state"]),
     "--yes",
     "--non-interactive",
   ];
@@ -2234,7 +2237,9 @@ export class Installer {
     profile?: ProfileProof,
     program?: Stats,
   ): Promise<void> {
-    const next = this.scratch(id, stage);
+    // A fresh name each time: a run stopped before the rename leaves its file behind, and the
+    // next write must not fail on it.
+    const next = `${this.scratch(id, stage)}.${randomUUID()}`;
     const made = await this.writeNew(
       next,
       JSON.stringify(this.record(id, stage, port, profile, program)),
@@ -3205,10 +3210,11 @@ export class Installer {
       }
       if (!failure && !(await this.serviceAbsent())) failure = "service";
       // Never said removed while the profile is there. Once the program is gone there is no
-      // uninstall to delete it, and Clawtrate doesn't in its place: OpenClaw's also deletes the
-      // workspaces its settings name and refuses while a gateway still uses the profile (`data`).
-      if (!failure && !keepData && (await presence(place.stateDir)) !== "absent")
-        failure = owned.dir ? "uninstall" : "data";
+      // uninstall, which first proves no gateway still uses the profile, so its folder is left
+      // (`data`).
+      if (!failure && !keepData)
+        if (owned.dir) failure = (await this.removeProfile(owned.profile)) ? null : "profile";
+        else if ((await presence(place.stateDir)) !== "absent") failure = "data";
     }
     if (!failure) {
       progress(2);
@@ -3234,6 +3240,21 @@ export class Installer {
       report: await this.removalReport(id, keepData && !failure && !owned.removing, trashed),
       port,
     };
+  }
+
+  /**
+   * What OpenClaw's uninstall left of the profile's folder, its workspaces, deleted only while it
+   * is the folder proved (`owned`). Resolves whether it is gone.
+   */
+  private async removeProfile(proved: Stats | null): Promise<boolean> {
+    const { stateDir } = this.options.place;
+    const now = await lstat(stateDir).catch((error: unknown) =>
+      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
+    );
+    if (now === null) return true;
+    if (now === "unreadable" || !proved || !now.isDirectory() || !same(now, proved)) return false;
+    await rm(stateDir, { recursive: true, force: true }).catch(() => {});
+    return (await presence(stateDir)) === "absent";
   }
 
   /**

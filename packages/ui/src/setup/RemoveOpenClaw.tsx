@@ -51,6 +51,7 @@ const FAILED: Record<RemovalFailure, string> = {
   logs: "OpenClaw's uninstall couldn't delete the gateway's logs folder, twice.",
   service: "The gateway's service is still there after OpenClaw's uninstall.",
   program: "Clawtrate couldn't remove the program folder.",
+  profile: "Clawtrate couldn't delete the .openclaw-clawtrate folder.",
   record: "Clawtrate couldn't update its record of the setup.",
   aside:
     "Where Clawtrate sets the program aside to delete it, there is a folder it can't prove is the program. Clawtrate left it alone.",
@@ -64,6 +65,7 @@ const ITEM: Record<RemovalItem, string> = {
   program: "The program",
   record: "Clawtrate's record",
   log: "The service's log file",
+  gateway: "Clawtrate's connection to this gateway",
 };
 
 function itemState(item: RemovalItem, state: RemovalItemState): string {
