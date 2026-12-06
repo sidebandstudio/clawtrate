@@ -649,11 +649,13 @@ export function TaskComputer({
           style={StyleSheet.absoluteFill}
         >
           <View pointerEvents="box-none" style={{ flex: 1 }}>
-            <ClockRow
-              pointerEvents="box-none"
-              style={{ alignItems: "flex-end", paddingHorizontal: 16, paddingTop: 8 }}
-            >
-              <Button label="Back" testID="phone-computer-back" onPress={back} />
+            <ClockRow pointerEvents="box-none" style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+              <Button
+                label="Back"
+                testID="phone-computer-back"
+                onPress={back}
+                style={{ alignSelf: "flex-end" }}
+              />
             </ClockRow>
             <View pointerEvents="box-none" style={[styles.controls, { bottom: 12 }]}>
               <ModePill
