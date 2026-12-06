@@ -191,7 +191,7 @@ function messageRows(start: number) {
 }
 
 /**
- * `pictures-looked` (F-678): two replies of a bot on Codex, as OpenClaw's Codex plugin and the
+ * `pictures-looked` (F-682): two replies of a bot on Codex, as OpenClaw's Codex plugin and the
  * gateway record them. The first carries four pictures the bot only looked at (its tool's
  * `codex-tool-output-image-…` files); the second, a picture Codex made
  * (`codex-image-generation-…`) and one more it looked at.

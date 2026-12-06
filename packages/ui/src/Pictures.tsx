@@ -27,7 +27,7 @@ function Picture({
 }: {
   taskKey: string;
   picture: ChatPicture;
-  /** Drawn small, in the row under "Looked at …" (F-678). */
+  /** Drawn small, in the row under "Looked at …" (F-682). */
   thumbnail?: boolean;
 }) {
   const bridge = useBridge();
@@ -101,7 +101,7 @@ export function lookedAtWords(count: number): string {
 }
 
 /**
- * The pictures a bot only looked at while it worked (F-678, `lookedAt`, read from the gateway's
+ * The pictures a bot only looked at while it worked (F-682, `lookedAt`, read from the gateway's
  * label): one quiet line under the reply that opens to them, small, in a row that wraps. Closed
  * whenever the chat is drawn again: nothing about it is kept. They are read only once opened.
  */

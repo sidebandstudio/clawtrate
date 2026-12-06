@@ -4896,7 +4896,7 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       view.expectCalls([]);
       view.expectEnd("final", LOOKED_AT_TEXT);
       // As for #attach: the pictures are written into the row just after the run ends, each an
-      // `image` block the gateway names after its file: the label the app reads (F-678).
+      // `image` block the gateway names after its file: the label the app reads (F-682).
       let content: JsonRecord[] = [];
       for (let attempt = 0; attempt < 40; attempt += 1) {
         const history = await h

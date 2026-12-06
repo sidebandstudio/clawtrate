@@ -1,6 +1,8 @@
 import {
   isStopNow,
   jsonTextLength,
+  MAX_MENU_QUERY_CHARS,
+  MAX_MENU_ROWS,
   parseThreadLinkMarkdown,
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
@@ -196,6 +198,28 @@ export function quotesRefusal(
 /** What needs the person, for the shelf's row and ⌘J. */
 export type NeedsYou = { kind: "approval" | "question"; text: string } | null;
 
+type MenuState = {
+  trigger: "/" | "@";
+  query: string;
+  rows: MenuRow[] | null;
+  /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
+  complete: boolean;
+  error: string | null;
+  loading: boolean;
+};
+
+/** Whether `state` already holds every row that could match `query` for `trigger`. */
+function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string): boolean {
+  if (!state || state.trigger !== trigger || state.rows === null || state.error !== null)
+    return false;
+  const loaded = state.query.toLowerCase();
+  const typed = query.toLowerCase();
+  return state.complete ? typed.includes(loaded) : typed === loaded;
+}
+
+/** Whether `text` is a stop the person typed that must never wait on a menu read. */
+const isTypedStop = (text: string) => isStopNow(text) || /^\/stop$/i.test(text.trim());
+
 export function Composer({
   bot,
   gateway,
@@ -279,21 +303,29 @@ export function Composer({
   // The chip command whose skill Undo is taking off, kept apart from the line Dismiss clears.
   const [detaching, setDetaching] = useState<string | null>(null);
   /** The menu the words before the caret open: its trigger, what follows it, and where it starts. */
-  const [picker, setPicker] = useState<{ trigger: "/" | "@"; query: string; start: number } | null>(
-    null,
-  );
-  const [menuRows, setMenuRows] = useState<{
+  const [picker, setPickerState] = useState<{
     trigger: "/" | "@";
-    rows: MenuRow[] | null;
-    error: string | null;
+    query: string;
+    start: number;
   } | null>(null);
+  const pickerRef = useRef<{ trigger: "/" | "@"; query: string; start: number } | null>(null);
+  const setPicker = useCallback(
+    (next: { trigger: "/" | "@"; query: string; start: number } | null) => {
+      pickerRef.current = next;
+      setPickerState(next);
+    },
+    [],
+  );
+  const [menuRows, setMenuRows] = useState<MenuState | null>(null);
+  // A read that answers after this composer is gone (another task or gateway) asks nothing more.
+  useEffect(
+    () => () => {
+      pickerRef.current = null;
+    },
+    [],
+  );
   /** The latest menu read; an earlier one's answer is not shown. */
   const menuRead = useRef(0);
-  /** The menu open now, for an answer that settles after the render that asked. */
-  const openMenu = useRef<"/" | "@" | null>(null);
-  useLayoutEffect(() => {
-    openMenu.current = picker?.trigger ?? null;
-  });
   /** The latest skill chosen to attach; only its answer sets the line. */
   const attachChoice = useRef(0);
   const [active, setActive] = useState(0);
@@ -626,6 +658,7 @@ export function Composer({
       taskKey,
       draftKey,
       setText,
+      setPicker,
       onAnnounce,
       onNotice,
       view,
@@ -665,9 +698,108 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey);
   }, [view, stop, sendAs, focusRef, setText, text]);
 
-  // The "/" and "@" menus (F-071, F-070): what the words before the caret open, read once per opening.
+  // The "/" and "@" menus (F-071, F-070): read when a menu opens, and again with the typed query
+  // when an answer hit MAX_MENU_ROWS or was read for a narrower query. Only the latest read's
+  // answer is shown.
+  const readMenu = useCallback(
+    function load(trigger: "/" | "@", query: string, keepRows: boolean) {
+      const asked = ++menuRead.current;
+      setMenuRows((current) => ({
+        trigger,
+        query,
+        rows:
+          keepRows && current?.trigger === trigger && current.error === null ? current.rows : null,
+        complete: false,
+        error: null,
+        loading: true,
+      }));
+      // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
+      // client would link.
+      const tasks =
+        trigger === "@" && threadLinks
+          ? threadLinks.tasks.filter((task) => task.key !== taskKey)
+          : [];
+      const linkable =
+        tasks.length === 0
+          ? Promise.resolve([])
+          : bridge
+              .invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) })
+              .catch(() => []);
+      void Promise.all([
+        bridge.invoke({
+          type: "readComposerMenu",
+          key: taskKey,
+          trigger,
+          ...(query ? { query } : {}),
+        }),
+        linkable,
+      ]).then(
+        ([gatewayRows, links]) => {
+          if (asked !== menuRead.current) return;
+          const keys = new Set(links.map(({ link }) => link.key));
+          const rows = [
+            ...gatewayRows,
+            ...threadMentionRows(
+              tasks.filter((task) => keys.has(task.key)),
+              gatewayNow,
+              taskKey,
+              (id) => threadLinks?.bot(id)?.name ?? null,
+            ),
+          ];
+          const settled: MenuState = {
+            trigger,
+            query,
+            rows,
+            complete: gatewayRows.length < MAX_MENU_ROWS,
+            error: null,
+            loading: false,
+          };
+          setMenuRows(settled);
+          const live = pickerRef.current;
+          if (
+            live &&
+            live.trigger === trigger &&
+            live.query.length <= MAX_MENU_QUERY_CHARS &&
+            !menuCovered(settled, trigger, live.query)
+          ) {
+            load(trigger, live.query, true);
+          }
+        },
+        (error: unknown) => {
+          if (asked !== menuRead.current) return;
+          setMenuRows({
+            trigger,
+            query,
+            rows: [],
+            complete: false,
+            error: error instanceof Error ? error.message : String(error),
+            loading: false,
+          });
+          // What was typed while this read was out is asked for; the failed query isn't again.
+          const live = pickerRef.current;
+          if (
+            live &&
+            live.trigger === trigger &&
+            live.query !== query &&
+            live.query.length <= MAX_MENU_QUERY_CHARS
+          )
+            load(trigger, live.query, false);
+        },
+      );
+    },
+    [bridge, taskKey, threadLinks, gatewayNow],
+  );
+  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
+  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
+  // and an open "@" menu, which lists no skills, already replaced it.
+  const skillsChanged = () => {
+    const live = pickerRef.current;
+    if (live?.trigger === "/" && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu("/", live.query, false);
+  };
+  const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
   const shownRows =
-    picker && menuRows?.trigger === picker.trigger && menuRows.rows
+    picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
       ? menuRows.rows
           .filter((row) => {
             // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
@@ -676,60 +808,22 @@ export function Composer({
           })
           .slice(0, MAX_SHOWN)
       : [];
-  const pickerOpen =
+  const menuLoading =
     picker !== null &&
     (menuRows === null ||
       menuRows.trigger !== picker.trigger ||
       menuRows.rows === null ||
-      menuRows.error !== null ||
-      shownRows.length > 0);
-  /** Read what `trigger` lists. Only the latest read's answer is shown. */
-  const readMenu = (trigger: "/" | "@") => {
-    const asked = ++menuRead.current;
-    setMenuRows({ trigger, rows: null, error: null });
-    // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
-    // client would link.
-    const tasks =
-      trigger === "@" && threadLinks
-        ? threadLinks.tasks.filter((task) => task.key !== taskKey)
-        : [];
-    const linkable =
-      tasks.length === 0
-        ? Promise.resolve([])
-        : bridge.invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) }).catch(() => []);
-    void Promise.all([
-      bridge.invoke({ type: "readComposerMenu", key: taskKey, trigger }),
-      linkable,
-    ]).then(
-      ([gatewayRows, links]) => {
-        const keys = new Set(links.map(({ link }) => link.key));
-        const rows = [
-          ...gatewayRows,
-          ...threadMentionRows(
-            tasks.filter((task) => keys.has(task.key)),
-            gatewayNow,
-            taskKey,
-            (id) => threadLinks?.bot(id)?.name ?? null,
-          ),
-        ];
-        if (asked === menuRead.current) setMenuRows({ trigger, rows, error: null });
-      },
-      (error: unknown) => {
-        if (asked === menuRead.current)
-          setMenuRows({
-            trigger,
-            rows: [],
-            error: error instanceof Error ? error.message : String(error),
-          });
-      },
-    );
-  };
-  // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
-  // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
-  // and an open "@" menu, which lists no skills, already replaced it.
-  const skillsChanged = () => {
-    if (openMenu.current === "/") readMenu("/");
-  };
+      menuRows.loading);
+  const menuRereading =
+    picker !== null &&
+    menuRows !== null &&
+    menuRows.trigger === picker.trigger &&
+    menuRows.rows !== null &&
+    menuRows.loading;
+  const pickerOpen =
+    picker !== null &&
+    !queryTooLong &&
+    (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
     const at = menuAt(value.slice(0, caret), tokens.length > 0);
@@ -737,13 +831,23 @@ export function Composer({
       setPicker(null);
       return;
     }
-    const { trigger, start } = at;
+    const { trigger, query, start } = at;
     const opening = !picker || picker.trigger !== trigger;
     if (!picker || picker.trigger !== trigger || picker.start !== start) setActive(0);
     setPicker(at);
-    // Read each time a menu opens, so a skill saved meanwhile is listed, and when the trigger
-    // changes.
-    if (opening || menuRows?.trigger !== trigger) readMenu(trigger);
+    // Read each time a menu opens, so a skill saved meanwhile is listed, when the trigger changes,
+    // or when typing moves outside what the last read covers. Only the latest read's answer is
+    // shown.
+    if (query.length > MAX_MENU_QUERY_CHARS) return;
+    if (opening || menuRows?.trigger !== trigger) {
+      readMenu(trigger, query, false);
+    } else if (
+      !menuRows.loading &&
+      (menuRows.error === null || menuRows.query !== query) &&
+      !menuCovered(menuRows, trigger, query)
+    ) {
+      readMenu(trigger, query, true);
+    }
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
@@ -854,6 +958,9 @@ export function Composer({
         setPicker(null);
         return;
       }
+      const choosing =
+        (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
+        event.key === "Tab";
       if (shownRows.length > 0) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -861,14 +968,16 @@ export function Composer({
           setActive((current) => (current + step + shownRows.length) % shownRows.length);
           return;
         }
-        if (
-          (event.key === "Enter" && !event.shiftKey && !event.altKey && !command(event)) ||
-          event.key === "Tab"
-        ) {
+        if (choosing) {
           event.preventDefault();
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
+      } else if (choosing && menuRereading && !isTypedStop(text)) {
+        // Reading again over an earlier answer with no matching row yet: Enter and Tab wait for
+        // the rows, and never send the typed query as words. A typed stop never waits on a list.
+        event.preventDefault();
+        return;
       }
     }
     // Escape in the field stops the task's run, as ⌘. does. An open picker takes it first (above),
@@ -1285,7 +1394,9 @@ export function Composer({
         >
           {pickerOpen && (
             <div className="composer-menu" data-testid="composer-menu">
-              {menuRows?.trigger !== picker!.trigger || menuRows.rows === null ? (
+              {menuRows?.trigger !== picker!.trigger ||
+              menuRows.rows === null ||
+              (menuRows.loading && shownRows.length === 0) ? (
                 <p className="composer-menu-note" aria-busy="true">
                   {MENU_WORDS.loading[picker!.trigger]}
                 </p>

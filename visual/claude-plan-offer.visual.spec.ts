@@ -11,12 +11,23 @@
 // are read exactly from `claude-plan-words.ts`.
 import { test, type Page } from "@playwright/test";
 import { CLAUDE_PLAN_WORDS as W } from "../packages/ui/src/bots/claude-plan-words.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const offer = (page: Page) => page.getByTestId("claude-plan-offer");
+/** The installing card's tick, as `SET_UP_POLL_MS` in claude-plan-parts.tsx has it. */
+const SET_UP_POLL_MS = 5_000;
 /** Claude's tile among the plans, where the offer wraps a picker. */
 const tile = (page: Page) => page.locator('[data-tile="claude-plan"]');
 const done = (page: Page) => page.getByTestId("claude-plan-done");
@@ -182,7 +193,7 @@ for (const size of [WIDE, PHONE])
           }
           // Not found: nothing of it on the page but Claude's tile among the plans of its picker.
           await expect(offer(page)).toHaveCount(0);
-          await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+          await expect(page.getByText(W.entryLine, { exact: true })).toHaveCount(0);
           if (where === "new-bot") {
             await shot(page, `plan-offer-${where}-${claude}-dark-${size.name}.png`);
             await toPicker(page, place);
@@ -194,6 +205,14 @@ for (const size of [WIDE, PHONE])
           }
           await tile(page).click();
           await expect(offer(page)).toContainText(line);
+          // Not found, Set up is the card's way on (rule 10), and no filled button.
+          if (claude === "not-found") {
+            await expect(offer(page)).toContainText(W.setUpHint);
+            await expect(offer(page).getByRole("button", { name: W.setUp })).toHaveAttribute(
+              "data-variant",
+              "primary",
+            );
+          }
           await shot(page, `plan-card-${where}-${claude}-dark-${size.name}.png`);
         });
 
@@ -243,7 +262,8 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     });
 
     for (const [claude, line, hint, href] of [
-      ["not-found", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
+      // Not found where Set up can't be offered (no lock): today's words, the link and Check again.
+      ["nolock", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
       ["other", W.otherSignIn, W.offerOtherHint, "https://code.claude.com/docs/en/authentication"],
     ] as const)
       test(`F-644: ${place.name}, Claude Code ${claude}: one sentence of what to do, Claude Code's own page in the browser, and Check again`, async ({
@@ -343,7 +363,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
       const grid = page.getByRole("list", { name: "Providers" });
       await expect(grid.getByRole("button").nth(0)).toHaveText(/^OpenAI/);
       await expect(grid.getByRole("button").nth(1)).toHaveText(W.tileName);
-      await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+      await expect(page.getByText(W.entryLine, { exact: true })).toHaveCount(0);
       await expect(offer(page)).toHaveCount(0);
       await tile(page).click();
       await expect(page.getByRole("heading", { name: W.tileName })).toBeVisible();
@@ -770,12 +790,65 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     expect(pill).not.toBe(card);
     // The not-found card's Check again too.
     await page.goto("about:blank");
-    await PLACES[0]!.open(page, "not-found");
+    await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
     await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
       "data-variant",
       "pill",
     );
+  });
+
+  test("F-644: by keyboard, Set up gives focus to the installing line, and the end gives it to Try again, never leaving it on the card", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "not-found");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.setUp }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status.getByText(W.installing)).toBeFocused();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { endClaudeSetUp(ended: string): void } }
+      ).clawtrateFixture.endClaudeSetUp("failed"),
+    );
+    await expect(status.getByRole("button", { name: W.tryAgain })).toBeFocused({
+      timeout: 15_000,
+    });
+  });
+
+  test("F-644: while it installs, a check slower than the tick is waited for, never asked over, and the card moves on by its answer", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    await PLACES[0]!.open(page, "not-found");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.setUp }).click();
+    await expect(status.getByText(W.installing)).toBeVisible();
+    type Hooks = {
+      clawtrateFixture: {
+        holdClaudeChecks(): void;
+        claudeChecksHeld(): number;
+        answerClaudeCheck(): void;
+        endClaudeSetUp(ended: string): void;
+      };
+    };
+    const held = () =>
+      page.evaluate(() => (window as unknown as Hooks).clawtrateFixture.claudeChecksHeld());
+    await page.evaluate(() => (window as unknown as Hooks).clawtrateFixture.holdClaudeChecks());
+    // The tick asks once; the look is slow (held), and later ticks don't ask over it.
+    await page.clock.runFor(SET_UP_POLL_MS);
+    await expect.poll(held).toBe(1);
+    await page.clock.runFor(SET_UP_POLL_MS * 3);
+    expect(await held()).toBe(1);
+    // Claude Code is there by the time the slow look answers: the card shows it.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Hooks).clawtrateFixture;
+      fixture.endClaudeSetUp("found");
+      fixture.answerClaudeCheck();
+    });
+    await expect(status).toContainText(W.offerSignedOut);
   });
 
   test("F-644: by keyboard, Sign in gives focus to Cancel, and the plan found gives it to Use", async ({
@@ -794,7 +867,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
   test("F-644: Check again on Claude's card keeps the card, says it is looking, and keeps focus in it", async ({
     page,
   }) => {
-    await PLACES[0]!.open(page, "not-found");
+    await PLACES[0]!.open(page, "nolock");
     await openCard(page, PLACES[0]!);
     await page.evaluate(() =>
       (

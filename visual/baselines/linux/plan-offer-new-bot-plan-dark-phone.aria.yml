@@ -74,7 +74,7 @@
     - heading "Account" [level=2]
     - button "Close"
   - paragraph: Choose the account Viral runs on. The sign-in stays on your gateway.
-  - region "Use an existing sign-in":
+  - region "Your Claude plan":
     - list:
       - listitem:
         - text: Your Claude Max plan

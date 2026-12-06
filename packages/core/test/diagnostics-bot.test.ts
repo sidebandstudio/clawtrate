@@ -308,6 +308,25 @@ describe("F-654: the bot's checks", () => {
     expect(routineCheck(null).line).toBe("Clawtrate couldn't read this routine's runs.");
   });
 
+  it("F-654: a waiting binding waits for the gateway to apply the change instead of checking the default model", () => {
+    const waiting = binding({
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+      mode: "waiting",
+      fallbacks: null,
+    });
+    const checks = botChecks(facts({ accounts: accounts({ bindings: [waiting] }) }));
+    for (const id of ["account", "sign-in", "model"] as const) {
+      expect(checks.find((each) => each.id === id)).toMatchObject({
+        outcome: "waiting",
+        line: "Waiting for the gateway to apply a change.",
+        fix: "read-again",
+      });
+    }
+  });
+
   it("F-654: a routine whose bot's model its account doesn't list says both", () => {
     const checks = botChecks(
       facts({

@@ -1,4 +1,4 @@
-// Pictures a bot only looked at (F-678): OpenClaw's Codex plugin saves the pictures a Codex tool
+// Pictures a bot only looked at (F-682): OpenClaw's Codex plugin saves the pictures a Codex tool
 // returns and the gateway puts them on the reply, each named after its file. The flag is read
 // from that name alone, an allowlist of plain kinds; anything else is drawn as before.
 import { describe, expect, it } from "vitest";
@@ -32,8 +32,8 @@ const pictures = (rows: unknown[]) =>
     ...rows,
   ]).flatMap((item) => item.pictures ?? []);
 
-describe("F-678: a picture the bot only looked at is flagged from the gateway's label alone", () => {
-  it("F-678: each label kind: a Codex tool's picture is looked at; one Codex made is not", () => {
+describe("F-682: a picture the bot only looked at is flagged from the gateway's label alone", () => {
+  it("F-682: each label kind: a Codex tool's picture is looked at; one Codex made is not", () => {
     const shown = pictures([
       reply([
         { type: "text", text: "The cut is between the second and third frame." },
@@ -49,7 +49,7 @@ describe("F-678: a picture the bot only looked at is flagged from the gateway's 
     expect(shown[1]).not.toHaveProperty("lookedAt");
   });
 
-  it("F-678: no label, and a label the app doesn't know, are drawn as before, in the reply's order", () => {
+  it("F-682: no label, and a label the app doesn't know, are drawn as before, in the reply's order", () => {
     const shown = pictures([
       reply([
         image(1, undefined),
@@ -71,7 +71,7 @@ describe("F-678: a picture the bot only looked at is flagged from the gateway's 
     expect(shown.map((p) => p.artifactId.slice(-2))).toEqual(["01", "02", "03", "04", "05", "06"]);
   });
 
-  it("F-678: pictures a later row of the same run brings are flagged as the first row's are", () => {
+  it("F-682: pictures a later row of the same run brings are flagged as the first row's are", () => {
     const shown = pictures([
       reply([{ type: "text", text: "Here is the title card." }], 2),
       reply(
@@ -82,7 +82,7 @@ describe("F-678: a picture the bot only looked at is flagged from the gateway's 
     expect(shown.map((p) => p.lookedAt ?? false)).toEqual([false, true]);
   });
 
-  it("F-678: the label is a prefix of the gateway's file name, and nothing else", () => {
+  it("F-682: the label is a prefix of the gateway's file name, and nothing else", () => {
     expect(isLookedAtPicture("codex-tool-output-image-1.png")).toBe(true);
     expect(isLookedAtPicture("codex-tool-output-image")).toBe(true);
     for (const not of [

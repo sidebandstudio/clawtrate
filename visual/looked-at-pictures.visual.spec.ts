@@ -1,4 +1,4 @@
-// Pictures a bot only looked at (F-678): under its reply they are one quiet line, "Looked at 4
+// Pictures a bot only looked at (F-682): under its reply they are one quiet line, "Looked at 4
 // pictures", that opens to them small; pictures it made stay full size, first. The scene is written
 // in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts, `pictures-looked`); the flag is
 // read from the gateway's label in core (packages/core/test/looked-at-pictures.test.ts); the live
@@ -39,7 +39,7 @@ for (const size of [WIDE, PHONE])
   test.describe(`looked-at pictures ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
-    test(`F-678: the lines closed, and a made picture above its line, at ${size.name}`, async ({
+    test(`F-682: the lines closed, and a made picture above its line, at ${size.name}`, async ({
       page,
     }) => {
       await open(page, "dark");
@@ -49,7 +49,7 @@ for (const size of [WIDE, PHONE])
       await picture(page, `looked-at-closed-dark-${size.name}.png`);
     });
 
-    test(`F-678: the line open, its pictures small, at ${size.name}`, async ({ page }) => {
+    test(`F-682: the line open, its pictures small, at ${size.name}`, async ({ page }) => {
       await open(page, "dark");
       await lines(page).first().locator("summary").click();
       await expect(lines(page).first().getByTestId("picture")).toHaveCount(4);
@@ -61,7 +61,7 @@ for (const size of [WIDE, PHONE])
 
 test.describe("looked-at pictures 1440 light", () => {
   test.use(contextFor(WIDE, "light"));
-  test("F-678: the line open, light, at 1440", async ({ page }) => {
+  test("F-682: the line open, light, at 1440", async ({ page }) => {
     await open(page, "light");
     await lines(page).first().locator("summary").click();
     await expect(lines(page).first().getByTestId("picture")).toHaveCount(4);
@@ -74,7 +74,7 @@ test.describe("looked-at pictures 1440 light", () => {
 test.describe("looked-at pictures behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-678: pictures the bot only looked at are not drawn on its reply; the line says how many, and nothing is read until it opens", async ({
+  test("F-682: pictures the bot only looked at are not drawn on its reply; the line says how many, and nothing is read until it opens", async ({
     page,
   }) => {
     await open(page, "dark");
@@ -89,7 +89,7 @@ test.describe("looked-at pictures behaviour", () => {
     await expect(first.locator("summary")).toHaveAccessibleName("Looked at 4 pictures");
   });
 
-  test("F-678: with both kinds, the made picture comes first and the line sits under it", async ({
+  test("F-682: with both kinds, the made picture comes first and the line sits under it", async ({
     page,
   }) => {
     await open(page, "dark");
@@ -103,7 +103,7 @@ test.describe("looked-at pictures behaviour", () => {
     expect(Math.abs(lineBox.x - madeBox.x)).toBeLessThanOrEqual(8);
   });
 
-  test("F-678: by keyboard: Tab reaches the line, Enter and Space open and close it, the thumbnails follow in order, and focus stays on the line", async ({
+  test("F-682: by keyboard: Tab reaches the line, Enter and Space open and close it, the thumbnails follow in order, and focus stays on the line", async ({
     page,
   }) => {
     await open(page, "dark");
@@ -124,7 +124,7 @@ test.describe("looked-at pictures behaviour", () => {
     await expect(first.getByTestId("picture")).toHaveCount(0);
   });
 
-  test("F-678: a thumbnail opens the way any picture opens", async ({ page }) => {
+  test("F-682: a thumbnail opens the way any picture opens", async ({ page }) => {
     await open(page, "dark");
     const first = lines(page).first();
     await first.locator("summary").click();
@@ -133,7 +133,7 @@ test.describe("looked-at pictures behaviour", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
-  test("F-678: closed again when the chat is opened again", async ({ page }) => {
+  test("F-682: closed again when the chat is opened again", async ({ page }) => {
     await open(page, "dark");
     await lines(page).first().locator("summary").click();
     await expect(lines(page).first()).toHaveAttribute("open", "");

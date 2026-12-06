@@ -204,11 +204,11 @@ test("F-535: a picture the bot sends with its message tool shows under that mess
   expect(toGateway).toEqual([]);
 });
 
-// F-678: a reply carrying pictures as OpenClaw's Codex plugin saves them (seeded in Pip's
+// F-682: a reply carrying pictures as OpenClaw's Codex plugin saves them (seeded in Pip's
 // workspace under its file names and handed over with `MEDIA:` lines, `#looked-at`): the gateway
 // names each after its file, and the one Codex made is drawn full size, the two it only looked at
 // folded under one line that opens to them.
-test("F-678: pictures the bot only looked at fold under its reply; the one it made stays full size", async ({
+test("F-682: pictures the bot only looked at fold under its reply; the one it made stays full size", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

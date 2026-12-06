@@ -2279,7 +2279,7 @@ button.reaction {
   color: var(--text-muted);
 }
 
-/* The pictures a bot only looked at (F-678): one quiet line under the reply, words and a chevron
+/* The pictures a bot only looked at (F-682): one quiet line under the reply, words and a chevron
    with no fill, that opens to them small in a row that wraps. The row comes in with a short fade
    and rise; still under reduced motion. */
 .looked-at-pictures {
