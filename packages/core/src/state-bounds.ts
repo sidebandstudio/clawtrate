@@ -794,6 +794,7 @@ const picture = object<ChatPicture>()({
   sizeBytes: NUMBER,
   sentAt: NUMBER,
   messageId: ID,
+  lookedAt: FLAG,
 });
 const chatFile = object<ChatFile>()({
   artifactId: ID,
