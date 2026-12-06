@@ -108,3 +108,17 @@ export function maestroEnv(closedPort: number): Record<string, string> {
     MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000",
   };
 }
+
+/**
+ * A group's development gateway start flags. The T3 Code proof's CA and origin go only to the
+ * group started with the T3 Code sign-in: the dev tool refuses them on an iPhone instance without
+ * it, and the proof's fixture outlives that group (#1910).
+ */
+export function startFlags(
+  flags: readonly string[],
+  proof: { ca: string; origin: string } | undefined,
+): string[] {
+  return proof && flags.includes("--with-t3-code-sign-in")
+    ? [...flags, "--ios-t3-proof-ca", proof.ca, "--ios-t3-proof-origin", proof.origin]
+    : [...flags];
+}
