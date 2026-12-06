@@ -12,6 +12,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
@@ -164,30 +165,25 @@ export function BotTasks({
         {rows.map((row) => {
           const key = redact(row.task.key);
           const title = redact(row.title);
-          const name = (
-            <Txt
-              testID={`task-title-${key}`}
-              size={S["text-base"]}
-              weight="strong"
-              color={row.unread || row.state === "working" ? "text" : "text-muted"}
-              numberOfLines={stack ? undefined : 1}
-            >
-              {title}
-            </Txt>
-          );
-          const waiting =
-            row.state === "waiting" ? (
-              <Txt size={S["text-sm"]} color="warn">
-                {actionWords.PHRASES.waitingForYou}
-              </Txt>
-            ) : null;
+          const nameProps = {
+            testID: `task-title-${key}`,
+            size: S["text-base"],
+            weight: "strong",
+            color: row.unread || row.state === "working" ? "text" : "text-muted",
+            numberOfLines: stack ? undefined : 1,
+          } as const;
+          const waiting = row.state === "waiting";
+          const name = <Txt {...nameProps}>{title}</Txt>;
           const time = row.time ? (
             <Txt
               testID={`task-time-${key}`}
               size={S["text-xs"]}
               color="text-faint"
               numberOfLines={stack ? undefined : 1}
-              style={{ fontVariant: ["tabular-nums"] }}
+              style={{
+                fontVariant: ["tabular-nums"],
+                ...(waiting && !stack && { alignSelf: "flex-end" }),
+              }}
             >
               {row.time}
             </Txt>
@@ -210,7 +206,7 @@ export function BotTasks({
                 alignItems: "center",
                 gap: S["space-3"],
                 paddingHorizontal: S["space-3"],
-                paddingVertical: stack ? S["space-2"] : 0,
+                paddingVertical: stack || waiting ? S["space-2"] : 0,
                 borderRadius: S["radius-sm"],
                 backgroundColor: pressed
                   ? c["bg-hover"]
@@ -221,23 +217,34 @@ export function BotTasks({
             >
               {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
               <View style={{ flex: 1, gap: 2 }}>
-                {stack ? (
+                {waiting ? (
+                  <>
+                    <NameValueRow
+                      label={title}
+                      labelProps={nameProps}
+                      state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
+                      valueProps={{ color: "warn" }}
+                    />
+                    {time}
+                  </>
+                ) : stack ? (
                   <>
                     {name}
-                    {waiting}
                     {time}
                   </>
                 ) : (
-                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} belowName={waiting} />
+                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
                 )}
               </View>
-              <View style={{ width: 12, alignItems: "center" }}>
-                {row.state ? (
-                  <StateMark state={row.state} pulse={row.regenerating} />
-                ) : row.unread ? (
-                  <UnreadDot />
-                ) : null}
-              </View>
+              {!waiting && (
+                <View style={{ width: 12, alignItems: "center" }}>
+                  {row.state ? (
+                    <StateMark state={row.state} pulse={row.regenerating} />
+                  ) : row.unread ? (
+                    <UnreadDot />
+                  ) : null}
+                </View>
+              )}
             </Pressable>
           );
         })}

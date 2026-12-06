@@ -8,6 +8,7 @@ import type { SentAttachment } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { NameValueRow } from "./NameValueRow.tsx";
 import { useRuntime } from "../runtime.ts";
 import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
@@ -75,16 +76,11 @@ function FileLine({
           .join(". ")}
         style={{ gap: 2 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <FileIcon color={c["text-muted"]} />
-          <Txt size={S["text-sm"]} style={{ flexShrink: 1 }}>
-            {file.fileName}
-          </Txt>
-          {size !== "" && (
-            <Txt size={S["text-sm"]} color="text-muted">
-              {size}
-            </Txt>
-          )}
+          <View style={{ flexGrow: 1, flexShrink: 1 }}>
+            <NameValueRow label={file.fileName} labelProps={{ size: S["text-sm"] }} value={size} />
+          </View>
         </View>
         {line !== null && (
           <Txt size={S["text-sm"]} color="text-muted">
