@@ -606,6 +606,8 @@ function engineOn(
     devBuild?: boolean;
     local?: boolean;
     gatewayHost?: string;
+    /** The address the host offers (`HostInfo.t3CodeAddress`). */
+    offered?: string;
     catchReturn?: T3CatchReturn;
     /** The gateway refuses the call's stamp (another gateway or connection meanwhile). */
     refused?: () => boolean;
@@ -632,6 +634,7 @@ function engineOn(
     devBuild: () => options.devBuild ?? false,
     local: () => options.local ?? true,
     gatewayHost: () => options.gatewayHost ?? "",
+    offered: () => options.offered ?? null,
     catchReturn: () => options.catchReturn,
     now: () => gw.at(),
     timers: {
@@ -827,6 +830,29 @@ describe("signing in to T3 Code", () => {
       "not_found",
     ])
       expect(readProof(answer)).toBe(false);
+  });
+
+  it("F-482: the sign-in has started only once this attempt's link is in, not while the server is on and the link is asked for; Cancel ends it", async () => {
+    const gw = signingGateway();
+    const { engine, state } = engineOn(gw);
+    const base = gw.access.request;
+    let asked: T3CodeState | null = null;
+    gw.access.request = (method, params) => {
+      if (method === "mcp.authLogin") asked ??= state();
+      return base(method, params);
+    };
+    await engine.start(ADDRESS, STAMP);
+    expect(asked).toMatchObject({ waiting: true, started: false, view: { on: true } });
+    expect(state()).toMatchObject({ waiting: true, started: true });
+    await engine.end(STAMP);
+    expect(state()).toMatchObject({ waiting: false, started: false });
+  });
+
+  it("F-482: T3 Code's page typed alone goes to its `/mcp`, on this computer as on another", async () => {
+    const gw = signingGateway();
+    const { engine } = engineOn(gw);
+    await engine.start("https://code.example.net", STAMP);
+    expect((await loadT3Code(gw.access.request)).url).toBe("https://code.example.net/mcp");
   });
 
   it("closes on Cancel, and drops the link", async () => {
@@ -1509,6 +1535,38 @@ describe("Connect T3 Code with the gateway on another computer", () => {
       status: "link",
     });
     expect((await loadT3Code(old.access.request)).url).toBe(AT_HOST);
+  });
+
+  it("F-482: step one shows the press's own choice: with no entry on another computer, the address beside the gateway, never the offered loopback", async () => {
+    const gw = signingGateway({ linkFor: t3At("http://127.0.0.1:3773", `https://${HOST}`) });
+    const { engine, state } = engineOn(gw, {
+      local: false,
+      gatewayHost: HOST,
+      offered: T3_USUAL_ADDRESS,
+    });
+    await engine.read();
+    expect(state().planned).toBe(AT_HOST);
+    // A press with nothing typed (an untouched Change included) writes and opens what was shown.
+    expect(await engine.start(state().planned!, STAMP, true)).toEqual({
+      status: "link",
+      link: `https://${HOST}/oauth/mcp/authorize?state=s`,
+      url: AT_HOST,
+    });
+    expect(entryUrls(gw)).toEqual([AT_HOST]);
+    // An old entry at loopback, never signed in: the address beside the gateway, as the press.
+    const old = signingGateway();
+    await connectT3Code(old.access, T3_USUAL_ADDRESS);
+    const again = engineOn(old, { local: false, gatewayHost: HOST, offered: T3_USUAL_ADDRESS });
+    await again.engine.read();
+    expect(again.state().planned).toBe(AT_HOST);
+    // No host to find it beside: none, and the field asks.
+    const bare = engineOn(signingGateway(), { local: false, offered: T3_USUAL_ADDRESS });
+    await bare.engine.read();
+    expect(bare.state().planned).toBeNull();
+    // On this computer, the address the host offers.
+    const here = engineOn(signingGateway(), { offered: T3_USUAL_ADDRESS });
+    await here.engine.read();
+    expect(here.state().planned).toBe(T3_USUAL_ADDRESS);
   });
 
   it("nothing is written to the entry between the window's record and its shut but the switch", async () => {
