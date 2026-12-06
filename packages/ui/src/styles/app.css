@@ -179,10 +179,13 @@ textarea {
   font-size: var(--text-sm);
 }
 
-/* Disabled keeps readable text: a lighter grey that still shows on a card, never opacity. */
+/* Disabled keeps readable text: a lighter grey that still shows on a card, never opacity.
+   It holds under the pointer too, over any variant's hover. */
 .button:disabled,
 .button[aria-disabled="true"],
-.button[data-variant="primary"]:disabled {
+.button[data-variant="primary"]:disabled,
+.button:disabled:hover,
+.button[aria-disabled="true"]:hover {
   background: color-mix(in srgb, var(--bg-bubble) 90%, var(--text));
   color: var(--text-muted);
   cursor: default;

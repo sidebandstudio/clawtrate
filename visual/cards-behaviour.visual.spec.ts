@@ -224,6 +224,28 @@ test.describe("approval cards", () => {
     expect((await sent(page)).map((command) => command.decision)).toEqual(["deny"]);
   });
 
+  test("F-163: while a decision is on its way, Allow once keeps its disabled colours under the pointer", async ({
+    browser,
+  }) => {
+    for (const theme of ["light", "dark"] as const) {
+      const context = await browser.newContext(contextFor(WIDE, theme));
+      const page = await context.newPage();
+      await openFixture(page, "commands=show&scene=approval-sending", theme);
+      const allow = approvalCard(page).getByRole("button", { name: "Allow once" });
+      await expect(allow).toHaveAttribute("aria-disabled", "true");
+      const colours = () =>
+        allow.evaluate((element) => {
+          const style = getComputedStyle(element);
+          return { fill: style.backgroundColor, label: style.color };
+        });
+      await page.mouse.move(0, 0);
+      const rest = await colours();
+      await allow.hover({ force: true });
+      expect(await colours(), theme).toEqual(rest);
+      await context.close();
+    }
+  });
+
   test("F-165: Deny sends deny, the buttons go, and the card says the command was not run", async ({
     page,
   }) => {
