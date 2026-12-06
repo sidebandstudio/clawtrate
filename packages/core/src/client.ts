@@ -384,6 +384,7 @@ import {
   sequenceEvidence,
   settleMissingQuestions,
   settleQuestionsOfEndedRuns,
+  dropSteerInFlightRuns,
   settleJoinedSteerRuns,
   settleVanishedRuns,
   settleQuietEnds,
@@ -8558,7 +8559,7 @@ export class ClawtrateClient {
    * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
    * "@" reads no task, so a new task not made yet (`key` null) has it too.
    */
-  async readComposerMenu(key: string | null, trigger: "/" | "@"): Promise<MenuRow[]> {
+  async readComposerMenu(key: string | null, trigger: "/" | "@", query = ""): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (trigger === "@" || key === null) {
@@ -8569,7 +8570,7 @@ export class ClawtrateClient {
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text), query);
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -8584,7 +8585,7 @@ export class ClawtrateClient {
       !this.options.readOnly &&
       this.options.attachesSkills !== false &&
       this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text), query);
   }
 
   /**
@@ -15998,31 +15999,39 @@ export class ClawtrateClient {
         asRecord(history?.inFlightRun),
         this.state.transcripts[key]?.queueAliases ?? {},
       );
-      const inFlightId = typeof inFlight?.runId === "string" ? inFlight.runId : null;
+      const rawInFlightId = typeof inFlight?.runId === "string" ? inFlight.runId : null;
       const ctx = this.context(key);
       // History is built aside; only the steps the merge takes from it bring their raw payloads.
       const scratch = new RawTable();
       // The gateway has a turn of this task in flight or queued: a run history only infers to
       // have ended is not ended by this read.
-      const busy = inFlightId !== null || historyHasWork(history);
+      const busy = rawInFlightId !== null || historyHasWork(history);
+      const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
       // What the rows alone rebuild, the run the row says failed unseen failed too (#766), and a
       // first message failed while its task was still being set up says so after a reload (#1314).
-      const fromHistory = settingUpByRow(
-        failedByRow(
-          runsFromHistory(
+      const fromHistory = dropSteerInFlightRuns(
+        settingUpByRow(
+          failedByRow(
+            runsFromHistory(
+              messages,
+              inFlight,
+              { ...ctx, raw: scratch },
+              { windowCut: history?.hasMore === true, busy },
+            ),
             messages,
-            inFlight,
-            { ...ctx, raw: scratch },
-            { windowCut: history?.hasMore === true, busy },
+            this.rows.get(key),
+            this.state.transcripts[key]?.queueAliases ?? {},
           ),
-          messages,
+          asRecord(history?.sessionInfo),
           this.rows.get(key),
-          this.state.transcripts[key]?.queueAliases ?? {},
         ),
-        asRecord(history?.sessionInfo),
-        this.rows.get(key),
+        current,
+        rawInFlightId,
       );
-      const current = this.state.transcripts[key] ?? this.emptyTranscript(key);
+      const inFlightId =
+        rawInFlightId !== null && fromHistory.some((run) => run.id === rawInFlightId)
+          ? rawInFlightId
+          : null;
       const merge = mergeHistoryRuns(
         current.runs,
         this.withEndsSeen(key, fromHistory, messages),

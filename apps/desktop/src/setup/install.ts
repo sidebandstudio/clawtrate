@@ -47,7 +47,7 @@ import type {
   SetupInstall,
   SetupRemoval,
 } from "@clawtrate/core";
-import { INSTALL_OPENCLAW_VERSIONS } from "@clawtrate/core";
+import { INSTALL_MACOS_MINIMUM, INSTALL_OPENCLAW_VERSIONS, macOSSetsUp } from "@clawtrate/core";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
 import {
@@ -417,8 +417,22 @@ const inside = (root: string, path: string) => {
 async function assertMayInstall(
   place: InstallPlace,
   pins: InstallPins,
-  allow: { personsApp: boolean; accountHome: string | null; env: NodeJS.ProcessEnv },
+  allow: {
+    personsApp: boolean;
+    accountHome: string | null;
+    env: NodeJS.ProcessEnv;
+    macOSVersion: string | undefined;
+  },
 ): Promise<void> {
+  // The host offers no setup on such a Mac; this holds against an offer made before it knew.
+  if (
+    place.platform === "darwin" &&
+    allow.macOSVersion !== undefined &&
+    !macOSSetsUp(allow.macOSVersion)
+  )
+    throw new InstallRefusedError(
+      `setting OpenClaw up needs macOS ${INSTALL_MACOS_MINIMUM} or later`,
+    );
   if (place.kind === "computer") {
     if (!allow.personsApp && !onHostedRunner(allow.env))
       throw new InstallRefusedError(
@@ -1271,6 +1285,8 @@ export type InstallOptions = {
   personsApp: boolean;
   accountHome: string | null;
   env?: NodeJS.ProcessEnv;
+  /** The running macOS's version (`process.getSystemVersion()`): an install on an older one than `INSTALL_MACOS_MINIMUM` is refused. */
+  macOSVersion?: string;
   download?: typeof download;
   freePort?: () => Promise<number>;
   newId?: () => string;
@@ -2432,6 +2448,7 @@ export class Installer {
       personsApp: this.options.personsApp,
       accountHome: this.options.accountHome,
       env: this.options.env ?? process.env,
+      macOSVersion: this.options.macOSVersion,
     });
     let install: SetupInstall = { step: 0, nodeChecked: false, failure: null };
     const publish = (next: Partial<SetupInstall>) => {

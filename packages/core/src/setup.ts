@@ -220,6 +220,22 @@ export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
 export const INSTALL_NODE_VERSION = "24.22.1";
 
 /**
+ * The oldest macOS that setting OpenClaw up runs on: the oldest the pinned Node.js's official
+ * macOS builds support (Node.js `BUILDING.md` at v24.22.1). Clawtrate itself runs on macOS 13.
+ */
+export const INSTALL_MACOS_MINIMUM = "13.5";
+
+/** Whether a macOS version such as `13.4.1` may set OpenClaw up; one it can't read may not. */
+export function macOSSetsUp(version: string): boolean {
+  const read = (text: string) => {
+    const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)?$/.exec(text.trim());
+    return match ? Number(match[1]) * 1000 + Number(match[2] ?? 0) : null;
+  };
+  const found = read(version);
+  return found !== null && found >= read(INSTALL_MACOS_MINIMUM)!;
+}
+
+/**
  * Why setting OpenClaw up failed (§10), each in fixed copy.
  */
 export type InstallFailureKind =
@@ -534,6 +550,8 @@ export type SetupOffer = {
   local?: boolean;
   /** A person's packaged app that may set OpenClaw up on this computer (§10). */
   install?: boolean;
+  /** This Mac's macOS is older than setting OpenClaw up needs (`INSTALL_MACOS_MINIMUM`). */
+  macOSTooOld?: boolean;
   /** The host makes codes for phones after its own dialog (`SetupHost.phoneCode`, F-506). */
   phone?: boolean;
   /** The host takes a pasted setup code (`SetupHost.readCode`, §13, F-508). */

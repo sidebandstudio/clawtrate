@@ -72,6 +72,11 @@ for (const size of SHOWN) {
       await settle(page);
       await picture(page, `install-about-${theme}-${size.name}.png`);
     });
+    test("F-503: setup on a macOS older than 13.5", async ({ page }) => {
+      await openFixture(page, "setup=local-macos-old", theme);
+      await expect(page.getByTestId("setup")).toBeVisible();
+      await picture(page, `install-macos-old-${theme}-${size.name}.png`);
+    });
     test("F-504 F-505: the new gateway is connected and asks for an account", async ({ page }) => {
       await openFixture(page, "setup=install-ready", theme);
       await page.getByRole("button", { name: "Set up OpenClaw here" }).click();
@@ -119,6 +124,26 @@ test.describe("behaviour", () => {
     await page.getByRole("button", { name: "Set up OpenClaw here" }).click();
     await expect(page.getByRole("heading", { name: "Setting up OpenClaw" })).toBeVisible();
     expect(await sent(page)).toEqual(["setupInstall"]);
+  });
+
+  test("F-503: on a macOS older than 13.5 the card offers no setup and keeps the other ways to connect", async ({
+    page,
+  }) => {
+    await openFixture(page, "setup=local-macos-old", "dark");
+    await expect(page.getByRole("button", { name: "Set up OpenClaw here" })).toHaveCount(0);
+    await expect(page.getByTestId("setup").locator(".s-lede")).toHaveText(
+      "Setting OpenClaw up on this Mac needs macOS 13.5 or later, so update macOS or use OpenClaw on another computer.",
+    );
+    await page.getByRole("button", { name: "About the macOS setup needs" }).focus();
+    await expect(page.getByRole("note")).toHaveText(
+      "Clawtrate sets OpenClaw up with Node.js 24.22.1, whose macOS builds need macOS 13.5 or later. Clawtrate itself runs on this Mac and connects to OpenClaw on another computer.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: /Advanced/ })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
+    await page.getByRole("button", { name: "Use another computer" }).click();
+    await expect(page.getByRole("heading", { name: "Another computer" })).toBeVisible();
+    expect(await sent(page)).not.toContain("setupInstall");
   });
 
   test("F-502 F-505: the four steps lead to the app without a second Connect", async ({ page }) => {

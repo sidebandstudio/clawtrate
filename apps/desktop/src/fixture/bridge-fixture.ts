@@ -209,10 +209,13 @@ export const SCENES = [
   "disconnected",
   "offline-unreachable",
   "offline-down",
+  "help-refused",
   "connect-full",
   "pairing-full",
   "access-narrowed",
   "access-offer",
+  "access-plain",
+  "access-plain-tailscale",
   "pairing-code",
   "device-request",
   "device-more",
@@ -371,6 +374,18 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 /** The view the fixture's own page is; tests name any other view with `sendFrom`. */
 const PAGE_VIEW = "page";
 
+/**
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
+ * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
+ * Everything here is made up, on documentation-only addresses.
+ */
+const REFUSED_URL = "wss://openclaw.example.com";
+const REFUSED = {
+  code: "AUTH_DEVICE_TOKEN_MISMATCH",
+  message: `unauthorized: device token mismatch from ${["192", "0", "2", "44"].join(".")} for operator ${["pip", "example.com"].join("@")}`,
+  hint: "Pair this device again from the gateway.",
+};
+
 const UNREACHABLE = {
   code: "UNREACHABLE",
   message: "Nothing answered at 127.0.0.1:18789.",
@@ -495,6 +510,20 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "access-narrowed":
       return {
         initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
+        steps: [],
+      };
+    // Read-only at a plain ws:// address to another computer, where this device asked for read
+    // (#1880): a LAN name, or a Tailscale address, where the way to full control is shown too.
+    case "access-plain":
+    case "access-plain-tailscale":
+      return {
+        initial: withConnection(base, {
+          gatewayUrl:
+            name === "access-plain"
+              ? "ws://openclaw-box.lan:18789"
+              : "ws://openclaw-box.tail1234.ts.net:18789",
+          requestedScopes: ["operator.read"],
+        }),
         steps: [],
       };
     // A device paired read-only before full control, offered it once (§6).
@@ -792,6 +821,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-refused":
+      return {
+        initial: withConnection(reconnecting(base), {
+          gatewayUrl: REFUSED_URL,
+          serverVersion: "2026.11.13",
+          error: REFUSED,
+        }),
+        steps: [],
+      };
     case "task-states":
       return { initial: { ...base, tasksByBot: withTaskStates(base.tasksByBot) }, steps: [] };
     default:
@@ -934,6 +972,9 @@ export function createFixtureBridge(
   claudeChecksHeld(): number;
   /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
+  endClaudeSetUp(ended: "found" | "failed"): void;
+  claudeSetUps(): number;
   /** How many sign-ins of Claude Code the host started, and whether one waits. */
   claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
@@ -2465,6 +2506,8 @@ export function createFixtureBridge(
                 name === "pairing-full" ||
                 name === "access-narrowed" ||
                 name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
                 options.fullPairing
               ? { ...FIXTURE_INFO, fullControl: true }
               : FIXTURE_INFO,
@@ -2514,6 +2557,8 @@ export function createFixtureBridge(
     claudeChecksHeld: () => claudeHeld,
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
+    endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    claudeSetUps: () => claudeCode.setUps(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,

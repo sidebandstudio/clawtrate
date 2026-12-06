@@ -2901,6 +2901,12 @@ pre.instructions-text {
   text-wrap: balance;
 }
 
+/* Settings → Accounts → Your Claude plan (#1657): its intro reads as every other grey line,
+   from the left. */
+.b-plan-page > .b-lead {
+  text-align: left;
+}
+
 .b-hint.b-team[data-in-card] {
   text-align: left;
   text-wrap: pretty;

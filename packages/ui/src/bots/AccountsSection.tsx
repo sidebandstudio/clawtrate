@@ -93,7 +93,7 @@ export function useAccountsSection({
   }, [bridge, refreshOnOpen]);
 
   // Opening a page puts focus on its heading; back to the list puts it on the row that opened the
-  // page (the account's, Connect an account, or Use an existing sign-in), as Settings' other pages do, else the heading.
+  // page (the account's, Connect an account, or Your Claude plan), as Settings' other pages do, else the heading.
   const go = (next: Page) => {
     const opener =
       next.page === "list"

@@ -55,7 +55,8 @@ import {
   useUpdateLinkLine,
 } from "./bots/UpdateOpenClaw.tsx";
 import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
-import { CommandLine, failureTitle } from "./ConnectScreen.tsx";
+import { asksReadAtPlain } from "./access.ts";
+import { ASKS_READ_LINE, AsksReadNote, CommandLine, failureTitle } from "./ConnectScreen.tsx";
 import { gatewayRowName, gatewayTitle } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { useForget } from "./forget.ts";
@@ -1414,6 +1415,10 @@ export function Settings({
           </div>
         )}
       </div>
+      {/* Under the card, so its "i" and the card after it are next to each other for the keyboard. */}
+      {gatewayUrl && asksReadAtPlain(connection, info) && (
+        <AsksReadNote id="asks-read-settings" line={ASKS_READ_LINE} url={gatewayUrl} fullControl />
+      )}
       {connectionFailure?.url === gatewayUrl && (
         <div className="form-error" role="alert">
           {connectionFailure.text}

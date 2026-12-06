@@ -849,6 +849,8 @@ const item = flagged<TranscriptItem>()({
   updateNoticeWrittenAt: NUMBER,
   steered: FLAG,
   gatewayEvent: FLAG,
+  sessionNotice: FLAG,
+  sessionNoticeAfter: NUMBER,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),

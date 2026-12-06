@@ -18,6 +18,7 @@ import type {
   SetupState,
 } from "@clawtrate/core";
 import {
+  INSTALL_MACOS_MINIMUM,
   INSTALL_NODE_VERSION,
   INSTALL_OPENCLAW_VERSION,
   OLDEST_OPENCLAW_VERSION,
@@ -662,6 +663,30 @@ function LookResult({
               you enable discovery. To remove OpenClaw later, choose Remove OpenClaw… in Settings,
               under Gateway. You can keep the gateway's settings, bots and conversations.
             </InfoCard>
+            <p className="s-links">
+              <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
+            </p>
+          </Found>
+        );
+      if (offer.macOSTooOld)
+        return (
+          <Found mark={<PlusIcon />} heading="Clawtrate didn't find OpenClaw here">
+            <Lede>
+              Setting OpenClaw up on this Mac needs macOS {INSTALL_MACOS_MINIMUM} or later, so
+              update macOS or use OpenClaw on another computer.{" "}
+              <InfoTip id="setup-macos-info" about="the macOS setup needs" />
+            </Lede>
+            <InfoCard id="setup-macos-info">
+              Clawtrate sets OpenClaw up with Node.js {INSTALL_NODE_VERSION}, whose macOS builds
+              need macOS {INSTALL_MACOS_MINIMUM} or later. Clawtrate itself runs on this Mac and
+              connects to OpenClaw on another computer.
+            </InfoCard>
+            <Actions>
+              <Primary onClick={onAnother}>Use another computer</Primary>
+              <button type="button" className="button" data-size="lg" onClick={lookAgain}>
+                Look again
+              </button>
+            </Actions>
             <p className="s-links">
               <SmallLink onClick={onAdvanced}>Advanced</SmallLink>
             </p>
@@ -1424,7 +1449,7 @@ export function SetupFlow({
           confirming={setup.phase === "confirming"}
           full={info.fullControl === true}
         />
-        {firstOutcome === "not-found" && !offer.install && (
+        {firstOutcome === "not-found" && !offer.install && !offer.macOSTooOld && (
           <p className="s-links">
             <SmallLink onClick={advanced}>Advanced</SmallLink>
           </p>
