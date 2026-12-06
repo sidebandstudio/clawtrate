@@ -745,6 +745,8 @@ export class AccountsEngine {
         problem = "The gateway didn't answer.";
       }
     }
+    // A refusal changed nothing of this switch's: what the settings show now is someone else's.
+    if (switched === false) return { switched, problem, modelChange: null };
     const fits = (value: unknown) =>
       value === undefined || JSON.stringify(value).length <= MAX_PUT_BACK_MODEL_CHARS;
     const kept = this.claudeCodeSwitches.get(botId);

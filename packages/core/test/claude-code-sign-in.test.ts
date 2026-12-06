@@ -425,4 +425,28 @@ describe("Claude Code on the gateway's computer", () => {
     expect(fake.config).toEqual(before);
     client.stop();
   });
+
+  it("F-679: a busy refusal while another client switches the bot is no change of this one's", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    // Another client's activation of the same bot lands while this one's is refused as busy.
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      activate(fake, (params as { agentId: string }).agentId);
+      throw new GatewayError({
+        code: "UNAVAILABLE",
+        message: "setup is busy with another session",
+      });
+    };
+    const result = await press(client, "pip");
+    expect(result).toEqual({
+      switched: false,
+      problem: expect.stringMatching(/busy with another setup/),
+      modelChange: null,
+    });
+    const revision = fake.revision;
+    await expect(putBack(client, "pip", { id: 1 })).rejects.toThrow(SWITCH_NOT_KEPT);
+    expect(fake.revision).toBe(revision);
+    expect((entry(fake, "pip").model as Json).primary).toBe(MODEL);
+    client.stop();
+  });
 });
