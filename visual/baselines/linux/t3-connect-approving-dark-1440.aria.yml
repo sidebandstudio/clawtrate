@@ -28,7 +28,7 @@
           - button "Open browser"
           - button "Copy the sign-in link"
           - button "Cancel"
-      - status: On at this gateway for the sign-in.
+      - status: T3 Code is on at this gateway for the sign-in.
   - status
 - navigation "Bots":
   - button "Routines"
