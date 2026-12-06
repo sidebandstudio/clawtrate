@@ -407,6 +407,22 @@ const finishedWith = (page: Page) =>
     );
   });
 
+/** Every bot Create sent, by name, and every bot Finish sent, by id. */
+const madeAndFinished = (page: Page) =>
+  page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { sent: BridgeCommand[] };
+    };
+    return {
+      made: clawtrateFixture.sent.flatMap((command) =>
+        command.type === "createBot" ? [command.name] : [],
+      ),
+      finished: clawtrateFixture.sent.flatMap((command) =>
+        command.type === "finishBot" ? [command.botId] : [],
+      ),
+    };
+  });
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`first bot at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -465,6 +481,155 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByRole("heading", { name: "Send a message to start" })).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-conversation-dark-${size.name}.png`);
+    });
+
+    test("F-676: two starter bots ticked count in Create, and are made after the first bot, with their jobs and no first message", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await expect(starters.getByRole("checkbox")).toHaveCount(4);
+      for (const box of await starters.getByRole("checkbox").all())
+        await expect(box).not.toBeChecked();
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await expect(dialog.getByRole("button", { name: "Create 2 bots" })).toBeEnabled();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await starters.getByRole("checkbox", { name: /^Scout/ }).check();
+      await starters.getByRole("checkbox", { name: /^Scout/ }).uncheck();
+      await expect(dialog.getByRole("button", { name: "Create 3 bots" })).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      await expect(dialog).toHaveCount(0);
+      const sent = await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { sent: BridgeCommand[] };
+        };
+        return clawtrateFixture.sent.flatMap((command) =>
+          command.type === "createBot"
+            ? [
+                {
+                  name: command.name,
+                  job: command.job ?? null,
+                  check: !!command.verifyAccountModel,
+                },
+              ]
+            : command.type === "sendSetupMessage"
+              ? [{ name: "setup message", job: null, check: false }]
+              : [],
+        );
+      });
+      expect(sent.map((each) => [each.name, each.check])).toEqual([
+        ["Juniper", true],
+        ["Sol", false],
+        ["Keeper", false],
+      ]);
+      expect(sent[1]!.job).toMatch(/^Run my routines\./);
+      expect(sent[2]!.job).toMatch(/^Look after the health of the machine you run on/);
+    });
+
+    test("F-676: each starter shows its progress, and one that fails offers Try again without stopping the next", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&starter=hold:Keeper`);
+      let dialog = await signIn(page);
+      let starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      starters = dialog.getByRole("group", { name: "Starter bots" });
+      await expect(dialog.getByText("Juniper is ready.")).toBeVisible();
+      await expect(starters.locator('[data-starter="sol"]')).toContainText("Added");
+      await expect(starters.locator('[data-starter="keeper"]')).toContainText("Adding…");
+      await expect(dialog.getByRole("button", { name: "Adding starter bots…" })).toBeDisabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-adding-dark-${size.name}.png`);
+
+      await openFixture(page, `${FIRST}&signin=connected&starter=fail:Sol`);
+      dialog = await signIn(page);
+      starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      starters = dialog.getByRole("group", { name: "Starter bots" });
+      await expect(starters.locator('[data-starter="keeper"]')).toContainText("Added");
+      await expect(starters.getByRole("alert")).toHaveText(
+        "Couldn’t add Sol. The gateway didn't answer in time.Try again",
+      );
+      await expect(dialog.getByRole("button", { name: "Try again to add Sol" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Open Juniper" })).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-failed-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Open Juniper" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+    });
+
+    test("F-676: a starter left unfinished offers Finish, and the next waits for it and is made after", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&starter=partial:Sol`);
+      const dialog = await signIn(page);
+      let starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      starters = dialog.getByRole("group", { name: "Starter bots" });
+      await expect(starters.locator('[data-starter="sol"]')).toContainText(
+        "Sol was added but not finished.",
+      );
+      await expect(starters.locator('[data-starter="keeper"]')).toHaveText(
+        /Ask it about its machine’s disks, logs and backupsWaiting$/,
+      );
+      await expect(dialog.getByRole("button", { name: "Try again to add Keeper" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-unfinished-dark-${size.name}.png`);
+      // Its Finish goes on to make Keeper, then opens the first bot.
+      await dialog.getByRole("button", { name: "Finish adding Sol" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Sol", "Keeper"],
+        finished: ["sol"],
+      });
+    });
+
+    test("F-676: starters ticked before a first bot left unfinished are made after its Finish, once each", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=partial-first`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await dialog.getByRole("button", { name: "Finish Juniper" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Sol", "Keeper"],
+        finished: ["juniper"],
+      });
+    });
+
+    test("F-676: a connection without admin access is offered no starter bots", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected`);
+      const dialog = await signIn(page);
+      await expect(dialog.getByRole("group", { name: "Add starter bots too" })).toBeVisible();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, canAdmin: false },
+        }));
+      });
+      await expect(dialog.getByRole("group", { name: "Add starter bots too" })).toHaveCount(0);
     });
 
     test("F-504: a saved sign-in carries on after the gateway reconnects", async ({ page }) => {

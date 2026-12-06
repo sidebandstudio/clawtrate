@@ -23,10 +23,10 @@ import {
   t3AddressAway,
   t3LinkAt,
 } from "../src/t3-code.ts";
-import { MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
+import { enforceState, MAX_T3_ADDRESS_CHARS } from "../src/state-bounds.ts";
 import { ClawtrateClient } from "../src/client.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
-import { gatewayStamp } from "../src/types.ts";
+import { gatewayStamp, initialState } from "../src/types.ts";
 import { FAST, identifiedGateway, URL_A, URL_B } from "./client-harness.ts";
 import { guidesOff, helloOk, memoryStorage, testHost, tokenKey, until } from "./fake-gateway.ts";
 import {
@@ -842,10 +842,45 @@ describe("signing in to T3 Code", () => {
       return base(method, params);
     };
     await engine.start(ADDRESS, STAMP);
-    expect(asked).toMatchObject({ waiting: true, started: false, view: { on: true } });
-    expect(state()).toMatchObject({ waiting: true, started: true });
+    expect(asked).toMatchObject({ waiting: true, started: null, view: { on: true } });
+    // Started at the address this attempt sent.
+    expect(state()).toMatchObject({ waiting: true, started: ADDRESS });
     await engine.end(STAMP);
-    expect(state()).toMatchObject({ waiting: false, started: false });
+    expect(state()).toMatchObject({ waiting: false, started: null });
+  });
+
+  it("F-482: on another computer, the sign-in started at the address typed, not the one beside the gateway", async () => {
+    const gw = signingGateway({
+      linkFor: () => "https://t3.example.org/oauth/mcp/authorize?state=s",
+    });
+    const { engine, state } = engineOn(gw, { local: false, gatewayHost: "gw.example.net" });
+    await engine.read();
+    expect(state().planned).toBe("https://gw.example.net/mcp");
+    await engine.start("https://t3.example.org/mcp", STAMP);
+    expect(state()).toMatchObject({ waiting: true, started: "https://t3.example.org/mcp" });
+  });
+
+  it("F-482: an address of the longest length accepted reaches the state whole", () => {
+    const long = "https://code.example.net/" + "a".repeat(MAX_T3_ADDRESS_CHARS - 25);
+    expect(t3Address(long)).toEqual({ url: long });
+    const t3Code = {
+      ...initialT3Code,
+      view: {
+        entry: "ours" as const,
+        url: long,
+        applied: true,
+        receipts: true,
+        on: true,
+        windowAt: 1,
+        signedInAt: null,
+        linkSignIn: true,
+      },
+      tried: long,
+      planned: long,
+      started: long,
+    };
+    const kept = enforceState({ ...initialState, t3Code });
+    expect(kept.t3Code).toEqual(t3Code);
   });
 
   it("F-482: T3 Code's page typed alone goes to its `/mcp`, on this computer as on another", async () => {

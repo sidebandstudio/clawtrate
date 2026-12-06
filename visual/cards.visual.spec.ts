@@ -174,6 +174,16 @@ const SHOTS: Shot[] = [
   { name: "t3-approval", scene: "t3-approval", rows: T3 },
   { name: "t3-call-made", scene: "t3-call-made", rows: T3 },
   {
+    name: "t3-call-made-about",
+    scene: "t3-call-made",
+    rows: T3,
+    prepare: async (_page, card) => {
+      await open(_page, card);
+      await card.getByRole("button", { name: "About the call" }).click();
+    },
+  },
+  { name: "t3-empty", scene: "t3-empty", rows: T3 },
+  {
     name: "t3-raw",
     scene: "t3-call-made",
     rows: T3,

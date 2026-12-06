@@ -218,6 +218,11 @@ export function updatingStripWords(updating: UpdatingHere): {
   }
 }
 
+/** OpenClaw updating or restarting as it should: nothing needs the person, so no amber. */
+export function ordinaryUpdate(updating: UpdatingHere): boolean {
+  return updating.stage === "updating" || updating.stage === "restarting";
+}
+
 /** The footer's few words for the same states. */
 export function updatingPresence(updating: UpdatingHere): string {
   switch (updating.stage) {

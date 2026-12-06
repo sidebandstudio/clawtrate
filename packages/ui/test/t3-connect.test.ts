@@ -65,7 +65,7 @@ describe("T3 Code in Settings", () => {
   };
   const NOW = 100 * 24 * 60 * 60_000;
 
-  it("says on for every bot whenever the gateway has the server on, whoever switched it on", () => {
+  it("says when the gateway has the server on for the current sign-in", () => {
     for (const entry of ["ours", "theirs"] as const)
       for (const approving of [false, true])
         for (const ended of [null, "not-completed", "unreachable"] as const)
@@ -75,8 +75,8 @@ describe("T3 Code in Settings", () => {
               true,
             );
           }
-    expect(T3_STATE_WORDS.on).toBe("On for every bot");
-    expect(T3_STATE_WORDS.approving).toBe("Open to every bot only while you sign in");
+    expect(T3_STATE_WORDS.on).toBe("On");
+    expect(T3_STATE_WORDS.approving).toBe("On at this gateway for the sign-in");
   });
 
   it("connected lasts 30 days from the proved sign-in; then Connect again", () => {
@@ -95,8 +95,8 @@ describe("T3 Code in Settings", () => {
     expect(t3Shown({ ...view, entry: "theirs" }, NOW, false, null)).toBe("theirs");
     expect(T3_STATE_WORDS).toEqual({
       "not-connected": "Not connected",
-      approving: "Open to every bot only while you sign in",
-      on: "On for every bot",
+      approving: "On at this gateway for the sign-in",
+      on: "On",
       connected: "Connected",
       expired: "Sign-in expired",
       "not-completed": "Sign-in wasn't completed",

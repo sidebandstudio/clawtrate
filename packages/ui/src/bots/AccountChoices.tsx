@@ -62,7 +62,7 @@ function AccountText({
         {line.state && (
           <>
             {" · "}
-            <span data-tone={line.state.tone}>{line.state.word}</span>
+            <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
           </>
         )}
         {" · "}

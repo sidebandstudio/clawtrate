@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { Dot, Txt, type DotTone } from "./ui.tsx";
 
 export function SettingsGroup({ title, children }: { title?: string; children: ReactNode }) {
   const { c } = useTheme();
@@ -53,6 +53,7 @@ export function SettingsRow({
   label,
   value,
   valueID,
+  valueDot,
   onPress,
   testID,
   disabled = false,
@@ -61,11 +62,13 @@ export function SettingsRow({
   valueTone = "text-muted",
   strong = false,
   navigates = true,
+  wrapValue = false,
   rowRef,
 }: {
   label: string;
   value?: string;
   valueID?: string;
+  valueDot?: DotTone;
   onPress?: (() => void) | undefined;
   testID: string;
   disabled?: boolean;
@@ -74,29 +77,64 @@ export function SettingsRow({
   valueTone?: ColorToken;
   strong?: boolean;
   navigates?: boolean;
+  wrapValue?: boolean;
   rowRef?: Ref<ComponentRef<typeof Pressable>>;
 }) {
   const { c } = useTheme();
   const { fontScale, width } = useWindowDimensions();
   const below = stacked(fontScale) || width < 350;
-  const valueText = value && (
+  const wrapRow = wrapValue && !below;
+  const name = (
+    <Txt
+      color={tone}
+      weight={strong ? "strong" : "regular"}
+      style={wrapRow ? { flexGrow: 1, flexShrink: 0 } : undefined}
+    >
+      {label}
+    </Txt>
+  );
+  const valueLabel = value && (
     <Txt
       testID={valueID}
       size={S["text-sm"]}
       color={valueTone}
-      style={below ? undefined : { flexShrink: 0 }}
+      style={
+        valueDot
+          ? { flexShrink: 1 }
+          : below
+            ? undefined
+            : { flexShrink: 0, ...(wrapValue && { maxWidth: "100%" }) }
+      }
     >
       {value}
     </Txt>
   );
+  const valueText =
+    valueLabel && valueDot ? (
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-1"],
+          ...(wrapRow && { maxWidth: "100%" }),
+        }}
+      >
+        <Dot tone={valueDot} {...(valueID && { testID: `${valueID}-dot` })} />
+        {valueLabel}
+      </View>
+    ) : (
+      valueLabel
+    );
   const content = (
     <>
-      <View style={{ flex: 1, gap: 2 }}>
-        <Txt color={tone} weight={strong ? "strong" : "regular"}>
-          {label}
-        </Txt>
-        {below && valueText}
-      </View>
+      {wrapRow ? (
+        name
+      ) : (
+        <View style={{ flex: 1, gap: 2 }}>
+          {name}
+          {below && valueText}
+        </View>
+      )}
       {!below && valueText}
     </>
   );
@@ -106,7 +144,7 @@ export function SettingsRow({
         testID={testID}
         accessible
         accessibilityLabel={value ? `${label}, ${value}` : label}
-        style={settingsRowStyle}
+        style={[settingsRowStyle, wrapValue && { flexWrap: "wrap", rowGap: 2 }]}
       >
         {content}
       </View>
@@ -122,6 +160,7 @@ export function SettingsRow({
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...settingsRowStyle,
+        ...(wrapValue && { flexWrap: "wrap", rowGap: 2 }),
         ...(pressed && { backgroundColor: c["bg-selected"] }),
       })}
     >

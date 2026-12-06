@@ -20,7 +20,13 @@ import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useNow } from "../StatusLine.tsx";
 import { sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
-import { T3_DESKTOP_ADDRESS_WORDS, t3Refusal, t3Shown, type T3Shown } from "./t3-code-words.ts";
+import {
+  T3_DESKTOP_ADDRESS_WORDS,
+  T3_STATE_WORDS,
+  t3Refusal,
+  t3Shown,
+  type T3Shown,
+} from "./t3-code-words.ts";
 import { AdminBar } from "./parts.tsx";
 import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { copyText } from "../clipboard.ts";
@@ -66,7 +72,7 @@ const T3_UNREACHABLE = "The gateway couldn't start the sign-in at this address."
 /** A gateway without the sign-in by link: the card's top line, the state's next step. */
 const T3_UPDATE = "Update OpenClaw in Settings, Updates, then connect.";
 /** The waiting line while the person signs in. */
-const T3_WAITING = "T3 Code is on at this gateway for the sign-in.";
+const T3_WAITING = `${T3_STATE_WORDS.approving}.`;
 
 /** T3 Code's mark: its own logo, as the chat's cards draw it (`AgentMark`). */
 export function T3Mark() {
@@ -280,9 +286,12 @@ export function T3CodeConnect({
     requestAnimationFrame(() => {
       const at = card.current;
       if (!at) return;
-      // After a step, only where the control that had focus went with it.
+      // After a step, only where the control that had focus went with it. The first time, only
+      // where focus is still where Settings put it as the page opened (its heading), or nowhere:
+      // never off a control the person reached while the first read was out.
       const active = document.activeElement;
-      if (!first && active && active !== document.body) return;
+      const away = active !== null && active !== document.body;
+      if (away && (!first || active.id !== "b-section-title")) return;
       at.querySelector<HTMLElement>("[data-t3-focus]:not([disabled])")?.focus();
     });
   }, [focusKey, busy]);
@@ -403,7 +412,7 @@ export function T3CodeConnect({
   const actions = !readFailed;
   const signing = actions && shown === "approving";
   // Found, and the approval asked for, only once this attempt's sign-in has started.
-  const found = signing && started;
+  const found = signing && started !== null;
 
   const words = readFailed ? "Couldn't read" : shown ? T3_ROW_WORDS[shown] : "Reading…";
   const tone: T3Tone = readFailed ? "warn" : shown ? T3_TONES[shown] : "off";
@@ -470,8 +479,15 @@ export function T3CodeConnect({
     <li data-done={found || undefined}>
       <div className="b-step-head">
         <p data-testid="t3-where">
-          {found ? "Found T3 Code at " : "T3 Code at "}
-          {planned ? hostOf(planned) : view?.url ? hostOf(view.url) : ""}
+          {/* Found: the address this attempt sent, as the engine recorded it. */}
+          {found && started !== null ? "Found T3 Code at " : "T3 Code at "}
+          {found && started !== null
+            ? hostOf(started)
+            : planned
+              ? hostOf(planned)
+              : view?.url
+                ? hostOf(view.url)
+                : ""}
         </p>
         {canConnect && (
           <button
@@ -523,7 +539,7 @@ export function T3CodeConnect({
             <p data-testid="t3-step-two">
               {found ? "Choose Full access in T3 Code, then approve" : "Sign in with your browser"}
             </p>
-            {codeLine}
+            {signing && codeLine}
             <div className="b-connect-actions">
               <button
                 key="open"
