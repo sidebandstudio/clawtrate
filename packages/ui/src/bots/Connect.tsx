@@ -10,6 +10,7 @@ import {
   normalizeLabel,
   parseModelRef,
   SETUP_TOKEN_METHOD,
+  signInTeamBilled,
   type AccountsState,
   type Bot,
   type ConnectionState,
@@ -28,15 +29,32 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { ChevronIcon, ExternalIcon, LockIcon } from "../icons.tsx";
+import { copyText } from "../clipboard.ts";
+import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
+import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import { planFirst, providerTiles, tileLine, type ProviderTile } from "./provider-tiles.ts";
+import {
+  CLAUDE_PLAN_TILE,
+  ClaudePlanCard,
+  ClaudePlanTile,
+  WithPlanTile,
+} from "./claude-plan-tile.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
+import { answerDigest, isPastedAnswer } from "./sign-in-answer.ts";
+import {
+  KNOWN_PROVIDERS,
+  planFirst,
+  providerTiles,
+  tileLine,
+  type ProviderTile,
+} from "./provider-tiles.ts";
 import {
   accountName,
+  accountParts,
   flowWords,
   landedLine,
   providerName,
@@ -77,6 +95,8 @@ type Where =
   | { view: "methods" }
   /** A provider's several sign-in methods, from its tile. */
   | { view: "provider"; tile: string }
+  /** The person's Claude plan through Claude Code, from its tile (the offer draws the card). */
+  | { view: "claude-plan" }
   /** `tile`: the provider whose methods it was chosen from, where Back goes. */
   | { view: "flow"; method: string; tile?: string }
   /** `foreign`: another screen's sign-in added it; first setup doesn't choose it for the person. */
@@ -192,6 +212,38 @@ export function useConnect({
   const [saving, setSaving] = useState(false);
   const keyRef = useRef<HTMLInputElement>(null);
   const pasteRef = useRef<HTMLInputElement>(null);
+  // The connect card. The sign-in whose browser step was used. The codes its field sent for the
+  // sign-in going on, as SHA-256 digests and never the codes, so none is sent twice; cleared when
+  // that sign-in ends or another starts. The sign-in state a code was sent from: until the
+  // gateway's next answer replaces it, the card shows its waiting face. Why a code wasn't sent.
+  const [opened, setOpened] = useState<string | null>(null);
+  const sentAnswers = useRef<{ signInId: string; digests: Set<string> } | null>(null);
+  const [sentFrom, setSentFrom] = useState<SignInState | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const liveSignIn = signIn && isSignInActive(signIn) ? signIn.id : null;
+  useEffect(() => {
+    if (sentAnswers.current && sentAnswers.current.signInId !== liveSignIn)
+      sentAnswers.current = null;
+  }, [liveSignIn]);
+  // The control that sent the person to the browser (Open browser, or the copied link), for the
+  // sign-in it was used for: coming back to the window then puts the cursor in the code's field,
+  // unless focus has moved on to something else since.
+  const toBrowser = useRef<{ signInId: string; control: HTMLElement } | null>(null);
+  const awaitingCode =
+    signIn?.stage === "entering" && signIn.flow !== "token" && signIn.step?.sensitive === true;
+  const awaitingId = awaitingCode ? signIn.id : null;
+  useEffect(() => {
+    if (awaitingId === null) return;
+    const back = () => {
+      const armed = toBrowser.current;
+      if (!armed || armed.signInId !== awaitingId) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active !== armed.control) return;
+      pasteRef.current?.focus();
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [awaitingId]);
   // A label save that answers after Connect has gone with its bot finishes nothing: the sign-in it
   // would dismiss may be another bot's by then (#781).
   const mounted = useRef(true);
@@ -278,22 +330,29 @@ export function useConnect({
   const targetName = bots.find((bot) => bot.id === targetBot)?.name ?? "this bot";
   const method = (id: string) => accounts.methods.find((each) => each.id === id) ?? null;
 
+  // Each start's turn: leaving for the key form takes the turn, and a start whose turn has passed
+  // sends nothing more. The start under way, for the key form to wait for.
+  const starts = useStartTurns();
+  const beginOnce = async (id: string, turn: number) => {
+    await bridge.send({ type: "dismissSignIn" }).catch(() => {});
+    if (!mounted.current || !starts.isTurn(turn)) return;
+    const signInId = id === SETUP_TOKEN_METHOD || onBeginRef.current ? requestId() : null;
+    if (signInId && id === SETUP_TOKEN_METHOD) openedSetup.current = signInId;
+    if (signInId) onBeginRef.current?.(signInId);
+    await bridge
+      .send({
+        type: "startSignIn",
+        methodId: id,
+        botId: forBot,
+        ...(signInId === null ? {} : { signInId }),
+      })
+      .catch(() => {});
+  };
   const begin = useCallback(
-    async (id: string) => {
-      await bridge.send({ type: "dismissSignIn" }).catch(() => {});
-      if (!mounted.current) return;
-      const signInId = id === SETUP_TOKEN_METHOD || onBeginRef.current ? requestId() : null;
-      if (signInId && id === SETUP_TOKEN_METHOD) openedSetup.current = signInId;
-      if (signInId) onBeginRef.current?.(signInId);
-      await bridge
-        .send({
-          type: "startSignIn",
-          methodId: id,
-          botId: forBot,
-          ...(signInId === null ? {} : { signInId }),
-        })
-        .catch(() => {});
+    (id: string) => {
+      return starts.track((turn) => beginOnce(id, turn));
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [bridge, forBot],
   );
   const start = async (id: string, tile?: string) => {
@@ -366,6 +425,13 @@ export function useConnect({
 
   // --- Choosing how -------------------------------------------------------------
   const tiles = providerTiles(accounts.methods, accounts.accounts, accounts.keyProviders);
+  // A provider by name: Clawtrate's name for one it knows, the gateway's own (`providerLabel`) for
+  // one it doesn't, never a method's label.
+  const shownName = (provider: string) =>
+    (KNOWN_PROVIDERS.some((each) => each.providers.includes(provider))
+      ? null
+      : accounts.methods.find((each) => each.provider === provider)?.providerLabel) ??
+    providerName(provider);
 
   if (waitingForGateway) {
     return {
@@ -386,6 +452,20 @@ export function useConnect({
       onBack: onLeave,
     };
   }
+
+  // --- The person's Claude plan, from its tile: the card the offer around the picker has ---
+  if (where.view === "claude-plan")
+    return {
+      title: CLAUDE_PLAN_WORDS.tileName,
+      backLabel: CLAUDE_PLAN_WORDS.backToProviders,
+      top: true,
+      body: <ClaudePlanCard />,
+      foot: null,
+      onBack: () => {
+        setLeftTile(CLAUDE_PLAN_TILE);
+        setWhere({ view: "methods" });
+      },
+    };
 
   // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
@@ -490,6 +570,7 @@ export function useConnect({
     const { first, rest: hidden } = planFirst(tiles);
     const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
     const shown = showAll ? [...first, ...hidden] : first;
+    const claudeAt = shown[0]?.key === "openai" ? 1 : 0;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -598,31 +679,53 @@ export function useConnect({
           connection={connection}
           onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
         />
-        {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
-        {tiles.length > 0 && (
-          <ul className="b-tiles" aria-label="Providers">
-            {shown.map(tileButton)}
-          </ul>
-        )}
-        {!showAll && hidden.length > 0 && (
-          <button
-            type="button"
-            className="b-more"
-            onClick={() => {
-              setMoreTiles(true);
-              // The button goes once pressed: focus moves to the first tile it showed.
-              requestAnimationFrame(() => firstMoreRef.current?.focus());
-            }}
-          >
-            Show more
-            <ChevronIcon />
-          </button>
-        )}
-        {tiles.length === 0 && found.length === 0 && (
-          <p className="b-hint">
-            This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's machine.
-          </p>
-        )}
+        {/* The grid, with Claude's tile where the offer around the picker has one: drawn when
+            either is there (#1657). */}
+        <WithPlanTile>
+          {(planTile) => (
+            <>
+              {found.length > 0 && (tiles.length > 0 || planTile) && (
+                <h4 className="b-group">Choose a provider</h4>
+              )}
+              {(tiles.length > 0 || planTile) && (
+                <ul className="b-tiles" aria-label="Providers">
+                  {/* The person's Claude plan, where the offer around the picker has a tile
+                      for it: second after OpenAI, else first (#1657). */}
+                  {shown.slice(0, claudeAt).map(tileButton)}
+                  <ClaudePlanTile
+                    key={CLAUDE_PLAN_TILE}
+                    focus={leftTile === CLAUDE_PLAN_TILE}
+                    onOpen={() => {
+                      setLeftTile(CLAUDE_PLAN_TILE);
+                      setWhere({ view: "claude-plan" });
+                    }}
+                  />
+                  {shown.slice(claudeAt).map((tile, index) => tileButton(tile, index + claudeAt))}
+                </ul>
+              )}
+              {!showAll && hidden.length > 0 && (
+                <button
+                  type="button"
+                  className="b-more"
+                  onClick={() => {
+                    setMoreTiles(true);
+                    // The button goes once pressed: focus moves to the first tile it showed.
+                    requestAnimationFrame(() => firstMoreRef.current?.focus());
+                  }}
+                >
+                  Show more
+                  <ChevronIcon />
+                </button>
+              )}
+              {tiles.length === 0 && found.length === 0 && !planTile && (
+                <p className="b-hint">
+                  This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's
+                  machine.
+                </p>
+              )}
+            </>
+          )}
+        </WithPlanTile>
         {accounts.keyProviders.length > 0 && (
           <details
             className="b-disclosure"
@@ -859,6 +962,11 @@ export function useConnect({
       }
     };
     const shownError = problem ?? labelError;
+    // The one account on the row, by its provider and its label when it has one; never its id:
+    // with a second account of the provider, the Label field under the row tells them apart.
+    const doneLabel = account ? accountParts(account, accounts).label : null;
+    const named = shownName(provider);
+    const doneName = doneLabel ? `${named} · ${doneLabel}` : named;
     return {
       title: where.byKey ? "API key" : "Connect an account",
       backLabel: "Back to sign-in methods",
@@ -870,14 +978,28 @@ export function useConnect({
               The gateway lists it, but Clawtrate couldn't confirm the sign-in.
             </Result>
           ) : (
-            <Result
-              tone="ok"
-              mark="check"
-              title={where.byKey ? "Key saved" : `Connected to ${who}`}
-              focus={false}
-            >
-              {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
-            </Result>
+            // Done, the card is one row: the provider's mark, the account, and its state. Focus
+            // comes here first.
+            <ConnectCard
+              testId="connect-done"
+              focus
+              heading={where.byKey ? "Key saved" : `Connected to ${doneName}`}
+              mark={
+                <ProviderLogo
+                  logo={
+                    KNOWN_PROVIDERS.find((each) => each.providers.includes(provider))?.logo ?? null
+                  }
+                  name={who}
+                />
+              }
+              title={doneName}
+              line={
+                <small>
+                  {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
+                </small>
+              }
+              state={{ tone: "ok", words: where.byKey ? "Key saved" : "Connected" }}
+            />
           )}
           {landedText && (
             <p
@@ -924,7 +1046,7 @@ export function useConnect({
               placeholder={needed ? "For example, Home or Studio" : "For example, Personal"}
               aria-describedby="b-label-help"
               aria-invalid={shownError ? true : undefined}
-              data-b-focus=""
+              data-b-focus={where.found ? "" : undefined}
               onChange={(event) => {
                 setLabel(event.target.value);
                 setLabelError(null);
@@ -1009,9 +1131,14 @@ export function useConnect({
   const current: SignInState | null = signIn && signIn.method === where.method ? signIn : null;
   const who = providerName(current?.provider ?? chosen?.provider ?? "");
   const plan = (current?.flow ?? chosen?.flow) === "token";
+  // The card's top says the way, so the title names the provider alone (`shownName`).
+  const flowProvider = current?.provider ?? chosen?.provider ?? "";
+  const providerTitle = flowProvider ? shownName(flowProvider) : "";
   const title = plan
     ? "Connect your Claude plan"
-    : `Sign in to ${current?.label ?? chosen?.label ?? who}`;
+    : providerTitle
+      ? `Sign in to ${providerTitle}`
+      : "Connect an account";
   const cancelButton = current && isSignInActive(current) && (
     <button
       type="button"
@@ -1077,17 +1204,6 @@ export function useConnect({
       Choose another way
     </button>
   );
-  const open = (url: string) => (
-    <a
-      className="button"
-      href={url}
-      target="_blank"
-      rel="noreferrer noopener"
-      data-testid="open-page"
-    >
-      Open {who}'s page <ExternalIcon />
-    </a>
-  );
   const hostOf = (url: string) => {
     try {
       return new URL(url).host;
@@ -1147,6 +1263,102 @@ export function useConnect({
     );
   };
 
+  // The connect card (the product desk's "Connecting, in one card"): the provider's mark and name
+  // with the way it signs in, its steps in order, and a key as one quiet row at its foot.
+  const flowTile =
+    tiles.find((each) => each.key === where.tile) ??
+    tiles.find((each) => each.methods.some((way) => way.method.id === where.method));
+  const keyFor = flowTile?.keyProvider ?? null;
+  // The bot whose small creature waits with the card: the one being connected for.
+  const waitBot = bots.find((bot) => bot.id === targetBot) ?? null;
+  // A key instead: a start not yet sent is never sent, one already sent is waited for, and the
+  // sign-in under way ends first, as Back ends it. Nothing goes on behind the key form.
+  const keyInstead = async (provider: string) => {
+    await starts.leave();
+    const live = bridge.getState().accounts.signIn;
+    if (live && isSignInActive(live)) {
+      const answer = await bridge
+        .invoke({ type: "cancelSignIn" })
+        .catch(() => ({ cancelled: false }));
+      if (!answer.cancelled) return;
+    }
+    await toKey(provider, live?.id ?? null);
+  };
+  const card = (content: ReactNode) => (
+    <ConnectCard
+      testId="connect-card"
+      mark={<ProviderLogo logo={flowTile?.logo ?? null} name={who} />}
+      title={providerTitle}
+      line={chosen && <small>{flowWords(chosen.flow)}</small>}
+      foot={
+        keyFor && (
+          <>
+            <span>Have a key instead?</span>
+            <button type="button" className="link-button" onClick={() => void keyInstead(keyFor)}>
+              Use an API key
+            </button>
+          </>
+        )
+      }
+    >
+      {content}
+    </ConnectCard>
+  );
+  // Step one: the provider's page in the browser, its link to copy for another device, and Cancel.
+  // Once it has been opened it says so, and the cursor goes to the code's field.
+  // Without an address from the gateway, the step still says to open the page; only its button,
+  // the copied link and the host need the address.
+  const browserStep = (
+    sign: SignInState,
+    url: string | null,
+    showHost = false,
+    finished = false,
+  ) => {
+    const done = finished || opened === sign.id;
+    return (
+      <li data-done={done || undefined}>
+        <p>{done ? `Opened ${who}'s sign-in page` : `Open ${who}'s sign-in page`}</p>
+        {url && !finished && (
+          <div className="b-connect-actions">
+            <a
+              className="button"
+              data-variant="primary"
+              href={url}
+              target="_blank"
+              rel="noreferrer noopener"
+              data-testid="open-page"
+              onClick={(event) => {
+                toBrowser.current = { signInId: sign.id, control: event.currentTarget };
+                setOpened(sign.id);
+                requestAnimationFrame(() => pasteRef.current?.focus());
+              }}
+            >
+              Open browser
+            </a>
+            <button
+              type="button"
+              className="icon-button copy"
+              data-variant="quiet"
+              aria-label="Copy the sign-in link"
+              title="Copy the link, to open it on another device"
+              onClick={(event) => {
+                toBrowser.current = { signInId: sign.id, control: event.currentTarget };
+                void copyText(url).then((done) => {
+                  if (done === "copied") announce("Link copied");
+                });
+              }}
+            >
+              <CopyIcon />
+            </button>
+            <span className="spacer" />
+            {cancelButton}
+          </div>
+        )}
+        {url && showHost && !finished && <p className="b-hint">{hostOf(url)}</p>}
+      </li>
+    );
+  };
+
   let body: ReactNode;
   let foot: ReactNode = null;
   if (!admin) {
@@ -1159,12 +1371,7 @@ export function useConnect({
       />
     );
   } else if (!current || current.stage === "starting") {
-    body = (
-      <>
-        <p className="b-lead">{chosen ? flowWords(chosen.flow) : ""}.</p>
-        <Wait>Asking the gateway to start the sign-in…</Wait>
-      </>
-    );
+    body = card(<CardWait bot={waitBot}>Asking the gateway to start the sign-in…</CardWait>);
     foot = cancelButton;
   } else if (current.stage === "busy") {
     body = (
@@ -1181,66 +1388,95 @@ export function useConnect({
     );
   } else if (current.stage === "waiting" && current.step) {
     const step = current.step;
-    const saving = current.saving ? (
-      <p className="b-hint">Too late to cancel: the gateway is saving the sign-in.</p>
-    ) : null;
+    // The gateway refused a cancel because it is saving the sign-in: the steps are done, and the
+    // waiting line says that and nothing more.
+    const saving = current.saving;
+    const savingLine = "The gateway is saving the sign-in. It's too late to cancel.";
     if (current.flow === "host" || !step.code) {
-      body = (
+      body = card(
         <>
           <p className="b-lead">
             This sign-in finishes on the gateway's machine: {who} sends your browser back to an
             address there. The gateway says:
           </p>
           {step.message && <p className="b-step b-wrap">{step.message}</p>}
-          {step.url && <div className="b-actions">{open(step.url)}</div>}
-          <Wait>Waiting for {who} to send your browser back to the gateway…</Wait>
-          {saving}
-        </>
+          {step.url && (
+            <ol className="b-steps b-card-steps">
+              {browserStep(current, step.url, false, saving)}
+            </ol>
+          )}
+          <CardWait bot={waitBot}>
+            {saving ? savingLine : `Waiting for ${who} to send your browser back to the gateway…`}
+          </CardWait>
+        </>,
       );
     } else {
-      body = (
+      body = card(
         <>
-          <ol className="b-steps">
-            <li>
-              <p>Open {who}'s sign-in page.</p>
-              {step.url && open(step.url)}
-              {step.url && (
-                <p className="b-hint" style={{ marginTop: 6 }}>
-                  {hostOf(step.url)}
-                </p>
-              )}
-            </li>
-            <li>
-              <p>Enter this code there, and approve.</p>
-              <CodeBlock code={step.code} />
-            </li>
+          <ol className="b-steps b-card-steps">
+            {browserStep(current, step.url ?? null, true, saving)}
+            {saving ? (
+              <li data-done>
+                <p>Entered the code there and approved</p>
+              </li>
+            ) : (
+              <li>
+                <p>Enter this code there and approve</p>
+                <CodeBlock code={step.code} />
+              </li>
+            )}
           </ol>
-          <Wait>
-            Waiting for {who}.
-            {step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}
-          </Wait>
+          <CardWait bot={waitBot}>
+            {saving
+              ? savingLine
+              : `Waiting for ${who}.${step.expiresInMinutes ? ` The code works for ${step.expiresInMinutes} minutes.` : ""}`}
+          </CardWait>
           <p className="b-hint">
             Keep this open until it finishes. Closing Clawtrate or losing the connection to the
             gateway ends the sign-in.
           </p>
-          {saving}
-        </>
+        </>,
       );
     }
-    foot = cancelButton;
+    foot = step.url ? null : cancelButton;
   } else if (current.stage === "entering" && current.step) {
     const step = current.step;
-    const submit = async () => {
-      const value = pasteRef.current?.value ?? "";
-      if (!value.trim()) return;
-      // Cleared as it is sent: the code goes to the gateway in this one request.
+    const entering = current;
+    // An answer goes to the gateway once: a paste or a press while one is out sends nothing
+    // more, and for a code step, no code already sent for this sign-in goes again, by paste,
+    // Enter or Continue. It leaves the field as it is sent. Refused before it went (too long,
+    // say), it was never sent: the field is free again and says why.
+    const codeStep = entering.flow !== "token" && entering.step?.sensitive === true;
+    const submit = async (value = pasteRef.current?.value ?? "") => {
+      if (!value.trim() || sentFrom === entering) return;
+      let digest: string | null = null;
+      if (codeStep) {
+        digest = answerDigest(value);
+        const sent =
+          sentAnswers.current?.signInId === entering.id
+            ? sentAnswers.current
+            : (sentAnswers.current = { signInId: entering.id, digests: new Set<string>() });
+        if (sent.digests.has(digest)) {
+          setCodeError("That code was sent already.");
+          return;
+        }
+        sent.digests.add(digest);
+      }
+      setCodeError(null);
       if (pasteRef.current) pasteRef.current.value = "";
-      await bridge
-        .send({ type: "answerSignIn", value, ...(plan ? { setupToken: true } : {}) })
-        .catch(() => {});
+      setSentFrom(entering);
+      try {
+        await bridge.send({ type: "answerSignIn", value, ...(plan ? { setupToken: true } : {}) });
+      } catch (error) {
+        // Still the step it was sent from: the answer never left, so it may go again.
+        if (bridge.getState().accounts.signIn !== entering) return;
+        if (digest !== null) sentAnswers.current?.digests.delete(digest);
+        setSentFrom(null);
+        setCodeError(error instanceof Error ? error.message : String(error));
+      }
     };
-    body =
-      current.flow === "token" ? (
+    if (current.flow === "token") {
+      body = (
         <>
           <ol className="b-steps">
             <li>
@@ -1277,46 +1513,67 @@ export function useConnect({
             It goes to this gateway, to connect your Claude plan. Clawtrate doesn't keep it.
           </p>
         </>
-      ) : step.sensitive ? (
+      );
+    } else if (step.sensitive) {
+      const pending = sentFrom === current;
+      body = card(
         <>
-          <ol className="b-steps">
+          <ol className="b-steps b-card-steps">
+            {browserStep(current, step.url ?? null)}
             <li>
-              <p>Open {who}'s sign-in page and sign in.</p>
-              {step.url && open(step.url)}
-            </li>
-            <li>
-              <p>
+              <p id="b-code-label">Code from the {who} page</p>
+              <p className="b-hint">
                 The page then shows a code, or your browser lands on an address that does not open.
                 Copy the code, or that whole address, and paste it here.
               </p>
-              <label className="b-field">
-                <span>Code or address</span>
-                <input
-                  ref={pasteRef}
-                  className="input"
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={step.placeholder ?? "Paste here"}
-                  data-b-focus=""
-                  data-testid="paste"
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void submit();
-                  }}
-                />
-              </label>
+              <input
+                ref={pasteRef}
+                className="input"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Paste the code"
+                aria-labelledby="b-code-label"
+                aria-invalid={codeError ? true : undefined}
+                aria-describedby={codeError ? "b-code-error" : undefined}
+                disabled={pending}
+                data-b-focus=""
+                data-testid="paste"
+                onPaste={(event) => {
+                  // A paste that is recognisably a whole answer goes at once (`isPastedAnswer`);
+                  // anything else stays as text, for Enter or Continue.
+                  const text = event.clipboardData.getData("text");
+                  if (!isPastedAnswer(text)) return;
+                  event.preventDefault();
+                  void submit(text.trim());
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void submit();
+                }}
+              />
+              {codeError && (
+                <p className="b-field-error" id="b-code-error" role="alert">
+                  {codeError}
+                </p>
+              )}
             </li>
           </ol>
+          {pending && <CardWait bot={waitBot}>Finishing the sign-in with {who}…</CardWait>}
           <p className="b-hint">
             It goes straight to your gateway, which finishes the sign-in. Clawtrate does not keep
             it.
           </p>
-        </>
-      ) : (
+        </>,
+      );
+    } else {
+      body = card(
         <>
-          <p className="b-lead">
-            {step.message ?? "The gateway asks for this before the sign-in goes on."}
-          </p>
+          {/* The company address's own words are the card's grey line now. */}
+          {current.flow !== "domain" && (
+            <p className="b-lead">
+              {step.message ?? "The gateway asks for this before the sign-in goes on."}
+            </p>
+          )}
           <label className="b-field">
             <span>{step.title ?? "GitHub Enterprise address"}</span>
             <input
@@ -1330,24 +1587,41 @@ export function useConnect({
               }}
             />
           </label>
+        </>,
+      );
+    }
+    foot =
+      current.flow === "token" ? (
+        <>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            data-size="lg"
+            onClick={() => void submit()}
+          >
+            Continue
+          </button>
+          {cancelButton}
+        </>
+      ) : (
+        <>
+          {/* A typed code goes by its own press; the browser step's white button is the page's. */}
+          <button
+            type="button"
+            className="button"
+            data-variant={step.sensitive && step.url ? undefined : "primary"}
+            data-size="lg"
+            disabled={sentFrom === current}
+            onClick={() => void submit()}
+          >
+            Continue
+          </button>
+          {!(step.sensitive && step.url) && cancelButton}
         </>
       );
-    foot = (
-      <>
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          data-size="lg"
-          onClick={() => void submit()}
-        >
-          Continue
-        </button>
-        {cancelButton}
-      </>
-    );
   } else if (current.stage === "checking" || (current.stage === "connected" && !current.result)) {
-    body = <Wait>Finishing the sign-in with {who}…</Wait>;
+    body = card(<CardWait bot={waitBot}>Finishing the sign-in with {who}…</CardWait>);
     foot = cancelButton;
   } else if (current.stage === "failed" && current.unsure) {
     // The gateway may have connected the account: neither a failure nor a success is said (#848).
@@ -1576,14 +1850,56 @@ export function useConnect({
     );
   }
 
+  // A plan a team or organisation may pay past its allowance for, by the app's list: its own
+  // sign-in screen says so, in one grey line (the product desk's rule 8).
+  const team = chosen ? signInTeamBilled(chosen.provider, chosen.id) : false;
   return {
     title,
     backLabel: "Back to sign-in methods",
-    body,
+    // Under what the screen asks, before the person goes on: left-aligned under the card, centred
+    // under the plan's own lead.
+    body: (
+      <>
+        {body}
+        {team && (
+          <p
+            className="b-hint b-team"
+            data-in-card={plan ? undefined : ""}
+            data-testid="team-billed"
+          >
+            {TEAM_BILLED}
+          </p>
+        )}
+      </>
+    ),
     foot,
     onBack: () => void toMethods(),
   };
 }
+
+/**
+ * Starts in turn: `track` gives a start its turn and keeps it as the one under way; `leave` ends
+ * the turn of any start not yet sent, so it sends nothing more, and waits for one already sent.
+ */
+function useStartTurns() {
+  const turn = useRef(0);
+  const running = useRef<Promise<void> | null>(null);
+  const track = useCallback((run: (turn: number) => Promise<void>) => {
+    const started = run(++turn.current);
+    running.current = started;
+    return started;
+  }, []);
+  const isTurn = useCallback((each: number) => each === turn.current, []);
+  const leave = useCallback(async () => {
+    turn.current += 1;
+    await running.current;
+  }, []);
+  return { track, isTurn, leave };
+}
+
+/** The grey line on the sign-in screen of a plan a team or organisation may pay past its allowance for. */
+export const TEAM_BILLED =
+  "If your plan belongs to a team or organisation, usage past its allowance may be billed to them.";
 
 /** The connect component, drawn by its caller's frame (`children`). */
 export function Connect({

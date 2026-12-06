@@ -26,7 +26,7 @@
         - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic Pip's key · Only Pip can use it Connected
     - text: Connect an account Use a plan or a key you already have.
     - button "Connect an account": Connect
-    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - button "Your Claude plan. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Your Claude plan Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
     - heading "New bots" [level=4]
     - button "Default model GPT-5.5 Enterprise Preview with Extended Context, OpenAI": Default model A new bot starts on this unless you choose another. GPT-5.5 Enterprise Preview with Extended Context, OpenAI
   - status

@@ -83,7 +83,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
@@ -721,7 +721,16 @@ function RowView({
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
 export function NoChat() {
   const { c } = useTheme();
-  return <View testID="no-chat" style={{ flex: 1, backgroundColor: c.bg }} />;
+  return (
+    <View
+      testID="no-chat"
+      style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: c.bg }}
+    >
+      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
+        {W.noChat}
+      </Txt>
+    </View>
+  );
 }
 
 /** The transcript starts with its task's name. */
@@ -895,6 +904,7 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   // A task opens at its start. The main conversation starts by following its latest message.
@@ -940,8 +950,6 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
-  // How tall the reply bar over the composer is: its "/" and "@" menus leave it room.
-  const [replyHeight, setReplyHeight] = useState(0);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -1781,11 +1789,12 @@ export function Chat({
     </View>
   );
   const conversation = (
-    <SafeAreaView
+    <ScreenFrame
+      rail={vertical}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}
       importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
-      edges={["top", "bottom", "left", "right"]}
+
       style={{ flex: 1, backgroundColor: c.bg }}
     >
       <View
@@ -2038,12 +2047,7 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {actions.replying && (
-          <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
-            <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
-          </View>
-        )}
-        {writes && (
+        {hasComposer && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -2059,7 +2063,11 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
-            replyHeight={actions.replying ? replyHeight : 0}
+            replyPreview={
+              actions.replying && (
+                <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+              )
+            }
             fieldLines={tightChat ? 1 : undefined}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
@@ -2070,7 +2078,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
-      {!writes && (
+      {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"
           style={{ flexGrow: 0, maxHeight: "35%" }}
@@ -2086,7 +2094,7 @@ export function Chat({
       )}
       {actions.sheet}
       {actions.renderThread(shownRows)}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 
   return (

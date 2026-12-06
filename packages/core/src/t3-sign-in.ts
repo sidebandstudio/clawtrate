@@ -20,6 +20,8 @@ import {
   t3Address,
   t3AddressAway,
   t3LinkAt,
+  t3McpAddress,
+  t3Planned,
   T3_SERVER,
   T3_WINDOW_MS,
   type T3Attempt,
@@ -48,6 +50,16 @@ export type T3CodeState = {
   tried: string | null;
   /** This run's last press was on a gateway not known to be on this computer. */
   away: boolean;
+  /**
+   * Where a press with nothing typed goes, as the press chooses it (`t3Planned`), from the last
+   * read; null when the person has to give an address.
+   */
+  planned: string | null;
+  /**
+   * The address the open window's sign-in started at, once the gateway gave its link: the one this
+   * attempt sent. Null before, and once the attempt or the connection ends.
+   */
+  started: string | null;
 };
 
 export const initialT3Code: T3CodeState = {
@@ -57,6 +69,8 @@ export const initialT3Code: T3CodeState = {
   ended: null,
   tried: null,
   away: false,
+  planned: null,
+  started: null,
 };
 
 export type T3StartAnswer =
@@ -122,6 +136,8 @@ export type T3EngineDeps = {
   local?: () => boolean;
   /** The host this app reaches the gateway at, for T3 Code published beside it. */
   gatewayHost?: () => string;
+  /** The address the host offers for T3 Code on the gateway's own computer (`HostInfo.t3CodeAddress`). */
+  offered?: () => string | null;
   /** How the host catches the browser's return here, when it can (the desktop app). */
   catchReturn?: () => T3CatchReturn | undefined;
   now?: () => number;
@@ -184,16 +200,27 @@ export class T3SignInEngine {
   }
 
   private show(view: T3CodeView | null | undefined): void {
-    if (view)
-      this.patch({ view: { ...view, linkSignIn: this.deps.linkSignIn() }, readFailed: null });
+    if (view) this.patch(this.shown(view));
+  }
+
+  /** A view as the state holds it, with where a press with nothing typed would go. */
+  private shown(read: T3CodeView): { view: T3CodeView; readFailed: null; planned: string | null } {
+    const view = { ...read, linkSignIn: this.deps.linkSignIn() };
+    const planned = t3Planned(
+      view,
+      this.deps.offered?.() ?? null,
+      this.deps.local?.() ?? false,
+      this.deps.gatewayHost?.() ?? "",
+    );
+    return { view, readFailed: null, planned };
   }
 
   /** What the gateway holds now; the state shows it, or why it couldn't be read. */
   async read(): Promise<T3CodeView> {
     try {
-      const view = { ...(await loadT3Code(this.deps.request)), linkSignIn: this.deps.linkSignIn() };
-      this.patch({ view, readFailed: null });
-      return view;
+      const shown = this.shown(await loadT3Code(this.deps.request));
+      this.patch(shown);
+      return shown.view;
     } catch (error) {
       this.patch({ readFailed: said(error) });
       throw error;
@@ -310,7 +337,7 @@ export class T3SignInEngine {
           view.entry === "ours" && view.signedInAt !== null ? view.url : null,
           this.deps.gatewayHost?.() ?? "",
         )
-      : { url: checked.url, inferred: false, retry: null };
+      : { url: t3McpAddress(checked.url), inferred: false, retry: null };
     if (!choice) {
       this.patch({ tried: "" });
       return { status: "ended" };
@@ -355,7 +382,7 @@ export class T3SignInEngine {
     };
     this.live = live;
     this.watch(live);
-    this.patch({ waiting: true });
+    this.patch({ waiting: true, started: null });
     const shutMeanwhile = () => this.live !== live || live.closing !== null;
     const opened = await switchT3Code(gateway, true, {}, (seen) => sameAttempt(seen, attempt));
     if (shutMeanwhile()) return { status: "ended" };
@@ -411,6 +438,7 @@ export class T3SignInEngine {
     }
     live.link = login.link;
     live.listening = listening;
+    this.patch({ started: live.url });
     if (returned) void returned.then((callbackUrl) => this.returned(live, callbackUrl));
     else this.tick(live);
     return { status: "link", link: login.link, url: chosen };
@@ -637,6 +665,6 @@ export class T3SignInEngine {
     this.timers.clear(live.bound);
     live.listening?.abort();
     live.closing?.settle();
-    this.patch({ waiting: false });
+    this.patch({ waiting: false, started: null });
   }
 }

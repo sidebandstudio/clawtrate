@@ -20,6 +20,8 @@ const SCANNED = ["packages/core/src", "apps/desktop/src/web-host", "apps/desktop
 const ALLOWED: Record<string, string> = {
   // Static: built once from constants, never grown.
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
+  "packages/core/src/starter-bots.ts:STARTER_BOTS":
+    "static, the four starter bots first setup offers",
   "packages/core/src/des.ts:IP": "static, DES's initial permutation",
   "packages/core/src/des.ts:FP": "static, DES's final permutation",
   "packages/core/src/des.ts:E": "static, DES's expansion",

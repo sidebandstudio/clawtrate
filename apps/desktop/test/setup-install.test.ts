@@ -1451,6 +1451,17 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(stand.requests).toEqual([]);
   });
 
+  it("F-503: an install on a macOS older than 13.5 is refused before anything runs, and one on 13.5 runs", async () => {
+    const stand = await make();
+    const asked: InstallRequest[] = [];
+    const old = installer(stand, { macOSVersion: "13.4.1" }, asked);
+    await expect(old.run(() => {})).rejects.toThrow(/needs macOS 13\.5 or later/);
+    expect(stand.requests).toEqual([]);
+    expect(asked).toEqual([]);
+    const { outcome } = await runAll(installer(stand, { macOSVersion: "13.5" }));
+    expect(outcome.ok).toBe(true);
+  });
+
   it("F-503: the runner starts only the install's own commands, for this place", async () => {
     const stand = await make();
     const asked: string[][] = [];

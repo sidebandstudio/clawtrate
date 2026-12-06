@@ -330,14 +330,14 @@ describe("the iPhone app's screens", () => {
     expect(model.rows.map((row) => row.bot.id)).toEqual(["otto", "clawtrate-main-bot"]);
     const [otto, juniper] = model.rows;
     expect(otto).toMatchObject({ time: "now", state: "working", unread: true, preview: "disk" });
-    expect(otto!.spoken).toBe("Otto, working, 2 tasks, unread");
+    expect(otto!.spoken).toBe("Otto, working, 2 tasks, unread, now");
     expect(juniper).toMatchObject({
       label: "research",
       primary: false,
       preview: "A summary of the week",
       unread: false,
     });
-    expect(juniper!.spoken).toBe("Juniper, 1 task, research");
+    expect(juniper!.spoken).toBe(`Juniper, 1 task, research, ${juniper!.time}`);
     // Read on this device, the dot goes.
     expect(homeModel(s, { "agent:otto:old": NOW - 86_400_000 }, NOW).rows[0]!.unread).toBe(false);
   });
@@ -425,7 +425,7 @@ describe("the iPhone app's screens", () => {
     const alone = homeModel(state({ bots: [own], tasksByBot: { main: [ownTask] } }), {}, NOW);
     expect(alone.rows).toHaveLength(1);
     expect(alone.rows[0]).toMatchObject({ primary: true });
-    expect(alone.rows[0]!.spoken).toBe("Main, 1 task, primary bot");
+    expect(alone.rows[0]!.spoken).toBe(`Main, 1 task, primary bot, ${alone.rows[0]!.time}`);
   });
 
   it("F-562: turning the switch off takes the gateway's own bot off Home after the person opened it; one opened while it waited stays until another bot is opened, as on the desktop", () => {
@@ -478,8 +478,8 @@ describe("the iPhone app's screens", () => {
       ["old", "Nov 9", null, true],
       ["none", "", null, false],
     ]);
-    expect(rows[0]!.spoken).toBe("disk, working");
-    expect(rows[1]!.spoken).toBe("old, unread");
+    expect(rows[0]!.spoken).toBe("disk, working, now");
+    expect(rows[1]!.spoken).toBe("old, unread, Nov 9");
   });
 
   it("does not use a live Home state or relative time for an offline cached run", () => {
@@ -493,7 +493,11 @@ describe("the iPhone app's screens", () => {
     expect(row.spoken).not.toMatch(/, working,/i);
     expect(row.time).not.toBe("now");
     const [cached] = taskRows(offline.tasksByBot.otto!, {}, NOW, false);
-    expect([cached!.state, cached!.time, cached!.spoken]).toEqual([null, "9:29 AM", "disk"]);
+    expect([cached!.state, cached!.time, cached!.spoken]).toEqual([
+      null,
+      "9:29 AM",
+      "disk, 9:29 AM",
+    ]);
   });
 
   it("does not tell this read-only reader to approve work on Home or in a task row", () => {
@@ -502,7 +506,6 @@ describe("the iPhone app's screens", () => {
     const row = homeModel(state({ bots: [otto], tasksByBot: { otto: [waiting] } }), {}, NOW)
       .rows[0]!;
     expect(`${row.preview} ${row.spoken}`).not.toMatch(/for you|approve a command|needs you/i);
-    expect(row.waiting).toBe(false);
     expect(taskRows([waiting], {}, NOW)[0]!.spoken).not.toMatch(/needs you/i);
   });
 

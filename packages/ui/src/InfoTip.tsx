@@ -31,9 +31,14 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
-// Each "i"'s hover handlers, by its card's id: the pointer over an open card holds it the way the
-// pointer over its "i" does, so the card can be read with the pointer on it (WCAG 1.4.13).
-const hovers = new Map<string, Record<"enter" | "exit", (event: ReactPointerEvent) => void>>();
+// Each "i"'s handlers, by its card's id: the pointer over an open card holds it the way the
+// pointer over its "i" does, so the card can be read with the pointer on it (WCAG 1.4.13); focus
+// in it holds it the way focus on the "i" does, so a copy button in it can be reached and pressed.
+const hovers = new Map<
+  string,
+  Record<"enter" | "exit", (event: ReactPointerEvent) => void> &
+    Record<"focus" | "blur", () => void>
+>();
 const useOpenId = () =>
   useSyncExternalStore(
     subscribe,
@@ -65,6 +70,7 @@ export function InfoTip({
   const [dismissed, setDismissed] = useState(false);
   const root = useRef<HTMLButtonElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressing = useRef(false);
   const wanted = !dismissed && (pinned || hovered || focused);
   const current = useOpenId();
   const open = current === id;
@@ -82,27 +88,42 @@ export function InfoTip({
     if (!wanted && openId === id) setOpenId(null);
   }, [wanted, id]);
   // While its card is open: Escape, wherever focus is, puts away only the card (not the dialog
-  // or form around it); a press anywhere but the "i" puts it away too, once the press has ended: a
-  // card in the flow that closed as the press began would move the control under it away from
-  // the press, and the press would land on nothing.
+  // or form around it); a press anywhere but the "i" and its card puts it away too, once the press
+  // has ended: a card in the flow that closed as the press began would move the control under it
+  // away from the press, and the press would land on nothing. A card may hold a copy button.
   useEffect(() => {
     if (!open) return;
     const key = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      // Focus in the card would be left on a hidden control.
+      if (document.getElementById(id)?.contains(document.activeElement)) root.current?.focus();
       putAway();
     };
     const away = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) putAway();
+      const target = event.target as Node;
+      if (!root.current?.contains(target) && !document.getElementById(id)?.contains(target))
+        putAway();
     };
+    const down = () => {
+      pressing.current = true;
+    };
+    const up = () =>
+      setTimeout(() => {
+        pressing.current = false;
+      });
     document.addEventListener("keydown", key, true);
     document.addEventListener("click", away);
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("pointerup", up, true);
     return () => {
       document.removeEventListener("keydown", key, true);
       document.removeEventListener("click", away);
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("pointerup", up, true);
     };
-  }, [open]);
+  }, [open, id]);
   useEffect(
     () => () => {
       if (leave.current) clearTimeout(leave.current);
@@ -123,8 +144,19 @@ export function InfoTip({
     if (leave.current) clearTimeout(leave.current);
     leave.current = setTimeout(() => setHovered(false), LEAVE_MS);
   };
+  const blur = () => {
+    const end = () => {
+      setFocused(false);
+      setPinned(false);
+      setDismissed(false);
+    };
+    // A press elsewhere takes focus as it begins: the card waits for it to end, as above.
+    if (pressing.current)
+      document.addEventListener("pointerup", () => setTimeout(end), { once: true });
+    else end();
+  };
   useEffect(() => {
-    hovers.set(id, { enter, exit });
+    hovers.set(id, { enter, exit, focus: () => setFocused(true), blur });
     return () => {
       hovers.delete(id);
     };
@@ -146,10 +178,8 @@ export function InfoTip({
         setFocused(true);
         setOpenId(id);
       }}
-      onBlur={() => {
-        setFocused(false);
-        setPinned(false);
-        setDismissed(false);
+      onBlur={(event) => {
+        if (!document.getElementById(id)?.contains(event.relatedTarget)) blur();
       }}
       onClick={() => {
         if (open && pinned) {
@@ -190,6 +220,16 @@ export function InfoCard({
       hidden={!open}
       onPointerEnter={(event) => hovers.get(id)?.enter(event)}
       onPointerLeave={(event) => hovers.get(id)?.exit(event)}
+      onFocus={() => hovers.get(id)?.focus()}
+      onBlur={(event) => {
+        const card = event.currentTarget;
+        // Checked once focus settles: a copy in the card passes focus through a helper and back.
+        setTimeout(() => {
+          const now = document.activeElement;
+          if (!card.contains(now) && now?.getAttribute("aria-controls") !== id)
+            hovers.get(id)?.blur();
+        });
+      }}
     >
       {children}
     </Tag>

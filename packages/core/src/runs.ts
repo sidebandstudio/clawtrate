@@ -2042,13 +2042,32 @@ export function settleRunFromSendAnswer(
 }
 
 /**
+ * Whether an active run under a steer's own id holds nothing of its own: no step, no reply text,
+ * no pending card, no assistant row in history, no error, and no live `lifecycle start`. A run
+ * built only from `chat.history`'s `inFlightRun` carries `startedAt` in `reportedStartAt`
+ * (`origin: "history"`, `followed` unset), which OpenClaw 2026.10.6 populates from any admitted
+ * steer's abort controller before the steer joins; that is not a turn of its own.
+ */
+function isEmptySteerRun(run: Run): boolean {
+  return (
+    isActive(run.state) &&
+    run.steps.length === 0 &&
+    !run.text &&
+    run.pendingCards.length === 0 &&
+    !run.ranInHistory &&
+    run.error === null &&
+    (run.reportedStartAt === null || (run.origin === "history" && run.followed === undefined))
+  );
+}
+
+/**
  * #1723: a run kept under a steer's own id never outlives the run the steer joined. The gateway
  * acknowledges a joined steer with one bare `chat final` under the steer's id and nothing else
  * (OpenClaw 2026.10.6 and 2026.11.13); that acknowledgement is recorded in the joined run's
  * `steers` (`tookSteer`). Once that run has ended on the gateway's word (`outcomeKnown`), a run still
- * in flight under one of its steers' ids that holds nothing of its own (no step, no text, no start
- * the gateway reported) is only the steer, and goes, with no line of its own. A steer the gateway
- * ran as a turn of its own reports its own start, and is never touched. Never on a timer.
+ * in flight under one of its steers' ids that holds nothing of its own (`isEmptySteerRun`) is only
+ * the steer, and goes, with no line of its own. A steer the gateway ran as a turn of its own reports
+ * its own live start (or has steps, text or history rows), and is never touched. Never on a timer.
  */
 export function settleJoinedSteerRuns(runs: Run[]): Run[] {
   const joined = new Set<string>();
@@ -2056,13 +2075,50 @@ export function settleJoinedSteerRuns(runs: Run[]): Run[] {
     if (isTerminal(run.state) && run.outcomeKnown)
       for (const steer of run.steers ?? []) joined.add(steer);
   if (joined.size === 0) return runs;
-  const stray = (run: Run) =>
-    joined.has(run.id) &&
-    isActive(run.state) &&
-    run.steps.length === 0 &&
-    !run.text &&
-    run.reportedStartAt === null;
+  const stray = (run: Run) => joined.has(run.id) && isEmptySteerRun(run);
   return runs.some(stray) ? runs.filter((run) => !stray(run)) : runs;
+}
+
+/**
+ * #1723: OpenClaw 2026.10.6 registers every admitted steer in `chatAbortControllers` with a newer
+ * `startedAtMs` than the run it steers into, so `chat.history` reports the steer's id as
+ * `inFlightRun` (with no events or text) while the steer waits to join. Drop that empty
+ * history-only run before merging while the run it steered into is active, or once the steer is
+ * known to have joined or been withdrawn. A late steer that became its own turn after the joined
+ * run ended (and never got a bare `chat final`) is kept.
+ */
+export function dropSteerInFlightRuns(
+  fromHistory: Run[],
+  activity: TaskActivity,
+  inFlightRunId: string | null,
+): Run[] {
+  if (inFlightRunId === null) return fromHistory;
+  const candidate = fromHistory.find((run) => run.id === inFlightRunId);
+  if (!candidate || !isEmptySteerRun(candidate)) return fromHistory;
+  const existing = findRun(activity, inFlightRunId);
+  if (existing && !isEmptySteerRun(existing)) return fromHistory;
+  const settled =
+    activity.runs.some((run) => run.steers?.includes(inFlightRunId)) ||
+    activity.outbox.some(
+      (message) =>
+        message.id === inFlightRunId &&
+        (message.steer === "joined" || message.steer === "withdrawn"),
+    );
+  let activeTarget = false;
+  if (!settled && Object.hasOwn(activity.steerAliases, inFlightRunId)) {
+    const targetId = canonicalRunId(activity, activity.steerAliases[inFlightRunId]!);
+    const fromTarget = fromHistory.find((run) => run.id === targetId);
+    const liveTarget = findRun(activity, targetId);
+    const ended =
+      (fromTarget !== undefined && isTerminal(fromTarget.state) && fromTarget.outcomeKnown) ||
+      (liveTarget !== undefined && isTerminal(liveTarget.state) && liveTarget.outcomeKnown);
+    activeTarget =
+      !ended &&
+      ((liveTarget !== undefined && isActive(liveTarget.state)) ||
+        (fromTarget !== undefined && isActive(fromTarget.state)));
+  }
+  if (!settled && !activeTarget) return fromHistory;
+  return fromHistory.filter((run) => run !== candidate);
 }
 
 function settleJoinedSteers(activity: TaskActivity): TaskActivity {
@@ -2550,10 +2606,14 @@ function applyChatEventTo(
   const runId = canonicalRunId(activity, raw);
   const own = steerOwnRun(activity, runId, "chat", payload);
   // The bare final is the gateway's word that the steer joined the run (its id is the message's).
-  if (!own)
-    return payload.state === "final"
-      ? tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId)
-      : activity;
+  if (!own) {
+    if (payload.state !== "final") return activity;
+    const joined = tookSteer(updateMessage(activity, runId, { steer: "joined" }), runId);
+    const stray = findRun(joined, runId);
+    return stray && isEmptySteerRun(stray)
+      ? { ...joined, runs: joined.runs.filter((run) => run !== stray) }
+      : joined;
+  }
   activity = own;
   const existing = findRun(activity, runId);
   const state = payload.state;

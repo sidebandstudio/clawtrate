@@ -1,0 +1,25 @@
+- status
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your OpenClaw agents, orchestrated.
+  - region "Connect to your gateway":
+    - heading "Connect to your gateway" [level=2]
+    - text: Gateway address
+    - textbox "Gateway address": ws://openclaw-box.tail1234.ts.net:18789
+    - text: Gateway token, for pairing
+    - textbox "Gateway token, for pairing"
+    - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one."
+    - paragraph:
+      - text: A new pairing at this address asks for read access only.
+      - button "About read access" [expanded]
+    - note:
+      - paragraph: With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.
+      - paragraph: For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected. At a secure address (wss://) it can ask for full control.
+      - paragraph: "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:"
+      - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
+      - button "Copy command"
+      - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.
+    - button "Connect a gateway"
+    - button "Use the development gateway"
+    - paragraph: Clawtrate works with an OpenClaw gateway you already run. At a secure address (wss://) that isn't localhost, it asks once for full control; at any other address it asks for read access only.
+  - paragraph: This device a41c9e02 · Web preview 0.1.0
