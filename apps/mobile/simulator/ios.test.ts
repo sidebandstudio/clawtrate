@@ -7497,6 +7497,7 @@ describe("the iOS app", () => {
       ),
       see({ id: "question-option-A", text: lit("A, A week"), enabled: false }),
       notSee({ id: "question-own" }),
+      toEnd,
     ]);
     await shootPostures("question-timeout");
   });
@@ -9465,7 +9466,12 @@ describe("the iOS app", () => {
     ]);
     await answered("approval-pending", key, [
       typeInto("composer-field", "#approve-once"),
-      tap({ id: "send" }),
+      still,
+      ...tapUntilShown(
+        { id: "send" },
+        { id: "(?:outgoing-accepted|outgoing-waiting|turn-user)" },
+        "Send the approval request",
+      ),
       waitFor({ id: "action-line", text: ".*[Ww]aiting for approval.*" }, 180_000),
       notSee({ id: "pending-approval" }),
     ]);
@@ -9723,6 +9729,7 @@ describe("the iOS app", () => {
       const gatewayReason = lit("LLM request rejected: The scripted model was asked to fail.");
       const details = { id: "turn-error-details", text: gatewayReason };
       const toggle = { id: "turn-error-raw-toggle", text: "Details" };
+      const latest = { id: "jump-to-latest" };
       await steps("endings-card", [
         ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
@@ -9737,7 +9744,12 @@ describe("the iOS app", () => {
         notSee({ id: "action-line" }),
       ]);
       await shootPostures("turn-error");
-      await steps("endings-details", [tap(toggle), waitFor(details)]);
+      await steps("endings-details", [
+        tap(toggle),
+        waitFor(details),
+        still,
+        { runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] } },
+      ]);
       await shootPostures("turn-error-details");
       await steps("endings-dismiss", [
         tap(toggle),
