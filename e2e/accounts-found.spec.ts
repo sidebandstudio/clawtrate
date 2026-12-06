@@ -306,7 +306,9 @@ test("a bot's Claude tile switches it to the Claude Code the finder found, and P
     await page.getByRole("tab", { name: "Settings" }).click();
     await page.getByRole("button", { name: /^Account: / }).click();
     const settings = page.getByTestId("bot-settings");
-    await settings.getByRole("button", { name: "Change account" }).click();
+    // The development gateway's Otto has no model of his own, so his Account page offers a choice.
+    expect(ottoBefore.model).toBeUndefined();
+    await settings.getByRole("button", { name: "Choose an account" }).click();
     await settings.getByRole("button", { name: /^Connect an account/ }).click();
     await expect
       .poll(() => latest()?.accounts.found?.claudeCode ?? null, { timeout: 60_000 })
