@@ -5876,7 +5876,9 @@ describe("the iOS app", () => {
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
-      waitFor({ id: "profile-model", text: lit("Scripted dev model") }),
+      // The catalogue read can fail on a loaded runner. Both the name and its fallback are
+      // pinned by the mounted profile test.
+      waitFor({ id: "profile-model", text: "^(?:Scripted dev model|dev-1)$" }),
       see({
         id: "bot-job-access",
         text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
