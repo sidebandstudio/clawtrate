@@ -29,6 +29,7 @@ import {
 import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
+import type { ClaudeCodeSwitch } from "./found-accounts.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
@@ -524,6 +525,17 @@ export type BridgeCommand =
   | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp }
   /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
   | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  /**
+   * Switch one bot to Claude Code's sign-in on the gateway's computer, through the gateway's own
+   * activation (#934), on the gateway `stamp` names. `connectedAt`: the hello of the connection the
+   * offer was shown on; on any other the press sends nothing. Any host.
+   */
+  | {
+      type: "switchToClaudeCode";
+      botId: string;
+      stamp: GatewayStamp;
+      connectedAt: number | null;
+    }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -1136,6 +1148,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
+  switchToClaudeCode: ClaudeCodeSwitch;
   claudeCodeMoves: ClaudeCodeMove[];
   createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
@@ -2126,6 +2139,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "switchToClaudeCode": {
+      const connectedAt: unknown = command.connectedAt;
+      if (
+        connectedAt !== null &&
+        !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
+      )
+        throw new Error("invalid connection");
+      return {
+        type: "switchToClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+        connectedAt,
+      };
+    }
     case "undoClaudeCode":
       return {
         type: "undoClaudeCode",
@@ -3833,6 +3860,8 @@ class ViewerSession implements BridgeSession {
           command.value,
           command.stamp,
         );
+      case "switchToClaudeCode":
+        return client.switchToClaudeCode(command.botId, command.stamp, command.connectedAt);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

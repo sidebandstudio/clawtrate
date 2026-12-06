@@ -86,6 +86,24 @@ async function accountPage(page: Page) {
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeVisible();
 }
 
+/** The open bot's Connect an account, from its Account page. */
+async function botConnect(page: Page) {
+  await accountPage(page);
+  await page.getByRole("button", { name: "Change account" }).click();
+  await page.getByRole("button", { name: /^Connect an account/ }).click();
+  await expect(page.getByRole("heading", { name: "Connect an account", level: 3 })).toBeVisible();
+}
+
+/** Claude's ways on the open bot's Connect, where the gateway found Claude Code (#934). */
+async function claudeCodeWays(page: Page) {
+  await botConnect(page);
+  await page
+    .getByRole("list", { name: "Providers" })
+    .getByRole("button", { name: /^Claude\b/ })
+    .click();
+  await expect(page.getByRole("button", { name: /^Use Claude Code's sign-in/ })).toBeVisible();
+}
+
 const PANE = `${OTTO_DISK}&panel=open&tab=settings`;
 const page$ = (lock: string, access = "admin") =>
   `scene=main&${PANE}&access=${access}&lock=${lock}`;
@@ -450,6 +468,86 @@ const SCENES: Scene[] = [
     },
   },
   {
+    // Claude's ways where the gateway found Claude Code: its sign-in first, the key after (#934).
+    name: "bot-connect-claude-code",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // Its page: what the gateway does before it switches the bot, and Use.
+    name: "bot-claude-code-offer",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await expect(page.getByRole("button", { name: "Use", exact: true })).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The bot switched to it: what changed on the bot.
+    name: "bot-claude-code-done",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The gateway didn't answer, but its settings show the bot switched: unconfirmed, and done.
+    name: "bot-claude-code-unconfirmed",
+    query: `${page$("bound")}&claudecode=lost`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The gateway's yes, then another device's model over it: changed since, not switched.
+    name: "bot-claude-code-since",
+    query: `${page$("bound")}&claudecode=since`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // A press after a reconnect sends nothing, and the page offers Choose again.
+    name: "bot-claude-code-stale",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.evaluate(() =>
+        (
+          window as unknown as {
+            clawtrateFixture: {
+              setState(f: (s: { connection: { connectedAt: number | null } }) => unknown): void;
+            };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+        })),
+      );
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Choose again" })).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
     name: "signin-unconfirmed",
     query: `${ADMIN}&signin=unconfirmed`,
     ready: signIn("xAI", null, (page) =>
@@ -626,6 +724,135 @@ for (const size of SIZES) {
 
 test.describe("1440 dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+  test("F-679: a bot's Claude tile switches it to Claude Code's sign-in, and Done leaves it there", async ({
+    page,
+  }) => {
+    type Fixture = {
+      sent: { type: string }[];
+      setState(
+        f: (s: { accounts: { bindings: { botId: string; primary: string | null }[] } }) => unknown,
+      ): void;
+    };
+    const sent = () =>
+      page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
+          .map(({ type }) => type)
+          .filter((type) => type === "switchToClaudeCode" || type === "dismissSignIn"),
+      );
+    // Otto's model as the fixture's gateway holds it.
+    const ottoModel = () =>
+      page.evaluate(() => {
+        let primary: string | null = null;
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => {
+          primary = state.accounts.bindings.find((b) => b.botId === "otto")?.primary ?? null;
+          return state;
+        });
+        return primary;
+      });
+    // No offer where the gateway didn't find Claude Code: the tile opens the key's fields.
+    await openFixture(page, page$("bound"), "dark");
+    await botConnect(page);
+    await expect(
+      page.getByRole("list", { name: "Providers" }).getByRole("button", { name: /^Claude\b/ }),
+    ).toHaveCount(0);
+    await openFixture(page, `${page$("bound")}&claudecode=1`, "dark");
+    await claudeCodeWays(page);
+    // The row opens its page; only Use switches the bot.
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await expect(page.getByTestId("claude-code-offer")).toContainText(
+      "The gateway found Claude Code on",
+    );
+    expect(await sent()).toEqual([]);
+    expect(await ottoModel()).toBe("openai/gpt-5.5@openai:work");
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
+    // Activation doesn't say what it replaced: the earlier model is only the one Clawtrate last saw.
+    await expect(page.getByTestId("model-change")).toHaveText(
+      "Otto now uses Claude Opus 5.5. Before the switch, Clawtrate last saw Otto on GPT-5.5.",
+    );
+    expect(await ottoModel()).toBe("anthropic/claude-opus-5-5");
+    // Activation doesn't say what it replaced, so nothing offers to write it back.
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Done" }).click();
+    await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeVisible();
+    // The page started no sign-in, so Done dismisses none.
+    expect(await sent()).toEqual(["switchToClaudeCode"]);
+  });
+  test("F-679: a switch the gateway didn't answer is unconfirmed, with Done and no second switch", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=lost`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch not confirmed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toHaveCount(0);
+    await expect(page.getByText(/its settings show Otto on Claude Opus 5\.5/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  });
+  test("F-679: a connection lost after the switch is sent says Switch not confirmed", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=dropped`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch not confirmed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toHaveCount(0);
+    await expect(page.getByText(/before Clawtrate could confirm the change/)).toBeVisible();
+    await expect(page.getByTestId("model-change")).toHaveCount(0);
+  });
+  test("F-679: a switch whose read after shows another model says the model changed since", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=since`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Otto's model changed since" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toHaveCount(0);
+    await expect(page.getByText(/now runs on its sign-in/)).toHaveCount(0);
+    await expect(page.getByTestId("model-change")).toContainText("Otto now uses");
+    await expect(page.getByTestId("model-change")).not.toContainText("Claude Opus");
+  });
+  test("F-679: an offer from before a reconnect is found again before another press", async ({
+    page,
+  }) => {
+    type Fixture = {
+      setState(f: (s: { connection: { connectedAt: number | null } }) => unknown): void;
+    };
+    await openFixture(page, `${page$("bound")}&claudecode=1`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    // The connection is made again while the page is open: the offer it shows is the old one's.
+    await page.evaluate(() =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: (state.connection.connectedAt ?? 0) + 1 },
+      })),
+    );
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Choose again" }).click();
+    // The find of the new connection offers it again, and its press switches the bot.
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
+  });
+  test("F-679: an expired Claude Code sign-in leaves the bot as it was and offers Try again", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=auth`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toBeVisible();
+    await expect(page.getByText(/isn't signed in, or its sign-in has expired/)).toBeVisible();
+    await expect(page.getByTestId("model-change")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
   test("accounts: found on the gateway, after the accounts it holds", async ({ page }) => {
     await openFixture(page, `${ADMIN}&found=1`, "dark");
     // Settings on another section never asks the gateway's finder; Accounts does.

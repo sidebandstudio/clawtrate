@@ -1730,6 +1730,7 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
       MAX_FOUND,
       object<FoundAccount>()({ kind: ID, provider: ID, where: ENUM, model: ID, label: NAME }),
     ),
+    claudeCode: ID,
   }),
 });
 

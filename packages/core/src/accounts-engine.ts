@@ -9,12 +9,14 @@
 import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
 import {
   CLAUDE_CODE_SOURCE_REFUSED,
+  CLAUDE_CODE_RUNTIME,
   CLAUDE_PROVIDER,
   claudeCodeRoute,
   pickClaudeModel,
   restoredAsBefore,
   routedAsWritten,
   routedThroughProgram,
+  sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeUndo,
   type ClaudeCodeChange,
@@ -126,7 +128,16 @@ import {
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
-import { FIND_MS, readFound, SETUP_DETECT } from "./found-accounts.ts";
+import {
+  ACTIVATE_MS,
+  claudeCodeOn,
+  type ClaudeCodeSwitch,
+  FIND_MS,
+  readClaudeCode,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+} from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
@@ -408,6 +419,24 @@ export const mayExistAlready = (name: string) =>
 const MODELS_GATEWAY_CHANGED = "The gateway changed while its models were looked for.";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Why the gateway's activation of Claude Code didn't switch the bot, from its `status`
+ * (`SetupInferenceFailureStatus`), never its own words, which tell the person to run a command.
+ */
+function activationProblem(status: unknown): string {
+  switch (status) {
+    case "auth":
+      return "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.";
+    case "rate_limit":
+    case "billing":
+      return "Claude Code's plan is at its limit for now.";
+    case "timeout":
+      return "Claude Code on the gateway's computer didn't answer in time.";
+    default:
+      return "Claude Code on the gateway's computer didn't answer the gateway's test.";
+  }
+}
 const entryOf = (config: RawRecord | null, botId: string) =>
   asRecord(asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId]);
 const providerOf = (entry: RawRecord | null) =>
@@ -630,10 +659,114 @@ export class AccountsEngine {
       )
         return;
       const rows = readFound(answer);
-      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows } }));
+      const claudeCode = ctx.offers(SETUP_ACTIVATE) ? readClaudeCode(answer) : null;
+      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows, claudeCode } }));
     } catch {
       // Slow, refused or failed: nothing found, nothing said.
     }
+  }
+
+  /**
+   * Switch `botId` to Claude Code's sign-in on the gateway's computer (#934), through the gateway's
+   * own activation: it runs one test turn through Claude Code and sets the bot's model only when
+   * that answers. The bot's model is read before and after, so the screen says what changed.
+   * Nothing is kept to undo it: activation takes no config revision and its answer doesn't say what
+   * it replaced, so a model someone saved just before it can't be told from the one read here
+   * (docs/research/claude-code-sign-in.md). `shownOn`: the hello of the connection the offer was
+   * shown on.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    shownOn: number | null,
+    beforeSend: (sent: boolean) => void,
+  ): Promise<ClaudeCodeSwitch> {
+    this.requireAdmin("Connecting an account");
+    const stamp = this.ctx.readStamp();
+    // Only on the connection whose find showed the offer: after a reconnect, the press sends nothing.
+    if (stamp.connectedAt !== shownOn)
+      throw new Error(
+        "The connection changed since the gateway found Claude Code. Nothing was sent.",
+      );
+    const model = claudeCodeOn(this.ctx.get().found, stamp);
+    if (!model || !this.ctx.offers(SETUP_ACTIVATE))
+      throw new Error("The gateway didn't find Claude Code on its computer.");
+    const { ctx, check } = this.checked(beforeSend);
+    const read = async () => {
+      const agents = asRecord(
+        asRecord(asRecord(await ctx.request("config.get", {}))?.config)?.agents,
+      );
+      return asRecord(asRecord(agents?.entries)?.[botId]);
+    };
+    const was = readModelConfig((await read())?.model).primary;
+    let problem: string | null = null;
+    let switched: boolean | null = false;
+    // What activation sets unless its answer names another: the finder's model, on Anthropic.
+    let key = `${CLAUDE_PROVIDER}/${model.slice(model.indexOf("/") + 1)}`;
+    try {
+      const answer = asRecord(
+        await ctx.request(
+          SETUP_ACTIVATE,
+          { kind: "claude-cli", agentId: botId, modelRef: model },
+          { timeoutMs: ACTIVATE_MS },
+        ),
+      );
+      switched = answer?.ok === true;
+      if (switched && typeof answer?.modelRef === "string") key = answer.modelRef;
+      if (!switched) problem = activationProblem(answer?.status);
+    } catch (error) {
+      // Stopped before it went: a result, not a rejection, so no host's wording of it matters.
+      if (
+        error instanceof Error &&
+        (error.name === "NotSentError" || Object.hasOwn(error, NOT_SENT))
+      )
+        return {
+          switched: false,
+          problem: "Nothing reached the gateway, so nothing changed.",
+          modelChange: null,
+        };
+      if (isRefusal(error))
+        problem = isBusy(errorText(error))
+          ? "The gateway is busy with another setup. Try again when it finishes."
+          : "The gateway didn't finish switching the bot over.";
+      else {
+        switched = null;
+        problem = "The gateway didn't answer.";
+      }
+    }
+    // A refusal changed nothing: what the settings show now is someone else's doing.
+    if (switched === false) return { switched, problem, modelChange: null };
+    // Said only within the bound a model change on the screen has.
+    const change = (after: string | null) =>
+      [was, after].every((each) => (each?.length ?? 0) <= MAX_PUT_BACK_MODEL_CHARS)
+        ? { before: was, after }
+        : null;
+    try {
+      check();
+    } catch (error) {
+      // The gateway's own yes stands without the read after; without it, the switch is unknown.
+      return switched
+        ? { switched, problem, modelChange: change(key) }
+        : { switched, problem: errorText(error), modelChange: null };
+    }
+    await this.load();
+    // Read after the refresh, so an activation that lands while it runs still shows.
+    const after = await read().catch(() => null);
+    // Unread after, only the gateway's own yes says the bot has the model activation sets.
+    const now = after ? readModelConfig(after.model).primary : switched ? key : null;
+    if (switched === true && now !== key)
+      return {
+        switched,
+        problem: "Claude Code answered the gateway's test, but the bot's model has changed since.",
+        modelChange: change(now),
+      };
+    // A lost reply's switch shows as activation leaves it: the model, run by Claude Code.
+    const landed =
+      now === key &&
+      (switched === true ||
+        sameSetting(asRecord(asRecord(after?.models)?.[key])?.agentRuntime, {
+          id: CLAUDE_CODE_RUNTIME,
+        }));
+    return { switched, problem, modelChange: landed ? change(key) : null };
   }
 
   private async readAll(): Promise<void> {
