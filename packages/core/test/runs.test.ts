@@ -1118,7 +1118,11 @@ describe("rebuilding from history (F-107, F-093)", () => {
     const merged = mergeHistoryRuns(first, runsFromHistory(laterRows, null, ctx()), ctx()).runs;
     const reply = laterItems.find((item) => item.role === "assistant")!;
     expect(reply.id).toBe("row-1:1");
-    expect(saidErrorRows({ runs: merged }).has(reply.id)).toBe(false);
+    expect(
+      saidErrorRows({ runs: merged, items: laterItems, steerAliases: {}, queueAliases: {} }).has(
+        reply.id,
+      ),
+    ).toBe(false);
   });
 
   it("F-102: saidErrorRow and lastSaidItem leave out only rows whose failure card says their words (#1277)", () => {
@@ -1136,7 +1140,12 @@ describe("rebuilding from history (F-107, F-093)", () => {
     const [plain] = runsFromHistory(rows, null, ctx());
     expect(cardSaysError(plain!)).toBe(true);
     expect(saidErrorRow(plain!)).toBe("a1:1");
-    expect(lastSaidItem(items, saidErrorRows({ runs: [plain!] }))?.id).toBe("u1:0");
+    expect(
+      lastSaidItem(
+        items,
+        saidErrorRows({ runs: [plain!], items, steerAliases: {}, queueAliases: {} }),
+      )?.id,
+    ).toBe("u1:0");
 
     const timedOut: Run = {
       ...plain!,
@@ -1160,7 +1169,12 @@ describe("rebuilding from history (F-107, F-093)", () => {
     for (const kept of [timedOut, notRun, refused, emptyReason]) {
       expect(cardSaysError(kept)).toBe(false);
       expect(saidErrorRow(kept)).toBeUndefined();
-      expect(lastSaidItem(items, saidErrorRows({ runs: [kept] }))?.id).toBe("a1:1");
+      expect(
+        lastSaidItem(
+          items,
+          saidErrorRows({ runs: [kept], items, steerAliases: {}, queueAliases: {} }),
+        )?.id,
+      ).toBe("a1:1");
     }
   });
 

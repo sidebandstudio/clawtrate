@@ -23,6 +23,7 @@ import {
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
+import { steersInto } from "./no-reply.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
@@ -4769,12 +4770,103 @@ export function saidErrorRow(run: Run): string | undefined {
   return cardSaysError(run) ? run.errorItemId : undefined;
 }
 
-/** The history item ids that a transcript's failed-turn cards stand in for (`saidErrorRow`). */
-export function saidErrorRows(transcript: Pick<Transcript, "runs">): Set<string> {
+/**
+ * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
+ * where the anchor stands in the transcript, since the anchor may be another session's message,
+ * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
+ * message after it among the person's own). Null: the ending goes last.
+ */
+export function userMessageAfter(
+  items: ReadonlyArray<{ id: string; role: string }>,
+  anchor: string,
+): string | null {
+  const at = items.findIndex((item) => item.id === anchor);
+  if (at < 0) {
+    const users = items.filter((item) => item.role === "user").map((item) => item.id);
+    return users[users.indexOf(anchor) + 1] ?? null;
+  }
+  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+}
+
+/**
+ * Where a finished run that history holds draws its ending and its line: before the person's
+ * next message after every message sent into it, its steers included (#1244), or last (null).
+ */
+export function endingPlace(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): string | null {
+  const last = steersInto(run, transcript).at(-1)?.id ?? run.anchorItemId;
+  return last === null ? null : userMessageAfter(transcript.items, last);
+}
+
+/**
+ * A history item whose visible text is exactly a failed run's error, when the card shown
+ * says those words: a gateway time limit or not-run card has words of its own (#1277).
+ */
+export function echoesError(item: TranscriptItem, run: Run): boolean {
+  if (!cardSaysError(run)) return false;
+  // The row's text may escape punctuation for markdown ("fail\\."); the event's does not.
+  const plain = (text: string) => text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, "$1").trim();
+  const error = plain(run.error?.message ?? "");
+  const text = item.blocks
+    .flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text] : []))
+    .join("\n\n");
+  return error !== "" && plain(text) === error;
+}
+
+/**
+ * The row of a stopped or failed run that history holds, between its message and `at`, that its
+ * ending speaks for: its last text, when the gateway wrote the failure as that row (`echo`, the
+ * card says it once), or a reply the gateway had not reported complete (`incomplete`).
+ */
+export function cutRow(
+  run: Run,
+  items: readonly TranscriptItem[],
+  at: string | null,
+): { kind: "echo" | "incomplete"; itemId: string } | null {
+  if (run.state !== "stopped" && run.state !== "failed") return null;
+  const group = items.slice(
+    items.findIndex((item) => item.id === run.anchorItemId) + 1,
+    at === null ? undefined : items.findIndex((item) => item.id === at),
+  );
+  const last = [...group]
+    .reverse()
+    .find(
+      (item) =>
+        item.role === "assistant" &&
+        item.runless !== true &&
+        item.blocks.some((block) => block.kind === "text" && block.text.trim()),
+    );
+  if (!last) return null;
+  if (run.state === "failed" && echoesError(last, run))
+    return last.blocks.every((block) => block.kind === "text")
+      ? { kind: "echo", itemId: last.id }
+      : null;
+  return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+const saidRows = new WeakMap<object, ReadonlySet<string>>();
+
+/**
+ * The history item ids that a transcript's failed-turn cards stand in for: the row the gateway's
+ * id ties to its run (`saidErrorRow`), and an anchored run's last row that only repeats its error
+ * (`cutRow`), the only way a row with no gateway id is known (#1277). Read once per transcript:
+ * every reply link of a conversation asks.
+ */
+export function saidErrorRows(
+  transcript: Pick<Transcript, "items" | "runs" | "steerAliases" | "queueAliases">,
+): ReadonlySet<string> {
+  const kept = saidRows.get(transcript);
+  if (kept) return kept;
   const ids = new Set<string>();
   for (const run of transcript.runs ?? []) {
     const id = saidErrorRow(run);
     if (id !== undefined) ids.add(id);
+    if (run.anchorItemId === null) continue;
+    const cut = cutRow(run, transcript.items, endingPlace(run, transcript));
+    if (cut?.kind === "echo") ids.add(cut.itemId);
   }
+  saidRows.set(transcript, ids);
   return ids;
 }

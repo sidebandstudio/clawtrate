@@ -3,6 +3,7 @@
 
 import {
   emptyActivity,
+  endingPlace,
   mapHistory,
   newRun,
   unansweredMessage,
@@ -12,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { historyEnding } from "../src/Conversation.tsx";
-import { endingPlace, steersOutside } from "../src/live.ts";
+import { steersOutside } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
 

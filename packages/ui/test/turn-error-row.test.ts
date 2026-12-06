@@ -3,6 +3,8 @@
 import {
   emptyActivity,
   initialState,
+  lastSaidItem,
+  saidErrorRows,
   mapHistory,
   RawTable,
   runsFromHistory,
@@ -21,6 +23,8 @@ import { activitySignature, buildLive, Conversation } from "../src/Conversation.
 import { withoutSaidErrors } from "../src/live.ts";
 import { messageOf, repliesTo } from "../src/Messages.tsx";
 import { indexLinks } from "../src/search/match.ts";
+import { endPlaces } from "../../../apps/mobile/src/presentation/endings.ts";
+import { drawnHere } from "../../../apps/mobile/src/presentation/search.ts";
 import { openingOutcome } from "../src/search/rules.ts";
 
 // Markup renders have no browser storage or external-store subscriptions: defaults for device switches.
@@ -360,5 +364,71 @@ describe("#723: a failed turn's stored error, once", () => {
     expect(timedOutHtml).toContain("gateway&#x27;s time limit");
     expect(timedOutHtml).toContain('data-item="a-2:1"');
     expect(timedOutHtml.match(/provider down/g)).toHaveLength(1);
+  });
+});
+
+describe("#1277: an error row with no gateway id, hidden by its text alone", () => {
+  // A failed run's error row and a later reply, both answering u-1 and neither with an id: only
+  // the error row's text, the same as the card's, marks it.
+  const rows = [
+    user("u-1", 1, "run-a:user"),
+    {
+      role: "assistant",
+      content: "provider down",
+      stopReason: "error",
+      errorMessage: "provider down",
+      timestamp: T0 + 2,
+      __openclaw: { seq: 2, runId: "run-a" },
+      openclawDelivery: { replyToId: "u-1" },
+    },
+    user("u-3", 3, "run-b:user"),
+    {
+      role: "assistant",
+      content: "Done.",
+      stopReason: "stop",
+      timestamp: T0 + 4,
+      __openclaw: { seq: 4, runId: "run-b" },
+      openclawDelivery: { replyToId: "u-1" },
+    },
+  ];
+  const HIDDEN = "row-1:1";
+  const LATER = "row-3:3";
+  const before = reloaded(rows.slice(0, 1));
+  const failed = reloaded(rows.slice(0, 2));
+  const answered = reloaded(rows);
+
+  it("F-102: the card stands in for it by its text alone, on the desktop and on iPhone", () => {
+    const run = answered.runs.find((each) => each.id === "run-a")!;
+    expect(run).toMatchObject({ state: "failed", anchorItemId: "u-1:0" });
+    expect(run.errorItemId).toBeUndefined();
+    expect(answered.items.map((item) => item.id)).toEqual(["u-1:0", HIDDEN, "u-3:2", LATER]);
+    expect(replies(answered)).toEqual([LATER]);
+    expect([...endPlaces(answered).echoes]).toEqual([HIDDEN]);
+  });
+
+  it("F-067 F-102: reply lookup and the reply count leave it out and keep the later reply", () => {
+    expect(repliesTo(answered, "u-1")).toMatchObject({
+      count: 1,
+      history: [{ key: `${LATER}:0`, text: "Done." }],
+    });
+    // Neither row has a message id to look one up by; the messages around them stay found.
+    expect(messageOf(answered, "u-1")?.text).toBe("message u-1");
+    expect(messageOf(answered, "u-3")?.text).toBe("message u-3");
+  });
+
+  it("F-033 F-102: search on the desktop and on iPhone leaves it out and keeps the later reply", () => {
+    for (const drawn of [withoutSaidErrors, drawnHere])
+      expect(drawn(answered).items.map((item) => item.id)).toEqual(["u-1:0", "u-3:2", LATER]);
+  });
+
+  it("F-102: it is no new activity for Jump to latest, and the later reply is", () => {
+    expect(lastSaidItem(failed.items, saidErrorRows(failed))?.id).toBe("u-1:0");
+    expect(lastSaidItem(answered.items, saidErrorRows(answered))?.id).toBe(LATER);
+    const activity = (transcript: Transcript) => {
+      const live = buildLive(bot, task, transcript, liveOptions);
+      return activitySignature(transcript.items, live.echoes, live.signature);
+    };
+    expect(activity(failed)).toBe(activity(before));
+    expect(activity(answered).startsWith("row-3:")).toBe(true);
   });
 });
