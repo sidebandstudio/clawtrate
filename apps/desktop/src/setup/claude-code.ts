@@ -7,6 +7,11 @@
 // folder the app owns, with an environment named in full: its version, and `auth status --json`.
 // Its error output is dropped by the runner; of its answers only `ClaudeCodeCheck` is kept.
 //
+// Sign in starts one more thing of it, on its own and never through that runner: Claude Code's own
+// `auth login`, with no flags, the program a check has just found signed out, as the check asked
+// it, with all three of its streams ignored (`claudeCodeSignInStarter`). Nothing of it is read, and
+// it is ended by its own handle, never a group, a pid or a name.
+//
 // A place on the list may be a link (the native installer's `~/.local/bin/claude` points at a file
 // named for its version). The link is resolved, and its target runs only when it is where one of
 // Claude Code's own installers puts it (`trustedClaudeCode`); it is that target that is run, never
@@ -18,13 +23,14 @@ import {
   type ClaudeCodeCheck,
   type ClaudeCodeStatus,
 } from "@clawtrate/core";
-import type { spawn as nodeSpawn } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, mkdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
 import {
   ProgramRunner,
+  STOP_GRACE_MS,
   type ProgramRequest,
   type ProgramResult,
   type RunProgram,
@@ -97,8 +103,9 @@ export function trustedClaudeCode(
  * The check of Claude Code's own runner, for the person whose home is `home` and the questions run
  * in `folder`: a Claude Code its own installers put where it is (`trustedClaudeCode`), asked one of
  * its two questions, with only the variables above, in exactly that folder, which is the app's own
- * and empty, never the person's home or a project. Nothing else of it is ever run: never a sign-in,
- * a prompt or an update. It throws before anything starts.
+ * and empty, never the person's home or a project. Nothing else of it runs here: never a sign-in
+ * (Sign in starts apart, reading nothing: `claudeCodeSignInStarter`), a prompt or an update. It
+ * throws before anything starts.
  */
 export const claudeCodeRequestCheck =
   (folder: string, home: string, places: readonly string[] = claudeCodeCandidates(home)) =>
@@ -159,12 +166,33 @@ const RANK: Record<ClaudeCodeStatus, number> = {
 const whole = (result: ProgramResult) =>
   !result.timedOut && !result.tooLarge && !result.failed && !result.cut;
 
+/** Claude Code's own sign-in: the one thing Sign in starts, with no flags. */
+export const CLAUDE_CODE_SIGN_IN: readonly string[] = ["auth", "login"];
+
+/** What Sign in starts: the install a check asked, as it asked it, with its sign-in's arguments. */
+export type ClaudeCodeSignInRequest = {
+  program: string;
+  args: readonly string[];
+  env: Readonly<Record<string, string>>;
+  cwd: string;
+};
+
+/** A check's answer, and the install that gave it, ready for Sign in; null when none did. */
+export type ClaudeCodeFound = { check: ClaudeCodeCheck; signIn: ClaudeCodeSignInRequest | null };
+
 /**
  * Asks each installed Claude Code in turn, and answers for the first signed in to a plan; when
  * none is, for the install whose answer says most. `runnable` says whether a path is a file this
  * account may run, following its links.
  */
-export async function checkClaudeCode(options: {
+export async function checkClaudeCode(
+  options: Parameters<typeof findClaudeCode>[0],
+): Promise<ClaudeCodeCheck> {
+  return (await findClaudeCode(options)).check;
+}
+
+/** The check, with the install whose answer it is: the very program Sign in may start. */
+export async function findClaudeCode(options: {
   home: string;
   /** The empty folder the app owns that the questions run in; made when it is missing. */
   folder: string;
@@ -173,13 +201,16 @@ export async function checkClaudeCode(options: {
   lang?: string | undefined;
   /** The places looked at, in order; by default where Claude Code's installers put it. */
   places?: readonly string[];
-}): Promise<ClaudeCodeCheck> {
+}): Promise<ClaudeCodeFound> {
   const { home, folder, run } = options;
   const places = options.places ?? claudeCodeCandidates(home);
   // The home and the places as their folders resolve, so a target is compared with where it is.
   const realHome = (await resolved(home)) ?? home;
   const realPlaces = await Promise.all(places.map(placeAt));
-  let best: ClaudeCodeCheck = { status: "not-found", version: null, plan: null };
+  let best: ClaudeCodeFound = {
+    check: { status: "not-found", version: null, plan: null },
+    signIn: null,
+  };
   for (const place of places) {
     // The file the place resolves to is the one run, and only one an installer put there.
     const program = await resolved(place);
@@ -213,8 +244,9 @@ export async function checkClaudeCode(options: {
       version: whole(version) && version.exitCode === 0 ? readClaudeVersion(version.stdout) : null,
       plan: read.plan,
     };
-    if (check.status === "plan") return check;
-    if (RANK[check.status] > RANK[best.status]) best = check;
+    const found = { check, signIn: { program, args: CLAUDE_CODE_SIGN_IN, env, cwd: folder } };
+    if (check.status === "plan") return found;
+    if (RANK[check.status] > RANK[best.check.status]) best = found;
   }
   return best;
 }
@@ -290,3 +322,96 @@ export async function runnableFile(path: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * The check of Sign in's start, for the person whose home is `home`: Claude Code's own `auth login`
+ * and nothing else (no flag, never `setup-token`), of a Claude Code its own installers put where
+ * it is (`trustedClaudeCode`), with only the questions' variables, in the questions' own folder.
+ * It throws before anything starts. The questions' runner refuses it (`claudeCodeRequestCheck`).
+ */
+export const claudeCodeSignInCheck =
+  (folder: string, home: string, places: readonly string[] = claudeCodeCandidates(home)) =>
+  (request: ClaudeCodeSignInRequest): void => {
+    if (
+      !same(request.args, CLAUDE_CODE_SIGN_IN) ||
+      !trustedClaudeCode(home, request.program, places)
+    )
+      throw new Error("refusing a command Claude Code's sign-in doesn't start");
+    for (const [key, value] of Object.entries(request.env))
+      if (!ENV_KEYS.has(key) || value.length > 4096 || [...value].some(control))
+        throw new Error("refusing an environment variable Claude Code's sign-in doesn't pass");
+    if (!isAbsolute(folder) || request.cwd !== folder)
+      throw new Error("refusing a program outside Claude Code's check's own folder");
+  };
+
+/** Claude Code's sign-in, started: its end, and how to end it. Nothing of its output is here. */
+export type ClaudeCodeSignInChild = {
+  /** Settles once the program's own exit is seen, or it never started. */
+  readonly exited: Promise<void>;
+  running(): boolean;
+  /**
+   * Ends it by its own handle: asked to stop, then killed after a grace. Settles, the same for every
+   * call, once its exit is seen (true) or a grace after the kill passed without it (false): the
+   * child is then still the host's, and nothing else starts beside it.
+   */
+  end(): Promise<boolean>;
+};
+
+/** Whether `promise` settles within `ms`. */
+const within = (promise: Promise<void>, ms: number) =>
+  new Promise<boolean>((done) => {
+    const timer = setTimeout(() => done(false), ms);
+    void promise.then(() => {
+      clearTimeout(timer);
+      done(true);
+    });
+  });
+
+/**
+ * Starts Claude Code's sign-in, as `claudeCodeSignInCheck` allows it, as a plain child of the app:
+ * no shell, in the app's own process group (never one of its own), and all three streams ignored,
+ * so the app holds no pipe or terminal to it and reads nothing of what it says. It is ended only
+ * through its own handle. Only its `exit` ends it, or an `error` when it never started (no pid):
+ * an `error` once it runs (a signal that couldn't be sent) is not its end.
+ */
+export const claudeCodeSignInStarter = (
+  folder: string,
+  home: string,
+  spawn: typeof nodeSpawn = nodeSpawn,
+): ((request: ClaudeCodeSignInRequest) => ClaudeCodeSignInChild) => {
+  const check = claudeCodeSignInCheck(folder, home);
+  return (request) => {
+    check(request);
+    const child = spawn(request.program, [...request.args], {
+      cwd: request.cwd,
+      env: { ...request.env },
+      stdio: ["ignore", "ignore", "ignore"],
+      detached: false,
+      shell: false,
+    });
+    let done = false;
+    const exited = new Promise<void>((resolve) => {
+      const finish = () => {
+        done = true;
+        resolve();
+      };
+      child.once("exit", finish);
+      child.on("error", () => {
+        if (child.pid === undefined) finish();
+      });
+    });
+    let ending: Promise<boolean> | null = null;
+    return {
+      exited,
+      running: () => !done,
+      end: () =>
+        (ending ??= (async () => {
+          if (done) return true;
+          child.kill("SIGTERM");
+          if (await within(exited, STOP_GRACE_MS)) return true;
+          child.kill("SIGKILL");
+          return within(exited, STOP_GRACE_MS);
+        })()),
+    };
+  };
+};

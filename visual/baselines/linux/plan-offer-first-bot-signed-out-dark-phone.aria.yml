@@ -14,6 +14,8 @@
     - listitem:
       - button "OpenAI"
     - listitem:
+      - button "Your Claude plan"
+    - listitem:
       - button "GitHub Copilot"
     - listitem:
       - button "xAI"
@@ -23,14 +25,5 @@
       - button "OpenCode Go"
   - button "Show more"
   - group: Use an API key instead
-  - region "Use an existing sign-in":
-    - heading "Use an existing sign-in" [level=4]
-    - paragraph: Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
-    - paragraph: Claude Code on this Mac isn't signed in.
-    - paragraph: To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.
-    - link "Signing in to Claude Code":
-      - /url: https://code.claude.com/docs/en/authentication
-    - text: (code.claude.com, opens in your browser)
-    - button "Check again"
   - status
 - status

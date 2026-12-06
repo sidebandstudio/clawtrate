@@ -1,6 +1,8 @@
 // The person's Claude plan offered where someone with no account that can answer is stuck (#1657):
-// first-bot setup's providers, New bot's Account step with no accounts, and the Connect page that
-// "Connect an account" under a message that couldn't run opens for its bot. In the fixture,
+// first-bot setup's providers, New bot's Account step with no accounts and its own Connect an
+// account, and the Connect page that "Connect an account" under a message that couldn't run opens
+// for its bot. Found, the plan is the first row; not found, it is Claude's tile among the plans of
+// the picker, which opens its card. In the fixture,
 // `claude=` gives what the host's check finds and how the move and Undo go
 // (apps/desktop/src/fixture/claude-code.ts); without it the check answers that it can't look, and
 // nothing is offered. In first-bot setup and New bot, Use this sign-in chooses the plan as the
@@ -9,30 +11,43 @@
 // are read exactly from `claude-plan-words.ts`.
 import { test, type Page } from "@playwright/test";
 import { CLAUDE_PLAN_WORDS as W } from "../packages/ui/src/bots/claude-plan-words.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const offer = (page: Page) => page.getByTestId("claude-plan-offer");
+/** Claude's tile among the plans, where the offer wraps a picker. */
+const tile = (page: Page) => page.locator('[data-tile="claude-plan"]');
 const done = (page: Page) => page.getByTestId("claude-plan-done");
 const sheet = (page: Page) => page.getByTestId("new-bot");
 const NOT_RESTORED = { kept: [], restored: false, throughProgram: false };
 const RESTORED = { kept: [], restored: true, throughProgram: false };
 
 /**
- * The sheet's whole scrolled area in the picture: the view grows by what its body holds past its
- * height, so nothing is cut at a scroll edge.
+ * The whole sheet in the picture, from its top, nothing cut at a scroll edge, taken through
+ * `picture()`, which rests the pointer first. A phone's sheet has a fixed height: the view grows by
+ * what its body holds past it. A wider screen's sheet is as tall as its content up to a cap: the cap
+ * is lifted for the picture, and the view grows to hold the sheet with its margins.
  */
-const wholeSheet = async (page: Page) => {
-  const extra = await sheet(page).evaluate((dialog) => {
+async function shot(page: Page, name: string) {
+  const { extra, height, capped } = await sheet(page).evaluate((dialog) => {
     const body = dialog.querySelector<HTMLElement>(".b-body");
-    return body ? body.scrollHeight - body.clientHeight : 0;
+    if (body) body.scrollTop = 0;
+    const capped = getComputedStyle(dialog).maxHeight !== "none";
+    if (capped) (dialog as HTMLElement).style.maxHeight = "none";
+    return {
+      extra: body ? body.scrollHeight - body.clientHeight : 0,
+      height: dialog.getBoundingClientRect().height,
+      capped,
+    };
   });
   const view = page.viewportSize()!;
-  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
+  const needed = capped ? Math.ceil(height) + 48 : view.height + extra;
+  if (needed > view.height) await page.setViewportSize({ width: view.width, height: needed });
   await settle(page);
-};
+  await picture(page, name);
+}
 const withClaude = (claude: string | null) => (claude ? `&claude=${claude}` : "");
 
 type Place = {
@@ -101,6 +116,36 @@ const sentOf = (page: Page, type: string) =>
     type,
   );
 
+/** The place's picker: New bot's is one press away, behind Connect an account. */
+async function toPicker(page: Page, place: Place) {
+  if (place.name === "New bot")
+    await sheet(page).getByRole("button", { name: "Connect an account", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Providers" })).toBeVisible();
+}
+
+/** The offer's card, behind Claude's tile in the place's picker. */
+async function openCard(page: Page, place: Place) {
+  await toPicker(page, place);
+  await tile(page).click();
+  await expect(offer(page)).toBeVisible();
+}
+
+type Fixture = {
+  clawtrateFixture: {
+    endClaudeSignIn(ended: string): void;
+    claudeSignIns(): { started: number; waiting: boolean };
+  };
+};
+/** The host's sign-in waiting ends so. */
+const endSignIn = (page: Page, ended: string) =>
+  page.evaluate(
+    (ended) => (window as unknown as Fixture).clawtrateFixture.endClaudeSignIn(ended),
+    ended,
+  );
+/** How many sign-ins the host started, and whether one waits. */
+const signIns = (page: Page) =>
+  page.evaluate(() => (window as unknown as Fixture).clawtrateFixture.claudeSignIns());
+
 /** Chooses the plan as the account, then presses the sheet's own Create. */
 async function chooseAndCreate(page: Page) {
   await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
@@ -126,17 +171,45 @@ for (const size of [WIDE, PHONE])
           page,
         }) => {
           await place.open(page, claude);
-          await expect(offer(page)).toContainText(line);
           if (claude === "plan") {
             // Found first: one row, above the providers or in place of "No accounts yet".
+            await expect(offer(page)).toContainText(line);
             await expect(offer(page)).toHaveAttribute("data-placed", "first");
             await expect(offer(page)).toContainText(W.foundLine);
-          } else await expect(offer(page)).toContainText(W.title);
-          await wholeSheet(page);
-          await expect(page).toHaveScreenshot(
-            `plan-offer-${where}-${claude}-dark-${size.name}.png`,
-          );
+            await expect(tile(page)).toHaveCount(0);
+            await shot(page, `plan-offer-${where}-${claude}-dark-${size.name}.png`);
+            return;
+          }
+          // Not found: nothing of it on the page but Claude's tile among the plans of its picker.
+          await expect(offer(page)).toHaveCount(0);
+          await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+          if (where === "new-bot") {
+            await shot(page, `plan-offer-${where}-${claude}-dark-${size.name}.png`);
+            await toPicker(page, place);
+            await expect(tile(page)).toBeVisible();
+            await shot(page, `plan-picker-${where}-${claude}-dark-${size.name}.png`);
+          } else {
+            await expect(tile(page)).toBeVisible();
+            await shot(page, `plan-offer-${where}-${claude}-dark-${size.name}.png`);
+          }
+          await tile(page).click();
+          await expect(offer(page)).toContainText(line);
+          await shot(page, `plan-card-${where}-${claude}-dark-${size.name}.png`);
         });
+
+      test(`F-644: ${place.name}: Sign in, waiting, and not finished`, async ({ page }) => {
+        await place.open(page, "signed-out");
+        await openCard(page, place);
+        const status = offer(page).getByTestId("claude-plan-status");
+        await expect(status).toContainText(W.signInHint);
+        await shot(page, `plan-signin-${where}-dark-${size.name}.png`);
+        await status.getByRole("button", { name: W.signIn, exact: true }).click();
+        await expect(status.getByRole("status")).toContainText(W.signInWaiting);
+        await shot(page, `plan-signin-${where}-waiting-dark-${size.name}.png`);
+        await endSignIn(page, "unfinished");
+        await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+        await shot(page, `plan-signin-${where}-unfinished-dark-${size.name}.png`);
+      });
 
       test(`F-644: ${place.name} with the plan chosen as the account, before Create`, async ({
         page,
@@ -144,15 +217,13 @@ for (const size of [WIDE, PHONE])
         await place.open(page, "plan");
         await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
         await expect(sheet(page).getByTestId("claude-plan-chosen")).toBeVisible();
-        await wholeSheet(page);
-        await expect(page).toHaveScreenshot(`plan-chosen-${where}-dark-${size.name}.png`);
+        await shot(page, `plan-chosen-${where}-dark-${size.name}.png`);
       });
 
       test(`F-644: ${place.name}: the bot Create made on the plan`, async ({ page }) => {
         await place.open(page, "plan");
         await chooseAndCreate(page);
-        await wholeSheet(page);
-        await expect(page).toHaveScreenshot(`plan-made-${where}-dark-${size.name}.png`);
+        await shot(page, `plan-made-${where}-dark-${size.name}.png`);
       });
     }
   });
@@ -168,22 +239,22 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
         .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
         .toBeGreaterThan(0);
       await expect(offer(page)).toHaveCount(0);
+      await expect(tile(page)).toHaveCount(0);
     });
 
     for (const [claude, line, hint, href] of [
       ["not-found", W.offerNotFound, W.offerNotFoundHint, "https://code.claude.com/docs/en/setup"],
-      [
-        "signed-out",
-        W.offerSignedOut,
-        W.offerSignedOutHint,
-        "https://code.claude.com/docs/en/authentication",
-      ],
       ["other", W.otherSignIn, W.offerOtherHint, "https://code.claude.com/docs/en/authentication"],
     ] as const)
       test(`F-644: ${place.name}, Claude Code ${claude}: one sentence of what to do, Claude Code's own page in the browser, and Check again`, async ({
         page,
       }) => {
         await place.open(page, claude);
+        await openCard(page, place);
+        // Signed in another way: words only, no Sign in, which would replace that sign-in.
+        await expect(offer(page).getByRole("button", { name: W.signIn, exact: true })).toHaveCount(
+          0,
+        );
         const status = offer(page).getByTestId("claude-plan-status");
         await expect(status).toContainText(line);
         await expect(status).toContainText(hint);
@@ -205,7 +276,95 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
           .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
           .toBe(asked + 1);
       });
+
+    test(`F-644: ${place.name}, Claude Code signed out: Sign in starts its own sign-in with the stamp alone, waits with Cancel, a grey pill, and turns to found only by the check after it`, async ({
+      page,
+    }) => {
+      await place.open(page, "signed-out");
+      await openCard(page, place);
+      const status = offer(page).getByTestId("claude-plan-status");
+      await expect(status).toContainText(W.offerSignedOut);
+      await expect(status).toContainText(W.signInHint);
+      // A state, not a warning; and Sign in is the one thing to act on there: filled.
+      await expect(status).not.toHaveAttribute("data-tone");
+      const signIn = status.getByRole("button", { name: W.signIn, exact: true });
+      await expect(signIn).toHaveAttribute("data-variant", "primary");
+      // Nothing of a sign-in is ever asked for here.
+      await expect(offer(page).getByRole("textbox")).toHaveCount(0);
+      await signIn.click();
+      await expect(status.getByRole("status")).toContainText(W.signInWaiting);
+      await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+        "data-variant",
+        "pill",
+      );
+      await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
+      const sent = await sentOf(page, "signInClaudeCode");
+      expect(sent).toHaveLength(1);
+      expect(Object.keys(sent[0]!).sort()).toEqual(["stamp", "type"]);
+      const asked = (await sentOf(page, "checkClaudeCode")).length;
+      await endSignIn(page, "found");
+      await expect(offer(page)).toHaveAttribute("data-placed", "first");
+      await expect(offer(page)).toContainText(W.foundLine);
+      expect((await sentOf(page, "checkClaudeCode")).length).toBe(asked + 1);
+      expect(await signIns(page)).toEqual({ started: 1, waiting: false });
+    });
+
+    test(`F-644: ${place.name}: Cancel, or a sign-in that ended with no plan, is not finished, with Sign in, Check again and Claude Code's own page`, async ({
+      page,
+    }) => {
+      await place.open(page, "signed-out");
+      await openCard(page, place);
+      const status = offer(page).getByTestId("claude-plan-status");
+      for (const end of ["cancel", "unfinished"] as const) {
+        await status.getByRole("button", { name: W.signIn, exact: true }).click();
+        await expect(status.getByRole("status")).toContainText(W.signInWaiting);
+        if (end === "cancel") await status.getByRole("button", { name: W.cancel }).click();
+        else await endSignIn(page, "unfinished");
+        await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+        await expect(status).toContainText(W.signInUnfinishedHint);
+        await expect(status.getByRole("button", { name: W.signIn, exact: true })).toBeVisible();
+        await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
+        await expect(status.getByRole("link")).toHaveAttribute(
+          "href",
+          "https://code.claude.com/docs/en/authentication",
+        );
+        expect(await signIns(page)).toMatchObject({ waiting: false });
+      }
+      expect(await sentOf(page, "cancelClaudeCodeSignIn")).toHaveLength(1);
+      expect(await signIns(page)).toEqual({ started: 2, waiting: false });
+    });
   }
+
+  for (const place of [PLACES[0]!, PLACES[2]!])
+    test(`F-644: ${place.name}: Claude is a tile among the plans, second after OpenAI, that opens the card; nothing sits at the foot; Back gives the tile its focus`, async ({
+      page,
+    }) => {
+      await place.open(page, "not-found");
+      const grid = page.getByRole("list", { name: "Providers" });
+      await expect(grid.getByRole("button").nth(0)).toHaveText(/^OpenAI/);
+      await expect(grid.getByRole("button").nth(1)).toHaveText(W.tileName);
+      await expect(page.getByText(W.title, { exact: true })).toHaveCount(0);
+      await expect(offer(page)).toHaveCount(0);
+      await tile(page).click();
+      await expect(page.getByRole("heading", { name: W.tileName })).toBeVisible();
+      await expect(offer(page)).toContainText(W.offerNotFound);
+      await page.getByRole("button", { name: W.backToProviders }).click();
+      await expect(tile(page)).toBeFocused();
+    });
+
+  test("F-644: a bot's Connect page: Back from Claude's card while its sign-in waits cancels it; the card says it didn't finish", async ({
+    page,
+  }) => {
+    await PLACES[2]!.open(page, "signed-out");
+    await openCard(page, PLACES[2]!);
+    await offer(page).getByRole("button", { name: W.signIn, exact: true }).click();
+    await expect(offer(page).getByRole("status")).toContainText(W.signInWaiting);
+    await page.getByRole("button", { name: W.backToProviders }).click();
+    await expect.poll(() => sentOf(page, "cancelClaudeCodeSignIn")).toHaveLength(1);
+    expect(await signIns(page)).toEqual({ started: 1, waiting: false });
+    await tile(page).click();
+    await expect(offer(page).getByRole("status")).toContainText(W.signInUnfinished);
+  });
 
   for (const place of PLACES.slice(0, 2))
     test(`F-644: ${place.name}: Use this sign-in chooses the account and makes nothing; Create makes the bot on the plan`, async ({
@@ -469,10 +628,242 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
         await expect
           .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
           .toBeGreaterThan(0);
-        if (claude !== "unavailable") await expect(offer(page)).toBeVisible();
+        // Found, the row comes first; otherwise Claude's tile is among the plans.
+        if (claude === "plan") await expect(offer(page)).toBeVisible();
+        else if (claude !== "unavailable") await expect(tile(page)).toBeVisible();
         await expect(key).toHaveValue("made-up-key");
         await expect(key).toBeFocused();
       });
+
+  test("F-644: a bot's Connect page: the same gateway reconnecting keeps the picker, its open list and its focus; another gateway starts the offer again", async ({
+    page,
+  }) => {
+    await PLACES[2]!.open(page, "signed-out");
+    await expect(tile(page)).toBeVisible();
+    const connect = page.getByTestId("bot-settings");
+    await connect.getByRole("button", { name: "Show more" }).click();
+    const last = connect.locator(".b-tiles .b-tile").last();
+    await last.focus();
+    type Connection = { gatewayId: string | null; connectedAt: number | null };
+    type Handle = {
+      clawtrateFixture: {
+        getState(): { connection: Connection };
+        setState(change: (state: { connection: Connection }) => { connection: Connection }): void;
+      };
+    };
+    const reconnect = (change: Partial<Connection>) =>
+      page.evaluate((change) => {
+        (window as unknown as Handle).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, ...change },
+        }));
+      }, change);
+    const gatewayId = await page.evaluate(
+      () => (window as unknown as Handle).clawtrateFixture.getState().connection.gatewayId,
+    );
+    // The tile drawn before, marked: the same element after, not one drawn anew.
+    await last.evaluate((element) => void ((element as { drawnBefore?: true }).drawnBefore = true));
+    const asked = (await sentOf(page, "checkClaudeCode")).length;
+    // A connect clears the gateway's id until its identity read answers, then the same one.
+    await reconnect({ gatewayId: null, connectedAt: 2_000_000_000_000 });
+    await reconnect({ gatewayId, connectedAt: 2_000_000_000_000 });
+    await expect(last).toBeFocused();
+    expect(await last.evaluate((element) => (element as { drawnBefore?: true }).drawnBefore)).toBe(
+      true,
+    );
+    await expect(connect.getByRole("button", { name: "Show more" })).toHaveCount(0);
+    expect((await sentOf(page, "checkClaudeCode")).length).toBe(asked);
+    // Another gateway: the offer starts again, and asks the host again.
+    await reconnect({ gatewayId: null, connectedAt: 2_000_000_100_000 });
+    await reconnect({ gatewayId: "gateway-after", connectedAt: 2_000_000_100_000 });
+    await expect
+      .poll(async () => (await sentOf(page, "checkClaudeCode")).length)
+      .toBeGreaterThan(asked);
+  });
+
+  test("F-644: New bot: Connect an account keeps its place and its focus when the check finds the plan, and only turns quiet", async ({
+    page,
+  }) => {
+    await PLACES[1]!.open(page, "plan&claudelate=1");
+    const button = sheet(page).getByRole("button", { name: "Connect an account", exact: true });
+    await expect(button).toHaveAttribute("data-variant", "primary");
+    await button.focus();
+    await button.evaluate(
+      (element) => void ((element as { drawnBefore?: true }).drawnBefore = true),
+    );
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { answerClaudeCheck: () => void } }
+      ).clawtrateFixture.answerClaudeCheck(),
+    );
+    await expect(offer(page)).toHaveAttribute("data-placed", "first");
+    await expect(sheet(page).getByText("No accounts yet")).toHaveCount(0);
+    await expect(button).toHaveAttribute("data-variant", "quiet");
+    await expect(button).toBeFocused();
+    expect(
+      await button.evaluate((element) => (element as { drawnBefore?: true }).drawnBefore),
+    ).toBe(true);
+  });
+
+  test("F-644: New bot: no plan found, the Account step has nothing of the offer, and Claude's tile is one press away; Use from its card chooses the plan and makes nothing", async ({
+    page,
+  }) => {
+    await PLACES[1]!.open(page, "signed-out");
+    await expect(offer(page)).toHaveCount(0);
+    await expect(sheet(page).getByText("No accounts yet")).toBeVisible();
+    await openCard(page, PLACES[1]!);
+    await offer(page).getByRole("button", { name: W.signIn, exact: true }).click();
+    await endSignIn(page, "found");
+    // Found by the check: the row is first in the picker, with Use.
+    await offer(page).getByRole("button", { name: W.useFound, exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
+    await expect(sheet(page).getByTestId("claude-plan-chosen")).toContainText(W.planChosen("max"));
+    expect(await sentOf(page, "createClaudeCodeBot")).toEqual([]);
+    expect(await sentOf(page, "useClaudeCode")).toEqual([]);
+  });
+
+  test("F-644: a gateway that offers no sign-in and takes no key still shows Claude's tile, alone", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      "scene=first-bot&access=admin&accounts=none&nosignins=1&gatewayName=New%20gateway&claude=signed-out",
+      "dark",
+    );
+    const grid = page.getByRole("list", { name: "Providers" });
+    await expect(grid.getByRole("button")).toHaveText([W.tileName]);
+    await expect(page.getByText("This gateway offers no sign-in Clawtrate can start")).toHaveCount(
+      0,
+    );
+    await tile(page).click();
+    await expect(offer(page)).toContainText(W.offerSignedOut);
+  });
+
+  test("F-644: Sign in is the page's one filled button on its card; Check again and Cancel are grey pills", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "signed-out");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    const primary = sheet(page).locator('.button[data-variant="primary"]');
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveText(W.signIn);
+    await status.getByRole("button", { name: W.signIn, exact: true }).click();
+    await expect(status.getByRole("button", { name: W.cancel })).toHaveAttribute(
+      "data-variant",
+      "pill",
+    );
+    await status.getByRole("button", { name: W.cancel }).click();
+    await expect(status.getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+      "data-variant",
+      "pill",
+    );
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveText(W.signIn);
+    // A pill shows against the card's own fill at rest.
+    const [pill, card] = await Promise.all([
+      status
+        .getByRole("button", { name: W.checkAgain })
+        .evaluate((button) => getComputedStyle(button).backgroundColor),
+      status.evaluate((note) => getComputedStyle(note).backgroundColor),
+    ]);
+    expect(pill).not.toBe(card);
+    // The not-found card's Check again too.
+    await page.goto("about:blank");
+    await PLACES[0]!.open(page, "not-found");
+    await openCard(page, PLACES[0]!);
+    await expect(offer(page).getByRole("button", { name: W.checkAgain })).toHaveAttribute(
+      "data-variant",
+      "pill",
+    );
+  });
+
+  test("F-644: by keyboard, Sign in gives focus to Cancel, and the plan found gives it to Use", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "signed-out");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.signIn, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status.getByRole("button", { name: W.cancel })).toBeFocused();
+    await endSignIn(page, "found");
+    await expect(offer(page).getByRole("button", { name: W.useFound, exact: true })).toBeFocused();
+  });
+
+  test("F-644: Check again on Claude's card keeps the card, says it is looking, and keeps focus in it", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "not-found");
+    await openCard(page, PLACES[0]!);
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { holdClaudeChecks(): void } }
+      ).clawtrateFixture.holdClaudeChecks(),
+    );
+    await offer(page).getByRole("button", { name: W.checkAgain }).focus();
+    await page.keyboard.press("Enter");
+    const looking = offer(page).getByText(W.checking);
+    await expect(looking).toBeVisible();
+    await expect(looking).toBeFocused();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { answerClaudeCheck(): void } }
+      ).clawtrateFixture.answerClaudeCheck(),
+    );
+    await expect(offer(page)).toContainText(W.offerNotFound);
+    await expect(offer(page).getByRole("button", { name: W.checkAgain })).toBeFocused();
+  });
+
+  test("F-644: the card's words are one live region, there from the start, never left busy", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "signed-out");
+    await openCard(page, PLACES[0]!);
+    const region = offer(page).getByTestId("claude-plan-status").getByRole("status");
+    await expect(region).toContainText(W.signInHint);
+    const before = await region.elementHandle();
+    await offer(page).getByRole("button", { name: W.signIn, exact: true }).click();
+    await expect(region).toContainText(W.signInWaiting);
+    await expect(region).not.toHaveAttribute("aria-busy", /.*/);
+    // The same element: each change is said in the region that was already there.
+    expect(await region.evaluate((element, earlier) => element === earlier, before)).toBe(true);
+  });
+
+  test("F-644: Cancel while the check after a found sign-in is out: the card stays not finished, and never turns found", async ({
+    page,
+  }) => {
+    await PLACES[0]!.open(page, "signed-out");
+    await openCard(page, PLACES[0]!);
+    const status = offer(page).getByTestId("claude-plan-status");
+    await status.getByRole("button", { name: W.signIn, exact: true }).click();
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { holdClaudeChecks(): void } }
+      ).clawtrateFixture.holdClaudeChecks(),
+    );
+    await endSignIn(page, "found");
+    // The host said found; the check after it is held, and the card still waits.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { claudeChecksHeld(): number } }
+          ).clawtrateFixture.claudeChecksHeld(),
+        ),
+      )
+      .toBe(1);
+    await status.getByRole("button", { name: W.cancel }).click();
+    await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+    await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { answerClaudeCheck(): void } }
+      ).clawtrateFixture.answerClaudeCheck(),
+    );
+    await settle(page);
+    await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+    await expect(offer(page)).not.toHaveAttribute("data-placed", "first");
+  });
 
   test("F-644: after Use on a bot's Connect page, focus is on the result", async ({ page }) => {
     await PLACES[2]!.open(page, "plan");

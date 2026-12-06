@@ -15,7 +15,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { composedText, leadingCommand, quotesRefusal } from "../src/Composer.tsx";
+import { composedText, quotesRefusal } from "../src/Composer.tsx";
+import { leadingCommand } from "../src/menu-rows.ts";
 import {
   addQuote,
   bindQuotes,
@@ -175,12 +176,13 @@ describe("Ask about this", () => {
     });
     // The menu's rows tell a typed command's kind.
     const rows = [
-      { kind: "command", name: "status", insert: "/status", description: null },
+      { kind: "command", name: "status", insert: "/status", aliases: ["/s"], description: null },
       { kind: "skill", name: "weather", insert: "/weather", description: null },
     ] as MenuRow[];
     const refused =
       "This command doesn't take quotes. Remove the command or the quotes to send it.";
     expect(quotesRefusal([], [quote], "/status", rows)).toBe(refused);
+    expect(quotesRefusal([], [quote], "/s now please", rows)).toBe(refused);
     expect(quotesRefusal([], [quote], "  /status now please", rows)).toBe(refused);
     expect(quotesRefusal([], [quote], "/weather Lisbon", rows)).toBeNull();
     expect(quotesRefusal([], [quote], "/skill summarize", null)).toBeNull();

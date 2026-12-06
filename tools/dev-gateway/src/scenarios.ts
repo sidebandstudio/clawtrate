@@ -1513,6 +1513,28 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "ask-default",
+    phrase: "ask me how long to keep the cache",
+    summary: "One question with a named default, waiting 30 seconds.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [
+          {
+            id: "default_cache",
+            header: "Old cache",
+            question: "How long should I keep the old cache?",
+            options: [{ label: "A week" }, { label: "Two weeks" }],
+          },
+        ],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll keep the old cache for a week.")],
+    ],
+  },
+  {
     name: "late-answer",
     phrase: "About your question",
     summary: "A late answer to a question: says which answer it got.",

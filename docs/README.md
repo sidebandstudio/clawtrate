@@ -5,6 +5,7 @@ Every document in the repository, by what you want to do.
 ## Use Clawtrate
 
 - [Clawtrate docs](https://clawtrate.dev/docs/): installing, connecting to OpenClaw and everyday use, for people using the app. Its source is [`site/docs/index.html`](../site/docs/index.html).
+- [Clawtrate use cases](https://clawtrate.dev/use-cases/): four ways to use a few bots, with setup steps. Its source is [`site/use-cases/index.html`](../site/use-cases/index.html).
 
 ## Run or change Clawtrate
 
@@ -39,6 +40,7 @@ Every document in the repository, by what you want to do.
 
 ## Design
 
+- [The UI standard](design/standard.md): the one list every screen is built and checked against, on the desktop and the iPhone.
 - [Visual language](design/visual-language.md): tokens, type, surfaces, the rail and the plain transcript.
 - [Conversation](design/conversation.md): how a running turn looks, moves and reads.
 - [Work pane](design/work-pane.md): what sits beside the conversation, a task's files, what a bot made and the bot's computer.

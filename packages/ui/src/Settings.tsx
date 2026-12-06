@@ -1331,10 +1331,6 @@ export function Settings({
       <BackIcon />
     </button>
   );
-  const pageRow = (id: SettingsPage, value?: ReactNode) => (
-    <OpenRow name={SETTINGS_PAGES[id][1]} value={value} page={id} onOpen={() => openPage(id)} />
-  );
-
   // The Gateway's first level as cards under their labels: this gateway (its state, Details, and
   // its actions), a phone, the services it connects, and its own settings; a device asking and a
   // failed connection, which are tasks, under the first card.
@@ -1618,16 +1614,24 @@ export function Settings({
     switch (section) {
       case "accounts": {
         const view = accountsSection.view!;
-        // The list opens with the default model; an account's own page has only that account.
+        // The list ends with the default model, for new bots; an account's own page has only
+        // that account.
         if (view.back !== toNav) return view;
         return {
           ...view,
           body: (
             <>
-              <dl className="facts settings-lead-rows">
-                {pageRow("models", defaultModelName(accounts))}
-              </dl>
               {view.body}
+              <h4 className="b-group">New bots</h4>
+              <dl className="facts settings-card settings-new-bots">
+                <OpenRow
+                  name={SETTINGS_PAGES.models[1]}
+                  value={defaultModelName(accounts)}
+                  line="A new bot starts on this unless you choose another."
+                  page="models"
+                  onOpen={() => openPage("models")}
+                />
+              </dl>
             </>
           ),
         };
