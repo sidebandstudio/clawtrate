@@ -77,7 +77,7 @@ export function JobRow({
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
   const value = shown?.job ?? null;
   const scope = offerScope(shown?.stamp);
-  const offer = useSetupOffer(scope, bot.id, value);
+  const offer = useSetupOffer(scope, bot, value);
   return (
     <dl className="facts b-job-fact" data-testid="bot-job">
       <div>
@@ -99,9 +99,9 @@ export function JobRow({
                   stamp: shown.stamp,
                 });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot.id, job);
+                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot, job);
                 setRead({ ...shown, job });
-                noteJobSaved(bot.id, job);
+                noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
               onDone={() => setEditing(false)}

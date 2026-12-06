@@ -23,6 +23,8 @@ export type SetupAsk = {
    * was read on and the job it is for. Its outcome goes to the offer, which says it wasn't sent.
    */
   offer?: { scope: string; job: string };
+  /** An offer's ask, once it goes: its message id, the same for every press (`askGoing`). */
+  id?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";
@@ -92,7 +94,13 @@ export async function sendSetup(
   const stamp = ask.state === "send" ? ask.stamp : now;
   if (!stamp || stamp.gatewayId === null) return unasked;
   try {
-    await invoke({ type: "sendSetupMessage", key, text: ask.text, stamp });
+    await invoke({
+      type: "sendSetupMessage",
+      key,
+      text: ask.text,
+      stamp,
+      ...(ask.id ? { id: ask.id } : {}),
+    });
     return null;
   } catch {
     return unasked;
@@ -118,27 +126,40 @@ export function requestSetupAsk(ask: SetupAsk): boolean {
   return true;
 }
 
-// The job saved last in Settings, by bot: the conversation's line goes as soon as it is saved,
-// without reading the bot's instructions again. One entry, replaced by each save.
-type Saved = { botId: string; job: string; seq: number };
+// The job saved last in Settings, by gateway (`offerScope`) and bot: the conversation's line goes
+// as soon as it is saved, without reading the bot's instructions again. One entry, replaced by
+// each save.
+type Saved = { scope: string | null; botId: string; job: string; seq: number };
 let saved: Saved | null = null;
 let seq = 0;
 const listeners = new Set<() => void>();
 
-export function noteJobSaved(botId: string, job: string): void {
+export function noteJobSaved(scope: string | null, botId: string, job: string): void {
   seq += 1;
-  saved = { botId, job, seq };
+  saved = { scope, botId, job, seq };
   for (const listener of listeners) listener();
 }
 
-export function useSavedJob(): Saved | null {
-  return useSyncExternalStore(
+/** How many saves came before now: a read started now knows of these. */
+export const jobSaves = () => seq;
+
+/**
+ * The job saved here, as the conversation takes it: only for that bot on that gateway, and only
+ * when no read started after the save (`since`, `jobSaves` then) says what the job is now; the
+ * job may have changed on another device since (#1750).
+ */
+export const savedJobFor = (botId: string, scope: string | null, since: number): string | null =>
+  saved?.botId === botId && saved.scope === scope && saved.seq > since ? saved.job : null;
+
+export function useSavedJob(botId: string, scope: string | null, since: number): string | null {
+  useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     () => saved,
   );
+  return savedJobFor(botId, scope, since);
 }
 
 /**

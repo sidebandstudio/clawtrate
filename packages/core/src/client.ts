@@ -10155,16 +10155,68 @@ export class ClawtrateClient {
    * while the host still has the gateway and target `stamp` names, on a connection that may write:
    * otherwise nothing is sent, and the refusal says why. Sending is the ordinary send's, so the
    * conversation shows the message exactly as it went.
+   *
+   * With `id`, the ask of an offer a job set in Settings makes (#1750): the same id for every
+   * press of that offer, in any window and after a restart. A press already in the outbox or in
+   * history under it is that message, sent no second time; a failed or stopped one goes again
+   * under it. It answers only once the gateway took the message, and is refused once it can't go
+   * as it stands, so the offer is kept until then.
    */
   async sendSetupMessage(
     key: string,
     text: string,
     stamp: GatewayStamp,
+    id?: string,
   ): Promise<{ messageId: string }> {
     await this.requireSameGateway(stamp);
     if (!this.state.connection.canWrite)
       throw new Error("Sending to a bot needs write access, so it wasn't asked.");
-    return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+    if (id === undefined) return { messageId: this.sendMessage(key, text, { mode: "auto" }) };
+    const transcript = this.state.transcripts[key];
+    const earlier = transcript?.outbox.find((message) => message.id === id);
+    if (transcript?.items.some((item) => item.idempotencyKey === `${id}:user`)) {
+      // In history already: nothing more goes.
+    } else if (earlier?.status === "failed" || earlier?.status === "not-sent") {
+      this.retryMessage(key, id);
+    } else if (!earlier || earlier.status === "cancelled") {
+      if (earlier) this.deleteMessage(key, id);
+      this.queueMessage(key, text, { mode: "auto" }, undefined, undefined, undefined, id);
+    }
+    await this.setupTaken(key, id);
+    return { messageId: id };
+  }
+
+  /**
+   * Settles once the gateway took message `id` of task `key` (history holds it, or the gateway
+   * accepted its send), and is refused once it can't go as it stands: failed, cancelled, stopped
+   * before it left, or gone from the outbox (taken back, deleted, its task let go) unsent.
+   */
+  private setupTaken(key: string, id: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const settled = () => {
+        const transcript = this.state.transcripts[key];
+        const status = transcript?.outbox.find((message) => message.id === id)?.status;
+        if (
+          transcript?.items.some((item) => item.idempotencyKey === `${id}:user`) ||
+          status === "sent" ||
+          status === "unconfirmed" ||
+          status === "handled"
+        ) {
+          unsubscribe();
+          resolve();
+        } else if (
+          status === undefined ||
+          status === "failed" ||
+          status === "cancelled" ||
+          status === "not-sent"
+        ) {
+          unsubscribe();
+          reject(new Error("The message wasn't sent, so the bot wasn't asked."));
+        }
+      };
+      const unsubscribe = this.store.subscribe(settled);
+      settled();
+    });
   }
 
   /** A bot's job (`bot-job.ts`), read now, stamped with where it was read. */

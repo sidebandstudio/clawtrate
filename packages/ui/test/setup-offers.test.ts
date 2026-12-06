@@ -1,6 +1,7 @@
 // The offer to ask a bot to set itself up after its first job is set in Settings (#1743, F-627):
 // kept on this device per gateway and bot until asked or declined, shown the same in Settings and
-// in the main conversation, sent once. Bots and gateways are made up.
+// in the main conversation, sent once, in any number of windows and across a restart (#1750).
+// Bots and gateways are made up.
 import { setupMessage, type ConnectionState } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +10,10 @@ import { SetupOffer } from "../src/bots/JobRow.tsx";
 import {
   askWords,
   canAsk,
+  jobSaves,
   notAskedWords,
+  noteJobSaved,
+  savedJobFor,
   sendSetup,
   setupAskFor,
   type SetupAsk,
@@ -19,6 +23,7 @@ import {
   askGoing,
   declineSetup,
   jobDigest,
+  keepSetupOffers,
   MAX_SETUP_OFFERS,
   NOT_NOW,
   notSentWords,
@@ -32,6 +37,7 @@ const JOB = "Keeps my reading list and tells me what to read next.";
 const STAMP = { gatewayId: "gateway-a", target: 3 };
 const A = offerScope(STAMP)!;
 const B = offerScope({ gatewayId: "gateway-b" })!;
+const PIP = { id: "pip" };
 
 const data = new Map<string, string>();
 const storage = {
@@ -55,24 +61,36 @@ const offerAsk = (botId: string, job: string): SetupAsk => ({
   ...setupAskFor(botId, job, STAMP)!,
   offer: { scope: A, job },
 });
+const stored = () => JSON.parse(data.get("clawtrate.setup-offers:gateway:gateway-a") ?? "[]");
+/** The host's answer to an ask: the gateway took it. */
+const taken = (ask: SetupAsk, sent: unknown[]) =>
+  sendSetup(ask, "agent:pip:main", null, async (command) => {
+    sent.push(command);
+    return { messageId: "m1" };
+  });
+/** Another window, or the app started again: its own copy of the offers, on the same storage. */
+async function anotherWindow() {
+  vi.resetModules();
+  return import("../src/bots/setup-offers.ts");
+}
 
 describe("#1743: the offer after a first job is kept until asked or declined", () => {
   it("F-627: a first job saved is offered for that bot, that job and that gateway only", () => {
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
-    offerSetup(A, "pip", JOB);
-    expect(setupOffer(A, "pip", JOB)).toBe("offered");
-    expect(setupOffer(A, "otto", JOB)).toBeNull();
-    expect(setupOffer(B, "pip", JOB)).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBeNull();
+    offerSetup(A, { id: "pip" }, JOB);
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBe("offered");
+    expect(setupOffer(A, { id: "otto" }, JOB)).toBeNull();
+    expect(setupOffer(B, { id: "pip" }, JOB)).toBeNull();
     // The job changed elsewhere is not the job it was offered for.
-    expect(setupOffer(A, "pip", "Plans my week.")).toBeNull();
-    expect(setupOffer(A, "pip", null)).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, "Plans my week.")).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, null)).toBeNull();
     // No gateway identity read: nowhere to keep it.
     expect(offerScope({ gatewayId: null })).toBeNull();
-    expect(setupOffer(null, "pip", JOB)).toBeNull();
+    expect(setupOffer(null, { id: "pip" }, JOB)).toBeNull();
   });
 
   it("F-627: it is kept on this device as a digest of the job, never its text, and outlives a restart", () => {
-    offerSetup(A, "pip", JOB);
+    offerSetup(A, { id: "pip" }, JOB);
     const stored = [...data.entries()];
     expect(stored).toEqual([
       [
@@ -86,16 +104,16 @@ describe("#1743: the offer after a first job is kept until asked or declined", (
       "clawtrate.setup-offers:gateway:gateway-b",
       JSON.stringify([{ bot: "otto", job: jobDigest(JOB) }]),
     );
-    expect(setupOffer(B, "otto", JOB)).toBe("offered");
+    expect(setupOffer(B, { id: "otto" }, JOB)).toBe("offered");
   });
 
   it("F-627: Not now: not offered again for that job, here or after a restart", () => {
-    offerSetup(A, "pip", JOB);
+    offerSetup(A, { id: "pip" }, JOB);
     declineSetup(A, "pip");
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBeNull();
     expect(data.size).toBe(0);
     // Changing that job later is not a first job, so it isn't offered again.
-    expect(offeredAfterSave(JOB, setupOffer(A, "pip", JOB))).toBe(false);
+    expect(offeredAfterSave(JOB, setupOffer(A, { id: "pip" }, JOB))).toBe(false);
   });
 
   it("F-627: a first job is offered; a change follows a standing offer; a job asked for or declined, changed, is not", () => {
@@ -104,24 +122,24 @@ describe("#1743: the offer after a first job is kept until asked or declined", (
     expect(offeredAfterSave(JOB, "failed")).toBe(true);
     expect(offeredAfterSave(JOB, null)).toBe(false);
     expect(offeredAfterSave(JOB, "sending")).toBe(false);
-    offerSetup(A, "pip", JOB);
-    offerSetup(A, "pip", "Plans my week.");
-    expect(setupOffer(A, "pip", "Plans my week.")).toBe("offered");
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    offerSetup(A, { id: "pip" }, JOB);
+    offerSetup(A, { id: "pip" }, "Plans my week.");
+    expect(setupOffer(A, { id: "pip" }, "Plans my week.")).toBe("offered");
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBeNull();
   });
 
   it("F-627: at most 32 offers a gateway, the oldest going first", () => {
     expect(MAX_SETUP_OFFERS).toBe(32);
-    for (let n = 0; n < MAX_SETUP_OFFERS + 1; n += 1) offerSetup(A, `bot-${n}`, JOB);
-    expect(setupOffer(A, "bot-0", JOB)).toBeNull();
-    expect(setupOffer(A, "bot-1", JOB)).toBe("offered");
-    expect(setupOffer(A, `bot-${MAX_SETUP_OFFERS}`, JOB)).toBe("offered");
+    for (let n = 0; n < MAX_SETUP_OFFERS + 1; n += 1) offerSetup(A, { id: `bot-${n}` }, JOB);
+    expect(setupOffer(A, { id: "bot-0" }, JOB)).toBeNull();
+    expect(setupOffer(A, { id: "bot-1" }, JOB)).toBe("offered");
+    expect(setupOffer(A, { id: `bot-${MAX_SETUP_OFFERS}` }, JOB)).toBe("offered");
     expect(JSON.parse(data.get("clawtrate.setup-offers:gateway:gateway-a")!)).toHaveLength(32);
   });
 
   it("F-627: damaged or missing storage: no offer is made up, and the window keeps its own", () => {
     data.set("clawtrate.setup-offers:gateway:gateway-a", "{not json");
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBeNull();
     data.clear();
     vi.stubGlobal("localStorage", {
       getItem: () => {
@@ -134,59 +152,141 @@ describe("#1743: the offer after a first job is kept until asked or declined", (
         throw new Error("blocked");
       },
     });
-    offerSetup(A, "pip", JOB);
-    expect(setupOffer(A, "pip", JOB)).toBe("offered");
+    offerSetup(A, { id: "pip" }, JOB);
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBe("offered");
     declineSetup(A, "pip");
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    expect(setupOffer(A, { id: "pip" }, JOB)).toBeNull();
   });
 });
 
 describe("#1743: Ask sends the first message once", () => {
-  it("F-627: sent: once, on the press's read, and the offer is gone for good", async () => {
-    offerSetup(A, "pip", JOB);
-    const ask = offerAsk("pip", JOB);
+  it("F-627: sent: once, on the press's read, under the offer's own message id, and the offer is gone for good", async () => {
+    offerSetup(A, PIP, JOB);
     const sent: unknown[] = [];
-    askGoing(ask);
-    // While it goes the offer waits, and a restart now would not offer it again.
-    expect(setupOffer(A, "pip", JOB)).toBe("sending");
-    expect(data.size).toBe(0);
-    const next = await sendSetup(ask, "agent:pip:main", null, async (command) => {
-      sent.push(command);
-      return { messageId: "m1" };
-    });
+    const going = askGoing(offerAsk("pip", JOB))!;
+    // While it goes the offer waits, kept with its message id until the gateway takes it.
+    expect(setupOffer(A, PIP, JOB)).toBe("sending");
+    expect(going.id).toEqual(expect.any(String));
+    expect(stored()).toEqual([{ bot: "pip", job: jobDigest(JOB), id: going.id }]);
+    const next = await taken(going, sent);
     expect(sent).toEqual([
-      { type: "sendSetupMessage", key: "agent:pip:main", text: setupMessage(JOB), stamp: STAMP },
+      {
+        type: "sendSetupMessage",
+        key: "agent:pip:main",
+        text: setupMessage(JOB),
+        stamp: STAMP,
+        id: going.id,
+      },
     ]);
-    expect(askAnswered(ask, next)).toBeNull();
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    expect(askAnswered(going, next)).toBeNull();
+    expect(setupOffer(A, PIP, JOB)).toBeNull();
+    expect(data.size).toBe(0);
   });
 
-  it("F-627: refused: nothing sent again by itself, the offer comes back saying so, and the shell keeps nothing", async () => {
-    offerSetup(A, "pip", JOB);
-    const ask = offerAsk("pip", JOB);
-    askGoing(ask);
+  it("F-627: refused: nothing sent again by itself, the offer stays saying so, and the shell keeps nothing", async () => {
+    offerSetup(A, PIP, JOB);
+    const going = askGoing(offerAsk("pip", JOB))!;
     let tries = 0;
-    const next = await sendSetup(ask, "agent:pip:main", null, async () => {
+    const next = await sendSetup(going, "agent:pip:main", null, async () => {
       tries += 1;
       throw new Error("Sending to a bot needs write access, so it wasn't asked.");
     });
     expect(tries).toBe(1);
     expect(next).toMatchObject({ state: "unasked" });
     // The shell's own line (for New bot's empty conversation) isn't drawn for it: the offer is.
-    expect(askAnswered(ask, next)).toBeNull();
-    expect(setupOffer(A, "pip", JOB)).toBe("failed");
-    expect(JSON.parse(data.get("clawtrate.setup-offers:gateway:gateway-a")!)).toEqual([
-      { bot: "pip", job: jobDigest(JOB) },
-    ]);
+    expect(askAnswered(going, next)).toBeNull();
+    expect(setupOffer(A, PIP, JOB)).toBe("failed");
+    expect(stored()).toEqual([{ bot: "pip", job: jobDigest(JOB), id: going.id }]);
   });
 
   it("F-627: New bot's first message is kept by the shell as before", () => {
     const ask = setupAskFor("pip", JOB, STAMP)!;
     const unasked: SetupAsk = { ...ask, state: "unasked" };
-    askGoing(ask);
-    expect(setupOffer(A, "pip", JOB)).toBeNull();
+    expect(askGoing(ask)).toBe(ask);
+    expect(setupOffer(A, PIP, JOB)).toBeNull();
     expect(askAnswered(ask, unasked)).toBe(unasked);
     expect(askAnswered(ask, null)).toBeNull();
+  });
+});
+
+describe("#1750: the offer in two windows, across a restart, after a reconnect, for one bot", () => {
+  it("F-627: Ask in one window and then in another sends it once", async () => {
+    const other = await anotherWindow();
+    // The job was saved in the other window, which also kept what it wrote in its memory.
+    other.offerSetup(A, PIP, JOB);
+    const sent: unknown[] = [];
+    const going = askGoing(offerAsk("pip", JOB))!;
+    askAnswered(going, await taken(going, sent));
+    // Taken out of storage here, so gone there too: its Ask, pressed on what it still showed,
+    // sends nothing.
+    expect(other.setupOffer(A, PIP, JOB)).toBeNull();
+    expect(other.askGoing(offerAsk("pip", JOB))).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it("F-627: pressed in two windows while it goes, it is one message id, which the host sends once", async () => {
+    offerSetup(A, PIP, JOB);
+    const other = await anotherWindow();
+    const here = askGoing(offerAsk("pip", JOB))!;
+    const there = other.askGoing(offerAsk("pip", JOB))!;
+    expect(here.id).toEqual(expect.any(String));
+    expect(there.id).toBe(here.id);
+  });
+
+  it("F-627: the app closed before the gateway took it: offered again after a restart, and the next press is the same message", async () => {
+    offerSetup(A, PIP, JOB);
+    const going = askGoing(offerAsk("pip", JOB))!;
+    // The app quits while the message waits (its call never answered), and starts again.
+    const restarted = await anotherWindow();
+    expect(restarted.setupOffer(A, PIP, JOB)).toBe("offered");
+    const again = restarted.askGoing(offerAsk("pip", JOB))!;
+    expect(again.id).toBe(going.id);
+    const sent: unknown[] = [];
+    restarted.askAnswered(again, await taken(again, sent));
+    expect(sent).toEqual([expect.objectContaining({ id: going.id })]);
+    expect(restarted.setupOffer(A, PIP, JOB)).toBeNull();
+  });
+
+  it("F-627: after a reconnect the conversation takes the job read then, not one saved here before", () => {
+    const before = jobSaves();
+    noteJobSaved(A, "pip", JOB);
+    offerSetup(A, PIP, JOB);
+    // A read started before the save: the saved job stands, and is offered.
+    expect(savedJobFor("pip", A, before)).toBe(JOB);
+    // The job changed on another device; this window reconnects and reads it again.
+    const since = jobSaves();
+    expect(savedJobFor("pip", A, since)).toBeNull();
+    expect(setupOffer(A, PIP, savedJobFor("pip", A, since) ?? "Plans my week.")).toBeNull();
+    // Kept for that bot on that gateway only.
+    expect(savedJobFor("otto", A, before)).toBeNull();
+    expect(savedJobFor("pip", B, before)).toBeNull();
+  });
+
+  it("F-627: an offer is for the bot the gateway made: one remade under its id has none, and one deleted loses it", () => {
+    const made = { id: "pip", createdAt: 1_000 };
+    const remade = { id: "pip", createdAt: 2_000 };
+    offerSetup(A, made, JOB);
+    offerSetup(A, { id: "otto" }, JOB);
+    expect(setupOffer(A, made, JOB)).toBe("offered");
+    expect(setupOffer(A, remade, JOB)).toBeNull();
+    // A list read on that gateway without Otto: deleted, here or elsewhere.
+    keepSetupOffers(A, [made]);
+    expect(setupOffer(A, made, JOB)).toBe("offered");
+    expect(setupOffer(A, { id: "otto" }, JOB)).toBeNull();
+    keepSetupOffers(A, [remade]);
+    expect(setupOffer(A, made, JOB)).toBeNull();
+    expect(data.size).toBe(0);
+  });
+
+  it("F-627: the Work pane closed and opened: the row drawn again reads the same offer, going or refused too", () => {
+    offerSetup(A, PIP, JOB);
+    // The row goes with the pane; drawn again, it reads the job and the gateway again.
+    const drawnAgain = () => setupOffer(offerScope({ ...STAMP }), { id: "pip" }, JOB);
+    expect(drawnAgain()).toBe("offered");
+    const going = askGoing(offerAsk("pip", JOB))!;
+    expect(drawnAgain()).toBe("sending");
+    askAnswered(going, { ...going, state: "unasked" });
+    expect(drawnAgain()).toBe("failed");
   });
 });
 

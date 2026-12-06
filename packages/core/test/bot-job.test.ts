@@ -18,8 +18,15 @@ import { instructionOf } from "../src/instructions.ts";
 import { createBridgeSession } from "../src/bridge.ts";
 import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
-import { GatewayError, until } from "./fake-gateway.ts";
-import { KEY, openTask, sentTexts, stampOn } from "./client-harness.ts";
+import { GatewayError, sleep, until } from "./fake-gateway.ts";
+import {
+  agentEvent,
+  KEY,
+  openTask,
+  questionRecord,
+  sentTexts,
+  stampOn,
+} from "./client-harness.ts";
 
 const input = {
   name: "Viral",
@@ -212,6 +219,63 @@ describe("F-627: New bot's first message", () => {
       }),
     ).rejects.toThrow();
     expect(sentTexts(gateway)).toEqual([]);
+    client.stop();
+  });
+});
+
+describe("F-627: the ask of an offer a job set in Settings makes, under its own id (#1750)", () => {
+  /** A task whose run asks a question: a message sent now waits in the outbox, held. */
+  async function asking() {
+    const opened = await openTask();
+    const { client, gateway, transcript } = opened;
+    gateway.handlers["question.resolve"] = () => ({ status: "cancelled" });
+    gateway.emit("agent", agentEvent("run-x", 1, "lifecycle", { phase: "start" }));
+    gateway.emit("question.requested", questionRecord("ask_1", "run-x"));
+    await until(() => transcript().runs[0]?.state === "waiting");
+    const viewer = createBridgeSession(client);
+    await viewer.apply({ type: "openSession", key: KEY });
+    const ask = {
+      type: "sendSetupMessage",
+      key: KEY,
+      text: setupMessage(JOB),
+      stamp: stampOn("gateway-test", client),
+      id: "setup-1",
+    } as const;
+    const setup = () => transcript().outbox.filter((message) => message.id === "setup-1");
+    return { ...opened, viewer, ask, setup };
+  }
+  const keys = (gateway: Awaited<ReturnType<typeof asking>>["gateway"]) =>
+    gateway.calls("chat.send").map((params) => (params as { idempotencyKey: string }).idempotencyKey);
+
+  it("F-627: held behind a question, it answers once the gateway took it, and a press meanwhile or after is the same message", async () => {
+    const { client, gateway, viewer, ask, setup } = await asking();
+    let answered = 0;
+    const first = viewer.apply(ask).then(() => (answered += 1));
+    // Another window's press of the same offer while it waits.
+    const second = viewer.apply(ask).then(() => (answered += 1));
+    await until(() => setup()[0]?.status === "held");
+    await sleep(30);
+    expect(answered).toBe(0);
+    expect(setup()).toHaveLength(1);
+    await client.dismissQuestion(KEY, "ask_1");
+    await Promise.all([first, second]);
+    expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
+    expect(keys(gateway)).toEqual(["setup-1"]);
+    await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
+    expect(keys(gateway)).toEqual(["setup-1"]);
+    client.stop();
+  });
+
+  it("F-627: cancelled in the conversation before it went, it is refused, and the next press sends it under the same id", async () => {
+    const { client, gateway, viewer, ask, setup } = await asking();
+    const first = viewer.apply(ask);
+    await until(() => setup()[0]?.status === "held");
+    client.cancelQueued(KEY, "setup-1");
+    await expect(first).rejects.toThrow("wasn't sent");
+    await client.dismissQuestion(KEY, "ask_1");
+    await expect(viewer.apply(ask)).resolves.toEqual({ messageId: "setup-1" });
+    expect(setup()).toHaveLength(1);
+    expect(keys(gateway)).toEqual(["setup-1"]);
     client.stop();
   });
 });

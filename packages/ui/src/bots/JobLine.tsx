@@ -16,6 +16,7 @@ import {
   canAsk,
   canChangeJob,
   jobLineShows,
+  jobSaves,
   noJobWords,
   notAskedWords,
   requestSetupAsk,
@@ -47,27 +48,29 @@ export function JobLine({
     at: number | null;
     job: string | null;
     stamp: GatewayStamp;
+    /** The saves made here before it was asked for (`jobSaves`). */
+    since: number;
   }>();
   const [closed, setClosed] = useState(() => recall<string[]>(CLOSED) ?? []);
   useEffect(() => {
     if (!online) return;
     let live = true;
+    const since = jobSaves();
     bridge.invoke({ type: "readBotJob", botId: bot.id }).then(
-      ({ job, stamp }) => live && setRead({ botId: bot.id, at, job, stamp }),
+      ({ job, stamp }) => live && setRead({ botId: bot.id, at, job, stamp, since }),
       () => {},
     );
     return () => {
       live = false;
     };
   }, [bridge, bot.id, at, online]);
-  const saved = useSavedJob();
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const job = shown?.job;
-  const savedJob = saved?.botId === bot.id ? saved.job : null;
-  // The job as it stands: the one saved last here, else the one read.
-  const current = savedJob ?? job;
   const scope = offerScope(shown?.stamp);
-  const offer = useSetupOffer(scope, bot.id, current);
+  const savedJob = useSavedJob(bot.id, scope, shown?.since ?? 0);
+  // The job as it stands: the one saved last here, unless read since; else the one read.
+  const current = savedJob ?? job;
+  const offer = useSetupOffer(scope, bot, current);
   if (offer && scope && shown && current) {
     return (
       <div className="c-composer-notes">
