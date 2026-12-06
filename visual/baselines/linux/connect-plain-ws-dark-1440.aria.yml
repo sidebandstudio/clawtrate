@@ -9,6 +9,9 @@
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
     - paragraph: "This connection isn't protected: unless the network between the two computers protects it, anyone on the path can read it, the gateway token included, and take over the session. Use a secure address (wss://) if the gateway has one."
+    - paragraph:
+      - text: A new pairing at this address asks for read access only.
+      - button "About read access"
     - button "Connect a gateway"
     - button "Use the development gateway"
     - paragraph: Clawtrate works with an OpenClaw gateway you already run. This build of Clawtrate doesn't keep its credentials in the system's secure storage, so it asks for read access only.

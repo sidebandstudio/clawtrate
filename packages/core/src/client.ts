@@ -8559,7 +8559,7 @@ export class ClawtrateClient {
    * kept nowhere (F-071, F-070). Each read is `operator.read`, `skills.library.list` included.
    * "@" reads no task, so a new task not made yet (`key` null) has it too.
    */
-  async readComposerMenu(key: string | null, trigger: "/" | "@"): Promise<MenuRow[]> {
+  async readComposerMenu(key: string | null, trigger: "/" | "@", query = ""): Promise<MenuRow[]> {
     if (this.state.connection.status !== "connected")
       throw new Error("Not connected to the gateway.");
     if (trigger === "@" || key === null) {
@@ -8570,7 +8570,7 @@ export class ClawtrateClient {
       if (generation !== this.generation)
         throw new Error("The gateway changed while the list was read.");
       // The bots the sidebar lists (F-562).
-      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text));
+      return mentionRows(listedBots(this.state), routines, (text) => this.scrub(text), query);
     }
     const agentId = botIdFromSessionKey(key);
     const [skills, metadata, library] = await Promise.all([
@@ -8585,7 +8585,7 @@ export class ClawtrateClient {
       !this.options.readOnly &&
       this.options.attachesSkills !== false &&
       this.state.connection.canWrite;
-    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text));
+    return slashRows(skills, metadata, library, canAttach, (text) => this.scrub(text), query);
   }
 
   /**
