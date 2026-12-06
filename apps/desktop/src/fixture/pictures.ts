@@ -23,6 +23,7 @@ export const PICTURE_SCENES = [
   "pictures-sent",
   "pictures-sent-back",
   "pictures-looked",
+  "pictures-looked-odd",
 ] as const;
 export type PictureScene = (typeof PICTURE_SCENES)[number];
 
@@ -196,7 +197,10 @@ function messageRows(start: number) {
  * `codex-tool-output-image-…` files); the second, a picture Codex made
  * (`codex-image-generation-…`) and one more it looked at.
  */
-function lookedRows(start: number) {
+function lookedRows(start: number, odd = false) {
+  // `pictures-looked-odd`: the first reply's looked-at pictures very tall, very wide, and two
+  // square, the third of which can't be read (`pictureAnswers`).
+  const sizes: Record<number, [number, number]> = odd ? { 1: [100, 1000], 2: [1000, 100] } : {};
   const picture = (n: number, alt: string) => ({
     type: "image",
     artifactId: `artifact_managed_image_5a0c1e2d-7b3f-4c8a-9d6e-0f1b2c3d4e${String(n).padStart(2, "0")}`,
@@ -204,8 +208,8 @@ function lookedRows(start: number) {
     url: `/api/chat/media/outgoing/agent%3Aotto%3Adisk-space/5a0c1e2d${n}/full`,
     alt,
     mimeType: "image/png",
-    width: 256,
-    height: 256,
+    width: sizes[n]?.[0] ?? 256,
+    height: sizes[n]?.[1] ?? 256,
     sizeBytes: PICTURE_BYTES,
   });
   const looked = (n: number) => picture(n, `codex-tool-output-image-${n}---0f3b2d4c.png`);
@@ -349,8 +353,8 @@ export function pictureScene(base: ClawtrateState, now: number, name: string): C
         ? sentRows(start)
         : name === "pictures-sent-back"
           ? sentBackRows(start)
-          : name === "pictures-looked"
-            ? lookedRows(start)
+          : name === "pictures-looked" || name === "pictures-looked-odd"
+            ? lookedRows(start, name === "pictures-looked-odd")
             : rows(start);
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -407,10 +411,19 @@ export function sentPictureAnswers(name: string) {
 /** The host's answer for the picture: in `pictures-failed`, the first read fails and Try again works. */
 export function pictureAnswers(name: string) {
   let reads = 0;
-  return (): ChatPictureRead => {
+  let oddFailed = false;
+  return (artifactId?: string): ChatPictureRead => {
     reads += 1;
     if (name === "pictures-failed" && reads === 1)
       return { status: "failed", message: "The gateway refused this picture's download ticket." };
+    // The third looked-at picture's first read times out (F-682).
+    if (name === "pictures-looked-odd" && artifactId?.endsWith("4e03") && !oddFailed) {
+      oddFailed = true;
+      return {
+        status: "failed",
+        message: "The gateway timed out before the picture could be downloaded.",
+      };
+    }
     return {
       status: "content",
       kind: "image",

@@ -9,8 +9,13 @@ import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fi
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
-const open = (page: Page, theme: "light" | "dark") =>
-  openFixture(page, `scene=pictures-looked&${OTTO_DISK}&panel=closed`, theme);
+const open = (page: Page, theme: "light" | "dark", scene = "pictures-looked") =>
+  openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
+/** The first reply in the middle of the view: clear of the task's header, its thumbnails under it. */
+const replyInView = (page: Page) =>
+  page
+    .getByText("The cut is between the second and third frame.")
+    .evaluate((each) => each.scrollIntoView({ block: "center" }));
 const lines = (page: Page) => page.getByTestId("looked-at");
 const reads = (page: Page) =>
   page.evaluate(
@@ -54,7 +59,7 @@ for (const size of [WIDE, PHONE])
       await lines(page).first().locator("summary").click();
       await expect(lines(page).first().getByTestId("picture")).toHaveCount(4);
       await drawn(page);
-      await lines(page).first().scrollIntoViewIfNeeded();
+      await replyInView(page);
       await picture(page, `looked-at-open-dark-${size.name}.png`);
     });
   });
@@ -66,7 +71,7 @@ test.describe("looked-at pictures 1440 light", () => {
     await lines(page).first().locator("summary").click();
     await expect(lines(page).first().getByTestId("picture")).toHaveCount(4);
     await drawn(page);
-    await lines(page).first().scrollIntoViewIfNeeded();
+    await replyInView(page);
     await picture(page, "looked-at-open-light-1440.png");
   });
 });
@@ -109,7 +114,17 @@ test.describe("looked-at pictures behaviour", () => {
     await open(page, "dark");
     const first = lines(page).first();
     const summary = first.locator("summary");
-    await summary.focus();
+    // From the control before it in the page's order, Tab reaches the line.
+    await summary.evaluate((line) => {
+      const all = [
+        ...document.querySelectorAll<HTMLElement>(
+          "a[href], button, input, textarea, select, summary, [tabindex]",
+        ),
+      ].filter((each) => each.tabIndex >= 0 && !each.hasAttribute("disabled") && each.offsetParent);
+      all[all.indexOf(line) - 1]!.focus();
+    });
+    await page.keyboard.press("Tab");
+    await expect(summary).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(first).toHaveAttribute("open", "");
     await expect(first.getByTestId("picture")).toHaveCount(4);
@@ -149,5 +164,62 @@ test.describe("looked-at pictures behaviour", () => {
       .click();
     await expect(lines(page).first()).toBeVisible();
     await expect(lines(page).first()).not.toHaveAttribute("open");
+  });
+});
+
+test.describe("looked-at thumbnails at phone width", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("F-682: a thumbnail has no More, and pressing it opens the picture; a full-size picture keeps its own", async ({
+    page,
+  }) => {
+    await open(page, "dark");
+    const first = lines(page).first();
+    await first.locator("summary").click();
+    await drawn(page);
+    await expect(first.getByRole("button", { name: "More" })).toHaveCount(0);
+    await expect(first.locator(".picture-more")).toHaveCount(0);
+    const made = page.locator(".pictures:not(.looked-at-pictures) [data-testid=picture]");
+    await expect(made.getByRole("button", { name: "More" })).toHaveCount(1);
+    await first.getByTestId("picture").first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("F-682: a very tall or very wide picture's thumbnail is still a whole press target", async ({
+    page,
+  }) => {
+    await open(page, "dark", "pictures-looked-odd");
+    const first = lines(page).first();
+    await first.locator("summary").click();
+    const thumbs = first.getByTestId("picture");
+    await expect(thumbs.nth(0)).toHaveAttribute("data-state", "shown");
+    await expect(thumbs.nth(1)).toHaveAttribute("data-state", "shown");
+    for (const at of [0, 1]) {
+      const box = (await thumbs.nth(at).boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    // The tall one's middle opens it.
+    await thumbs.nth(0).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("F-682: a thumbnail that couldn't be read shows its whole sentence and Try again", async ({
+    page,
+  }) => {
+    await open(page, "dark", "pictures-looked-odd");
+    const first = lines(page).first();
+    await first.locator("summary").click();
+    const failed = first.getByTestId("picture").nth(2);
+    await expect(failed).toHaveAttribute("data-state", "failed");
+    await expect(failed).toContainText(
+      "The gateway timed out before the picture could be downloaded.",
+    );
+    const again = failed.getByRole("button", { name: "Try again" });
+    const [box, button] = [(await failed.boundingBox())!, (await again.boundingBox())!];
+    expect(button.y).toBeGreaterThanOrEqual(box.y);
+    expect(button.y + button.height).toBeLessThanOrEqual(box.y + box.height);
+    expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
+    await again.click();
+    await expect(failed).toHaveAttribute("data-state", "shown");
   });
 });

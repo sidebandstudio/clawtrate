@@ -59,15 +59,18 @@ function Picture({
       className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}
-      style={{
-        aspectRatio: ratio,
-        maxWidth: picture.width && !thumbnail ? `${picture.width}px` : undefined,
-      }}
+      // A thumbnail is a box of one size with the picture fitted inside it.
+      style={
+        thumbnail
+          ? undefined
+          : { aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }
+      }
     >
       {shown.status === "shown" ? (
         <OpenablePicture
           url={shown.url}
           alt={pictureAlt(picture)}
+          withMore={!thumbnail}
           onError={() =>
             setShown({ status: "failed", message: "This device couldn't draw the picture." })
           }
