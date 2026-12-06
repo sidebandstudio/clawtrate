@@ -576,7 +576,7 @@ test("F-235: a provider limit's meter carries the reported share as its value an
 test.describe("on a phone", () => {
   test.use(contextFor({ name: "phone", width: 390, height: 844, phone: true }, "light"));
 
-  test("F-235: each window reads as the gateway labels it, a long provider name wraps, and nothing overflows (fixture)", async ({
+  test("F-235: each window reads in the app's words, a long provider name wraps, and nothing overflows (fixture)", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, "light");
@@ -598,20 +598,21 @@ test.describe("on a phone", () => {
     ]);
     const rows = settings.getByTestId("limit");
     await expect(rows).toHaveCount(4);
+    // Titled and said in the app's words: "168h" is weekly; an unnamed window is a plain limit.
     const expected = [
-      ["5h", "41% used", "Resets Nov 17."],
-      ["168h", "78% used", "Resets Nov 23."],
-      ["37h", "12% used", "Resets Nov 18."],
-      ["Limit", "55% used", null],
+      ["5-hour", "5-hour ", "41% used", "Resets Nov 17."],
+      ["Weekly", "weekly ", "78% used", "Resets Nov 23."],
+      ["37-hour", "37-hour ", "12% used", "Resets Nov 18."],
+      ["Limit", "", "55% used", null],
     ] as const;
-    for (const [i, [label, share, reset]] of expected.entries()) {
+    for (const [i, [label, word, share, reset]] of expected.entries()) {
       const row = rows.nth(i);
       await expect(row.locator(".c-limit-which")).toHaveText(`${name} · ${label}`);
       await expect(row.locator(".c-limit-share")).toHaveText(share);
       if (reset) await expect(row.locator(".c-limit-reset")).toHaveText(reset);
       else await expect(row.locator(".c-limit-reset")).toHaveCount(0);
       await expect(row.getByRole("meter")).toHaveAccessibleName(
-        `${name}'s ${label} limit: ${share}, as of 5:38 PM`,
+        `${name}'s ${word}limit: ${share}, as of 5:38 PM`,
       );
       // Nothing in the row is cut or reaches past the section, and the share and reset never overlap.
       const fits = await row.evaluate((el) => {
