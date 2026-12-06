@@ -286,14 +286,11 @@ function Editor({
           </View>
         </ClockRow>
         {problem && (
-          <Txt
-            accessibilityRole="alert"
-            color="danger"
-            testID="profile-edit-error"
-            style={{ paddingHorizontal: S["space-4"] }}
-          >
-            {problem}
-          </Txt>
+          <ClockRow style={{ paddingHorizontal: S["space-4"] }}>
+            <Txt accessibilityRole="alert" color="danger" testID="profile-edit-error">
+              {problem}
+            </Txt>
+          </ClockRow>
         )}
         <ScrollView
           automaticallyAdjustKeyboardInsets
@@ -301,7 +298,7 @@ function Editor({
           contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
         >
           {isName ? (
-            <>
+            <ClockRow style={{ gap: S["space-3"] }}>
               <Txt weight="medium">Name</Txt>
               <TextInput
                 testID="profile-name-field"
@@ -328,7 +325,7 @@ function Editor({
                   fontSize: S["text-base"],
                 }}
               />
-            </>
+            </ClockRow>
           ) : (
             <>
               <View style={{ alignItems: "center" }}>
