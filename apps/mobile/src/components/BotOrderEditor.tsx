@@ -63,7 +63,7 @@ export function BotOrderEditor({
       onAccessibilityEscape={onCancel}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <ScreenScrollHeader>
+      <ScreenScrollHeader bodyID="order-body">
         <ClockRow
           style={{
             flexDirection: "row",

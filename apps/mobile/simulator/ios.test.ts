@@ -9757,7 +9757,13 @@ describe("the iOS app", () => {
       expect(body!.x1 - frame!.x1).toBeLessThanOrEqual(18);
       if (duo) {
         const recent = appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS);
-        const bottom = [...recent.matchAll(/scroll header top=[\d.]+ bottom=([\d.]+)/g)].at(-1);
+        const window = [...recent.matchAll(/window (\d+x\d+) hinge=/g)].at(-1)?.[1];
+        expect(window, "the window dimensions").toBeDefined();
+        const boundary = new RegExp(
+          `scroll header ${lit(id)} window=${window} top=[\\d.]+ bottom=([\\d.]+)`,
+          "g",
+        );
+        const bottom = [...recent.matchAll(boundary)].at(-1);
         expect(bottom, `${id} reports the status boundary`).toBeDefined();
         expect(Number(bottom![1])).toBeGreaterThan(0);
         expect(body!.y1).toBeGreaterThanOrEqual(Number(bottom![1]) - 2);

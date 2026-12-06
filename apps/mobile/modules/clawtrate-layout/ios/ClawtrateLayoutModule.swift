@@ -10,6 +10,9 @@ public final class ClawtrateLayoutModule: Module {
     }
     View(ClawtrateScrollHeaderGuide.self) {
       Events("onClearanceChange")
+      Prop("bodyID") { (view: ClawtrateScrollHeaderGuide, id: String) in
+        view.bodyID = id
+      }
     }
   }
 }

@@ -107,7 +107,7 @@ export function SelectText({
         top={false}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        <ScreenScrollHeader>
+        <ScreenScrollHeader bodyID="select-text">
           <ClockRow
             style={{
               flexDirection: "row",

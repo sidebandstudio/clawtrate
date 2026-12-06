@@ -74,13 +74,14 @@ export function BotSectionSheet({
         {(sideIndicators) => (
           <>
             {sideIndicators && (
-              <ScreenScrollHeader>
+              <ScreenScrollHeader bodyID="bot-section-body">
                 <View style={{ padding: S["space-4"], paddingBottom: S["space-3"] }}>
                   {heading}
                 </View>
               </ScreenScrollHeader>
             )}
             <ScrollView
+              testID="bot-section-body"
               keyboardShouldPersistTaps="handled"
               automaticallyAdjustKeyboardInsets
               contentContainerStyle={{

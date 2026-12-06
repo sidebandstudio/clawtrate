@@ -11,6 +11,7 @@ export type BarProps = ViewProps & {
 };
 
 export type ScrollHeaderGuideProps = ViewProps & {
+  bodyID: string;
   onClearanceChange: (event: { nativeEvent: { height: number } }) => void;
 };
 

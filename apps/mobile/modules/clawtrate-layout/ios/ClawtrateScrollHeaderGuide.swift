@@ -7,6 +7,15 @@ final class ClawtrateScrollHeaderGuide: ExpoView {
   let onClearanceChange = EventDispatcher()
   private static let log = Logger(subsystem: "dev.clawtrate.mobile", category: "layout")
   private var reported: CGFloat?
+  private var reportedWindow: CGSize?
+  var bodyID = "" {
+    didSet {
+      if bodyID != oldValue {
+        reported = nil
+        setNeedsLayout()
+      }
+    }
+  }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -31,7 +40,7 @@ final class ClawtrateScrollHeaderGuide: ExpoView {
 
   private func report() {
     #if canImport(UIKit, _version: 9127.0.85)
-    guard #available(iOS 27.1, *), let window, bounds.width > 0 else { return }
+    guard #available(iOS 27.1, *), let window, bounds.width > 0, !bodyID.isEmpty else { return }
     let header = convert(bounds, to: window)
     let edges = window.bounds
     // UIKit reserves a rectangle at the top of the side rail for the status indicators.
@@ -47,10 +56,11 @@ final class ClawtrateScrollHeaderGuide: ExpoView {
       .max() ?? 0
     let top = header.minY
     let height = max(0, bottom - top)
-    guard reported != height else { return }
+    guard reported != height || reportedWindow != edges.size else { return }
     reported = height
+    reportedWindow = edges.size
     onClearanceChange(["height": height])
-    Self.log.notice("scroll header top=\(top, privacy: .public) bottom=\(bottom, privacy: .public)")
+    Self.log.notice("scroll header \(self.bodyID, privacy: .public) window=\(Int(edges.width), privacy: .public)x\(Int(edges.height), privacy: .public) top=\(top, privacy: .public) bottom=\(bottom, privacy: .public)")
     #endif
   }
 }

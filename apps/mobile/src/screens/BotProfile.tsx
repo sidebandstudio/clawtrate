@@ -67,7 +67,7 @@ function Header({
   );
 }
 
-function Title({ text, active }: { text: string; active: boolean }) {
+function Title({ text, active, lines }: { text: string; active: boolean; lines?: number }) {
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (active && heading.current)
@@ -75,7 +75,7 @@ function Title({ text, active }: { text: string; active: boolean }) {
   }, [active, text]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Txt size={TOUCH.bodyText} weight="strong">
+      <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
         {text}
       </Txt>
     </View>
@@ -617,7 +617,7 @@ export function BotProfile({
           >
             {(sideIndicators) => (
               <>
-                <ScreenScrollHeader>
+                <ScreenScrollHeader bodyID="profile-detail-body">
                   <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
                     <BackButton label="Back to profile" onPress={close} />
                   </ClockRow>
@@ -625,7 +625,7 @@ export function BotProfile({
                     <ClockRow
                       style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
-                      <Title text={detailTitle} active={visible} />
+                      <Title text={detailTitle} active={visible} lines={3} />
                     </ClockRow>
                   )}
                 </ScreenScrollHeader>
