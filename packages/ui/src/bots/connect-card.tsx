@@ -20,8 +20,11 @@ export function ConnectCard({
   mark: ReactNode;
   title: ReactNode;
   line?: ReactNode;
-  /** The state at the right end of the top row: a dot and its words. */
-  state?: { tone: "ok" | "warn" | "off"; words: string; testId?: string } | null;
+  /**
+   * The state at the right end of the top row: a dot and its words; with `motion`, a change of
+   * words comes in with a short fade (T3 Code's card).
+   */
+  state?: { tone: "ok" | "warn" | "off"; words: string; testId?: string; motion?: boolean } | null;
   /** What happened, said first to a screen reader where the row shows it as its state. */
   heading?: string;
   /** The top row takes focus when the card shows. */
@@ -46,9 +49,13 @@ export function ConnectCard({
         {state && (
           <span className="settings-card-state" data-testid={state.testId}>
             <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
-            <span key={state.words} className="t3-connect-words">
-              {state.words}
-            </span>
+            {state.motion ? (
+              <span key={state.words} className="t3-connect-words">
+                {state.words}
+              </span>
+            ) : (
+              <span>{state.words}</span>
+            )}
           </span>
         )}
       </div>

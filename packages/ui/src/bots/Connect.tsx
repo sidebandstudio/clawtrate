@@ -1391,7 +1391,7 @@ export function useConnect({
     // The gateway refused a cancel because it is saving the sign-in: the steps are done, and the
     // waiting line says that and nothing more.
     const saving = current.saving;
-    const savingLine = "Too late to cancel: the gateway is saving the sign-in.";
+    const savingLine = "The gateway is saving the sign-in. It's too late to cancel.";
     if (current.flow === "host" || !step.code) {
       body = card(
         <>

@@ -1016,6 +1016,29 @@ button.b-choice:hover {
   color: var(--text);
 }
 
+/* A step's title with its one action at the row's right end; or a field's label as its title. */
+.b-card-steps .b-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  grid-row: 1;
+}
+
+.b-card-steps .b-step-head > p,
+.b-card-steps > li > .b-step-title {
+  min-width: 0;
+  margin: 0;
+  padding-top: 2px;
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.b-card-steps > li > .b-step-title {
+  grid-row: 1;
+}
+
 .b-card-steps > li[data-done]::before {
   content: "✓";
   background: var(--accent-line);

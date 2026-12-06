@@ -253,8 +253,8 @@ test("F-482 F-487: one press connects T3 Code, switched off again with the sign-
   await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you", {
     timeout: 30_000,
   });
-  await expect(part.getByTestId("t3-window")).toHaveText(
-    "Choose Full access in T3 Code, then approve.",
+  await expect(part.getByTestId("t3-step-two")).toHaveText(
+    "Choose Full access in T3 Code, then approve",
   );
   expect(await t3Entry()).toMatchObject({ enabled: true, url: standIn });
   const [link] = await page.evaluate(() => (window as unknown as { opened: string[] }).opened);
@@ -346,8 +346,7 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
     await page.keyboard.press("Escape");
     return;
   }
-  const LINE =
-    "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.";
+  const LINE = "The gateway couldn't start the sign-in at this address.";
   const nobody = `http://127.0.0.1:${gatewayPort + 6}/mcp`;
   await expect(fetchOwn(nobody)).rejects.toThrow();
   // An address that answers, but not as an MCP sign-in server: every request seen, each a 404.
@@ -366,9 +365,7 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
   ];
   const part = await t3Part();
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
-  const field = part.getByRole("textbox", {
-    name: "Address of T3 Code on the gateway's computer",
-  });
+  const field = part.getByRole("textbox", { name: "T3 Code's address" });
   try {
     for (const [index, address] of addresses.entries()) {
       // The first press carries its address as the card's own would; after it the field is there.
@@ -384,7 +381,8 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
       await expect(part.getByRole("button", { name: "Open browser" })).toBeEnabled();
       await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
       await expect(part.locator(".t3-line")).toHaveText(LINE);
-      await expect(field).toHaveValue(address);
+      // The field shows T3 Code's page: the `/mcp` a press goes to is left out.
+      await expect(field).toHaveValue(address.replace(/\/mcp$/, ""));
       await expect(part).not.toContainText("MCP sign-in");
     }
   } finally {

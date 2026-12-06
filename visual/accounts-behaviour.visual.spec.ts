@@ -3732,3 +3732,20 @@ test("the connect card: the shown code sits at the left, and its copy button cop
   await copy.click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await code.innerText());
 });
+
+// The provider card's finished row draws at once, as before T3 Code's card shared it: the short
+// fade on a change of state is T3 Code's alone.
+test("the connect card: a provider's finished row shows its state at once, with no fade", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN, "light");
+  await connectFromNewBot(page);
+  await newBot(page).getByText("Use an API key instead").click();
+  await newBot(page).getByRole("combobox", { name: "Provider" }).selectOption("openai");
+  await page.getByTestId("api-key").fill("made-up-key-for-a-check");
+  await newBot(page).getByRole("button", { name: "Save key" }).click();
+  await expect(newBot(page).getByRole("heading", { name: "Key saved" })).toBeVisible();
+  const words = newBot(page).locator(".b-connect-head .settings-card-state > span:last-child");
+  await expect(words).toHaveText("Key saved");
+  expect(await words.evaluate((each) => getComputedStyle(each).animationName)).toBe("none");
+});
