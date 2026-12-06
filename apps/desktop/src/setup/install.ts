@@ -49,6 +49,7 @@ import type {
   SetupRemoval,
 } from "@clawtrate/core";
 import { INSTALL_MACOS_MINIMUM, INSTALL_OPENCLAW_VERSIONS, macOSSetsUp } from "@clawtrate/core";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
 import {
@@ -1194,8 +1195,29 @@ const look = (path: string) =>
   );
 
 /** Whether a look found the folder a removal recorded. */
-const isRecordedFolder = (stat: Stats | null | "unreadable", recorded: string | null) =>
-  typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+const isRecordedFolder = (
+  stat: Stats | null | "unreadable",
+  recorded: string | null,
+): stat is Stats => typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+
+/**
+ * Started in the folder to empty, whose inode is `$1`: a working folder is the folder itself, not
+ * its path, so a folder put at that path after it was proved is never what this deletes from.
+ */
+const EMPTY_HERE =
+  'want=$1; set -- $(/bin/ls -di .); [ "$1" = "$want" ] || exit 75; ' +
+  "exec /usr/bin/find . -mindepth 1 -delete";
+
+/** Empties the folder at `path` if it is still the one with inode `ino`; whether it did. */
+const emptyProved = (path: string, ino: number) =>
+  new Promise<boolean>((done) =>
+    execFile(
+      "/bin/sh",
+      ["-c", EMPTY_HERE, "clawtrate-empty", String(ino)],
+      { cwd: path, env: { PATH: "/usr/bin:/bin" }, timeout: 3 * 60_000 },
+      (error) => done(!error),
+    ),
+  );
 
 type PendingInstall = {
   id: string;
@@ -1287,6 +1309,8 @@ export type InstallOptions = {
     lock?: string,
     /** Called at once, while the command runs, when its keeper didn't start. */
     unwatched?: () => void,
+    /** Whether it may run only once its keeper holds `lock`, and never unwatched. */
+    keeperFirst?: boolean,
   ) => Promise<InstallResult>;
   /**
    * Whether the runner keeps each command of the attempt under a keeper that holds the lock
@@ -1325,8 +1349,11 @@ export type InstallOptions = {
    * attempt's own steps count.
    */
   programsLeft?: () => boolean;
-  /** For the host's tests: asked before each file the install makes is opened, then before it is written; may throw. */
-  beforeWrite?: (path: string, at: "open" | "write") => void | Promise<void>;
+  /**
+   * For the host's tests: asked before each file the install makes is opened, then before it is
+   * written, and before a removal deletes a folder it proved; may throw.
+   */
+  beforeWrite?: (path: string, at: "open" | "write" | "delete") => void | Promise<void>;
   log?: (line: string) => void;
 };
 
@@ -1448,7 +1475,8 @@ export class Installer {
     // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
     // A look's own checks (`recovery`) take no lock either: a look makes nothing. A command run
     // while this run holds the lock whole can outlive that hold if the app ends abruptly, so its
-    // keeper holds a lock of its own that a later app process tries too (`lockHeld`).
+    // keeper holds a lock of its own that a later app process tries too (`lockHeld`), and it
+    // starts only once that keeper holds it.
     const lock =
       !watch || this.reading || !(await this.onLocalDisk())
         ? undefined
@@ -1476,6 +1504,7 @@ export class Installer {
           this.unwatched = true;
           void this.rewriteStage();
         },
+        lock !== undefined && lock === this.innerLockFile,
       )
       .then(async (result) => {
         if (result.lingering) {
@@ -1831,6 +1860,15 @@ export class Installer {
       ? await takeLock(this.lockFile, this.lockPlatform)
       : "unknown";
     if (lock === "held") return "held";
+    // An app process that took the lock after the check above can have ended since, leaving a
+    // command it ran under that hold still running.
+    if (
+      typeof lock !== "string" &&
+      (await testLock(this.innerLockFile, this.lockPlatform)) !== "free"
+    ) {
+      await lock.release();
+      return "held";
+    }
     this.holding = 1;
     this.locked = typeof lock !== "string";
     try {
@@ -3294,18 +3332,23 @@ export class Installer {
     if (held && !isRecordedFolder(held, expected)) return "aside";
     if (now && !isRecordedFolder(now, expected)) return "left";
     if (!now && !held) return "gone";
+    let proved: Stats | null | "unreadable" = held;
     if (now) {
       try {
         await rename(path, aside);
       } catch {
         return "left";
       }
-      if (!isRecordedFolder(await look(aside), expected)) {
+      proved = await look(aside);
+      if (!isRecordedFolder(proved, expected)) {
         if ((await presence(path)) === "absent") await rename(aside, path).catch(() => {});
         return "left";
       }
     }
-    await rm(aside, { recursive: true, force: true }).catch(() => {});
+    if (!proved) return "left";
+    await this.options.beforeWrite?.(aside, "delete");
+    // Only an empty folder goes by its path: one put there since holds nothing to lose.
+    if (await emptyProved(aside, proved.ino)) await rmdir(aside).catch(() => {});
     return (await presence(path)) === "absent" && (await presence(aside)) === "absent"
       ? "gone"
       : "left";

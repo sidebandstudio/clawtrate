@@ -543,8 +543,8 @@ function setupInstaller(): (() => Installer) | null {
         env: process.env,
       }),
       pins: PINS,
-      run: (request, check, lock, unwatched) =>
-        installPrograms.run(request, check, lock, unwatched),
+      run: (request, check, lock, unwatched, keeperFirst) =>
+        installPrograms.run(request, check, lock, unwatched, keeperFirst),
       watched: true,
       keepersLetGo: () => installPrograms.keepersLetGo(),
       signal: installStop.signal,

@@ -10,7 +10,8 @@ const runner = new InstallRunner();
 await new Installer({
   place,
   pins,
-  run: (request, check, lock, unwatched) => runner.run(request, check, lock, unwatched),
+  run: (request, check, lock, unwatched, keeperFirst) =>
+    runner.run(request, check, lock, unwatched, keeperFirst),
   personsApp: false,
   accountHome,
   env: {},
