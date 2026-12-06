@@ -112,7 +112,7 @@ describe("the use cases page (site/use-cases/index.html)", () => {
 
   it("says only what a released build does, and promises nothing to come (#1914)", () => {
     const words = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    expect(words.match(/[^.>]*\b(?:coming|yet|soon|planned)\b[^.]*\./gi) ?? []).toEqual([]);
+    expect(words.match(/[^.>]*\b(?:coming|yet|soon|planned)\b[^.]*(?:\.|$)/gi) ?? []).toEqual([]);
   });
 
   it("holds no template token, so the Site workflow deploys it as written", () => {
