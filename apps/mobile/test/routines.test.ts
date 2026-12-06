@@ -416,6 +416,9 @@ it("F-252: shows loading, retries the list's scrubbed error, and names an empty 
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: "refreshRoutines" });
   await render({ ...state, routines }, null);
   expect(tree()).toContain("No routines yet");
+  expect(tree()).toContain(
+    "A routine runs one of your bots on a schedule: a morning summary, a weekly check.",
+  );
 });
 
 it("F-252: reads the bot's own capped list and says how many of its routines are omitted", async () => {

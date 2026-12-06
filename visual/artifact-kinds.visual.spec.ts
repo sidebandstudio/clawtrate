@@ -3,9 +3,17 @@
 // and JSON nested too deep, an SVG drawn as a picture that runs and loads nothing, a recording
 // and a video that play only when asked, at the speed chosen last. Dark, at 1440 and phone width.
 // The scene is apps/desktop/src/fixture/bot-kinds.ts, all of it made up.
-import { expect as pictureOnly, test, type Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { KINDS_SVG } from "../apps/desktop/src/fixture/bot-kinds.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;

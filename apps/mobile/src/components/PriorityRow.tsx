@@ -15,7 +15,6 @@ export function PriorityRow({
   tag,
   gap,
   alignTimeRight,
-  belowName,
 }: {
   name: RowText;
   nameKey: string;
@@ -23,7 +22,6 @@ export function PriorityRow({
   tag?: { text: string; prefix?: string; node: RowText; padding: number; style?: ViewStyle };
   gap: number;
   alignTimeRight?: boolean;
-  belowName?: ReactElement | null;
 }) {
   const { fontScale, scale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
@@ -66,14 +64,7 @@ export function PriorityRow({
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
       style={{ flexDirection: "row", alignItems: "center", gap }}
     >
-      {belowName ? (
-        <View style={{ flexShrink: 1, gap: 2 }}>
-          {name}
-          {belowName}
-        </View>
-      ) : (
-        cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })
-      )}
+      {cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })}
       {tag && fit && fit.tag > 0 && (
         <View style={[tag.style, { width: fit.tag, paddingHorizontal: tag.padding }]}>
           {tag.node}
@@ -98,6 +89,29 @@ export function PriorityRow({
           {tag && measure(tag.node, "shortTag", shortTag)}
         </View>
       )}
+    </View>
+  );
+}
+
+/** Leave room for the time, then let the task title truncate in the space it has. */
+export function TaskTitleRow({
+  name,
+  time,
+  gap,
+  belowName,
+}: {
+  name: RowText;
+  time: RowText | null;
+  gap: number;
+  belowName?: ReactElement | null;
+}) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        {cloneElement(name, { numberOfLines: 1, ellipsizeMode: "tail" })}
+        {belowName}
+      </View>
+      {time && cloneElement(time, { style: [time.props.style, { flexShrink: 0 }] })}
     </View>
   );
 }

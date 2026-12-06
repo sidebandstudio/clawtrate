@@ -475,7 +475,8 @@ export function TaskComputer({
   const name = redact(gatewayTitle(state.connection));
   const signingIn = online && advertised && status === "sign-in" && !notNow;
   const setupLine = status === "off" ? DESKTOP_WORDS.setupLine : "";
-  const scrollSetup = stack && status === "off";
+  // Keep enough of Task Details scrollable when the access card grows with Dynamic Type.
+  const scrollSetup = stack && (status === "off" || status === "needs-admin");
   const box = full ? frame : thumb;
   const transform = transition
     ? [

@@ -303,7 +303,7 @@ const hit = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("the search screen", () => {
-  it("opens with its field named Search, the keyboard up, and nothing below the scope bar", async () => {
+  it("opens with its field named Search, the keyboard up, and a centered hint", async () => {
     const { client } = await phone();
     const { renderer, cancelled } = await searchOn(client);
     const input = one(renderer, "search-field");
@@ -330,6 +330,13 @@ describe("the search screen", () => {
     );
     expect(startsWith(renderer, "search-group-")).toEqual([]);
     expect(all(renderer, "search-status")).toEqual([]);
+    const hint = one(renderer, "search-empty");
+    expect(textOf(hint)).toBe("Search bots, tasks, links and messages.");
+    expect(hint.props.style).toMatchObject({ flex: 1, justifyContent: "center" });
+    const visibleResults = renderer.root.find(
+      (node) => String(node.type) === "KeyboardAvoidingView",
+    );
+    expect(visibleResults.props).toMatchObject({ behavior: "padding", enabled: true });
     await press(one(renderer, "search-cancel"));
     expect(cancelled).toEqual([1]);
   });
@@ -338,6 +345,7 @@ describe("the search screen", () => {
     const { client, gateway } = await phone([hit()]);
     const { renderer } = await searchOn(client);
     await type(renderer, "ott");
+    expect(all(renderer, "search-empty")).toEqual([]);
     // The phone's own groups at once, and the gateway not asked yet.
     expect(options(renderer)).toEqual(["Bot Otto"]);
     expect(gateway.calls("sessions.search")).toEqual([]);
