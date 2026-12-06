@@ -40,6 +40,7 @@
   - status
   - contentinfo:
     - button "Check again"
+    - button "Copy AI prompt…"
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

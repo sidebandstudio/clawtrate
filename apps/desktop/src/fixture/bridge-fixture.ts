@@ -208,6 +208,7 @@ export const SCENES = [
   "disconnected",
   "offline-unreachable",
   "offline-down",
+  "help-refused",
   "connect-full",
   "pairing-full",
   "access-narrowed",
@@ -371,6 +372,18 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 
 /** The view the fixture's own page is; tests name any other view with `sendFrom`. */
 const PAGE_VIEW = "page";
+
+/**
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
+ * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
+ * Everything here is made up, on documentation-only addresses.
+ */
+const REFUSED_URL = "wss://openclaw.example.com";
+const REFUSED = {
+  code: "AUTH_DEVICE_TOKEN_MISMATCH",
+  message: `unauthorized: device token mismatch from ${["192", "0", "2", "44"].join(".")} for operator ${["pip", "example.com"].join("@")}`,
+  hint: "Pair this device again from the gateway.",
+};
 
 const UNREACHABLE = {
   code: "UNREACHABLE",
@@ -805,6 +818,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "offline-down":
       return {
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
+        steps: [],
+      };
+    case "help-refused":
+      return {
+        initial: withConnection(reconnecting(base), {
+          gatewayUrl: REFUSED_URL,
+          serverVersion: "2026.11.13",
+          error: REFUSED,
+        }),
         steps: [],
       };
     case "task-states":
