@@ -9810,7 +9810,13 @@ describe("the iOS app", () => {
         waitFor({ id: "t3-code-setup-close" }),
       ]);
       await open("gateways", [
-        tap({ id: "t3-code-setup-close" }),
+        // Switching between the rail and native Settings modal can dismiss its child sheet.
+        {
+          runFlow: {
+            when: { visible: { id: "t3-code-setup-close" } },
+            commands: [tap({ id: "t3-code-setup-close" })],
+          },
+        },
         scrollTo({ id: "gateway-details-open" }, "UP", SETTINGS_SCROLL_MS),
         ...gatewayDetails,
         tap({ id: "gateways-open" }),
@@ -9822,7 +9828,13 @@ describe("the iOS app", () => {
         waitFor({ id: "gateway-name-field" }),
       ]);
       await open("add-gateway", [
-        tap("Cancel"),
+        // Changing the Settings presentation can already have dismissed the name editor.
+        {
+          runFlow: {
+            when: { visible: { id: "gateway-name-field" } },
+            commands: [tap("Cancel")],
+          },
+        },
         waitFor({ id: "gateways" }),
         tap({ id: "add-gateway" }),
         waitFor({ id: "add-gateway-choices" }),
