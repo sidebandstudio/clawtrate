@@ -41,11 +41,27 @@ const planName = (value: unknown): ClaudePlanName | null =>
  * What the host found of Claude Code on the gateway's Mac. `plan`: signed in to a Claude plan;
  * `other`: signed in some other way (an API key, a cloud provider), which isn't the plan;
  * `signed-out`; `not-found`: no program at the places it is installed; `unknown`: it didn't
- * answer in time, or its answer didn't read; `unavailable`: this host can't look (not the
- * packaged Mac app, or the gateway isn't on this Mac).
+ * answer in time, or its answer didn't read. `elsewhere` (F-677): the desktop host, connected to a
+ * gateway it hasn't proved is on this Mac (or with no way to prove it: Windows, a development
+ * build): it can't check Claude Code there, and a bot may still be moved onto it unchecked.
+ * `unavailable`: no desktop host (the phone, the web), or a page or a connection that changed.
  */
 export type ClaudeCodeStatus =
-  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "unavailable";
+  | "plan"
+  | "other"
+  | "signed-out"
+  | "not-found"
+  | "unknown"
+  | "elsewhere"
+  | "unavailable";
+
+/**
+ * What a press of the plan's card showed (F-677): the card's mode, checked on this Mac (`local`)
+ * or not (`elsewhere`), and the connection that showed it, by its hello (`ConnectionState.hello`,
+ * which every connect raises, a reconnect to the same gateway included). The host writes only
+ * while both are still so.
+ */
+export type ClaudeCodeShown = { mode: "local" | "elsewhere"; hello: number };
 
 export type ClaudeCodeCheck = {
   status: ClaudeCodeStatus;
@@ -360,6 +376,8 @@ export type ClaudeCodeMove = {
   botId: string;
   applied: "yes" | "no" | "unknown";
   plan: ClaudePlanName | null;
+  /** Made where the host checked Claude Code on this Mac; false where it couldn't check (F-677). */
+  onThisMac: boolean;
 };
 
 /**
