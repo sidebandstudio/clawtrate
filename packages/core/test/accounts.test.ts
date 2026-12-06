@@ -1234,9 +1234,11 @@ describe("a bot left half-made", () => {
     });
     expect(fake.gateway.calls("agents.create")).toEqual([]);
     expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    // The probe's model, not the one asked for, is the one the result names.
     await expect(client.createBot({ ...input, verifyAccountModel: true })).resolves.toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { model: "dev-2", effort: null },
     });
     expect(fake.gateway.calls("agents.create")).toEqual([
       expect.objectContaining({ model: "acme/dev-2@acme:work" }),
@@ -1328,7 +1330,11 @@ describe("a bot left half-made", () => {
         { ...input, verifyAccountModel: true },
         gatewayStamp(client.state.connection),
       ),
-    ).resolves.toEqual({ botId: "viral", missing: [] });
+    ).resolves.toEqual({
+      botId: "viral",
+      missing: [],
+      confirmed: { model: "dev-1", effort: "low" },
+    });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     client.stop();
   });
@@ -1414,6 +1420,8 @@ describe("a bot left half-made", () => {
       };
       const made = await client.createBot({ ...input, verifyAccountModel: true });
       expect(made.missing).toEqual(projected ? [] : ["account-model"]);
+      // The result names the model the check moved the bot to, before any list read shows it.
+      expect(made.confirmed).toEqual(projected ? { model: "dev-2", effort: null } : undefined);
       const created = (fake.config.agents as { entries: Record<string, { model: unknown }> })
         .entries.viral!;
       expect(created.model).toEqual({

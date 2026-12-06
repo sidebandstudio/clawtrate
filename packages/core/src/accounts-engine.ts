@@ -3430,22 +3430,27 @@ export class AccountsEngine {
     }
     if (!botId) return failed(new Error("The gateway did not say which bot it made."), true);
     assertCreating();
-    this.planned = { ...this.planned, botId };
-    return this.complete(
+    const plan = { ...this.planned, botId };
+    this.planned = plan;
+    const made = await this.complete(
       ctx,
       name,
       botId,
       [
         "identity",
-        ...(this.planned.job ? ["job" as const] : []),
+        ...(plan.job ? ["job" as const] : []),
         "preference",
         "fallbacks",
         "listed",
         "task",
-        ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
+        ...(plan.verifyAccountModel ? ["account-model" as const] : []),
       ],
       mark,
     );
+    // The check, before the bot was made or after, corrects the plan in place.
+    return input.verifyAccountModel && !made.missing.includes("account-model")
+      ? { ...made, confirmed: { model: plan.ref.model, effort: plan.effort } }
+      : made;
   }
 
   /** Check the chosen account once, before making a bot or conversation. */
@@ -5552,7 +5557,15 @@ export function isCertainRefusal(error: unknown): boolean {
 }
 
 /** A bot the gateway made, and what of its creation did not land. */
-export type CreatedBot = { botId: string; missing: MissingStep[] };
+export type CreatedBot = {
+  botId: string;
+  missing: MissingStep[];
+  /**
+   * The model and effort the account check left the bot on, which may differ from those asked
+   * for. Given here because the bot list that shows them can reach an interface after this result.
+   */
+  confirmed?: { model: string; effort: string | null };
+};
 
 /**
  * The `IDENTITY.md` of a bot Clawtrate named: its name as a `- Name:` line, which the gateway

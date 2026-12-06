@@ -8,6 +8,7 @@ import type {
   Bot,
   ClaudePlanName,
   ConnectionState,
+  CreatedBot,
   GatewayAccount,
   HostInfo,
 } from "@clawtrate/core";
@@ -16,7 +17,6 @@ import {
   firstChoice,
   MAX_BOT_JOB_CHARS,
   NEEDS_A_JOB,
-  parseModelRef,
   STARTER_BOTS,
   type StarterBot,
   type StarterBotId,
@@ -46,8 +46,11 @@ import { recall, remember } from "./memory.ts";
 import {
   createFirstAndStarters,
   createLabel,
+  finishStarter,
   makeStarter,
+  NOT_CONFIRMED,
   PICTURE_NOT_DRAWN,
+  settleCutShort,
   StarterGroup,
   startersOffered,
   type StarterRow,
@@ -223,8 +226,6 @@ export function NewBot({
   const starterPictures = useRef<Partial<Record<StarterBotId, string | null>>>({});
   const starterUse = useRef<StarterUse | null>(null);
   const rows$ = useRef<Partial<Record<StarterBotId, StarterRow>>>({});
-  const bots$ = useRef(bots);
-  const accounts$ = useRef(accounts);
   // Layout effects, so the guard changes as the dialog is committed, before a Create can resume.
   useLayoutEffect(() => {
     open.current = true;
@@ -235,8 +236,6 @@ export function NewBot({
   useLayoutEffect(() => {
     now$.current = connection;
     latest.current = draft;
-    bots$.current = bots;
-    accounts$.current = accounts;
   });
   const matchesGateway = (now: ConnectionState) =>
     now.status === "connected" &&
@@ -747,9 +746,9 @@ export function NewBot({
       if (!stands()) return;
       const made = await createFirstAndStarters({
         first: async () => {
-          const botId = await send(sent, avatar, false);
-          if (botId !== null) beginStarters(botId, sent);
-          return botId;
+          const bot = await send(sent, avatar, false);
+          if (bot) beginStarters(bot, sent);
+          return bot?.botId ?? null;
         },
         starters,
         make: makeOne,
@@ -762,11 +761,15 @@ export function NewBot({
       if (open.current) setPreparing(false);
     }
   };
-  /** The bot's id once it is made whole; `opens` false leaves its conversation to the starters. */
-  const send = async (sent: Draft, avatar: string | null, opens = true): Promise<string | null> => {
+  /** The bot once it is made whole; `opens` false leaves its conversation to the starters. */
+  const send = async (
+    sent: Draft,
+    avatar: string | null,
+    opens = true,
+  ): Promise<CreatedBot | null> => {
     if (!sent.account || !provider || !sent.model) return null;
     try {
-      const { botId, missing } = await bridge.invoke({
+      const made = await bridge.invoke({
         type: "createBot",
         name: sent.name.trim(),
         avatar,
@@ -778,6 +781,7 @@ export function NewBot({
         // The host refuses it unless this is still the gateway, and the target, it names.
         stamp: { gatewayId: now$.current.gatewayId, target },
       });
+      const { botId, missing } = made;
       // An answer for an opening that has gone, from a gateway or connection since replaced, or for
       // a draft changed since, closes, clears and selects nothing.
       if (!stands()) return null;
@@ -795,7 +799,7 @@ export function NewBot({
       }
       // The first message goes on the connection this dialog was read on, or not at all.
       else onCreated(botId, undefined, setupFor(botId, sent.job, { gatewayId: openedOn, target }));
-      return botId;
+      return made;
     } catch {
       if (stands()) {
         if (first) setFirstRequestFailed(true);
@@ -815,20 +819,19 @@ export function NewBot({
       );
     }
   };
-  // Each starter on the account the first bot was made with, and the model it was made and
-  // checked with, as the gateway's list shows it, else the one sent.
-  const beginStarters = (botId: string, sent: Draft) => {
+  // Each starter on the account the first bot was made with, and the model and effort its account
+  // check left it on.
+  const beginStarters = (made: CreatedBot, sent: Draft) => {
     if (!sent.account || !provider || !sent.model) return;
-    const listed = parseModelRef(bots$.current.find((bot) => bot.id === botId)?.model);
-    const model = listed?.provider === provider ? listed.model : sent.model;
+    const { model, effort } = made.confirmed ?? { model: sent.model, effort: sent.effort };
     starterUse.current = {
       account: sent.account,
       provider,
       model,
-      effort: firstEffort(accounts$.current, provider, model),
+      effort,
       stamp: { gatewayId: now$.current.gatewayId, target },
     };
-    setMadeFirst({ botId, name });
+    setMadeFirst({ botId: made.botId, name });
     setStartersBusy(true);
     announce(`Created ${name}. Adding the starter bots`);
   };
@@ -850,10 +853,14 @@ export function NewBot({
     rows$.current = { ...rows$.current, [id]: row };
     setStarterRows(rows$.current);
   };
-  // Every starter added: the first bot's conversation opens, as it does without starters.
+  // Every starter added: the first bot's conversation opens, as it does without starters. One cut
+  // short by the connection leaves its unsettled starters to be tried again.
   const endStarters = (botId: string, allAdded: boolean) => {
-    if (!stands()) return;
+    if (!open.current) return;
     setStartersBusy(false);
+    rows$.current = settleCutShort(ticked, rows$.current);
+    setStarterRows(rows$.current);
+    if (!stands()) return;
     if (allAdded) onCreated(botId);
     else announce("Some starter bots weren’t added");
   };
@@ -861,9 +868,14 @@ export function NewBot({
     if (!madeFirst || pending.current || !stands()) return;
     pending.current = true;
     setStartersBusy(true);
+    const before = rows$.current[id];
     try {
+      const use = starterUse.current;
       setRow(id, { at: "creating" });
-      const row = await makeOne(STARTER_BOTS.find((each) => each.id === id)!);
+      const row =
+        before?.at === "unfinished" && use
+          ? await finishStarter(bridge, before.botId, use.stamp)
+          : await makeOne(STARTER_BOTS.find((each) => each.id === id)!);
       if (!stands()) return;
       setRow(id, row);
       endStarters(
@@ -872,7 +884,15 @@ export function NewBot({
       );
     } finally {
       pending.current = false;
-      if (open.current) setStartersBusy(false);
+      if (open.current) {
+        setStartersBusy(false);
+        // Cut short by the connection: an unfinished starter can still be finished.
+        if (rows$.current[id]?.at === "creating")
+          setRow(
+            id,
+            before?.at === "unfinished" ? before : { at: "failed", reason: NOT_CONFIRMED },
+          );
+      }
     }
   };
   // A create the gateway refused while a bot of the same id is still being removed (#1648): Finish
@@ -1143,8 +1163,10 @@ export function NewBot({
         className="button"
         data-variant="primary"
         data-size="lg"
-        disabled={startersBusy}
-        onClick={() => onCreated(madeFirst.botId)}
+        disabled={startersBusy || !canSubmitHere}
+        onClick={() => {
+          if (stands()) onCreated(madeFirst.botId);
+        }}
         data-testid="create"
       >
         {startersBusy ? "Adding starter bots…" : `Open ${madeFirst.name}`}

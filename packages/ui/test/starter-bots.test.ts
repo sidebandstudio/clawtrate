@@ -15,7 +15,10 @@ import { describe, expect, it } from "vitest";
 import {
   createFirstAndStarters,
   createLabel,
+  finishStarter,
   makeStarter,
+  NOT_CONFIRMED,
+  settleCutShort,
   StarterGroup,
   startersOffered,
   STARTERS_HEADING,
@@ -32,15 +35,23 @@ const use: StarterUse = {
   stamp: { gatewayId: "gateway-a", target: 1 },
 };
 
-/** A bridge that records what is sent, and makes or refuses each bot by name. */
-function bridgeFor(refuse: readonly string[] = []) {
+/**
+ * A bridge that records what is sent, and makes or refuses each bot by name, leaving those in
+ * `half` without their job until a Finish.
+ */
+function bridgeFor(refuse: readonly string[] = [], half: readonly string[] = []) {
   const sent: BridgeCommand[] = [];
   const bridge = {
     invoke: async (command: BridgeCommand) => {
       sent.push(command);
+      if (command.type === "finishBot") {
+        if (refuse.includes(command.botId)) throw new Error("The gateway didn't answer in time.");
+        return { botId: command.botId, missing: [] };
+      }
       if (command.type !== "createBot") return undefined;
       if (refuse.includes(command.name)) throw new Error("The gateway didn't answer in time.");
-      return { botId: command.name.toLowerCase(), missing: [] };
+      const botId = command.name.toLowerCase();
+      return { botId, missing: half.includes(command.name) ? ["job"] : [] };
     },
     send: async (command: BridgeCommand) => {
       sent.push(command);
@@ -191,5 +202,69 @@ describe("F-676: starter bots at first setup", () => {
       },
       { type: "dismissBotCreation" },
     ]);
+  });
+
+  it("F-676: an unfinished starter keeps its creation, and no other is tried until it is finished", async () => {
+    const { bridge, sent } = bridgeFor([], ["Sol"]);
+    const rows: Partial<Record<StarterBotId, StarterRow>> = {};
+    const made = await createFirstAndStarters({
+      first: async () => "juniper",
+      starters: ["sol", "keeper"],
+      make: (starter) => makeStarter(bridge, starter, use, "data:image/png;base64,AA=="),
+      report: (id, row) => {
+        rows[id] = row;
+      },
+      goOn: () => true,
+    });
+    expect(made).toEqual({ botId: "juniper", allAdded: false });
+    expect(rows).toEqual({
+      sol: { at: "unfinished", botId: "sol" },
+      keeper: { at: "failed", reason: "Not tried while Sol was unfinished." },
+    });
+    // Sol's creation is the gateway's record for Finish: it isn't let go, and Keeper isn't sent.
+    expect(sent.map((command) => command.type)).toEqual(["createBot"]);
+
+    const html = renderToStaticMarkup(
+      createElement(StarterGroup, {
+        ticked: ["sol", "keeper"],
+        rows,
+        disabled: true,
+        onTick: () => {},
+        onRetry: () => {},
+      }),
+    );
+    expect(html).toContain("Sol was added but not finished.");
+    expect(html).toContain('aria-label="Finish adding Sol"');
+    expect(html).not.toContain("Try again to add Keeper");
+  });
+
+  it("F-676: Finish finishes an unfinished starter by its id, and lets its creation go once whole", async () => {
+    const { bridge, sent } = bridgeFor();
+    expect(await finishStarter(bridge, "sol", use.stamp)).toEqual({ at: "added" });
+    expect(sent).toEqual([
+      { type: "finishBot", botId: "sol", stamp: use.stamp },
+      { type: "dismissBotCreation" },
+    ]);
+
+    const refused = bridgeFor(["sol"]);
+    expect(await finishStarter(refused.bridge, "sol", use.stamp)).toEqual({
+      at: "unfinished",
+      botId: "sol",
+      reason: "The gateway didn't answer in time.",
+    });
+    expect(refused.sent.map((command) => command.type)).toEqual(["finishBot"]);
+  });
+
+  it("F-676: starters a dropped connection left unsettled can be tried again", () => {
+    expect(
+      settleCutShort(["scout", "sol", "keeper"], {
+        scout: { at: "added" },
+        sol: { at: "creating" },
+      }),
+    ).toEqual({
+      scout: { at: "added" },
+      sol: { at: "failed", reason: NOT_CONFIRMED },
+      keeper: { at: "failed", reason: NOT_CONFIRMED },
+    });
   });
 });

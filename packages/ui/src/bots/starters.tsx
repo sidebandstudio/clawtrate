@@ -18,13 +18,17 @@ import { errorText } from "./claude-plan-parts.tsx";
 export type StarterRow =
   | { at: "creating" }
   | { at: "added" }
-  /** Made, with a later step missing: its settings say what is left, so it isn't made again. */
-  | { at: "unfinished" }
+  /**
+   * Made, with a later step missing. The gateway keeps its creation for Finish and makes no other
+   * bot until it is finished.
+   */
+  | { at: "unfinished"; botId: string; reason?: string }
   | { at: "failed"; reason: string };
 
 export const STARTERS_HEADING = "Add starter bots too";
 export const STARTERS_MADE_HEADING = "Starter bots";
 export const PICTURE_NOT_DRAWN = "Couldn’t draw its picture.";
+export const NOT_CONFIRMED = "The connection changed before the gateway confirmed it.";
 
 /** The first bot and each ticked starter, counted. */
 export const createLabel = (ticked: number) =>
@@ -66,7 +70,8 @@ export type StarterUse = {
 
 /**
  * Make one starter, as New bot makes a bot: its name, picture and job on `use`. Its creation is
- * let go after, so the next starter can be made. It never throws: a failure is its row.
+ * let go after, so the next starter can be made, unless it is left to finish. It never throws: a
+ * failure is its row.
  */
 export async function makeStarter(
   bridge: Pick<ClawtrateBridge, "invoke" | "send">,
@@ -74,8 +79,9 @@ export async function makeStarter(
   use: StarterUse,
   avatar: string | null,
 ): Promise<StarterRow> {
+  let row: StarterRow;
   try {
-    const { missing } = await bridge.invoke({
+    const { botId, missing } = await bridge.invoke({
       type: "createBot",
       name: starter.name,
       avatar,
@@ -86,18 +92,48 @@ export async function makeStarter(
       job: starter.job,
       stamp: use.stamp,
     });
-    return missing.length > 0 ? { at: "unfinished" } : { at: "added" };
+    if (missing.length > 0) return { at: "unfinished", botId };
+    row = { at: "added" };
   } catch (error) {
-    return { at: "failed", reason: errorText(error) };
-  } finally {
-    await bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+    row = { at: "failed", reason: errorText(error) };
   }
+  await bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+  return row;
+}
+
+/** The rows, with each ticked starter a sequence cut short left unsettled given to try again. */
+export function settleCutShort(
+  ticked: readonly StarterBotId[],
+  rows: Partial<Record<StarterBotId, StarterRow>>,
+): Partial<Record<StarterBotId, StarterRow>> {
+  const settled = { ...rows };
+  for (const id of ticked)
+    if (!rows[id] || rows[id].at === "creating")
+      settled[id] = { at: "failed", reason: NOT_CONFIRMED };
+  return settled;
+}
+
+/** Finish an unfinished starter by its id, as New bot finishes a bot. It never throws. */
+export async function finishStarter(
+  bridge: Pick<ClawtrateBridge, "invoke" | "send">,
+  botId: string,
+  stamp: GatewayStamp,
+): Promise<StarterRow> {
+  try {
+    const { missing } = await bridge.invoke({ type: "finishBot", botId, stamp });
+    if (missing.length > 0) return { at: "unfinished", botId };
+  } catch (error) {
+    return { at: "unfinished", botId, reason: errorText(error) };
+  }
+  await bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+  return { at: "added" };
 }
 
 /**
  * The first bot, then each starter in order, but only once the first is made whole (`first`
- * gives its id, or null). A failed starter leaves the others to be made. Stops when `goOn` says
- * the sheet has gone. Null when the first bot wasn't made whole.
+ * gives its id, or null). A failed starter leaves the others to be made; an unfinished one is
+ * finished before any other is tried, since a refused create would let its creation go. Stops
+ * when `goOn` says the sheet has gone. Null when the first bot wasn't made whole.
  */
 export async function createFirstAndStarters({
   first,
@@ -115,12 +151,18 @@ export async function createFirstAndStarters({
   const botId = await first();
   if (botId === null) return null;
   let allAdded = true;
+  let unfinished: string | null = null;
   for (const id of starters) {
     if (!goOn()) return { botId, allAdded: false };
     const starter = STARTER_BOTS.find((each) => each.id === id)!;
+    if (unfinished) {
+      report(id, { at: "failed", reason: `Not tried while ${unfinished} was unfinished.` });
+      continue;
+    }
     report(id, { at: "creating" });
     const row = await make(starter);
     if (row.at !== "added") allAdded = false;
+    if (row.at === "unfinished") unfinished = starter.name;
     if (goOn()) report(id, row);
   }
   return { botId, allAdded };
@@ -144,6 +186,8 @@ export function StarterGroup({
   groupRef?: Ref<HTMLDivElement>;
 }) {
   const shown = rows ? STARTER_BOTS.filter((starter) => ticked.includes(starter.id)) : STARTER_BOTS;
+  // Another create would be refused, and its row's dismissal would let the unfinished one go.
+  const waiting = shown.some((starter) => rows?.[starter.id]?.at === "unfinished");
   return (
     <div
       className="b-starters"
@@ -190,20 +234,28 @@ export function StarterGroup({
                   {text}
                 </label>
               )}
-              {row?.at === "failed" && (
+              {(row?.at === "failed" || row?.at === "unfinished") && (
                 <p className="b-starter-failed" role="alert">
                   <span>
-                    Couldn’t add {starter.name}. {row.reason}
+                    {row.at === "failed"
+                      ? `Couldn’t add ${starter.name}. ${row.reason}`
+                      : `${starter.name} was added but not finished.${row.reason ? ` ${row.reason}` : ""}`}
                   </span>
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    aria-label={`Try again to add ${starter.name}`}
-                    onClick={() => onRetry(starter.id)}
-                  >
-                    Try again
-                  </button>
+                  {(row.at === "unfinished" || !waiting) && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      aria-label={
+                        row.at === "failed"
+                          ? `Try again to add ${starter.name}`
+                          : `Finish adding ${starter.name}`
+                      }
+                      onClick={() => onRetry(starter.id)}
+                    >
+                      {row.at === "failed" ? "Try again" : "Finish"}
+                    </button>
+                  )}
                 </p>
               )}
             </li>
@@ -230,7 +282,7 @@ function StarterState({ name, row }: { name: string; row: StarterRow }) {
   if (row.at === "unfinished")
     return (
       <span className="b-starter-state" role="status">
-        Added, not finished. Its settings say what’s left.
+        Not finished
       </span>
     );
   return (
