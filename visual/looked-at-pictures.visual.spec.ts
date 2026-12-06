@@ -121,7 +121,7 @@ test.describe("looked-at pictures behaviour", () => {
           "a[href], button, input, textarea, select, summary, [tabindex]",
         ),
       ].filter((each) => each.tabIndex >= 0 && !each.hasAttribute("disabled") && each.offsetParent);
-      all[all.indexOf(line) - 1]!.focus();
+      all[all.indexOf(line as HTMLElement) - 1]!.focus();
     });
     await page.keyboard.press("Tab");
     await expect(summary).toBeFocused();
