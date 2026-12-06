@@ -87,11 +87,7 @@ import { SENT_PICTURE_LINES, sentPictureAlt } from "../src/presentation/sent-fil
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import { ATTACH_TEXT, reviewsDraftPdf } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { T3_STATE_WORDS } from "../../../packages/ui/src/bots/t3-code-words.ts";
-import {
-  DESKTOP_WORDS,
-  desktopAccountLabel,
-  desktopSignInBody,
-} from "../../../packages/ui/src/work/desktop-words.ts";
+import { DESKTOP_WORDS, desktopAccountLabel } from "../../../packages/ui/src/work/desktop-words.ts";
 import { devT3CodeAddress } from "../../desktop/src/host/runtime.ts";
 import { T3_APPROVE_LABEL, type T3HttpLog } from "../../../tools/dev-gateway/src/t3-code-http.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
@@ -1117,6 +1113,21 @@ describe("the iOS app", () => {
   });
 
   const canUnfold = process.env.CLAWTRATE_IOS_FORM === "duo" && Boolean(foldTool);
+  // Capture the same screen on every display that can show it, then return to the cover.
+  const shootPostures = async (name: string) => {
+    if (!(await shoot())) return;
+    const folded = process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone";
+    await shoot(`${name}-${folded}`);
+    if (!canUnfold) return;
+    try {
+      for (const posture of ["upright", "wide"] as const) {
+        await duoPosture(posture);
+        await shoot(`${name}-${posture}`);
+      }
+    } finally {
+      await duoPosture("folded");
+    }
+  };
   const openDuoChat = async () => {
     quit();
     launch({ devGateway: gateway });
@@ -5847,9 +5858,17 @@ describe("the iOS app", () => {
       tap({ id: "bot-name", text: "Pip" }),
       waitFor({ id: "bot-profile" }),
       see("Model"),
+      waitFor({ id: "profile-model", text: lit("Scripted dev model") }),
+      see({
+        id: "bot-job-access",
+        text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
+      }),
       // Effort and Fast mode come with the bot's settings, above the instructions: a tap aimed
       // at AGENTS.md before they arrive lands on whatever they push into its place (#1479).
       waitFor({ id: "profile-effort-value" }),
+    ]);
+    await shootPostures("bot-profile");
+    await steps("profile-instructions", [
       scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
       tap({ id: "profile-AGENTS.md" }),
       still,
@@ -6887,8 +6906,9 @@ describe("the iOS app", () => {
       await steps("menus-slash", [
         typeInto("composer-field", "/stat"),
         waitFor({ id: "composer-menu-row", text: "/status, Command.*" }, 30_000),
+        notSee({ id: "jump-to-latest" }),
       ]);
-      await shoot("menus-slash");
+      await shootPostures("composer-slash");
       await steps("menus-chip", [
         tap({ id: "composer-menu-row", text: "/status, Command.*" }),
         waitFor({ id: "token-chip", text: "Command, /status" }, 10_000),
@@ -7455,14 +7475,15 @@ describe("the iOS app", () => {
       ...scrollToChat(
         {
           id: "late-question-line",
-          text: lit('No answer in 30 seconds. Pip said it would go with "A week".'),
+          text: lit("No answer in time. Pip went with A week."),
         },
         "UP",
         TRANSCRIPT_SCROLL_MS,
       ),
-      see({ id: "question-option-A", text: lit("A, A week") }),
+      see({ id: "question-option-A", text: lit("A, A week"), enabled: false }),
+      notSee({ id: "question-own" }),
     ]);
-    await shoot("late-question-default");
+    await shootPostures("question-timeout");
   });
 
   const questionAnswers = async ({ annotate }: TestContext) => {
@@ -8836,14 +8857,19 @@ describe("the iOS app", () => {
       const name = { id: "phone-computer-name" };
       const notNow = { id: "phone-computer-not-now", text: lit(DESKTOP_WORDS.notNow) };
       const signInButton = { id: "phone-computer-sign-in", text: lit(DESKTOP_WORDS.signIn) };
-      const refusal = { id: "phone-computer-refused", text: lit(DESKTOP_WORDS.accountRefused) };
+      const passwordRefused = "That password wasn't accepted.";
+      const refusal = { id: "phone-computer-refused", text: lit(passwordRefused) };
       const why = (passwordOnly: boolean) => ({
         id: "phone-computer-sign-in-why",
-        text: lit(desktopSignInBody(gatewayName, passwordOnly)),
+        text: lit(
+          passwordOnly
+            ? `${gatewayName} asks for its screen-sharing password before it shares its screen.`
+            : `${gatewayName} asks for a login before it shares its screen.`,
+        ),
       });
       const card = (passwordOnly: boolean) => [
         waitFor(state(DESKTOP_WORDS.needsLogin)),
-        see({ id: "phone-computer-line", text: lit(DESKTOP_WORDS.signInLine) }),
+        notSee({ id: "phone-computer-line" }),
         see(why(passwordOnly)),
         see({ id: "phone-computer-password-label", text: lit(DESKTOP_WORDS.password) }),
         see(notNow),
@@ -8859,7 +8885,7 @@ describe("the iOS app", () => {
           if (lower && (!inner || duoTouchTool)) {
             if (inner) {
               scrollDuoUntilVisible(
-                lower.id === refusal.id ? DESKTOP_WORDS.accountRefused : DESKTOP_WORDS.signIn,
+                lower.id === refusal.id ? passwordRefused : DESKTOP_WORDS.signIn,
                 "DOWN",
               );
             } else {
@@ -9035,7 +9061,7 @@ describe("the iOS app", () => {
         },
       );
       await admin.request("device.pair.approve", { requestId });
-      const setup = row(`${DESKTOP_WORDS.off}, ${DESKTOP_WORDS.setupLine}`);
+      const setup = row(`${DESKTOP_WORDS.off}, Press to show this computer's screen here.`);
       await steps("computer-before-setup", [waitFor(setup, 120_000)]);
       await shootSignIn("before-setup");
       await steps("computer-first-press", [tap(setup), waitFor(state("Can't reach it"), 120_000)]);
@@ -9425,10 +9451,10 @@ describe("the iOS app", () => {
     await answered("approval-pending", key, [
       typeInto("composer-field", "#approve-once"),
       tap({ id: "send" }),
-      waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
-      waitFor({ id: "action-line" }, 60_000),
+      waitFor({ id: "action-line", text: ".*[Ww]aiting for approval.*" }, 180_000),
+      notSee({ id: "pending-approval" }),
     ]);
-    await shoot("approval-pending");
+    await shootPostures("approval");
   });
 
   it("F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows", async () => {
@@ -9679,6 +9705,9 @@ describe("the iOS app", () => {
         },
         180_000,
       );
+      const gatewayReason = lit("LLM request rejected: The scripted model was asked to fail.");
+      const details = { id: "turn-error-details", text: gatewayReason };
+      const toggle = { id: "turn-error-raw-toggle", text: "Details" };
       await steps("endings-card", [
         ...openBotTasks("otto"),
         waitFor({ id: `task-${lit(key)}` }, 60_000),
@@ -9686,12 +9715,17 @@ describe("the iOS app", () => {
         scrollTo({ id: "run-line" }, "DOWN", 120_000),
         still,
         see({ id: "turn-error-title", text: "Otto couldn't finish (this|an earlier) turn" }),
-        see({ id: "turn-error-reason", text: ".*scripted model was asked to fail.*" }),
+        see({ id: "turn-error-reason", text: lit("The model's provider refused the request.") }),
+        notSee({ text: ".*LLM request rejected.*" }),
+        notSee({ id: "turn-error-details" }),
         see({ id: "run-line", text: "Failed.* · 1 action.*" }),
         notSee({ id: "action-line" }),
       ]);
-      await shoot("turn-error");
+      await shootPostures("turn-error");
+      await steps("endings-details", [tap(toggle), waitFor(details)]);
+      await shootPostures("turn-error-details");
       await steps("endings-dismiss", [
+        tap(toggle),
         tap({ id: "turn-error-dismiss" }),
         waitFor({ id: "turn-error-line" }, 10_000),
         notSee({ id: "turn-error" }),

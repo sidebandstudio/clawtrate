@@ -1214,6 +1214,14 @@ export function capError(text: string): string {
   return text.length > MAX_ERROR_CHARS ? `${text.slice(0, MAX_ERROR_CHARS - 1)}…` : text;
 }
 
+/** OpenClaw escapes the provider's rejection for Markdown. A run's reason is plain text. */
+function runErrorWords(text: string): string {
+  const prefix = "LLM request rejected: ";
+  return text.startsWith(prefix)
+    ? prefix + text.slice(prefix.length).replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    : text;
+}
+
 function capRunError(error: RunError | null, ctx: EngineContext): RunError | null {
   if (!error) return error;
   const message = capError(ctx.scrub?.(error.message) ?? error.message);
@@ -2665,7 +2673,7 @@ function applyChatEventTo(
         const ended = { ...run, ending: endingOf(payload, run.ending) };
         const reason = failoverReasonOf(payload.errorDetail);
         const error: RunError = {
-          message: str(payload.errorMessage) ?? "The run failed.",
+          message: runErrorWords(str(payload.errorMessage) ?? "The run failed."),
           kind: str(payload.errorKind),
           ...(reason ? { reason } : {}),
           raw: rawEvent(ctx, run.id, "chat-event", payload),
@@ -2954,7 +2962,8 @@ export function isDefinitiveLifecycleError(data: RawRecord): boolean {
 
 /** A lifecycle event's error, sent as text or as `{ message }`: read the same whenever it arrives. */
 function lifecycleErrorText(data: RawRecord): string | null {
-  return str(data.error) ?? str(asRecord(data.error)?.message);
+  const text = str(data.error) ?? str(asRecord(data.error)?.message);
+  return text === null ? null : runErrorWords(text);
 }
 
 function terminalFromLifecycle(
@@ -3882,8 +3891,9 @@ export function runsFromHistory(
     }
     if (stopReason === "error") {
       // The gateway writes the failure as the run's last row; its text is the error itself.
-      const message =
-        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.";
+      const message = runErrorWords(
+        str(last?.errorMessage) || liveTextFromChatMessage(last).trim() || "The run failed.",
+      );
       const failedRun = finishRun(run, "failed", ctx, { message, kind: null }, run.endedAt);
       const content = last?.content;
       const textOnly =
@@ -3894,7 +3904,7 @@ export function runsFromHistory(
       // message whose text may be the model's partial reply, keeps the row.
       const said =
         str(last?.errorMessage) !== null &&
-        failedRun.error?.message === liveTextFromChatMessage(last).trim();
+        failedRun.error?.message === runErrorWords(liveTextFromChatMessage(last).trim());
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
         : failedRun;
@@ -4214,7 +4224,9 @@ export function mergeHistoryRuns(
     // The row history marks as the error is left out only while the card says its words: a live
     // error the merge kept can say something else, and a mark from an earlier read goes (#723).
     const { errorItemId: _earlier, ...unmarked } = run;
-    return fromRun.errorItemId !== undefined && run.error?.message === fromRun.error?.message
+    return fromRun.errorItemId !== undefined &&
+      (run.error?.message === fromRun.error?.message ||
+        runErrorWords(run.error?.message ?? "") === fromRun.error?.message)
       ? { ...unmarked, errorItemId: fromRun.errorItemId }
       : unmarked;
   });

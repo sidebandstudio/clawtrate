@@ -1150,7 +1150,11 @@ const BEFORE: Record<string, Drawing> = {
   },
   "a task with one run, failed, its message on the page": {
     pieces: [
-      ["end", "end-run-x", "Otto couldn&#x27;t finish this turn provider down Try again"],
+      [
+        "end",
+        "end-run-x",
+        "Otto couldn&#x27;t finish this turn The model&#x27;s provider refused the request. Try again Details",
+      ],
       [
         "end",
         "line-run-x",
@@ -1166,7 +1170,11 @@ const BEFORE: Record<string, Drawing> = {
   "a task with one run, failed, the page starting inside it": {
     pieces: [
       ["foot", "feed-run-x", ""],
-      ["foot", "end-run-x", "Otto couldn&#x27;t finish an earlier turn provider down"],
+      [
+        "foot",
+        "end-run-x",
+        "Otto couldn&#x27;t finish an earlier turn The model&#x27;s provider refused the request. Details",
+      ],
       [
         "foot",
         "line-run-x",
