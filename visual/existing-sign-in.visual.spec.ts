@@ -394,13 +394,16 @@ test.describe("use an existing sign-in, each answer", () => {
     ).toBeVisible();
   });
 
-  test("F-644: Undo puts the bot back, and says so", async ({ page }) => {
+  test("F-644: Undo puts the bot back, and says so once", async ({ page }) => {
     await existing(page, "plan");
     await use(page);
     await plan(page).getByRole("button", { name: W.undo }).click();
-    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(
-      W.undone("Otto", { kept: [], restored: true, throughProgram: false }),
-    );
+    const words = W.undone("Otto", { kept: [], restored: true, throughProgram: false });
+    await expect(plan(page).getByTestId("claude-plan-done")).toHaveText(words);
+    // Read out once: by one live region, the page's announcer, not again by the card.
+    await expect(
+      page.locator('[role="status"], [aria-live]').filter({ hasText: words }),
+    ).toHaveCount(1);
   });
 
   test("F-644: an Undo whose apply couldn't be read back doesn't say the bot is as before, and keeps Undo", async ({

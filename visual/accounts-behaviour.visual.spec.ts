@@ -677,7 +677,13 @@ test("F-474: a pasted code is a password field, cleared as it is sent", async ({
   );
 });
 
-test("F-490: the Account page: the lock command, Check now, and Back to the row that opened it", async ({
+/** The Account page's one row for the lock, and its own page (the product desk's design). */
+async function openLock(page: Page) {
+  await page.getByRole("button", { name: /^Only this account: / }).click();
+  await expect(page.getByRole("heading", { name: "Only this account", level: 3 })).toBeFocused();
+}
+
+test("F-490: the Account page: its card's one grey line and the lock's row; the lock's page: the lock command, Check now, and Back to the rows that opened them", async ({
   page,
 }) => {
   await openFixture(
@@ -688,8 +694,27 @@ test("F-490: the Account page: the lock command, Check now, and Back to the row 
   const row = page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ });
   await row.click();
   await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
-  await expect(page.getByTestId("bound-note")).toContainText(
-    "Bound. Otto runs on OpenAI · Work. If that account fails, the gateway may use another OpenAI account, such as OpenAI · Home, for that run.",
+  // The card's one grey line; no "Bound." notice, and nothing of the lock on this page but its row.
+  await expect(page.getByTestId("account-line")).toHaveText(
+    "If this account fails, the gateway may use another OpenAI account for that run.",
+  );
+  await expect(page.getByTestId("bound-note")).toHaveCount(0);
+  await expect(page.getByTestId("command")).toHaveCount(0);
+  const lockRow = page.getByRole("button", { name: "Only this account: Not locked. Open." });
+  await expect(lockRow).toBeVisible();
+  await openLock(page);
+  // In the desk's order: the state and when it was checked, with Check now; what a lock does; the
+  // command; what a lock doesn't cover, folded.
+  const order = await page
+    .getByTestId("bot-settings")
+    .evaluate((root) =>
+      ["evidence", "lock-does", "command"].map((id) =>
+        Math.round(root.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().top),
+      ),
+    );
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  await expect(page.getByTestId("lock-does")).toHaveText(
+    "A lock keeps Otto on OpenAI · Work alone: if it fails, the run fails and says why.",
   );
   await expect(page.getByTestId("command")).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:work",
@@ -699,6 +724,8 @@ test("F-490: the Account page: the lock command, Check now, and Back to the row 
   await expect(page.getByText("Checking the gateway for the lock, again in 4s")).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).click();
   expect((await sent(page)).filter((each) => each.type === "checkLock").length).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Back to account" }).click();
+  await expect(lockRow).toBeFocused();
   await page.getByRole("button", { name: "Back to settings" }).click();
   await expect(row).toBeFocused();
 });
@@ -712,29 +739,28 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ }).click();
-  await expect(
-    page.getByText(
-      "This version of OpenClaw changes a bot's account order only while the gateway is stopped. Stopping it gives work under way up to about five minutes to finish, then stops what is left. Until it starts again, none of your bots runs and Clawtrate can't reach the gateway.",
-    ),
-  ).toBeVisible();
+  await openLock(page);
   const steps = page.getByTestId("stopped-steps");
-  await expect(steps.getByRole("listitem")).toHaveText([
-    /^Stop the gateway, and wait until it has stopped; this can take a few minutes:openclaw gateway stop$/,
-    /^Then run:openclaw models auth order set --provider openai --agent otto openai:work$/,
-    /^Start the gateway again, even if the command above failed:openclaw gateway start$/,
-  ]);
-  // The steps act on the gateway's service; one run by hand is stopped and started where it runs.
-  // That is said before the first step, which does nothing to such a gateway.
+  await expect(steps.getByRole("listitem")).toHaveText(
+    [
+      /^Stop the gateway, and wait until it has stopped; this can take a few minutes:\s*openclaw gateway stop$/,
+      /^Then run:openclaw models auth order set --provider openai --agent otto openai:work$/,
+      /^Start the gateway again, even if the command above failed:openclaw gateway start$/,
+    ],
+    { useInnerText: true },
+  );
+  // Why the gateway must stop, and a gateway run by hand (stopped and started where it runs), sit
+  // behind the first step's "i" (rule 20): the page keeps one grey sentence before its steps.
+  const why =
+    "This version of OpenClaw changes a bot's account order only while the gateway is stopped. Stopping it gives work under way up to about five minutes to finish, then stops what is left. Until it starts again, none of your bots runs and Clawtrate can't reach the gateway.";
+  await expect(page.getByText(why, { exact: false })).toBeHidden();
+  await steps.getByRole("button", { name: "About stopping the gateway" }).click();
+  await expect(page.getByText(why, { exact: false })).toBeVisible();
   const hint = page.getByTestId("unmanaged-hint");
   await expect(hint).toHaveText(
     "These steps stop and start the gateway's service. If you run the gateway yourself, with openclaw gateway run, stop it and start it again where it runs instead.",
   );
-  expect(
-    await hint.evaluate(
-      (node, list) => !!(node.compareDocumentPosition(list!) & Node.DOCUMENT_POSITION_FOLLOWING),
-      await steps.elementHandle(),
-    ),
-  ).toBe(true);
+  await expect(hint).toBeVisible();
   await expect(
     page.getByText("Clawtrate reads the lock from the gateway when it is back."),
   ).toBeVisible();
@@ -752,6 +778,7 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   const unlock = page.locator("details.b-disclosure", { hasText: "Unlock" });
   await unlock.locator("summary").click();
   await expect(unlock.getByTestId("command")).toHaveText([
@@ -792,6 +819,7 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
     "light",
   );
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await expect(page.getByTestId("stopped-steps")).toHaveCount(0);
   await expect(page.getByTestId("command")).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:work",
@@ -809,14 +837,18 @@ test("F-490: what a lock doesn't cover is folded; the read that failed keeps the
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
+  await openLock(page);
   await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
   await expect(page.getByTestId("evidence-failed")).toContainText(
     "Couldn't read the gateway's order for Otto. Last confirmed locked at 5:28 PM.",
   );
+  // The rest is folded, what this cannot see included.
   const ways = page.locator("details.b-disclosure", { hasText: "What a lock doesn't cover" });
   await expect(ways).not.toHaveAttribute("open", "");
+  await expect(page.getByTestId("lock-cannot-see")).toBeHidden();
   await ways.locator("summary").click();
-  await expect(ways.locator("li")).toHaveCount(8);
+  await expect(ways.locator("li")).toHaveCount(11);
+  await expect(page.getByTestId("lock-cannot-see")).toBeVisible();
 });
 
 test("F-473: changing a locked bot's account: the note before saving, then the lock out of date with both commands", async ({
@@ -839,13 +871,17 @@ test("F-473: changing a locked bot's account: the note before saving, then the l
     ),
   ).toBeVisible();
   await save.click();
+  await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Only this account: Out of date. Open." }),
+  ).toBeVisible();
+  await openLock(page);
   await expect(page.getByTestId("stale-note")).toContainText(
     "The lock is out of date. Otto runs on OpenAI · Home first, but the gateway's order for Otto still lists only OpenAI · Work",
   );
   await expect(page.getByTestId("command").first()).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:home",
   );
-  await expect(page.getByRole("heading", { name: "Account", level: 3 })).toBeFocused();
 });
 
 test("F-478: changing to another provider's account asks for one of its models before saving, and the effort follows it", async ({
@@ -947,8 +983,9 @@ test("F-490: a read-only connection shows a bot's settings with every value, and
   await page
     .getByRole("button", { name: /^Account: OpenAI openai:work, Locked\. Open\.$/ })
     .click();
-  await expect(page.getByTestId("locked-note")).toBeVisible();
   await expect(page.getByRole("button", { name: "Change account" })).toHaveCount(0);
+  await openLock(page);
+  await expect(page.getByTestId("locked-note")).toBeVisible();
   await expect(page.getByTestId("admin-bar")).toContainText(
     "Changing Otto's settings needs admin access.",
   );
@@ -1302,7 +1339,8 @@ test("F-490: an order from the gateway's settings is named as that, never as a l
 }) => {
   await openFixture(page, `${SETTINGS_TAB}&lock=configured`, "light");
   await page.getByRole("button", { name: /^Account: OpenAI · Work, Bound\. Open\.$/ }).click();
-  await expect(page.getByTestId("bound-note")).toBeVisible();
+  await expect(page.getByTestId("account-line")).toBeVisible();
+  await openLock(page);
   await expect(page.getByTestId("locked-note")).toHaveCount(0);
   await expect(page.getByTestId("evidence")).toContainText(
     "The gateway's settings order OpenAI's accounts as OpenAI · Work. That order is the gateway's, not Otto's own, so it is not a lock.",
@@ -1319,6 +1357,7 @@ test("F-490: an answer that account status is unavailable is stated as that, wit
   await page
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
+  await openLock(page);
   await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
   await expect(page.getByTestId("evidence-unavailable")).toContainText(
     "The gateway says its account status is unavailable (PREPARED_MODEL_AUTH_UNAVAILABLE), so Clawtrate can't read Otto's order now. Last confirmed locked at 5:28 PM.",
@@ -1331,6 +1370,7 @@ test("F-490: evidence ages: an open page that goes offline, or reconnects, says 
 }) => {
   await openFixture(page, `${SETTINGS_TAB}&lock=locked`, "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await expect(page.getByTestId("evidence")).toContainText("Checked with the gateway at 5:40 PM.");
   await page.clock.setFixedTime(new Date("2026-11-16T17:47:00-05:00"));
   await change(
@@ -3026,6 +3066,7 @@ test("F-592: Unlock is a button with admin: one confirmation, Escape keeps every
 }) => {
   await openFixture(page, LOCKED("&version=2026.11.10"), "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   // No terminal, and no stopped gateway: the steps are gone from this page.
   await expect(page.getByTestId("stopped-steps")).toHaveCount(0);
   await expect(page.locator("details.b-disclosure", { hasText: "Unlock" })).toHaveCount(0);
@@ -3055,7 +3096,9 @@ test("F-592: Unlock is a button with admin: one confirmation, Escape keeps every
     /^Unlocked\. The gateway no longer keeps an order for Otto that names only OpenAI · Work, so Otto follows its other orders\. Checked with the gateway at \d{1,2}:\d{2} [AP]M\.$/,
   );
   await expect(outcome.getByRole("status")).toBeFocused();
-  await expect(page.getByTestId("bound-note")).toBeVisible();
+  await expect(page.getByTestId("lock-does")).toHaveText(
+    "A lock keeps Otto on OpenAI · Work alone: if it fails, the run fails and says why.",
+  );
   await expect(page.getByText("The lock is gone")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Unlock…" })).toHaveCount(0);
 });
@@ -3082,6 +3125,7 @@ test("F-592: the press carries the stamp of the page it was confirmed on", async
     return read;
   });
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await page.getByRole("button", { name: "Unlock…" }).click();
   // On OpenClaw 2026.10.6 locking again takes only the command.
   await expect(page.getByRole("alertdialog")).toContainText(
@@ -3124,6 +3168,7 @@ for (const [end, words, word] of [
   }) => {
     await openFixture(page, LOCKED(`&clear=${end}`), "light");
     await page.getByRole("button", { name: /^Account: / }).click();
+    await openLock(page);
     await page.getByRole("button", { name: "Unlock…" }).click();
     await page.getByRole("button", { name: "Unlock", exact: true }).click();
     const outcome = page.getByTestId("clear-outcome");
@@ -3135,6 +3180,7 @@ for (const [end, words, word] of [
 test("F-592: while the press is under way the page says so and Unlock waits", async ({ page }) => {
   await openFixture(page, LOCKED("&clear=hold"), "light");
   await page.getByRole("button", { name: /^Account: / }).click();
+  await openLock(page);
   await page.getByRole("button", { name: "Unlock…" }).click();
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(page.getByText("Unlocking Otto…")).toBeVisible();
@@ -3188,7 +3234,7 @@ test("F-592: Change account names the button, with admin, where it named the com
   );
   await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
   await expect(page.getByTestId("locked-change-note")).toContainText(
-    "Account then shows the lock command, and Unlock.",
+    "Only this account then shows the lock command, and Unlock.",
   );
 });
 

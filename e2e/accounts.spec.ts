@@ -8,7 +8,7 @@
 //
 // With CLAWTRATE_ACCOUNT_SHOTS=<folder outside the repository>, it also saves
 // screenshots of what it checked there, at 1440 and 390 px in both themes.
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -949,16 +949,33 @@ async function accountPage() {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("tab", { name: "Settings" }).click();
+  // From the lock's own page, back to the Account page.
+  const toAccount = page.getByRole("button", { name: "Back to account" });
+  if (await toAccount.isVisible()) await toAccount.click();
   const back = page.getByRole("button", { name: "Back to settings" });
   if (!(await back.isVisible())) await page.getByRole("button", { name: /^Account: / }).click();
   return page.getByTestId("bot-settings");
 }
 
+/** Second's lock page: the Account page's "Only this account" row (the product desk's design). */
+async function lockPage() {
+  const settings = await accountPage();
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
+  return settings;
+}
+
+/** The order read again, by the lock page's Check now, and back on the Account page. */
+async function recheck(settings: Locator) {
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
+  await settings.getByRole("button", { name: "Check now" }).click();
+  await page.getByRole("button", { name: "Back to account" }).click();
+}
+
 test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, and Unlock clears it on the running gateway", async () => {
   test.setTimeout(480_000);
-  const settings = await accountPage();
-  await expect(settings.getByTestId("bound-note")).toContainText(
-    "Bound. Second runs on Acme · Home.",
+  const settings = await lockPage();
+  await expect(settings.getByTestId("lock-does")).toContainText(
+    "A lock keeps Second on Acme · Home alone",
   );
   // The lock command, for the gateway's owner to run, in the instance's own form; on a gateway
   // that changes orders only while stopped, between the steps that stop and start it.
@@ -973,16 +990,18 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
   const checkNow = settings.getByRole("button", { name: "Check now" });
   await expect(checkNow).toBeEnabled({ timeout: 180_000 });
   await checkNow.click();
-  await expect(settings.getByTestId("locked-note")).toContainText(
-    "Locked. Second's ordinary runs use Acme · Home only",
-    { timeout: 20_000 },
+  await expect(settings.getByTestId("locked-note")).toContainText("Locked.", { timeout: 20_000 });
+  await expect(settings.getByTestId("lock-does")).toContainText(
+    "Second's ordinary runs use Acme · Home alone",
   );
   await expect(settings.getByTestId("evidence")).toContainText("Checked with the gateway at");
   await shots("account-page-locked");
+  await page.getByRole("button", { name: "Back to account" }).click();
   await page.getByRole("button", { name: "Back to settings" }).click();
   await expect(page.getByTestId("account-word")).toHaveText("Locked");
   // Unlock, with admin: one confirmation, then the gateway clears the order while it runs.
   await page.getByRole("button", { name: /^Account: / }).click();
+  await settings.getByRole("button", { name: /^Only this account: / }).click();
   await settings.getByRole("button", { name: "Unlock…" }).click();
   await page
     .getByRole("alertdialog", { name: "Unlock Second?" })
@@ -995,7 +1014,7 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
     "Unlocked. The gateway no longer keeps an order for Second that names only Acme · Home",
     { timeout: 30_000 },
   );
-  await expect(settings.getByTestId("bound-note")).toBeVisible();
+  await expect(settings.getByTestId("lock-does")).toContainText("A lock keeps Second");
   await expect(settings.getByText(/The lock is gone/)).toHaveCount(0);
   await shots("account-page-unlocked");
   // No restart: "Unlocked." comes only from a read on the connection the press was sent on, and
@@ -1006,12 +1025,13 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
 test("F-473: changing a locked bot to another account of its provider shows the lock out of date", async () => {
   test.setTimeout(480_000);
   await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
-  const settings = await accountPage();
+  const settings = await lockPage();
   // Check now is offered once Clawtrate has reconnected.
   const checkNow = settings.getByRole("button", { name: "Check now" });
   await expect(checkNow).toBeEnabled({ timeout: 180_000 });
   await checkNow.click();
   await expect(settings.getByTestId("locked-note")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Back to account" }).click();
   await settings.getByRole("button", { name: "Change account" }).click();
   await settings.getByRole("radio", { name: /^Acme · Work/ }).click();
   await expect(
@@ -1020,6 +1040,9 @@ test("F-473: changing a locked bot to another account of its provider shows the 
     ),
   ).toBeVisible();
   await settings.getByRole("button", { name: "Save" }).click();
+  await settings
+    .getByRole("button", { name: "Only this account: Out of date. Open." })
+    .click({ timeout: 20_000 });
   await expect(settings.getByTestId("stale-note")).toContainText(
     "The lock is out of date. Second runs on Acme · Work first, but the gateway's order for Second still lists only Acme · Home",
     { timeout: 20_000 },
@@ -1052,7 +1075,7 @@ test("F-490: a bot whose model on the gateway lists fallbacks, or lost its accou
     agents: { entries: { second: { model: { fallbacks: ["globex/dev-1"] } } } },
   });
   const settings = await accountPage();
-  await settings.getByRole("button", { name: "Check now" }).click();
+  await recheck(settings);
   const note = settings.getByTestId("fallbacks-note");
   await expect(note).toContainText(
     "Second can move to another model. Its model on the gateway lists fallbacks (globex/dev-1)",
@@ -1067,7 +1090,7 @@ test("F-490: a bot whose model on the gateway lists fallbacks, or lost its accou
   // The account suffix removed on the gateway, where Clawtrate set one: reported as such,
   // not as "Gateway chooses".
   await patchConfig({ agents: { entries: { second: { model: { primary: "acme/dev-1" } } } } });
-  await settings.getByRole("button", { name: "Check now" }).click();
+  await recheck(settings);
   await expect(
     settings.getByText(
       "The gateway's model for Second has no account. It now uses the gateway's choice of Acme account.",
@@ -1090,14 +1113,15 @@ test("F-476 F-490: an order in the gateway's settings is named as that, never as
   try {
     const status = await view("second", "acme");
     expect(status?.profileOrder).toEqual(["acme:work"]);
-    const settings = await accountPage();
+    const settings = await lockPage();
     await settings.getByRole("button", { name: "Check now" }).click();
     await expect(settings.getByTestId("evidence")).toContainText(
       "The gateway's settings order Acme's accounts as Acme · Work. That order is the gateway's, not Second's own, so it is not a lock.",
       { timeout: 20_000 },
     );
     await expect(settings.getByTestId("locked-note")).toHaveCount(0);
-    await expect(settings.getByTestId("bound-note")).toBeVisible();
+    await page.getByRole("button", { name: "Back to account" }).click();
+    await expect(settings.getByTestId("account-line")).toBeVisible();
     await page.getByRole("button", { name: "Back to settings" }).click();
     await expect(page.getByTestId("account-word")).toHaveText("Bound");
   } finally {
@@ -1234,9 +1258,10 @@ test("F-476 F-490: a locked bot whose account answers 401, 402 or 429 fails the 
     await page.keyboard.press("ControlOrMeta+\\");
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Account: / }).click();
+  await page.getByRole("button", { name: /^Only this account: / }).click();
   // Its account has no label: it is named by its provider and its id on the gateway.
-  await expect(page.getByTestId("locked-note")).toContainText(
-    "Locked. Fence's ordinary runs use Acme acme:fence429 only",
+  await expect(page.getByTestId("lock-does")).toContainText(
+    "Fence's ordinary runs use Acme acme:fence429 alone",
     { timeout: 30_000 },
   );
   await toolOrder("unlock", "--agent", bot, "--provider", "acme");
