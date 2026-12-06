@@ -76,19 +76,12 @@
   - text: OpenAI Open a page and enter a code
   - list:
     - listitem:
-      - paragraph: Open OpenAI's sign-in page
-      - link "Open browser":
-        - /url: https://sign-in.example/device
-      - button "Copy the sign-in link"
-      - button "Saving…" [disabled]
-      - paragraph: sign-in.example
+      - text: ✓
+      - paragraph: Opened OpenAI's sign-in page
     - listitem:
-      - paragraph: Enter this code there and approve
-      - group "Code QK4F 7PZD":
-        - code: QK4F-7PZD
-        - button "Copy code"
-  - status: Waiting for OpenAI. The code works for 15 minutes.
+      - text: ✓
+      - paragraph: Entered the code there and approved
+  - status: The gateway is saving the sign-in. It's too late to cancel.
   - paragraph: Keep this open until it finishes. Closing Clawtrate or losing the connection to the gateway ends the sign-in.
-  - paragraph: "Too late to cancel: the gateway is saving the sign-in."
   - status
 - status

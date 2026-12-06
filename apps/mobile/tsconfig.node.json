@@ -29,6 +29,7 @@
     "test/status-line.test.ts",
     "test/send-modes.test.ts",
     "test/search-screen.test.ts",
+    "test/screen-frame.test.ts",
     "test/routines.test.ts",
     "test/bot-profile.test.ts",
     "test/fast-mode.test.ts",

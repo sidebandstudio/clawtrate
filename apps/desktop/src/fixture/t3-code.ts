@@ -9,8 +9,8 @@
 //   unreachable  Connect: the gateway can't start a sign-in at the address; Connect again: the
 //                gateway refuses the write
 //   notcompleted Connect: the return is used, and the proof doesn't pass
-//   elsewhere    Connect, with the gateway on another computer: the address beside it isn't T3
-//                Code; then a typed one connects
+//   elsewhere    with the gateway on another computer: step one shows the address beside it,
+//                where Connect doesn't find T3 Code; then a typed one connects
 //   old          a gateway without the sign-in by link (before OpenClaw 2026.12.1)
 //   readfails    the gateway's settings can't be read
 //   unapplied    Clawtrate's entry, saved and not applied (reload off)
@@ -21,6 +21,7 @@
 import {
   initialT3Code,
   t3Address,
+  t3McpAddress,
   type BridgeCommand,
   type ClawtrateState,
   type T3CodeState,
@@ -33,6 +34,8 @@ import {
 export const FIXTURE_T3_URL = "https://code.example.net/mcp";
 /** The sign-in link Connect opens: a made-up address. */
 export const FIXTURE_T3_LINK = "https://code.example.net/oauth/mcp/authorize?state=fixture";
+/** T3 Code beside a gateway on another computer, as the engine finds it there. */
+export const FIXTURE_T3_AWAY = "https://gateway.example.net/mcp";
 const DAY = 24 * 60 * 60_000;
 const CHECK_MS = 3_000;
 
@@ -67,9 +70,21 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
     set: (next: ClawtrateState) => void,
     deferred: (run: () => void, ms: number) => void,
   ): Promise<unknown> | undefined {
+    // Where a press with nothing typed goes, as the engine chooses it (`t3Planned`).
+    const planned = () =>
+      param === "elsewhere"
+        ? entry === "ours" && signedInAt !== null
+          ? url
+          : FIXTURE_T3_AWAY
+        : entry === "ours"
+          ? url
+          : FIXTURE_T3_URL;
     const t3 = (next: Partial<T3CodeState>) => {
       const state = get();
-      set({ ...state, t3Code: { ...(state.t3Code ?? initialT3Code), view: view(), ...next } });
+      set({
+        ...state,
+        t3Code: { ...(state.t3Code ?? initialT3Code), view: view(), planned: planned(), ...next },
+      });
     };
     const later = <T>(ms: number, value: () => T) =>
       new Promise<T>((resolve, reject) =>
@@ -91,10 +106,11 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
         if (attempt !== mine || !on) return;
         if (asked < 1 || param === "pending") return ask(mine, asked + 1);
         close();
-        if (param === "notcompleted") t3({ waiting: false, ended: "not-completed" });
+        if (param === "notcompleted")
+          t3({ waiting: false, started: false, ended: "not-completed" });
         else {
           signedInAt = now();
-          t3({ waiting: false, ended: null });
+          t3({ waiting: false, started: false, ended: null });
         }
       }, CHECK_MS);
     switch (command.type) {
@@ -107,8 +123,15 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           t3({ readFailed: null });
           return view();
         });
-      case "connectT3Code":
-        return later(300, (): T3StartAnswer => {
+      case "connectT3Code": {
+        // A press while the window is open gets its link again, as the engine's does.
+        if (on && windowAt !== null && get().t3Code?.started)
+          return later(0, (): T3StartAnswer => ({
+            status: "link",
+            link: FIXTURE_T3_LINK,
+            url: url!,
+          }));
+        return later(300, (): T3StartAnswer | null => {
           if (!admin(get())) throw new Error("Connecting T3 Code needs admin access.");
           const checked = t3Address(command.address);
           const refused = (outcome: T3Outcome): T3StartAnswer => ({ status: "stopped", outcome });
@@ -129,22 +152,34 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
             return refused({ status: "changed", view: view() });
           }
           if (param === "elsewhere" && presses === 1) {
-            t3({ ended: "unreachable", tried: "https://gateway.example.net/mcp", away: true });
+            t3({ ended: "unreachable", tried: FIXTURE_T3_AWAY, away: true });
             return { status: "ended" };
           }
           entry = "ours";
-          url = checked.url;
+          url = t3McpAddress(checked.url);
           if (param === "unreachable") {
-            t3({ ended: "unreachable", tried: checked.url });
+            t3({ ended: "unreachable", tried: url });
             return { status: "ended" };
           }
+          // The server goes on for the window, then the gateway starts the sign-in: two steps, so a
+          // test can hold the start after the server is on.
           on = true;
           windowAt = now();
           attempt += 1;
-          ask(attempt, 0);
-          t3({ waiting: true, ended: null, tried: null });
-          return { status: "link", link: FIXTURE_T3_LINK, url: checked.url };
+          t3({ waiting: true, started: false, ended: null, tried: null });
+          return null;
+        }).then((stopped) => {
+          if (stopped) return stopped;
+          if (!on) return { status: "ended" } as const;
+          const mine = attempt;
+          return later(500, (): T3StartAnswer => {
+            if (attempt !== mine || !on) return { status: "ended" };
+            ask(mine, 0);
+            t3({ started: true });
+            return { status: "link", link: FIXTURE_T3_LINK, url: url! };
+          });
         });
+      }
       case "checkT3SignIn":
         return later(0, () => undefined);
       case "endT3SignIn":
@@ -154,7 +189,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           if (entry !== "ours")
             return { status: "refused", reason: entry === "theirs" ? "theirs" : "nothing" };
           close();
-          t3({ waiting: false, ended: null });
+          t3({ waiting: false, started: false, ended: null });
           return { status: "done", view: view() };
         });
       case "disconnectT3Code":
@@ -166,7 +201,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           url = null;
           close();
           signedInAt = null;
-          t3({ waiting: false, ended: null });
+          t3({ waiting: false, started: false, ended: null });
           return { status: "done", view: view() };
         });
       default:

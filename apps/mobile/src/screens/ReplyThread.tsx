@@ -2,7 +2,7 @@
 // its draft mounted, and iOS handles a swipe to dismiss the same way as the close button.
 import { useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { CloseIcon } from "../components/icons.tsx";
@@ -190,38 +190,40 @@ export function ReplyThread({
       animationType={reduce ? "fade" : "slide"}
       onRequestClose={onClose}
     >
-      <SafeAreaView
-        edges={["bottom", "left", "right"]}
+      <ScreenFrame
+        top={false}
         onAccessibilityEscape={onClose}
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", padding: S["space-4"] }}>
+        <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: S["space-4"] }}>
           <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
             Thread
           </Txt>
           <RoundButton label="Close thread" testID="thread-close" onPress={onClose}>
             <CloseIcon color={c.text} />
           </RoundButton>
-        </View>
+        </ClockRow>
         <ScrollView
           testID="reply-thread"
           contentContainerStyle={{ padding: S["space-4"], paddingTop: 0, gap: S["space-3"] }}
         >
-          {parent ? (
-            parents.map((row) => line(row, "thread-parent"))
-          ) : (
-            <>
-              <Txt color="text-muted">This message is no longer in the loaded history.</Txt>
-              {preview?.text && (
-                <Message
-                  testID="thread-preview"
-                  author={redactExcerpt(preview.sender ?? "A message")}
-                  text={shownSource(redactExcerpt(preview.text), redact)}
-                  note="Quoted excerpt"
-                />
-              )}
-            </>
-          )}
+          <ClockRow style={{ gap: S["space-3"] }}>
+            {parent ? (
+              parents.map((row) => line(row, "thread-parent"))
+            ) : (
+              <>
+                <Txt color="text-muted">This message is no longer in the loaded history.</Txt>
+                {preview?.text && (
+                  <Message
+                    testID="thread-preview"
+                    author={redactExcerpt(preview.sender ?? "A message")}
+                    text={shownSource(redactExcerpt(preview.text), redact)}
+                    note="Quoted excerpt"
+                  />
+                )}
+              </>
+            )}
+          </ClockRow>
           <Txt accessibilityRole="header" weight="strong" color="text-muted">
             {replyCount(thread?.count ?? 0)}
           </Txt>
@@ -258,7 +260,7 @@ export function ReplyThread({
             />
           </View>
         )}
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

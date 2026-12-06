@@ -1,7 +1,7 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { botActionWords, BOT_ACTION_WORDS, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -58,27 +58,30 @@ export function BotOrderEditor({
     onDone(changes);
   };
   return (
-    <SafeAreaView
+    <ScreenFrame
       testID="order-editor"
       onAccessibilityEscape={onCancel}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          padding: S["space-2"],
-        }}
-      >
-        <Button label="Cancel" variant="quiet" onPress={onCancel} />
-        <Txt accessibilityRole="header" weight="strong" size={TOUCH.bodyText}>
-          Edit order
-        </Txt>
-        <Button testID="order-done" label="Done" variant="primary" onPress={done} />
-      </View>
+      <ScreenScrollHeader bodyID="order-body">
+        <ClockRow
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            padding: S["space-2"],
+          }}
+        >
+          <Button label="Cancel" variant="quiet" onPress={onCancel} />
+          <Txt accessibilityRole="header" weight="strong" size={TOUCH.bodyText}>
+            Edit order
+          </Txt>
+          <Button testID="order-done" label="Done" variant="primary" onPress={done} />
+        </ClockRow>
+      </ScreenScrollHeader>
       <ScrollView
+        testID="order-body"
         scrollEnabled={drag === null}
         contentContainerStyle={{ padding: S["space-3"], gap: S["space-4"] }}
       >
@@ -201,6 +204,6 @@ export function BotOrderEditor({
           </View>
         ))}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
