@@ -49,14 +49,12 @@ const REFUSED: Record<Exclude<RemovalRefusal, "busy">, string> = {
 
 const FAILED: Record<RemovalFailure, string> = {
   uninstall: "OpenClaw's uninstall didn't finish.",
-  logs: "OpenClaw's uninstall couldn't delete the gateway's logs folder, twice.",
   service: "The gateway's service is still there after OpenClaw's uninstall.",
   program: "Clawtrate couldn't remove the program folder.",
   profile: "Clawtrate couldn't delete the .openclaw-clawtrate folder.",
   record: "Clawtrate couldn't update its record of the setup.",
   aside:
     "Where Clawtrate sets the program aside to delete it, there is a folder it can't prove is the program. Clawtrate left it alone.",
-  data: "OpenClaw's program is already removed, so its uninstall can't delete the gateway's settings, bots and conversations.",
   restore:
     "Clawtrate couldn't put the .openclaw-clawtrate folder back. It is in your home folder, under a name that starts with .openclaw-clawtrate-removing.",
   unconfirmed: "Clawtrate couldn't confirm the .openclaw-clawtrate folder is back in place.",
@@ -339,8 +337,6 @@ function RemovalSheet({
     );
   } else {
     const failed = removal.phase === "failed";
-    // Without the program, finishing is all that is left: the data stays unless the person moves it.
-    const finish = removal.failure === "data";
     title = failed ? "OpenClaw wasn't fully removed" : "OpenClaw was removed";
     body = (
       <>
@@ -374,11 +370,6 @@ function RemovalSheet({
               folder to the Trash.
             </p>
           )}
-        {finish && (
-          <p className="b-hint" data-testid="remove-openclaw-data">
-            To delete them, move the .openclaw-clawtrate folder in your home folder to the Trash.
-          </p>
-        )}
       </>
     );
     actions = failed ? (
@@ -391,9 +382,9 @@ function RemovalSheet({
           className="button"
           data-variant="primary"
           data-b-focus=""
-          onClick={() => send(finish || removal.keepData)}
+          onClick={() => send(removal.keepData)}
         >
-          {finish ? "Finish removing" : "Try again"}
+          Try again
         </button>
       </>
     ) : (

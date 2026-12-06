@@ -378,25 +378,15 @@ export type RemovalRefusal =
   "record" | "program" | "profile" | "service" | "unreadable" | "busy" | "lock" | "replaced";
 
 /**
- * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log
- * folder (`logs`); the service was still there after it; the program folder or Clawtrate's
- * record couldn't be removed; a folder that isn't the program is where the program is set
- * aside (`aside`), and is left alone; the profile's folder couldn't be deleted (`profile`); it
- * was to be deleted and is there, with the program already gone, so OpenClaw's uninstall can't
- * run first (`data`); or, kept, it couldn't be put back from where an earlier removal set it aside
- * (`restore`), or where it would be set aside couldn't be read (`unconfirmed`).
+ * Why a removal stopped part way: OpenClaw's uninstall of the service failed; the service was
+ * still there after it; the program folder or Clawtrate's record couldn't be removed; a folder
+ * that isn't the program is where the program is set aside (`aside`), and is left alone; the
+ * profile's folder couldn't be deleted (`profile`); or, kept, it couldn't be put back from where
+ * an earlier removal set it aside (`restore`), or isn't confirmed back in its place
+ * (`unconfirmed`).
  */
 export type RemovalFailure =
-  | "uninstall"
-  | "logs"
-  | "service"
-  | "program"
-  | "record"
-  | "aside"
-  | "profile"
-  | "data"
-  | "restore"
-  | "unconfirmed";
+  "uninstall" | "service" | "program" | "record" | "aside" | "profile" | "restore" | "unconfirmed";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {

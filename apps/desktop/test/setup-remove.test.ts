@@ -1,10 +1,10 @@
 // F-514: removing the OpenClaw that Clawtrate set up (docs/design/setup.md §11), against the
 // install's stand-ins only (fixtures/install-stand-in.ts): a stand-in `openclaw` whose uninstall
-// plays OpenClaw's, including its logs-folder race, a stand-in service manager, and every folder
-// under a temporary home. The real removal runs only on hosted runners
-// (.github/workflows/setup-install.yml).
+// of the service plays OpenClaw's, a stand-in service manager, and every folder under a temporary
+// home. The real removal runs only on hosted runners (.github/workflows/setup-install.yml).
 
 import { ClawtrateClient, type SetupRemoval } from "@clawtrate/core";
+import { spawn } from "node:child_process";
 import {
   existsSync,
   linkSync,
@@ -23,9 +23,10 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeGateway, memoryStorage, testHost } from "../../../packages/core/test/fake-gateway.ts";
-import { takeLock } from "../src/setup/attempt-lock.ts";
+import { takeLock, testLock } from "../src/setup/attempt-lock.ts";
 import {
   messageBoxOptions,
+  OPERATION_LIFETIME_MS,
   removalConfirmation,
   SetupController,
   type Confirmation,
@@ -163,8 +164,9 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     const { outcome, steps } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", refusal: null, failure: null });
     expect(steps).toEqual([1, 2, 3]);
+    // OpenClaw's uninstall removes the service only: Clawtrate deletes the folders it proved.
     expect(uninstalls(stand)).toEqual([
-      "openclaw --profile clawtrate uninstall --service --state --yes --non-interactive",
+      "openclaw --profile clawtrate uninstall --service --yes --non-interactive",
     ]);
     expect(outcome.report).toEqual([
       { item: "service", state: "removed" },
@@ -188,7 +190,6 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "AGENTS.md"), "a bot's notes");
     }
-    writeFileSync(join(stand.home, "stand-in-workspaces"), `${inside}\n${shared}\n`);
     const before = inventory(shared);
     const { outcome } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", failure: null });
@@ -394,36 +395,29 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect((await remove(stand)).outcome.refusal).toBe("record");
   });
 
-  it("F-514: OpenClaw's logs-folder race is run once more and, when it comes again, reported with what is left", async () => {
-    const once = await installed();
-    writeFileSync(join(once.home, "stand-in-uninstall"), "logs-once");
-    const retried = (await remove(once)).outcome;
-    expect(retried).toMatchObject({ phase: "done", failure: null });
-    expect(uninstalls(once)).toHaveLength(2);
-    expect(existsSync(once.place.stateDir)).toBe(false);
-
-    const twice = await installed();
-    writeFileSync(join(twice.home, "stand-in-uninstall"), "logs-always");
-    const { outcome, steps } = await remove(twice);
-    expect(outcome).toMatchObject({ phase: "failed", failure: "logs", refusal: null });
+  it("F-514: a failed uninstall is reported with what is left, and nothing of the profile or program goes", async () => {
+    const stand = await installed();
+    writeFileSync(join(stand.home, "stand-in-uninstall"), "fails");
+    const kept = inventory(stand.place.stateDir);
+    const { outcome, steps } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "uninstall", refusal: null });
     expect(steps).toEqual([1]);
-    expect(uninstalls(twice)).toHaveLength(2);
-    // Never said removed while the profile's folder is there; the program stays for the next try.
+    expect(uninstalls(stand)).toHaveLength(1);
     expect(states(outcome)).toEqual({
-      service: "removed",
-      "service-file": "trash",
+      service: "left",
       profile: "left",
       program: "left",
       record: "left",
     });
+    expect(inventory(stand.place.stateDir)).toBe(kept);
   });
 
   it("F-514: a removal stopped part way is finished by the next press", async () => {
     const stand = await installed();
-    writeFileSync(join(stand.home, "stand-in-uninstall"), "logs-always");
-    expect((await remove(stand)).outcome.failure).toBe("logs");
-    // The race took the profile's owner file: the record's identity proves the folder instead.
-    expect(existsSync(layout(stand.place, stand.pins).owner)).toBe(false);
+    writeFileSync(join(stand.home, "stand-in-uninstall"), "fails");
+    expect((await remove(stand)).outcome.failure).toBe("uninstall");
+    // The profile is proved by the identity the record kept: its owner file doesn't count.
+    unlinkSync(layout(stand.place, stand.pins).owner);
     expect(json(stand.place.recordFile).stage).toBe("removing");
     // The profile's folder is named as left only while it is the one the record names.
     expect(await installer(stand).installed()).toEqual({
@@ -444,7 +438,7 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(readdirSync(stand.appData)).toEqual([]);
   });
 
-  it("F-514: a removal with Keep stopped after the program went, taken up without Keep, keeps its record and says the data can't be deleted", async () => {
+  it("F-514: a removal with Keep stopped after the program went, taken up without Keep, deletes the profile it proves and never touches a program folder", async () => {
     const stand = await installed();
     await expect(
       installer(stand).remove(recordId(stand), true, (step) => {
@@ -454,24 +448,90 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     ).rejects.toThrow("stopped");
     expect(existsSync(stand.place.programDir)).toBe(false);
     expect(json(stand.place.recordFile).stage).toBe("removing");
-    const left = inventory(stand.place.stateDir);
-
-    const { outcome } = await remove(stand, false);
-    expect(outcome).toMatchObject({ phase: "failed", failure: "data" });
-    expect(states(outcome)).toMatchObject({ profile: "left", program: "removed", record: "left" });
-    expect(inventory(stand.place.stateDir)).toBe(left);
-    expect(json(stand.place.recordFile).stage).toBe("removing");
     expect(await installer(stand).installed()).toMatchObject({
       unfinished: true,
       profileLeft: true,
     });
 
-    // Finishing without deleting them leaves the folder as it is, and never says it was kept whole.
-    const finished = (await remove(stand, true)).outcome;
-    expect(finished).toMatchObject({ phase: "done", failure: null });
-    expect(states(finished).profile).toBe("left");
-    expect(inventory(stand.place.stateDir)).toBe(left);
+    // Neither the program nor its set-aside place is there: nothing of the program is deleted.
+    const deleted: string[] = [];
+    between.rm = (path) => void deleted.push(path);
+    const { outcome } = await remove(stand, false);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(states(outcome)).toMatchObject({ profile: "removed", program: "removed" });
+    expect(deleted.filter((path) => path.includes(".openclaw-uninstalling-"))).toEqual([]);
+    expect(existsSync(stand.place.stateDir)).toBe(false);
     expect(existsSync(stand.place.recordFile)).toBe(false);
+  });
+
+  it("F-514: a kept profile that isn't back in its place keeps the record, its set-aside folder gone before Keep or while it goes back", async () => {
+    const stand = await installed();
+    const notes = workspace(stand);
+    await stopSetAside(stand);
+    const aside = join(stand.home, `.openclaw-clawtrate-removing-${recordId(stand)}`);
+    const elsewhere = join(stand.home, "moved-elsewhere");
+    renameSync(aside, elsewhere);
+    const missing = (await remove(stand, true)).outcome;
+    expect(missing).toMatchObject({ phase: "failed", failure: "unconfirmed" });
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    // Proved set aside, then moved away just before it goes back.
+    renameSync(elsewhere, aside);
+    between.rename = (from) => {
+      if (from === aside) renameSync(aside, elsewhere);
+    };
+    const moved = (await remove(stand, true)).outcome;
+    between.rename = null;
+    expect(moved).toMatchObject({ phase: "failed", failure: "unconfirmed" });
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    renameSync(elsewhere, aside);
+    const { outcome } = await remove(stand, true);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
+  });
+
+  it("F-514: a folder put in the profile's place after it was proved, before OpenClaw's uninstall runs, is never deleted", async () => {
+    const stand = await installed();
+    const { outcome } = await remove(stand, false, {
+      beforeWrite: (path, at) => {
+        if (at === "write" && path.includes(".removing.")) replace(stand);
+      },
+    });
+    expect(uninstalls(stand)).toHaveLength(1);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "profile" });
+    expect(readFileSync(join(stand.place.stateDir, "keep-me"), "utf8")).toBe("someone's\n");
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
+  it("F-514: on Try again, and when a removal that stopped with the profile set aside is taken up, a folder in the profile's place is never deleted", async () => {
+    const retried = await installed();
+    writeFileSync(join(retried.home, "stand-in-uninstall"), "fails");
+    expect((await remove(retried)).outcome.failure).toBe("uninstall");
+    unlinkSync(join(retried.home, "stand-in-uninstall"));
+    // Swapped once Try again has proved the profile under the lock, before the uninstall runs.
+    let looks = 0;
+    between.lstat = (path) => {
+      if (path === retried.place.stateDir && (looks += 1) === 2) replace(retried);
+    };
+    const again = (await remove(retried)).outcome;
+    between.lstat = null;
+    expect(looks).toBeGreaterThan(2);
+    expect(again).toMatchObject({ phase: "failed", failure: "profile" });
+    expect(readFileSync(join(retried.place.stateDir, "keep-me"), "utf8")).toBe("someone's\n");
+    expect(json(retried.place.recordFile).stage).toBe("removing");
+
+    const resumed = await installed();
+    workspace(resumed);
+    await stopSetAside(resumed);
+    const aside = join(resumed.home, `.openclaw-clawtrate-removing-${recordId(resumed)}`);
+    renameSync(aside, join(resumed.home, "moved-away"));
+    mkdirSync(aside);
+    writeFileSync(join(aside, "keep-me"), "someone's\n");
+    const { outcome } = await remove(resumed);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "profile" });
+    expect(readFileSync(join(aside, "keep-me"), "utf8")).toBe("someone's\n");
+    expect(json(resumed.place.recordFile).stage).toBe("removing");
   });
 
   it("F-514: without the install's lock nothing is removed: a held lock is busy, and one that can't be taken says so", async () => {
@@ -622,6 +682,58 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
   });
 });
 
+/** Where a lock can be taken: macOS, or Linux with util-linux `flock`. */
+const lockable =
+  process.platform === "darwin" || (process.platform === "linux" && existsSync("/usr/bin/flock"));
+
+async function until(check: () => boolean | Promise<boolean>, ms: number) {
+  for (const end = Date.now() + ms; !(await check());) {
+    if (Date.now() > end) throw new Error(`not so after ${ms} ms`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
+
+describe.skipIf(!lockable)("F-514: a removal whose app ended abruptly", () => {
+  it("F-514: while the uninstall it started still runs, another app's removal is busy and starts nothing, and goes ahead once it has ended", async () => {
+    const stand = await installed();
+    writeFileSync(join(stand.home, "stand-in-uninstall"), "waits");
+    const app = spawn(
+      process.execPath,
+      [
+        join(import.meta.dirname, "fixtures", "remove-in-another-app.ts"),
+        JSON.stringify({
+          place: stand.place,
+          pins: stand.pins,
+          id: recordId(stand),
+          accountHome: homedir(),
+        }),
+      ],
+      { stdio: "ignore" },
+    );
+    const ended = new Promise((done) => app.once("exit", done));
+    try {
+      await until(() => existsSync(join(stand.home, "stand-in-uninstall-running")), 20_000);
+      app.kill("SIGKILL");
+      await ended;
+      // Its whole hold on the attempt's lock went with it.
+      const lock = join(dirname(stand.place.recordFile), "openclaw-install.lock");
+      await until(async () => (await testLock(lock, process.platform)) === "free", 5_000);
+      const busy = await remove(stand);
+      expect(busy.outcome).toMatchObject({ phase: "refused", refusal: "busy" });
+      expect(uninstalls(stand)).toHaveLength(1);
+      expect(existsSync(stand.place.stateDir)).toBe(true);
+    } finally {
+      writeFileSync(join(stand.home, "stand-in-uninstall-go"), "");
+    }
+    const inner = join(dirname(stand.place.recordFile), "openclaw-install-inner.lock");
+    await until(async () => (await testLock(inner, process.platform)) === "free", 10_000);
+    // Its output went nowhere once its app ended, so it may not have finished: the next one runs.
+    const { outcome } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(readdirSync(stand.appData)).toEqual([]);
+  }, 60_000);
+});
+
 describe("F-514: the host's removal, as the page sees it", () => {
   /** A controller over a stand-in installer whose removal waits for `finish`; its dialog says `answer`. */
   function controller(
@@ -736,6 +848,39 @@ describe("F-514: the host's removal, as the page sees it", () => {
       report: [{ item: "gateway", state: "left" }],
       forget: "ws://127.0.0.1:41234",
     });
+  });
+
+  it("F-514: the quit waits until the removed gateway is forgotten and the report is published", async () => {
+    let forget: () => void = () => {};
+    const { setup, finish } = controller(true, {
+      client: selected("ws://127.0.0.1:41234", () => new Promise<void>((done) => (forget = done))),
+    });
+    const removing = setup.remove(false);
+    await tick();
+    finish({ phase: "done", refusal: null, failure: null, report: [], port: 41234 });
+    await tick();
+    let quit = false;
+    const closing = setup.close().then(() => void (quit = true));
+    await tick();
+    expect(quit).toBe(false);
+    forget();
+    await closing;
+    expect(setup.current.removal).toMatchObject({ phase: "done", report: [] });
+    await removing;
+  });
+
+  it("F-514: a yes given after the consent's two minutes starts nothing, and the sheet still asks", async () => {
+    let now = 0;
+    const { setup, seen, removals } = controller(true, {
+      now: () => now,
+      confirm: async () => {
+        now += OPERATION_LIFETIME_MS + 1;
+        return true;
+      },
+    });
+    await setup.remove(false);
+    expect(removals).toEqual([]);
+    expect(seen).toEqual([]);
   });
 
   it("F-514: nothing is removed until the host's own dialog says yes, and it names what goes and the data's fate", async () => {

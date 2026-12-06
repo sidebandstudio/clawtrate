@@ -1073,6 +1073,7 @@ export class SetupController implements SetupHost {
     this.confirmingRemoval = true;
     const installer = make();
     const id = await installer.installedId().catch(() => null);
+    const at = this.now();
     const yes = id !== null && (await confirm(removalConfirmation(keepData)).catch(() => false));
     this.confirmingRemoval = false;
     if (id === null) {
@@ -1080,14 +1081,30 @@ export class SetupController implements SetupHost {
       this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "record" } });
       return;
     }
-    if (!yes || this.closed) {
+    // An answer past the consent's two minutes counts for nothing, as a Cancel would.
+    if (!yes || this.closed || this.now() - at > OPERATION_LIFETIME_MS) {
+      if (yes) this.log("the removal's confirmation expired");
       // Nothing was removed: the page's sheet still asks.
       this.busy = false;
       return;
     }
     this.publish({ ...this.state, removal: base });
-    const operation = installer
-      .remove(id, keepData, (step) => this.publish({ ...this.state, removal: { ...base, step } }))
+    // The quit waits for all of it, the removed gateway forgotten and the report published.
+    const operation = this.removeAndReport(installer, id, base);
+    this.operation = operation;
+    try {
+      await operation;
+    } finally {
+      this.busy = false;
+      this.operation = null;
+    }
+  }
+
+  private async removeAndReport(installer: Installer, id: string, base: SetupRemoval) {
+    const outcome = await installer
+      .remove(id, base.keepData, (step) =>
+        this.publish({ ...this.state, removal: { ...base, step } }),
+      )
       .catch((error: unknown): RemovalOutcome => {
         const refused = error instanceof Error && error.name === "InstallRefusedError";
         this.log(refused ? (error as Error).message : "removing OpenClaw stopped");
@@ -1095,14 +1112,6 @@ export class SetupController implements SetupHost {
           ? { phase: "refused", refusal: "unreadable", failure: null, report: [], port: null }
           : { phase: "failed", refusal: null, failure: "uninstall", report: [], port: null };
       });
-    this.operation = operation.then(() => {});
-    let outcome: RemovalOutcome;
-    try {
-      outcome = await operation;
-    } finally {
-      this.busy = false;
-      this.operation = null;
-    }
     const { port, ...ended } = outcome;
     this.log(`removing OpenClaw ${outcome.phase}${outcome.refusal ? `: ${outcome.refusal}` : ""}`);
     // Forgotten before the report shows, so Done knows whether a gateway is left to look past.

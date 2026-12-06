@@ -31,11 +31,6 @@ export type InstallRequest = {
   maxBytes: number;
   /** Each whole line of standard output as it arrives; `"stop"` ends the program. */
   onLine?: (line: string) => "stop" | void;
-  /**
-   * Standard error's lines go into `stdout` too, under the same limit: for a step whose failure
-   * lines are read in memory (OpenClaw's uninstall). Otherwise standard error is dropped.
-   */
-  withStderr?: boolean;
 };
 
 export type InstallResult = {
@@ -387,7 +382,6 @@ export class InstallRunner {
       const kept: string[] = [];
       let size = 0;
       let partial = "";
-      let errPartial = "";
       let timedOut = false;
       let tooLarge = false;
       let stopped = false;
@@ -413,9 +407,7 @@ export class InstallRunner {
         settled = true;
         clearTimeout(timer);
         if (partial) line(partial);
-        if (errPartial) line(errPartial);
         partial = "";
-        errPartial = "";
         child.stdout?.destroy();
         child.stderr?.destroy();
         // Resolved only once nothing of the group is left.
@@ -458,30 +450,22 @@ export class InstallRunner {
         timedOut = true;
         void end().then(stopFailed);
       }, request.timeoutMs);
-      /** Takes a chunk of one stream; resolves the stream's unfinished last line. */
-      const take = (rest: string, chunk: string): string => {
+      child.stdout!.setEncoding("utf8");
+      child.stdout!.on("data", (chunk: string) => {
         size += Buffer.byteLength(chunk);
         if (size > request.maxBytes) {
           if (!tooLarge) {
             tooLarge = true;
             void end().then(stopFailed);
           }
-          return rest;
+          return;
         }
-        const lines = (rest + chunk).split("\n");
-        const last = lines.pop() ?? "";
+        const lines = (partial + chunk).split("\n");
+        partial = lines.pop() ?? "";
         for (const text of lines) line(text.replace(/\r$/, ""));
-        return last;
-      };
-      child.stdout!.setEncoding("utf8");
-      child.stdout!.on("data", (chunk: string) => {
-        partial = take(partial, chunk);
       });
-      // Read and dropped unless the step asked for it: a program's own messages are never kept or shown.
-      child.stderr!.setEncoding("utf8");
-      child.stderr!.on("data", (chunk: string) => {
-        if (request.withStderr) errPartial = take(errPartial, chunk);
-      });
+      // Read and dropped: a program's own messages are never kept or shown.
+      child.stderr!.on("data", () => {});
       child.once("error", () => {
         exited = true;
         markExited();

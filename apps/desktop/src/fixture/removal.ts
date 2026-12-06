@@ -1,13 +1,13 @@
 // Removing the OpenClaw Clawtrate set up, in the fixture mode (F-514, `?removal=`): Settings ›
 // Gateway offers it, and the host's removal plays its steps. `ok` removes it; `refused` refuses on
-// the gateway's folder; `lock` refuses without the install's lock; `logs` stops at OpenClaw's logs
-// folder, and Try again finishes it; `unfinished` is an earlier removal that stopped part way after
-// the program went, so a press without Keep can't delete the data, and Finish removing finishes;
-// `profile` can't delete the profile's folder without Keep; `gateway` removes it but can't forget
-// the gateway, and the report's Forget does; `restore` is an earlier removal that stopped with the
-// profile's folder set aside, which Keep can't put back until Try again; `unconfirmed` keeps the
-// profile's folder but can't read where a removal would have set it aside; `unchecked` is an
-// earlier removal that set the profile's folder aside, where Keep can't read it, so no look finds it.
+// the gateway's folder; `lock` refuses without the install's lock; `uninstall` stops where
+// OpenClaw's uninstall failed, and Try again finishes it; `unfinished` is an earlier removal that
+// stopped part way after the program went; `profile` can't delete the profile's folder without
+// Keep; `gateway` removes it but can't forget the gateway, and the report's Forget does; `restore`
+// is an earlier removal that stopped with the profile's folder set aside, which Keep can't put back
+// until Try again; `unconfirmed` keeps the profile's folder but can't confirm it is in its place;
+// `unchecked` is an earlier removal that set the profile's folder aside, where Keep can't read it,
+// so no look finds it.
 // Every value is made up.
 
 import {
@@ -23,7 +23,7 @@ const PARAMS = [
   "ok",
   "refused",
   "lock",
-  "logs",
+  "uninstall",
   "unfinished",
   "profile",
   "gateway",
@@ -124,31 +124,14 @@ export function removalFixture(
         );
         return true;
       }
-      if (param === "unfinished" && !keepData) {
-        later(300, () =>
-          publish({
-            ...at(1),
-            phase: "failed",
-            failure: "data",
-            report: [
-              { item: "service", state: "removed" },
-              { item: "profile", state: "left" },
-              { item: "program", state: "removed" },
-              { item: "record", state: "left" },
-            ],
-          }),
-        );
-        return true;
-      }
-      if (param === "logs" && presses === 1) {
+      if (param === "uninstall" && presses === 1) {
         later(600, () =>
           publish({
             ...at(1),
             phase: "failed",
-            failure: "logs",
+            failure: "uninstall",
             report: [
-              { item: "service", state: "removed" },
-              { item: "service-file", state: "trash" },
+              { item: "service", state: "left" },
               { item: "profile", state: "left" },
               { item: "program", state: "left" },
               { item: "record", state: "left" },

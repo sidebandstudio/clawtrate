@@ -449,9 +449,9 @@ const trashEntries = () => {
   }
 };
 const trashBefore = trashEntries();
-// Clawtrate's own removal, as Settings starts it: ownership proved, OpenClaw's uninstall for the
-// profile against the running gateway (its logs-folder race retried once), then the program folder
-// and the record. Only the removal's fixed words go into the artifact.
+// Clawtrate's own removal, as Settings starts it: ownership proved, OpenClaw's uninstall of the
+// profile's service against the running gateway, then the profile and program folders, which
+// Clawtrate deletes itself, and the record. Only the removal's fixed words go into the artifact.
 await setup.remove(false);
 const removal = setup.current.removal;
 say(`removal: ${JSON.stringify(removal)}`);

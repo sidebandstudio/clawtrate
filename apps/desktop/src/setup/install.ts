@@ -80,8 +80,8 @@ import {
   takeLock,
   testLock,
   type HeldLock,
+  type LockState,
 } from "./attempt-lock.ts";
-import { onlyLogsNotEmpty } from "./uninstall-output.ts";
 
 /**
  * On Linux, a user service is reached through the session's bus: only these two, each of the
@@ -587,22 +587,12 @@ export const QUIET_DISCOVERY_ARGS = [
 ];
 
 /**
- * OpenClaw's own uninstall for the profile (research §6.8): its service always, and its state
- * unless it is kept. Never another profile, and never `--workspace`, which deletes every workspace
- * the profile's settings name, wherever it is (`cleanup-utils` in 2026.10.6 and 2026.11.13).
- * `--state` keeps every workspace; the removal then deletes the profile's folder, with the ones
- * inside it (`removeProfile`).
+ * OpenClaw's own uninstall for the profile (research §6.8): its service only. `--state` and
+ * `--workspace` delete folders by paths the CLI resolves after Clawtrate proved them, and
+ * `--workspace` every workspace the profile's settings name, wherever it is, so the removal
+ * deletes the profile's folder itself, by the identity it recorded (`deleteRecorded`).
  */
-export function uninstallArgs(keepData: boolean): string[] {
-  return [
-    ...PROFILE_ARGS,
-    "uninstall",
-    "--service",
-    ...(keepData ? [] : ["--state"]),
-    "--yes",
-    "--non-interactive",
-  ];
-}
+const UNINSTALL_ARGS = [...PROFILE_ARGS, "uninstall", "--service", "--yes", "--non-interactive"];
 
 /** The profile's service, installed on its own, never replacing one (no `--force`). */
 export function serviceInstallArgs(port: number): string[] {
@@ -693,8 +683,7 @@ export function commands(
       ],
     },
     { program: at.openclaw, args: [...PROFILE_ARGS, "gateway", "status", "--json"] },
-    { program: at.openclaw, args: uninstallArgs(true) },
-    { program: at.openclaw, args: uninstallArgs(false) },
+    { program: at.openclaw, args: UNINSTALL_ARGS },
   ];
   if (port !== null) {
     list.push({ program: at.openclaw, args: onboardArgs(port) });
@@ -1198,6 +1187,16 @@ const removalIdentity = (stat: Stats) =>
 const isRecorded = (stat: Stats, recorded: string | null | undefined) =>
   !!recorded && removalIdentity(stat) === recorded;
 
+/** A path's own entry, null where there is none, or `unreadable` where that can't be told. */
+const look = (path: string) =>
+  lstat(path).catch((error: unknown) =>
+    errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
+  );
+
+/** Whether a look found the folder a removal recorded. */
+const isRecordedFolder = (stat: Stats | null | "unreadable", recorded: string | null) =>
+  typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+
 type PendingInstall = {
   id: string;
   /** The OpenClaw version its records name. */
@@ -1447,11 +1446,15 @@ export class Installer {
     const id = this.stepId(request);
     const started = Date.now();
     // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
-    // A look's own checks (`recovery`) take no lock either: a look makes nothing.
+    // A look's own checks (`recovery`) take no lock either: a look makes nothing. A command run
+    // while this run holds the lock whole can outlive that hold if the app ends abruptly, so its
+    // keeper holds a lock of its own that a later app process tries too (`lockHeld`).
     const lock =
-      !watch || this.holding > 0 || this.reading || !(await this.onLocalDisk())
+      !watch || this.reading || !(await this.onLocalDisk())
         ? undefined
-        : this.lockFile;
+        : this.holding > 0
+          ? this.innerLockFile
+          : this.lockFile;
     return this.options
       .run(
         request,
@@ -1464,7 +1467,6 @@ export class Installer {
           );
           if (!known) throw new Error("refusing a command the install doesn't run");
         },
-        // While this run holds the lock whole, its own command runs under that hold.
         lock,
         // A command of the attempt whose keeper didn't start: the record stops saying its
         // commands hold the lock straight away, while it runs, so a later app process (this one
@@ -1710,6 +1712,20 @@ export class Installer {
     return join(dirname(this.options.place.recordFile), "openclaw-install.lock");
   }
 
+  /** Held by the keeper of a command run while the attempt's lock is held whole (`exec`). */
+  private get innerLockFile(): string {
+    return join(dirname(this.options.place.recordFile), "openclaw-install-inner.lock");
+  }
+
+  /** Both locks tried without keeping them: held while either is, and unknown while either is. */
+  private async testLocks(): Promise<LockState> {
+    const states = [
+      await testLock(this.lockFile, this.lockPlatform),
+      await testLock(this.innerLockFile, this.lockPlatform),
+    ];
+    return states.includes("held") ? "held" : states.includes("unknown") ? "unknown" : "free";
+  }
+
   private get lockPlatform(): NodeJS.Platform {
     return this.options.lockPlatform ?? process.platform;
   }
@@ -1747,11 +1763,11 @@ export class Installer {
     // its own have; without it, a held lock is tried again, bounded, before it counts.
     const known = this.options.keepersLetGo;
     if (known) await this.ownKeepersLetGo();
-    let state = await testLock(this.lockFile, this.lockPlatform);
+    let state = await this.testLocks();
     const until = Date.now() + KEEPER_LET_GO_MS;
     while (!known && state === "held" && Date.now() < until) {
       await new Promise((done) => setTimeout(done, 50));
-      state = await testLock(this.lockFile, this.lockPlatform);
+      state = await this.testLocks();
     }
     if (state === "held") return true;
     // A lock that can't be tried (Linux without `flock`) tells nothing either.
@@ -1833,6 +1849,9 @@ export class Installer {
           } catch {
             // left for the next clean-up
           }
+          // Only a command run under a whole hold takes it, and none of this one's still runs.
+          if ((await testLock(this.innerLockFile, this.lockPlatform)) === "free")
+            await unlink(this.innerLockFile).catch(() => {});
         }
         await lock.release();
       }
@@ -3136,9 +3155,9 @@ export class Installer {
   /**
    * Removes the OpenClaw install `id` (§11, F-514), the one the person confirmed, holding the
    * attempt's lock, or nothing when the lock can't be taken: proves it is still Clawtrate's own,
-   * records that a removal began, runs OpenClaw's uninstall for the profile (its one logs-folder
-   * failure retried once), removes the program folder, then Clawtrate's record. A removal that
-   * stopped part way is taken up by the next. Resolves what is left, item by item.
+   * records that a removal began, runs OpenClaw's uninstall of the profile's service, deletes the
+   * profile's folder unless it is kept, removes the program folder, then Clawtrate's record. A
+   * removal that stopped part way is taken up by the next. Resolves what is left, item by item.
    */
   async remove(
     id: string,
@@ -3197,58 +3216,43 @@ export class Installer {
     if (!failure) {
       progress(1);
       // Without the program folder there is no uninstall to run; the service is gone by then.
-      if (owned.dir && (owned.service || (!keepData && owned.profile))) {
-        for (let tries = 1; ; tries += 1) {
-          const ran = await this.exec(
-            {
-              program: this.at.openclaw,
-              args: uninstallArgs(keepData),
-              env: this.env(),
-              cwd: place.home,
-              timeoutMs: 3 * 60_000,
-              maxBytes: 1024 * 1024,
-              withStderr: true,
-            },
-            port,
-          );
-          trashed ||= /^\s*Moved LaunchAgent to Trash: /m.test(ran.stdout);
-          if (ok(ran)) break;
-          const ended = !ran.timedOut && !ran.tooLarge && !ran.failed && !ran.lingering;
-          if (
-            tries === 1 &&
-            ended &&
-            ran.exitCode === 1 &&
-            onlyLogsNotEmpty(ran.stdout, place.stateDir, INSTALL_PROFILE)
-          ) {
-            this.log(
-              "the uninstall failed only on the profile's logs folder: running it once more",
-            );
-            continue;
-          }
+      if (owned.dir && owned.service) {
+        const ran = await this.exec(
+          {
+            program: this.at.openclaw,
+            args: UNINSTALL_ARGS,
+            env: this.env(),
+            cwd: place.home,
+            timeoutMs: 3 * 60_000,
+            maxBytes: 1024 * 1024,
+          },
+          port,
+        );
+        trashed = /^\s*Moved LaunchAgent to Trash: /m.test(ran.stdout);
+        if (!ok(ran)) {
           this.log(`the uninstall failed: exit=${ran.exitCode} timedOut=${ran.timedOut}`);
-          failure =
-            tries > 1 &&
-            ran.stdout.includes(
-              `ENOTEMPTY: directory not empty, rmdir '${join(place.stateDir, "logs")}'`,
-            )
-              ? "logs"
-              : "uninstall";
-          break;
+          failure = "uninstall";
         }
       }
       if (!failure && !(await this.serviceAbsent())) failure = "service";
-      // Never said removed while the profile is there. Once the program is gone there is no
-      // uninstall, which first proves no gateway still uses the profile, so its folder is left
-      // (`data`).
-      if (!failure && !keepData)
-        if (owned.dir) failure = (await this.removeProfile(id, owned.profileId)) ? null : "profile";
-        else if ((await presence(place.stateDir)) !== "absent") failure = "data";
-      // Kept now: a profile an earlier removal set aside to delete goes back where it was.
-      if (!failure && keepData) failure = await this.profileBack(id, owned.profileId);
+      // Never said removed while the profile is there. Kept, one an earlier removal set aside to
+      // delete goes back where it was.
+      if (!failure)
+        failure = keepData
+          ? await this.profileBack(id, owned.profileId)
+          : (await this.deleteRecorded(place.stateDir, this.profileAside(id), owned.profileId)) ===
+              "gone"
+            ? null
+            : "profile";
     }
     if (!failure) {
       progress(2);
-      failure = await this.removeProgram(id, owned.dir, owned.program);
+      const program = await this.deleteRecorded(
+        place.programDir,
+        this.programAside(id),
+        owned.program,
+      );
+      failure = program === "gone" ? null : program === "aside" ? "aside" : "program";
     }
     if (!failure) {
       progress(3);
@@ -3273,92 +3277,55 @@ export class Installer {
   }
 
   /**
-   * What OpenClaw's uninstall left of the profile's folder, its workspaces: set aside by name in
-   * one rename, then deleted only while what was set aside is the folder the record names by
-   * identity (`expected`), so a folder put in its place meanwhile is never deleted. Anything else
-   * goes back where its place is free, or stays set aside. Without a recorded identity nothing
-   * moves. Resolves whether the profile is gone.
+   * Deletes the folder a removal recorded by its identity (`expected`), at `path` or set aside at
+   * `aside` by an earlier run: moved aside by name in one rename, proved there, and only then
+   * deleted, so nothing is deleted by a path that wasn't proved, and nothing where nothing matched.
+   * A folder that isn't the recorded one is left where it is: at `path` it isn't moved, and one
+   * found set aside stays there (`aside`); one that takes `path` just before the move goes back
+   * while its place is free. Resolves `gone`, or that something is left.
    */
-  private async removeProfile(id: string, expected: string | null): Promise<boolean> {
-    const { stateDir } = this.options.place;
-    const aside = this.profileAside(id);
-    const look = (path: string) =>
-      lstat(path).catch((error: unknown) =>
-        errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
-      );
-    const [now, held] = [await look(stateDir), await look(aside)];
-    if (now === "unreadable" || held === "unreadable") return false;
-    if (!now && !held) return true;
-    if (expected === null) return false;
-    if (held && (!held.isDirectory() || !isRecorded(held, expected))) return false;
+  private async deleteRecorded(
+    path: string,
+    aside: string,
+    expected: string | null,
+  ): Promise<"gone" | "aside" | "left"> {
+    const [now, held] = [await look(path), await look(aside)];
+    if (now === "unreadable" || held === "unreadable") return "left";
+    if (held && !isRecordedFolder(held, expected)) return "aside";
+    if (now && !isRecordedFolder(now, expected)) return "left";
+    if (!now && !held) return "gone";
     if (now) {
       try {
-        await rename(stateDir, aside);
+        await rename(path, aside);
       } catch {
-        return false;
+        return "left";
       }
-      const moved = await lstat(aside).catch(() => null);
-      if (!moved?.isDirectory() || !isRecorded(moved, expected)) {
-        if ((await presence(stateDir)) === "absent") await rename(aside, stateDir).catch(() => {});
-        return false;
+      if (!isRecordedFolder(await look(aside), expected)) {
+        if ((await presence(path)) === "absent") await rename(aside, path).catch(() => {});
+        return "left";
       }
     }
     await rm(aside, { recursive: true, force: true }).catch(() => {});
-    return (await presence(stateDir)) === "absent" && (await presence(aside)) === "absent";
+    return (await presence(path)) === "absent" && (await presence(aside)) === "absent"
+      ? "gone"
+      : "left";
   }
 
   /**
-   * The profile an earlier removal set aside, put back while its place is free and it is the one.
-   * Resolves `restore` while it is still set aside, and `unconfirmed` while where it would be
-   * can't be read, so nothing says it is there.
+   * Kept: the profile, put back from where an earlier removal set it aside while its place is
+   * free. Done only once the folder the record names is confirmed in the profile's place;
+   * `restore` while it is confirmed still set aside, and `unconfirmed` otherwise, or while where
+   * it would be set aside can't be read, so the record stays and nothing says it is there.
    */
   private async profileBack(id: string, expected: string | null): Promise<RemovalFailure | null> {
+    const { stateDir } = this.options.place;
     const aside = this.profileAside(id);
-    const held = await lstat(aside).catch((error: unknown) =>
-      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
-    );
+    const held = await look(aside);
     if (held === "unreadable") return "unconfirmed";
-    if (!held?.isDirectory() || !isRecorded(held, expected)) return null;
-    if ((await presence(this.options.place.stateDir)) === "absent")
-      await rename(aside, this.options.place.stateDir).catch(() => {});
-    const left = await presence(aside);
-    return left === "absent" ? null : left === "there" ? "restore" : "unconfirmed";
-  }
-
-  /**
-   * The program folder, set aside by name, then deleted only while it is the folder the record
-   * names by identity. Anything else at the set-aside place is left alone (`aside`).
-   */
-  private async removeProgram(
-    id: string,
-    dir: Stats | null,
-    program: string | null,
-  ): Promise<RemovalFailure | null> {
-    const { place } = this.options;
-    const aside = this.programAside(id);
-    const held = await lstat(aside).catch((error: unknown) =>
-      errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
-    );
-    if (held === "unreadable") return "program";
-    if (held && (!held.isDirectory() || !isRecorded(held, program))) return "aside";
-    if (dir) {
-      try {
-        await rename(place.programDir, aside);
-      } catch {
-        return "program";
-      }
-      const moved = await lstat(aside).catch(() => null);
-      if (!moved || !isRecorded(moved, program)) {
-        // Not the folder that was proved: put back while its place is free, nothing of it deleted.
-        if ((await presence(place.programDir)) === "absent")
-          await rename(aside, place.programDir).catch(() => {});
-        return "program";
-      }
-    }
-    await rm(aside, { recursive: true, force: true }).catch(() => {});
-    return (await presence(place.programDir)) === "absent" && (await presence(aside)) === "absent"
-      ? null
-      : "program";
+    if (isRecordedFolder(held, expected) && (await presence(stateDir)) === "absent")
+      await rename(aside, stateDir).catch(() => {});
+    if (isRecordedFolder(await look(stateDir), expected)) return null;
+    return isRecordedFolder(await look(aside), expected) ? "restore" : "unconfirmed";
   }
 
   /**

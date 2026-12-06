@@ -284,32 +284,26 @@ case "$1" in
     printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"%s","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$version" "$port" "$ok"
     ;;
   uninstall)
-    # OpenClaw's uninstall for the profile, as it printed on hosted runs. A test's
-    # stand-in-uninstall says how it goes: "fails", "logs-once" (OpenClaw's logs-folder race,
-    # once), "logs-always" or "replaced"; the race deletes the profile's folder but its logs. The profile's
-    # workspaces are the ones stand-in-workspaces names, one a line, or its own: \`--workspace\`
-    # deletes each wherever it is, and \`--state\` alone keeps each, as OpenClaw's cleanup does.
+    # OpenClaw's uninstall of the profile's service, as it printed on hosted runs, and with
+    # \`--state\` its folder, deleted by its path as OpenClaw's own cleanup does; any other scope is
+    # refused. A test's stand-in-uninstall says how it goes: "fails"; "replaced", where someone
+    # else's folder takes the profile's place as it ends; or "waits", where it says it runs in
+    # stand-in-uninstall-running and waits up to 20 seconds for stand-in-uninstall-go.
     shift
-    service=false
     state=false
-    workspace=false
-    for arg in "$@"; do
-      case "$arg" in
-        --service) service=true ;;
-        --state) state=true ;;
-        --workspace) workspace=true ;;
-        --yes|--non-interactive) ;;
-        *) exit 64 ;;
-      esac
-    done
-    workspaces=("$HOME/.openclaw-clawtrate/workspace")
-    if [[ -f "$HOME/stand-in-workspaces" ]]; then
-      workspaces=()
-      while IFS= read -r line; do workspaces+=("$line"); done < "$HOME/stand-in-workspaces"
-    fi
+    case "$*" in
+      "--service --yes --non-interactive") ;;
+      "--service --state --yes --non-interactive") state=true ;;
+      *) exit 64 ;;
+    esac
     how="$(cat "$HOME/stand-in-uninstall" 2>/dev/null)"
     if [[ "$how" == "fails" ]]; then echo "Gateway uninstall failed: redacted" >&2; exit 1; fi
-    if $service && [[ -e "$SERVICE_FILE" ]]; then
+    if [[ "$how" == "waits" ]]; then
+      : > "$HOME/stand-in-uninstall-running"
+      n=0
+      while [[ ! -e "$HOME/stand-in-uninstall-go" && $n -lt 200 ]]; do sleep 0.1; n=$((n + 1)); done
+    fi
+    if [[ -e "$SERVICE_FILE" ]]; then
       if [[ "$PLATFORM" == "darwin" ]]; then
         echo "Stopped LaunchAgent: gui/501/ai.openclaw.clawtrate"
         mkdir -p "$HOME/.Trash"
@@ -320,49 +314,11 @@ case "$1" in
       fi
       rm -f "$HOME/stand-in-loaded"
     fi
-    if $state && [[ -d "$HOME/.openclaw-clawtrate" ]]; then
-      if [[ "$how" == "logs-always" || ( "$how" == "logs-once" && ! -e "$HOME/stand-in-logs-raced" ) ]]; then
-        : > "$HOME/stand-in-logs-raced"
-        mkdir -p "$HOME/.openclaw-clawtrate/logs"
-        : > "$HOME/.openclaw-clawtrate/logs/openclaw-clawtrate-2026-12-05.log"
-        find "$HOME/.openclaw-clawtrate" -mindepth 1 -maxdepth 1 ! -name logs -exec rm -rf {} +
-        echo "Failed to remove ~/.openclaw-clawtrate/logs: Error: ENOTEMPTY: directory not empty, rmdir '$HOME/.openclaw-clawtrate/logs'" >&2
-        echo "State cleanup failed: Failed to remove non-preserved OpenClaw state while ownership was held." >&2
-        if $workspace; then
-          echo "Workspace cleanup blocked because state cleanup could not safely complete." >&2
-        else
-          echo "Tip: workspaces were preserved. Re-run with --workspace to remove them."
-        fi
-        exit 1
-      fi
-      kept=false
-      if ! $workspace; then
-        for entry in "$HOME/.openclaw-clawtrate"/* "$HOME/.openclaw-clawtrate"/.[!.]*; do
-          [[ -e "$entry" ]] || continue
-          keep=false
-          for each in "\${workspaces[@]}"; do [[ "$entry" == "$each" ]] && keep=true; done
-          if $keep; then kept=true; else rm -rf "$entry"; fi
-        done
-      fi
-      if $kept; then
-        echo "Removed contents of ~/.openclaw-clawtrate"
-      else
-        rm -rf "$HOME/.openclaw-clawtrate"
-        echo "Removed ~/.openclaw-clawtrate"
-      fi
-      if [[ "$how" == "replaced" ]]; then
-        # Someone else's folder takes the profile's place as the uninstall ends.
-        [[ -d "$HOME/.openclaw-clawtrate" ]] && mv "$HOME/.openclaw-clawtrate" "$HOME/stand-in-moved-profile"
-        mkdir -p "$HOME/.openclaw-clawtrate"
-        printf "someone's\\n" > "$HOME/.openclaw-clawtrate/keep-me"
-      fi
-    fi
-    if $workspace; then
-      for each in "\${workspaces[@]}"; do
-        if [[ -e "$each" ]]; then rm -rf "$each"; echo "Removed $each"; fi
-      done
-    elif $state; then
-      echo "Tip: workspaces were preserved. Re-run with --workspace to remove them."
+    if $state; then rm -rf "$HOME/.openclaw-clawtrate"; fi
+    if [[ "$how" == "replaced" ]]; then
+      [[ -d "$HOME/.openclaw-clawtrate" ]] && mv "$HOME/.openclaw-clawtrate" "$HOME/stand-in-moved-profile"
+      mkdir -p "$HOME/.openclaw-clawtrate"
+      printf "someone's\\n" > "$HOME/.openclaw-clawtrate/keep-me"
     fi
     ;;
   *) exit 64 ;;
