@@ -14,7 +14,6 @@
           - button "Change"
         - listitem:
           - paragraph: Sign in with your browser
-          - paragraph: If T3 Code asks for a pairing code, it is in T3 Code's Settings, Sharing & access.
           - button "Connect again"
   - status
 - region "Conversation":
