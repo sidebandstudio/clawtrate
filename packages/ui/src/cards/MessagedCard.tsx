@@ -13,6 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
@@ -398,6 +399,7 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
   );
   let cameBack: ReactNode;
   if (key === "call-made") {
+    const replied = !!card.result && card.result.text.trim() !== "";
     cameBack = (
       <li className="exchange-item">
         {agent}
@@ -407,14 +409,12 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
             <span>· the call returned</span>
             {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
           </div>
-          {card.result && card.result.text.trim() !== "" ? (
-            <div className="exchange-text">{card.result.text}</div>
-          ) : (
-            <p className="exchange-note">The call returned no text.</p>
-          )}
+          {replied && <div className="exchange-text">{card.result!.text}</div>}
           <p className="exchange-note">
-            This shows the call was made. It does not show that the work is finished.
+            {replied ? "This shows the call was made." : "The call was made and returned no text."}
+            <InfoTip id={`${domId}-done`} about="the call" describes={false} />
           </p>
+          <InfoCard id={`${domId}-done`}>It does not show that the work is finished.</InfoCard>
           {card.workMayContinue && (
             <p className="exchange-continue">
               The call was made. Work handed to T3 Code may continue there.

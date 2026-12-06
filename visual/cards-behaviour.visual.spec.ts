@@ -1613,9 +1613,13 @@ test.describe("Messaged T3 Code cards", () => {
     await expect(card.locator(".exchange-item").nth(1).locator(".exchange-meta")).toHaveText(
       /^T3 Code· the call returned\d+:\d\d [AP]M$/,
     );
-    await expect(
-      card.getByText("This shows the call was made. It does not show that the work is finished."),
-    ).toBeVisible();
+    // One grey sentence on the card; the second sits behind its "i" (docs/design/standard.md, 20).
+    const reply = card.locator(".exchange-item").nth(1);
+    await expect(reply.locator(".exchange-note")).toHaveText(["This shows the call was made."]);
+    const behind = reply.getByText("It does not show that the work is finished.");
+    await expect(behind).toBeHidden();
+    await reply.getByRole("button", { name: "About the call" }).click();
+    await expect(behind).toBeVisible();
     await expect(card.locator(".messaged-body > .chips .chip")).toHaveText(["plan.md"]);
     const link = card.getByRole("link", { name: "Open the T3 Code thread in your browser" });
     await expect(link).toHaveAttribute(
