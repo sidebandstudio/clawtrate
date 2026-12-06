@@ -931,6 +931,9 @@ export function createFixtureBridge(
   claudeChecksHeld(): number;
   /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
+  endClaudeSetUp(ended: "found" | "failed"): void;
+  claudeSetUps(): number;
   /** How many sign-ins of Claude Code the host started, and whether one waits. */
   claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
@@ -2494,6 +2497,8 @@ export function createFixtureBridge(
     claudeChecksHeld: () => claudeHeld,
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
+    endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    claudeSetUps: () => claudeCode.setUps(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,
