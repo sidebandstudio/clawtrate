@@ -98,7 +98,7 @@ function world(
         sign: async () => "s",
         reset: vi.fn(async () => {}),
       },
-      onUse: (use) => pills.push(use),
+      onUse: (use) => void pills.push(use),
       version: "0.0.0",
     },
     storage,
@@ -345,6 +345,36 @@ describe("Stop", () => {
     w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
     await w.nodes[0]!.computer.snapshot(shot, null);
     expect(w.pills.at(-1)).toEqual({ bot: "Marlow" });
+  });
+
+  it("posts the bot's input only once the host's pill is on the screen", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    let up!: () => void;
+    w.ctx.host.onUse = (use) => {
+      w.pills.push(use);
+      return use ? new Promise<void>((resolve) => (up = resolve)) : undefined;
+    };
+    await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
+    const press = w.nodes[0]!.computer.act(
+      JSON.stringify({
+        action: "left_mouse_down",
+        executionId: USE,
+        x: 100,
+        y: 100,
+        refWidth: 1440,
+        displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+      }),
+      null,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(w.posts).toEqual([]);
+    up();
+    await press;
+    expect(w.posts).toHaveLength(1);
+    await w.nodes[0]!.computer.close();
   });
 });
 

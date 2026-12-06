@@ -114,7 +114,7 @@ function computer(
   const made = new ThisComputer({
     hands: h.double,
     ownPids: () => [OWN],
-    onUse: (use) => seen.uses?.push(use),
+    onUse: (use) => void seen.uses?.push(use),
     onPermission: (missing) => seen.missing?.push(missing),
   });
   computers.push(made);
@@ -317,6 +317,41 @@ describe("Stop", () => {
     letGo();
     await stopping;
     await c.snapshot(act({ executionId: B }), null);
+  });
+});
+
+describe("the pill", () => {
+  /** A computer whose host puts up a pill for each use, on the screen once `up` is called. */
+  function withPill(h: ReturnType<typeof hands>) {
+    const pill = { up: () => {} };
+    const made = new ThisComputer({
+      hands: h.double,
+      ownPids: () => [OWN],
+      onUse: (use) => (use ? new Promise<void>((resolve) => (pill.up = resolve)) : undefined),
+    });
+    computers.push(made);
+    return { computer: made, pill };
+  }
+
+  it("is on the screen before any input of its use is posted", async () => {
+    const h = hands();
+    const { computer: c, pill } = withPill(h);
+    const press = c.act(click(), null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(h.posts).toEqual([]);
+    pill.up();
+    await press;
+    expect(h.posts).toHaveLength(2);
+  });
+
+  it("not up yet, lets a Stop end the use, with nothing posted", async () => {
+    const h = hands();
+    const { computer: c } = withPill(h);
+    const press = c.act(click(), null);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    await c.stop();
+    expect((await refusal(press)).message).toMatch(/^COMPUTER_EXECUTION_CLOSED:/);
+    expect(h.posts).toEqual([]);
   });
 });
 

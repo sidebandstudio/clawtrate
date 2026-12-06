@@ -183,7 +183,7 @@ const thisMacHost = computerHost(
  * The pill: small, on top of everything, on every Space, never taking focus from what the person
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
-function makePill(html: string, onStop: () => void): { close(): void } {
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<void> } {
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
     ...PILL_WINDOW,
@@ -197,16 +197,17 @@ function makePill(html: string, onStop: () => void): { close(): void } {
     event.preventDefault();
     if (url === PILL_STOP) onStop();
   });
-  // DIAGNOSTIC (#1895, to be removed).
-  console.log("[pill] made");
-  pill.webContents.once("did-finish-load", () => console.log("[pill] loaded"));
-  pill.once("show", () => console.log("[pill] shown"));
-  pill.once("ready-to-show", () => {
-    console.log("[pill] ready");
-    pill.showInactive();
+  // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  const shown = new Promise<void>((resolve) => {
+    pill.once("ready-to-show", () => {
+      pill.showInactive();
+      resolve();
+    });
+    pill.once("closed", () => resolve());
   });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
+    shown,
     close: () => {
       if (pill.isDestroyed()) return;
       // It fades from here, as it came, then goes; under reduced motion it just goes.

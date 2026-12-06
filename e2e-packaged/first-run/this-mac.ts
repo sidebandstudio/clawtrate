@@ -833,51 +833,13 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     const message = computerMessage("#computer-hold", geometry!.points);
     // The hold lasts 20 seconds: the pill is looked for at once, then the message is checked,
     // before the step's own action (Stop, the helper's end, the app's quit).
-    const out = d.appOutput().length;
     await send(message, false);
-    // DIAGNOSTIC (#1895, to be removed): when the pill, the notes and the test window's events
-    // first show, in ms after the message was sent.
-    const t0 = Date.now();
-    const timeline: Record<string, number> = {};
-    const pillIds = new Set<number>();
-    let sampledPill: Box | null = null;
-    let sampling = true;
-    const sampler = (async () => {
-      while (sampling && Date.now() - t0 < 90_000) {
-        const list = (await windows()) as unknown as { pid: number; bounds: Box; id: number }[];
-        const at = Date.now() - t0;
-        const found = list.find(
-          (w) => w.pid === d.appPid && w.bounds.Width === 300 && w.bounds.Height === 40,
-        );
-        if (found) {
-          timeline["pill seen"] ??= at;
-          pillIds.add(found.id);
-          sampledPill = found.bounds;
-        } else if (timeline["pill seen"] !== undefined) timeline["pill not seen again"] ??= at;
-        for (const e of windowLog(d.testWindowLog, from)) timeline[`window ${e.kind}`] ??= at;
-        for (const note of appNotes(d.appOutput(), out)) timeline[note] ??= at;
-        for (const [line] of d
-          .appOutput()
-          .slice(out)
-          .matchAll(/^\[pill\] (?:made|loaded|ready|shown)$/gm))
-          timeline[line] ??= at;
-        await sleep(50);
-      }
-    })();
     need(
       `${label}: the bot's drag reached the test window`,
       await until(() => windowLog(d.testWindowLog, from).some((e) => e.kind === "drag"), 90),
       "the drag in the test window",
     );
-    const firstRead = await pillOf();
-    timeline["check's first read"] = Date.now() - t0;
-    await until(() => timeline["pill seen"] !== undefined, 15);
-    sampling = false;
-    await sampler;
-    console.log(
-      `this-mac: timing ${label} ${JSON.stringify({ firstReadFound: firstRead !== null, pillWindows: pillIds.size, timeline: Object.entries(timeline).sort(([, a], [, b]) => a - b) })}`,
-    );
-    const pill = firstRead ?? (sampledPill as Box | null);
+    const pill = await pillOf();
     need(
       `${label}: the drag is still held when the pill is looked for`,
       !windowLog(d.testWindowLog, from).some((e) => e.kind === "up"),

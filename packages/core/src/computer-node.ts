@@ -610,9 +610,16 @@ export type ThisComputerOptions = {
   hands: Hands;
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
-  onUse?: (use: ComputerUse | null) => void;
-  /** Each call of the current use, after its first: what ties it to a task may be known by now. */
-  onCall?: (use: ComputerUse) => void;
+  /**
+   * For a use, what it returns settles once the pill is on the screen: the use's input waits for
+   * it, so the person sees who acts before anything lands.
+   */
+  onUse?: (use: ComputerUse | null) => Promise<void> | void;
+  /**
+   * Each call of the current use, after its first: what ties it to a task may be known by now. A
+   * pill it puts up in place of the last, the input waits for the same way.
+   */
+  onCall?: (use: ComputerUse) => Promise<void> | void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -649,6 +656,8 @@ export class ThisComputer {
   private acting: Promise<unknown> = Promise.resolve();
   /** Wakes a wait between events when the use ends. */
   private wake: (() => void) | null = null;
+  /** The current use's pill is on the screen once this settles (`onUse`). */
+  private pillUp: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly options: ThisComputerOptions;
@@ -760,6 +769,7 @@ export class ThisComputer {
       await this.letGo();
     })().finally(() => {
       this.owner = null;
+      this.pillUp = null;
       this.ending = null;
       this.options.onUse?.(null);
     });
@@ -780,6 +790,10 @@ export class ThisComputer {
 
   private async perform(params: ActParams, use: string): Promise<void> {
     this.assertCurrent(use);
+    if (this.pillUp) {
+      await this.until(this.pillUp);
+      this.assertCurrent(use);
+    }
     const status = await this.ready();
     if (!status.screen) throw REFUSALS.screen();
     if (!status.accessibility) throw REFUSALS.accessibility();
@@ -819,6 +833,14 @@ export class ThisComputer {
     }
   }
 
+  /** Until `work` settles, or the use's ending cuts the wait short. */
+  private until(work: Promise<void>): Promise<void> {
+    return new Promise((resolve) => {
+      this.wake = resolve;
+      void work.then(resolve, resolve);
+    });
+  }
+
   /** A wait between events that a use's ending cuts short. */
   private pause(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -837,8 +859,8 @@ export class ThisComputer {
     if (!executionId) return;
     const fresh = !this.owner;
     this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
-    if (fresh) this.options.onUse?.(this.use);
-    else this.options.onCall?.(this.use!);
+    const pillUp = fresh ? this.options.onUse?.(this.use) : this.options.onCall?.(this.use!);
+    this.pillUp = pillUp ?? this.pillUp;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }
