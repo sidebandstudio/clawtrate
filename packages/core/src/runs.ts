@@ -19,6 +19,7 @@ import {
   interSessionStart,
   liveTextFromChatMessage,
   RUN_FAILED_BEFORE_REPLY,
+  storedTerminalError,
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
@@ -3903,7 +3904,8 @@ export function runsFromHistory(
       // an error the card cuts, a message where the row holds other words, or a row with no
       // message whose text may be the model's partial reply, keeps the row.
       const said =
-        str(last?.errorMessage) !== null &&
+        last !== undefined &&
+        (str(last.errorMessage) !== null || storedTerminalError(last, run.id)) &&
         failedRun.error?.message === runErrorWords(liveTextFromChatMessage(last).trim());
       return textOnly && said
         ? { ...failedRun, errorItemId: lastAssistantItem.get(run.id)! }
