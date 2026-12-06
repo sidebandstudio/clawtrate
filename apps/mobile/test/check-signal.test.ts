@@ -130,6 +130,7 @@ describe("the Simulator check stopped early", () => {
       `ios-${run.slice(0, 12)}`,
       "--run-id",
       run,
+      ...(action === "start" ? ["--no-coding-agent"] : []),
       ...(action === "start" && withPictures ? ["--with-images", "--with-message-tool"] : []),
     ],
   ];
