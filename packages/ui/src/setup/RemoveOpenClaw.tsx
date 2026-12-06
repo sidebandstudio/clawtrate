@@ -76,6 +76,7 @@ function itemState(item: RemovalItem, state: RemovalItemState): string {
   if (state === "trash") return "In the Trash";
   if (state === "kept") return "Kept";
   if (state === "left") return "Still there";
+  if (state === "unknown") return "Couldn't check";
   return item === "profile" ? "Deleted" : "Removed";
 }
 

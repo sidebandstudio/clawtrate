@@ -365,7 +365,8 @@ export type RemovalItem =
 export const MAX_REMOVAL_ITEMS = 7;
 
 /** Where an item stands after a removal: gone, kept by choice, still there, or in the Trash. */
-export type RemovalItemState = "removed" | "kept" | "left" | "trash";
+/** `unknown`: no look found it, and a look failed, so neither there nor gone is known. */
+export type RemovalItemState = "removed" | "kept" | "left" | "trash" | "unknown";
 
 /**
  * Why a removal refused before it changed anything: Clawtrate's record, the program folder, the

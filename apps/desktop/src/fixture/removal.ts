@@ -6,7 +6,8 @@
 // `profile` can't delete the profile's folder without Keep; `gateway` removes it but can't forget
 // the gateway, and the report's Forget does; `restore` is an earlier removal that stopped with the
 // profile's folder set aside, which Keep can't put back until Try again; `unconfirmed` keeps the
-// profile's folder but can't read where a removal would have set it aside.
+// profile's folder but can't read where a removal would have set it aside; `unchecked` is an
+// earlier removal that set the profile's folder aside, where Keep can't read it, so no look finds it.
 // Every value is made up.
 
 import {
@@ -28,6 +29,7 @@ const PARAMS = [
   "gateway",
   "restore",
   "unconfirmed",
+  "unchecked",
 ] as const;
 export type RemovalParam = (typeof PARAMS)[number];
 
@@ -55,7 +57,7 @@ export function removalFixture(
         ? null
         : {
             version: INSTALL_OPENCLAW_VERSION,
-            unfinished: param === "unfinished" || param === "restore",
+            unfinished: param === "unfinished" || param === "restore" || param === "unchecked",
             profileLeft: param === "unfinished",
           },
     /** Answers the removal's commands; false for any other. */
@@ -105,15 +107,16 @@ export function removalFixture(
         );
         return true;
       }
-      if ((param === "restore" || param === "unconfirmed") && keepData && presses === 1) {
+      const unread = param === "unconfirmed" || param === "unchecked";
+      if ((param === "restore" || unread) && keepData && presses === 1) {
         later(300, () =>
           publish({
             ...at(1),
             phase: "failed",
-            failure: param,
+            failure: unread ? "unconfirmed" : "restore",
             report: [
               { item: "service", state: "removed" },
-              { item: "profile", state: "left" },
+              { item: "profile", state: param === "unchecked" ? "unknown" : "left" },
               { item: "program", state: "left" },
               { item: "record", state: "left" },
             ],
@@ -168,7 +171,7 @@ export function removalFixture(
               item: "profile",
               state: !keepData
                 ? "removed"
-                : param === "unfinished" || param === "restore" || param === "unconfirmed"
+                : param === "unfinished" || param === "restore" || unread
                   ? "left"
                   : "kept",
             },

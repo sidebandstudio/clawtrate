@@ -318,6 +318,22 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
   });
 
+  it("F-514: a place no look could read is reported as couldn't check, never as still there", async () => {
+    const stand = await installed();
+    workspace(stand);
+    await stopSetAside(stand);
+    between.beforeLstat = (path) => {
+      if (path.includes(".openclaw-clawtrate-removing-") || path.includes("Library/Logs/openclaw"))
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    const { outcome } = await remove(stand, true);
+    between.beforeLstat = null;
+    expect(outcome).toMatchObject({ phase: "failed", failure: "unconfirmed" });
+    // The profile's own place is empty and its set-aside place unreadable; the log unreadable too.
+    expect(states(outcome)).toMatchObject({ profile: "unknown", log: "unknown", program: "left" });
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
   it("F-514: a record write stopped before it was put in place leaves its file, and the next removal goes ahead", async () => {
     const stand = await installed();
     const kept = join(stand.root, "kept-scratch");

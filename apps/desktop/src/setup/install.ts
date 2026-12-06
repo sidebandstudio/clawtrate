@@ -43,6 +43,7 @@ import type {
   InstallRecovery,
   OnboardClassification,
   RemovalFailure,
+  RemovalItemState,
   RemovalRefusal,
   SetupInstall,
   SetupRemoval,
@@ -3370,33 +3371,40 @@ export class Installer {
     trashed: boolean,
   ): Promise<SetupRemoval["report"]> {
     const { place } = this.options;
-    const gone = async (path: string) => (await presence(path)) === "absent";
+    // Seen at any of its places is there; gone only when every place is surely empty; otherwise
+    // a look failed and nothing is said either way.
+    const state = (looks: Presence[], left: RemovalItemState = "left"): RemovalItemState =>
+      looks.includes("there")
+        ? left
+        : looks.every((look) => look === "absent")
+          ? "removed"
+          : "unknown";
     const report: SetupRemoval["report"] = [
-      { item: "service", state: (await this.serviceAbsent()) ? "removed" : "left" },
+      {
+        item: "service",
+        state: state([await presence(place.serviceFile), await this.supervisor()]),
+      },
     ];
     if (trashed) report.push({ item: "service-file", state: "trash" });
     report.push(
       {
         item: "profile",
-        state:
-          (await gone(place.stateDir)) && (await gone(this.profileAside(id)))
-            ? "removed"
-            : keepData
-              ? "kept"
-              : "left",
+        state: state(
+          [await presence(place.stateDir), await presence(this.profileAside(id))],
+          keepData ? "kept" : "left",
+        ),
       },
       {
         item: "program",
-        state:
-          (await gone(place.programDir)) && (await gone(this.programAside(id)))
-            ? "removed"
-            : "left",
+        state: state([await presence(place.programDir), await presence(this.programAside(id))]),
       },
-      { item: "record", state: (await gone(place.recordFile)) ? "removed" : "left" },
+      { item: "record", state: state([await presence(place.recordFile)]) },
     );
-    const log = join(place.home, "Library/Logs/openclaw", `gateway-${INSTALL_PROFILE}.log`);
-    if (place.platform === "darwin" && !(await gone(log)))
-      report.push({ item: "log", state: "left" });
+    const log = await presence(
+      join(place.home, "Library/Logs/openclaw", `gateway-${INSTALL_PROFILE}.log`),
+    );
+    if (place.platform === "darwin" && log !== "absent")
+      report.push({ item: "log", state: state([log]) });
     return report;
   }
 
