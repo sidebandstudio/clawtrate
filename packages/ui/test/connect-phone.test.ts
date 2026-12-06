@@ -107,6 +107,7 @@ function render(
     connection: {
       ...initialState.connection,
       gatewayUrl: "wss://gateway.example",
+      gatewayId: "g",
       status: "connected",
       canAdmin: true,
       ...options.connection,
@@ -149,9 +150,11 @@ describe("F-506: the row", () => {
     expect(buttons(html)).toEqual(["Show code"]);
   });
 
-  it("isn't offered without admin, unconnected, on a read-only host or a host without codes", () => {
+  it("isn't offered without admin, unconnected, before the gateway is named, on a read-only host or a host without codes", () => {
     for (const html of [
       render(createElement(ConnectPhoneButton), { connection: { canAdmin: false } }),
+      // Each hello reads the gateway's identity anew: a code asked for before it is refused.
+      render(createElement(ConnectPhoneButton), { connection: { gatewayId: null } }),
       render(createElement(ConnectPhoneButton), { connection: { status: "connecting" } }),
       render(createElement(ConnectPhoneButton), { info: { ...phoneHost, readOnly: true } }),
       render(createElement(ConnectPhoneButton), {
