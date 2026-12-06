@@ -11,6 +11,8 @@ import type {
 } from "@clawtrate/core";
 import {
   browserUse,
+  cutRow,
+  echoesError,
   gatewayStamp,
   isActive,
   isSteerRow,
@@ -18,9 +20,11 @@ import {
   lastSaidItem,
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
+  saidErrorRows,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
+  userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import {
@@ -63,18 +67,14 @@ import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx"
 import { takeCardArrival } from "./notify.ts";
 import {
   currentRun,
-  cutRow,
-  echoesError,
   heldByEngine,
   earlierPlace,
   historyEnding,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
-  saidErrorRow,
   statusLineFor,
   steersOutside,
-  userMessageAfter,
   type StatusLineView,
 } from "./live.ts";
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
@@ -511,9 +511,8 @@ function TranscriptView({
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
   // first row, and the "Show commands" switch are not new activity.
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
-  // A skill note, folded or not, is not new activity: it is not what the bot said (F-560).
-  const lastSaid = lastSaidItem(items);
-  const activity = `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${live.signature}`;
+  // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
+  const activity = `${activitySignature(items, live.echoes, live.signature)}`;
   const [atEnd, setAtEnd] = useState(true);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
@@ -878,6 +877,16 @@ function itemIdentity(itemId: string | undefined): string {
   return itemId?.replace(/:\d+$/, "") ?? "";
 }
 
+/** What "Jump to latest" watches for new activity: the last drawn message and the live parts. */
+export function activitySignature(
+  items: readonly TranscriptItem[],
+  echoes: ReadonlySet<string>,
+  signature: string,
+): string {
+  const lastSaid = lastSaidItem(items, echoes);
+  return `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${signature}`;
+}
+
 /** Under the person's message a run took and never answered: one quiet line (#1244). */
 function NoReplyLine({ bot }: { bot: Bot }) {
   return (
@@ -947,7 +956,8 @@ export function buildLive(
   const placed = new Set<string>();
   const endingsBefore = new Map<string | null, ReactNode[]>();
   const incomplete = new Set<string>();
-  const echoes = new Set<string>();
+  // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
+  const echoes = new Set(saidErrorRows(transcript));
   const drawsCards = new Set<string>();
   const folded = new Set<string>();
   const itemIndex = (id: string | null) =>
@@ -983,15 +993,11 @@ export function buildLive(
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
   for (const run of transcript.runs) {
-    // Wherever the run's card is drawn, so search, which leaves out the same rows, agrees (#723).
-    const said = saidErrorRow(run);
-    if (said) echoes.add(said);
     if (footRuns.includes(run) || run.anchorItemId === null || resent.runs.has(run.id)) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
     // sent into it (#1244).
     const { at, foot: outside, cut } = historyEnding(run, transcript);
-    if (cut?.kind === "echo") echoes.add(cut.itemId);
-    else if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
+    if (cut?.kind === "incomplete") incomplete.add(cut.itemId);
     if (outside.length > 0) {
       afterSteers.push(run);
       continue;

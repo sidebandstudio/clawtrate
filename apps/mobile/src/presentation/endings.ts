@@ -18,6 +18,7 @@ import {
   noReplyWords,
   readingContextOf,
   runLineOf,
+  saidErrorRows,
   unansweredMessage,
   type Bot,
   type Run,
@@ -29,7 +30,6 @@ import {
   heldByEngine,
   historyEnding,
   resentCopies,
-  saidErrorRow,
   steersMayRun,
   stoppedWithLines,
   turnErrorOf,
@@ -334,8 +334,9 @@ export type EndPlaces = {
   /** Runs placed in history, keyed by the next turn's first message (null: history's end). */
   before: Map<string | null, Run[]>;
   /**
-   * History items a failed run's card says: the run's own error row as core marks it, wherever
-   * the card is drawn (`saidErrorRow`), and an anchored run's last row that only repeats its error.
+   * History items a failed run's card says: the rows core leaves out wherever the card is drawn
+   * (`saidErrorRows`), and an anchored run's last row that only repeats its error in the phone's
+   * turns.
    */
   echoes: Set<string>;
   /** History items that end a reply a stop or a failure cut off. */
@@ -365,7 +366,8 @@ function placeRuns(transcript: Transcript): EndPlaces {
   const places: EndPlaces = {
     foot: [],
     before: new Map(),
-    echoes: new Set(),
+    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
+    echoes: new Set(saidErrorRows(transcript)),
     incomplete: new Set(),
     resent: resentCopies(transcript, transcript.sessionKey),
   };
@@ -379,9 +381,6 @@ function placeRuns(transcript: Transcript): EndPlaces {
   });
   const history = { ...transcript, items: turns };
   for (const run of transcript.runs) {
-    // Wherever the run's card is drawn, as the desktop's `buildLive` leaves it (#818).
-    const said = saidErrorRow(run);
-    if (said) places.echoes.add(said);
     if (places.resent.runs.has(run.id)) continue;
     const place = keptPlaces(
       run,
