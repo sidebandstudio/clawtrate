@@ -1,7 +1,8 @@
 // Removing the OpenClaw Clawtrate set up, in the fixture mode (F-514, `?removal=`): Settings ›
 // Gateway offers it, and the host's removal plays its steps. `ok` removes it; `refused` refuses on
 // the gateway's folder; `lock` refuses without the install's lock; `logs` stops at OpenClaw's logs
-// folder, and Try again finishes it; `unfinished` is an earlier removal that stopped part way.
+// folder, and Try again finishes it; `unfinished` is an earlier removal that stopped part way after
+// the program went, so a press without Keep can't delete the data, and Finish removing finishes.
 // Every value is made up.
 
 import {
@@ -65,6 +66,22 @@ export function removalFixture(
       publish(at(refusal ? 0 : 1));
       if (refusal) {
         later(300, () => publish({ ...at(0), phase: "refused", refusal }));
+        return true;
+      }
+      if (param === "unfinished" && !keepData) {
+        later(300, () =>
+          publish({
+            ...at(1),
+            phase: "failed",
+            failure: "data",
+            report: [
+              { item: "service", state: "removed" },
+              { item: "profile", state: "left" },
+              { item: "program", state: "removed" },
+              { item: "record", state: "left" },
+            ],
+          }),
+        );
         return true;
       }
       if (param === "logs" && presses === 1) {

@@ -1,7 +1,7 @@
 // Remove OpenClaw… (docs/parity.md F-514) in the fixture mode: Settings › Gateway's row for the
 // OpenClaw Clawtrate set up on this Mac, the sheet that asks first, with and without keeping the
 // data, its steps, a failure with Try again, refusals, an earlier removal that stopped part way,
-// and what is left afterwards. The fixture's host plays the removal
+// deleting the data once the program is gone, and what is left afterwards. The fixture's host plays the removal
 // (`removal.ts` in the fixture). Dark, at the widest desktop size and at phone width.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
@@ -170,12 +170,48 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.getByTestId("remove-openclaw-unfinished")).toHaveText(
         "An earlier removal stopped part way. The .openclaw-clawtrate folder is still in your home folder.",
       );
+      // It may already have deleted some of them: the folder is only still there.
+      await expect(page.getByTestId("remove-openclaw-keep")).toHaveText(
+        "Whatever is still in the .openclaw-clawtrate folder stays there.",
+      );
       await expect(
         page.getByTestId("remove-openclaw").getByRole("button", { name: "Remove OpenClaw" }),
       ).toBeEnabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`remove-openclaw-unfinished-${size.name}.png`);
+    });
+
+    test("F-514: once the program is gone, deleting the data can't be done, and the sheet says so and offers to finish", async ({
+      page,
+    }) => {
+      const dialog = await sheet(page, "unfinished");
+      await dialog
+        .getByRole("checkbox", { name: "Keep the gateway's settings, bots and conversations" })
+        .uncheck();
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(
+        dialog.getByRole("heading", { name: "OpenClaw wasn't fully removed" }),
+      ).toBeVisible();
+      await expect(dialog).toContainText(
+        "OpenClaw's program is already removed, so its uninstall can't delete the gateway's settings, bots and conversations.",
+      );
+      await expect(dialog.getByTestId("remove-openclaw-report")).toContainText(
+        "The .openclaw-clawtrate folderStill there",
+      );
+      await expect(dialog.getByTestId("remove-openclaw-data")).toHaveText(
+        "To delete them, move the .openclaw-clawtrate folder in your home folder to the Trash.",
+      );
+      await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-data-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Finish removing" }).click();
+      await expect(dialog.getByRole("heading", { name: "OpenClaw was removed" })).toBeVisible();
+      expect((await sent(page)).filter((command) => command.type === "setupRemove")).toEqual([
+        { type: "setupRemove", keepData: false },
+        { type: "setupRemove", keepData: true },
+      ]);
     });
 
     if (size.phone) return;

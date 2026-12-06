@@ -54,6 +54,7 @@ const FAILED: Record<RemovalFailure, string> = {
   record: "Clawtrate couldn't update its record of the setup.",
   aside:
     "Where Clawtrate sets the program aside to delete it, there is a folder it can't prove is the program. Clawtrate left it alone.",
+  data: "OpenClaw's program is already removed, so its uninstall can't delete the gateway's settings, bots and conversations.",
 };
 
 const ITEM: Record<RemovalItem, string> = {
@@ -207,7 +208,10 @@ function RemovalSheet({
             id="remove-openclaw-keep"
             data-testid="remove-openclaw-keep"
           >
-            They stay in the .openclaw-clawtrate folder in your home folder.
+            {/* A removal that stopped part way may have deleted some of them already. */}
+            {installed?.unfinished
+              ? "Whatever is still in the .openclaw-clawtrate folder stays there."
+              : "They stay in the .openclaw-clawtrate folder in your home folder."}
           </p>
         ) : (
           <Note tone="danger" testId="remove-openclaw-keep">
@@ -307,6 +311,8 @@ function RemovalSheet({
     );
   } else {
     const failed = removal.phase === "failed";
+    // Without the program, finishing is all that is left: the data stays unless the person moves it.
+    const finish = removal.failure === "data";
     title = failed ? "OpenClaw wasn't fully removed" : "OpenClaw was removed";
     body = (
       <>
@@ -336,6 +342,11 @@ function RemovalSheet({
               folder to the Trash.
             </p>
           )}
+        {finish && (
+          <p className="b-hint" data-testid="remove-openclaw-data">
+            To delete them, move the .openclaw-clawtrate folder in your home folder to the Trash.
+          </p>
+        )}
       </>
     );
     actions = failed ? (
@@ -348,9 +359,9 @@ function RemovalSheet({
           className="button"
           data-variant="primary"
           data-b-focus=""
-          onClick={() => send(removal.keepData)}
+          onClick={() => send(finish || removal.keepData)}
         >
-          Try again
+          {finish ? "Finish removing" : "Try again"}
         </button>
       </>
     ) : (

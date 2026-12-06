@@ -232,6 +232,35 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(readdirSync(stand.appData)).toEqual([]);
   });
 
+  it("F-514: a removal with Keep stopped after the program went, taken up without Keep, keeps its record and says the data can't be deleted", async () => {
+    const stand = await installed();
+    await expect(
+      installer(stand).remove(recordId(stand), true, (step) => {
+        // Stopped after the program is removed, before the record is.
+        if (step === 3) throw new Error("stopped");
+      }),
+    ).rejects.toThrow("stopped");
+    expect(existsSync(stand.place.programDir)).toBe(false);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+    const left = inventory(stand.place.stateDir);
+
+    const { outcome } = await remove(stand, false);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "data" });
+    expect(states(outcome)).toMatchObject({ profile: "left", program: "removed", record: "left" });
+    expect(inventory(stand.place.stateDir)).toBe(left);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+    expect(await installer(stand).installed()).toMatchObject({
+      unfinished: true,
+      profileLeft: true,
+    });
+
+    // Finishing without deleting them leaves the folder as it is.
+    const finished = (await remove(stand, true)).outcome;
+    expect(finished).toMatchObject({ phase: "done", failure: null });
+    expect(inventory(stand.place.stateDir)).toBe(left);
+    expect(existsSync(stand.place.recordFile)).toBe(false);
+  });
+
   it("F-514: without the install's lock nothing is removed: a held lock is busy, and one that can't be taken says so", async () => {
     const stand = await installed();
     const before = inventory(stand.root);

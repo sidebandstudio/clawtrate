@@ -37,7 +37,7 @@
         - listitem: Clawtrate's record of the setup
       - checkbox "Keep the gateway's settings, bots and conversations" [checked]
       - text: Keep the gateway's settings, bots and conversations
-      - paragraph: They stay in the .openclaw-clawtrate folder in your home folder.
+      - paragraph: Whatever is still in the .openclaw-clawtrate folder stays there.
       - button "Cancel"
       - button "Remove OpenClaw"
     - heading "Advanced" [level=4]

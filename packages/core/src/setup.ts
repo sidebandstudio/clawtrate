@@ -377,10 +377,12 @@ export type RemovalRefusal =
 /**
  * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log
  * folder (`logs`); the service was still there after it; the program folder or Clawtrate's
- * record couldn't be removed; or a folder that isn't the program is where the program is set
- * aside (`aside`), and is left alone.
+ * record couldn't be removed; a folder that isn't the program is where the program is set
+ * aside (`aside`), and is left alone; or the profile's folder was to be deleted and is there,
+ * with the program already gone, so OpenClaw's uninstall can't delete it (`data`).
  */
-export type RemovalFailure = "uninstall" | "logs" | "service" | "program" | "record" | "aside";
+export type RemovalFailure =
+  "uninstall" | "logs" | "service" | "program" | "record" | "aside" | "data";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {

@@ -3204,9 +3204,11 @@ export class Installer {
         }
       }
       if (!failure && !(await this.serviceAbsent())) failure = "service";
-      // Never said removed until a pass has deleted the profile.
-      if (!failure && !keepData && owned.dir && (await presence(place.stateDir)) !== "absent")
-        failure = "uninstall";
+      // Never said removed while the profile is there. Once the program is gone there is no
+      // uninstall to delete it, and Clawtrate doesn't in its place: OpenClaw's also deletes the
+      // workspaces its settings name and refuses while a gateway still uses the profile (`data`).
+      if (!failure && !keepData && (await presence(place.stateDir)) !== "absent")
+        failure = owned.dir ? "uninstall" : "data";
     }
     if (!failure) {
       progress(2);
