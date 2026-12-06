@@ -519,6 +519,20 @@ function prettyArguments(value: unknown): string {
 }
 
 /**
+ * The gateway's label of a picture a bot only looked at (F-682), the one kind known: the file name
+ * OpenClaw's Codex plugin gives a picture a Codex tool returned (`codex-tool-output-image-…`,
+ * 2026.11.10 and later), which the gateway hands over as the block's `alt`. A picture Codex made
+ * (`codex-image-generation-…`), one with no label, and one with any other label are drawn as
+ * before.
+ */
+const LOOKED_AT_PREFIX = "codex-tool-output-image";
+
+/** Whether a picture's `alt` is the gateway's label of a picture the bot only looked at. */
+export function isLookedAtPicture(alt: string | null): boolean {
+  return alt !== null && alt.startsWith(LOOKED_AT_PREFIX);
+}
+
+/**
  * The pictures a bot's message hands over: its `image` blocks that the gateway
  * holds as artifacts. The address a block names is never kept, so never used.
  */
@@ -531,10 +545,12 @@ function assistantPictures(content: unknown): ChatPicture[] {
     const block = asRecord(part);
     const artifactId = block?.type === "image" ? str(block.artifactId) : null;
     if (!block || !artifactId) return [];
+    const alt = str(block.alt);
     return [
       {
         artifactId,
-        alt: str(block.alt),
+        alt,
+        ...(isLookedAtPicture(alt) ? { lookedAt: true as const } : {}),
         prompt: null,
         mimeType: str(block.mimeType),
         width: size(block.width),

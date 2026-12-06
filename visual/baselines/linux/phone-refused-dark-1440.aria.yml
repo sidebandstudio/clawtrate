@@ -36,7 +36,7 @@
       - button "Make a code"
       - button "Close"
     - heading "Connected services" [level=4]
-    - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected
+    - button "T3 Code Not connected": T3 Code Lets your bots send work to your T3 Code threads. Not connected
     - heading "Advanced" [level=4]
     - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
   - status

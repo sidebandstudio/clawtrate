@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { editStamp, sameShown, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { drawBotPicture, PICTURE_FAILED } from "../presentation/new-bot.ts";
@@ -55,7 +55,8 @@ export function ProfileIdentity({
   };
   return (
     <>
-      <View
+      <ClockRow
+        clear={shown !== null}
         style={{
           flexDirection: "row",
           alignSelf: "stretch",
@@ -83,7 +84,7 @@ export function ProfileIdentity({
           </View>
         )}
         {shown && <Button label="Edit" testID="profile-edit" onPress={() => open("name")} />}
-      </View>
+      </ClockRow>
       <Txt testID="profile-name" accessibilityRole="header" weight="strong" size={S["text-lg"]}>
         {name}
       </Txt>
@@ -254,8 +255,8 @@ function Editor({
         if (!pending.current) close();
       }}
     >
-      <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-        <View style={{ padding: S["space-3"], gap: S["space-2"] }}>
+      <ScreenFrame style={{ flex: 1, backgroundColor: c.bg }}>
+        <ClockRow style={{ padding: S["space-3"], gap: S["space-2"] }}>
           {stackTitle && title}
           <View
             style={{
@@ -283,16 +284,13 @@ function Editor({
               onPress={() => void save()}
             />
           </View>
-        </View>
+        </ClockRow>
         {problem && (
-          <Txt
-            accessibilityRole="alert"
-            color="danger"
-            testID="profile-edit-error"
-            style={{ paddingHorizontal: S["space-4"] }}
-          >
-            {problem}
-          </Txt>
+          <ClockRow style={{ paddingHorizontal: S["space-4"] }}>
+            <Txt accessibilityRole="alert" color="danger" testID="profile-edit-error">
+              {problem}
+            </Txt>
+          </ClockRow>
         )}
         <ScrollView
           automaticallyAdjustKeyboardInsets
@@ -300,7 +298,7 @@ function Editor({
           contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
         >
           {isName ? (
-            <>
+            <ClockRow style={{ gap: S["space-3"] }}>
               <Txt weight="medium">Name</Txt>
               <TextInput
                 testID="profile-name-field"
@@ -327,7 +325,7 @@ function Editor({
                   fontSize: S["text-base"],
                 }}
               />
-            </>
+            </ClockRow>
           ) : (
             <>
               <View style={{ alignItems: "center" }}>
@@ -356,7 +354,7 @@ function Editor({
             </>
           )}
         </ScrollView>
-      </SafeAreaView>
+      </ScreenFrame>
     </Modal>
   );
 }

@@ -32,7 +32,7 @@ The one list every screen is built and checked against, on the desktop and the i
 17. The app says only what it can know.
 18. No inside words on the first level: no ids, no model paths, none of the gateway's own labels. They live one level down. A model goes by its short name.
 19. One name for one thing, everywhere it appears.
-20. A card carries one grey sentence, which may wrap on a narrow screen. A second sentence of explanation sits behind an "i".
+20. A card carries one grey sentence, which may wrap on a narrow screen. In a card of steps, the top row and each step may each carry one. A second sentence of explanation sits behind an "i".
 
 ## Motion
 

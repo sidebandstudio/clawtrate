@@ -30,7 +30,7 @@ import {
   View,
   type LayoutRectangle,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame, type ScreenPane } from "./ScreenFrame.tsx";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
 import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import {
@@ -313,17 +313,18 @@ export function TaskComputer({
   opened,
   taskKey,
   onExpanded,
+  pane: screenPane,
   children,
 }: {
   state: ClawtrateState;
   opened: GatewayStamp;
   taskKey: string;
   onExpanded: (full: boolean) => void;
+  pane?: ScreenPane | undefined;
   children: (row: ReactNode, signIn: ReactNode, scrollRow: boolean) => ReactNode;
 }) {
   const { c, scheme } = useTheme();
   const { send, session, client, redact } = useRuntime();
-  const safe = useSafeAreaInsets();
   const stack = stacked(useWindowDimensions().fontScale);
   const reduce = useReduceMotion(true);
   const inFront = useInFront(true);
@@ -639,67 +640,72 @@ export function TaskComputer({
         </Animated.View>
       )}
       {full && (
-        <View
+        <ScreenFrame
           testID="phone-computer-full"
+          pane={screenPane}
           accessibilityViewIsModal
           onAccessibilityEscape={back}
           pointerEvents="box-none"
           style={StyleSheet.absoluteFill}
         >
-          <Button
-            label="Back"
-            testID="phone-computer-back"
-            onPress={back}
-            style={{ position: "absolute", right: Math.max(16, safe.right), top: safe.top + 8 }}
-          />
-          <View pointerEvents="box-none" style={[styles.controls, { bottom: safe.bottom + 12 }]}>
-            <ModePill
-              control={controlling}
-              live={live && released !== n}
-              reduce={reduce}
-              watch={watch}
-              take={() => {
-                if (controlling) keyboard.current?.focus();
-                else command({ type: "desktopControl", control: true });
-              }}
-            />
+          <View pointerEvents="box-none" style={{ flex: 1 }}>
+            <ClockRow pointerEvents="box-none" style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+              <Button
+                label="Back"
+                testID="phone-computer-back"
+                onPress={back}
+                style={{ alignSelf: "flex-end" }}
+              />
+            </ClockRow>
+            <View pointerEvents="box-none" style={[styles.controls, { bottom: 12 }]}>
+              <ModePill
+                control={controlling}
+                live={live && released !== n}
+                reduce={reduce}
+                watch={watch}
+                take={() => {
+                  if (controlling) keyboard.current?.focus();
+                  else command({ type: "desktopControl", control: true });
+                }}
+              />
+            </View>
+            {controlling && live && (
+              <TextInput
+                ref={keyboard}
+                testID="phone-computer-typing"
+                accessibilityElementsHidden
+                style={styles.keyboard}
+                keyboardAppearance={scheme}
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
+                submitBehavior="submit"
+                onFocus={() => {
+                  typed.current = "";
+                  keyboard.current?.clear();
+                }}
+                onSubmitEditing={() => keys.current?.key(0xff0d)}
+                onKeyPress={({ nativeEvent }) => {
+                  if (nativeEvent.key === "Backspace" && typed.current === "")
+                    keys.current?.key(0xff08);
+                }}
+                onChangeText={(text) => {
+                  // The iPhone keyboard can replace marked text when a person chooses a candidate.
+                  const previous = Array.from(typed.current);
+                  const next = Array.from(text);
+                  let shared = 0;
+                  while (shared < previous.length && previous[shared] === next[shared]) shared += 1;
+                  for (let at = shared; at < previous.length; at += 1) keys.current?.key(0xff08);
+                  typed.current = text;
+                  for (const char of next.slice(shared)) {
+                    const code = char.codePointAt(0)!;
+                    keys.current?.key(code <= 0xff ? code : 0x01000000 + code);
+                  }
+                }}
+              />
+            )}
           </View>
-          {controlling && live && (
-            <TextInput
-              ref={keyboard}
-              testID="phone-computer-typing"
-              accessibilityElementsHidden
-              style={styles.keyboard}
-              keyboardAppearance={scheme}
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              submitBehavior="submit"
-              onFocus={() => {
-                typed.current = "";
-                keyboard.current?.clear();
-              }}
-              onSubmitEditing={() => keys.current?.key(0xff0d)}
-              onKeyPress={({ nativeEvent }) => {
-                if (nativeEvent.key === "Backspace" && typed.current === "")
-                  keys.current?.key(0xff08);
-              }}
-              onChangeText={(text) => {
-                // The iPhone keyboard can replace marked text when a person chooses a candidate.
-                const previous = Array.from(typed.current);
-                const next = Array.from(text);
-                let shared = 0;
-                while (shared < previous.length && previous[shared] === next[shared]) shared += 1;
-                for (let at = shared; at < previous.length; at += 1) keys.current?.key(0xff08);
-                typed.current = text;
-                for (const char of next.slice(shared)) {
-                  const code = char.codePointAt(0)!;
-                  keys.current?.key(code <= 0xff ? code : 0x01000000 + code);
-                }
-              }}
-            />
-          )}
-        </View>
+        </ScreenFrame>
       )}
     </View>
   );

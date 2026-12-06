@@ -15,10 +15,17 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - text: T3 Code The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer. Didn't start Address of T3 Code on the gateway's computer
-      - textbox "Address of T3 Code on the gateway's computer": https://code.example.net/mcp
-      - text: Clawtrate keeps no T3 Code sign-in. The gateway does.
-      - button "Connect T3 Code"
+      - text: T3 Code
+      - button "About T3 Code"
+      - text: The gateway couldn't start the sign-in at this address. Didn't start
+      - list:
+        - listitem:
+          - text: T3 Code's address
+          - paragraph: As the gateway's computer reaches it.
+          - textbox "T3 Code's address": https://code.example.net
+        - listitem:
+          - paragraph: Sign in with your browser
+          - button "Open browser"
   - status
 - navigation "Bots":
   - button "Routines"

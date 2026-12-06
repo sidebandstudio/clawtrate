@@ -6,6 +6,7 @@
 import { toBase64, type ChatPicture } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "./bridge.tsx";
+import { ChevronIcon } from "./icons.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { collectBytes } from "./work/content.ts";
 
@@ -19,7 +20,16 @@ export function pictureAlt(picture: ChatPicture): string {
     : "A picture the bot handed over";
 }
 
-function Picture({ taskKey, picture }: { taskKey: string; picture: ChatPicture }) {
+function Picture({
+  taskKey,
+  picture,
+  thumbnail = false,
+}: {
+  taskKey: string;
+  picture: ChatPicture;
+  /** Drawn small, in the row under "Looked at …" (F-682). */
+  thumbnail?: boolean;
+}) {
   const bridge = useBridge();
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
@@ -46,15 +56,21 @@ function Picture({ taskKey, picture }: { taskKey: string; picture: ChatPicture }
     picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
   return (
     <figure
-      className="picture"
+      className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}
-      style={{ aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }}
+      // A thumbnail is a box of one size with the picture fitted inside it.
+      style={
+        thumbnail
+          ? undefined
+          : { aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }
+      }
     >
       {shown.status === "shown" ? (
         <OpenablePicture
           url={shown.url}
           alt={pictureAlt(picture)}
+          withMore={!thumbnail}
           onError={() =>
             setShown({ status: "failed", message: "This device couldn't draw the picture." })
           }
@@ -82,14 +98,64 @@ function Picture({ taskKey, picture }: { taskKey: string; picture: ChatPicture }
   );
 }
 
-/** Pictures of a bot's turn, in the order its messages gave them. */
+/** "Looked at 4 pictures", "Looked at 1 picture". */
+export function lookedAtWords(count: number): string {
+  return `Looked at ${count} ${count === 1 ? "picture" : "pictures"}`;
+}
+
+/**
+ * The pictures a bot only looked at while it worked (F-682, `lookedAt`, read from the gateway's
+ * label): one quiet line under the reply that opens to them, small, in a row that wraps. Closed
+ * whenever the chat is drawn again: nothing about it is kept. They are read only once opened.
+ */
+function LookedAt({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
+  const [open, setOpen] = useState(false);
+  const words = lookedAtWords(pictures.length);
+  return (
+    <details
+      className="run-line looked-at"
+      data-testid="looked-at"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="event-line" aria-label={words}>
+        <span className="run-count">{words}</span>
+        <ChevronIcon className="chevron" />
+      </summary>
+      {open && (
+        <div className="pictures looked-at-pictures">
+          {pictures.map((picture, index) => (
+            <Picture
+              key={`${picture.artifactId}:${index}`}
+              taskKey={taskKey}
+              picture={picture}
+              thumbnail
+            />
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}
+
+/**
+ * Pictures of a bot's turn, in the order its messages gave them: those it made or sent full size,
+ * then, under them, the line of those it only looked at.
+ */
 export function Pictures({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
   if (pictures.length === 0) return null;
+  const shown = pictures.filter((picture) => !picture.lookedAt);
+  const looked = pictures.filter((picture) => picture.lookedAt);
   return (
-    <div className="pictures">
-      {pictures.map((picture, index) => (
-        <Picture key={`${picture.artifactId}:${index}`} taskKey={taskKey} picture={picture} />
-      ))}
-    </div>
+    <>
+      {shown.length > 0 && (
+        <div className="pictures">
+          {shown.map((picture, index) => (
+            <Picture key={`${picture.artifactId}:${index}`} taskKey={taskKey} picture={picture} />
+          ))}
+        </div>
+      )}
+      {looked.length > 0 && <LookedAt taskKey={taskKey} pictures={looked} />}
+    </>
   );
 }
