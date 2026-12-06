@@ -6,7 +6,9 @@
 // The host keeps each move: on open and after every answer the page asks it which stand
 // (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
 // nothing. Where Claude Code is signed out, Sign in has the host start Claude Code's own sign-in,
-// which opens its page in the browser; the page turns to found only by the check after it.
+// which opens its page in the browser; the page turns to found only by the check after it. Where
+// the host can't check (F-681: a gateway it can't prove is on this Mac), the page says so and Use
+// moves the chosen bot all the same, with words that claim no plan.
 
 import {
   gatewayBotHidden,
@@ -53,9 +55,11 @@ export function ClaudePlan({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const checked = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck(connection.hello);
   const { check, again: checkAgain } = checked;
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The bot this page's own press moved: its result takes focus once drawn. */
+  const [pressedFor, setPressedFor] = useState<string | null>(null);
   /** A move asked and not answered yet. */
   const [pointing, setPointing] = useState<Bot | null>(null);
   /** Why the last move wasn't made. */
@@ -85,32 +89,42 @@ export function ClaudePlan({
   // The latest move the host says stands: Undo is drawn from that alone, also after an Undo
   // that didn't put it back.
   const shown = standing.at(-1) ?? null;
+  const elsewhere = check?.status === "elsewhere";
 
   const use = async () => {
-    if (!bot) return;
+    // The press carries the mode and the connection its card was shown on.
+    const shown = check?.shown;
+    if (!bot || !shown) return;
     setPointing(bot);
+    setPressedFor(bot.id);
     setFailure(null);
     setUndone(null);
     setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: bot.id, stamp, shown });
     } catch (error) {
       if (live.current) setFailure(errorText(error));
     }
-    const found = await ask();
-    if (!live.current) return;
-    setPointing(null);
-    const move = found.findLast((each) => each.botId === bot.id);
-    if (move?.applied === "yes") announce(W.setToRun(bot.name, move.plan));
+    await ask();
+    // The result card says it, once, in its own status line; focus goes to its first control.
+    if (live.current) setPointing(null);
   };
 
   const undo = async (move: ClaudeCodeMove) => {
+    // Held to what the card shows now (F-681): no answer, nothing to carry.
+    const cardShown = check?.shown;
+    if (!cardShown) return;
     setUndoing(true);
     setUndoError(null);
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      const done = await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+      const done = await bridge.invoke({
+        type: "undoClaudeCode",
+        id: move.id,
+        stamp,
+        shown: cardShown,
+      });
       if (!live.current) return;
       setUndone({ id: move.id, name: nameOf(move.botId), undo: done });
       announce(W.undone(nameOf(move.botId), done));
@@ -122,15 +136,26 @@ export function ClaudePlan({
     if (live.current) setUndoing(false);
   };
 
-  const again = (
+  /** Whether the bot and Use are offered: nothing asked, failed or standing. */
+  const choosing = !pointing && failure === null && !shown;
+  const useLabel = elsewhere ? W.elsewhere.use : W.use;
+  /** Use: small inside a card, as the card's other buttons are. */
+  const theUseButton = (small = false) => (
     <button
       type="button"
       className="button"
-      data-variant="pill"
-      data-size="sm"
+      data-variant="primary"
+      data-size={small ? "sm" : undefined}
       data-plan-focus=""
-      onClick={checkAgain}
+      disabled={!admin}
+      onClick={() => void use()}
     >
+      {useLabel}
+    </button>
+  );
+
+  const again = (
+    <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
@@ -186,6 +211,38 @@ export function ClaudePlan({
             <div className="b-actions">{again}</div>
           </Note>
         );
+      // A gateway the host can't prove is on this Mac: what the app can't see, said plainly, and
+      // inside the card the bot's row and Use (the desk's ruling: Settings' row with a menu).
+      case "elsewhere":
+        return (
+          <Note icon={false} testId="claude-plan-status">
+            <p>{W.elsewhere.card}</p>
+            <p className="b-hint">{W.elsewhere.hint}</p>
+            {choosing &&
+              (bot ? (
+                <>
+                  <div className="settings-card-row b-plan-bot-row">
+                    <span className="settings-card-text">
+                      <span className="settings-card-title">{W.botLabel}</span>
+                    </span>
+                    <Select
+                      label={W.botLabel}
+                      labelShown={false}
+                      value={bot.id}
+                      choices={pickable.map((each) => ({ value: each.id, label: each.name }))}
+                      onChoose={setChosen}
+                      disabled={!admin}
+                      testId="claude-plan-bot"
+                    />
+                  </div>
+                  <div className="b-actions">{theUseButton(true)}</div>
+                  {!admin && <p className="b-hint">{W.needsAdmin}</p>}
+                </>
+              ) : (
+                <p className="b-hint">{W.noBots}</p>
+              ))}
+          </Note>
+        );
       case "unavailable":
         return (
           <Note testId="claude-plan-status">
@@ -199,6 +256,8 @@ export function ClaudePlan({
     <MovedNote
       name={nameOf(move.botId)}
       move={move}
+      shown={check?.shown ?? null}
+      takeFocus={pressedFor === move.botId}
       said={undone?.id === move.id ? W.undone(undone.name, undone.undo) : null}
       undoError={undoError?.id === move.id ? undoError.message : null}
       undoing={undoing}
@@ -240,9 +299,11 @@ export function ClaudePlan({
 
   return (
     <div className="b-plan-page" data-testid="claude-plan" data-plan-box="" ref={box}>
-      <p className="b-lead">{W.lead}</p>
-      {status()}
-      {check?.status === "plan" && !pointing && failure === null && !shown && (
+      {/* Before the host has answered, nothing names this Mac, a plan or a check (the desk's words). */}
+      {check && <p className="b-lead">{elsewhere ? W.elsewhere.line : W.lead}</p>}
+      {/* Elsewhere, the card after Use takes the first card's place, as in the dialog and the pane. */}
+      {!(elsewhere && (pointing || shown)) && status()}
+      {check?.status === "plan" && choosing && (
         <>
           <h4 className="b-group">{W.changesTitle}</h4>
           <ul className="b-changes" data-testid="claude-plan-changes">
@@ -261,16 +322,7 @@ export function ClaudePlan({
                 testId="claude-plan-bot"
               />
               <div className="b-actions" style={{ marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="primary"
-                  data-plan-focus=""
-                  disabled={!admin}
-                  onClick={() => void use()}
-                >
-                  {W.use}
-                </button>
+                {theUseButton()}
               </div>
               {!admin && <p className="b-hint">{W.needsAdmin}</p>}
             </>

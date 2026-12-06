@@ -20,7 +20,7 @@
     - paragraph: Send a message to try it.
     - button "Message Otto"
     - button "Undo"
-  - status: Otto is set to run on your Claude Max plan, through Claude Code on this Mac.
+  - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

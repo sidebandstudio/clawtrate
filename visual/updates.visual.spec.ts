@@ -181,6 +181,18 @@ test("F-231: focusing a track as Updates opens keeps the next arrow key on that 
   );
 });
 
+test("F-231: a build that can't install updates itself says so in a plain line, with no amber or triangle", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=checking&tracks=one", "dark");
+  await page.keyboard.press("ControlOrMeta+,");
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
+  await expect(page.locator(".updates-plain-note")).toHaveText(
+    "This build can't install updates itself.",
+  );
+  await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
+});
+
 test("F-231: background downloads stay off until switched on", async ({ page }) => {
   await openFixture(page, "scene=main&updates=offered", "dark");
   await page.keyboard.press("ControlOrMeta+,");

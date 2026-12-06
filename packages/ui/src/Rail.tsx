@@ -89,7 +89,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   ARCHIVED_WORDS,
@@ -137,8 +137,16 @@ export function presenceWords(
   }
 }
 
-/** The footer dot: the gateway's presence, never a single task's trouble. */
-function presenceDot(connection: ConnectionState, catchingUp: boolean): string {
+/**
+ * The footer dot: the gateway's presence, never a single task's trouble. OpenClaw updating or
+ * restarting as it should is `busy`: grey, with the pulse.
+ */
+function presenceDot(
+  connection: ConnectionState,
+  catchingUp: boolean,
+  updating: UpdatingHere | null,
+): string {
+  if (updating && ordinaryUpdate(updating)) return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
@@ -767,7 +775,7 @@ export function Rail({
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = connection.gatewayName ?? address;
   const words = presenceWords(connection, catchingUp, updating);
-  const dot = presenceDot(connection, catchingUp);
+  const dot = presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;

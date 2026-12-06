@@ -1,6 +1,6 @@
 // T3 Code in Settings › Gateway (docs/design/bots.md section 16), in the fixture: one press
 // connects it. Each state in a few words; the window is opened only by the press and says it is on
-// for every bot while it lasts; Cancel switches it off; what a write that can't go ahead says; and
+// at the gateway while it lasts; Cancel switches it off; what a write that can't go ahead says; and
 // that nothing goes to T3 Code's address from the app. Dark at 1440 px and phone width, and light
 // once. Every value is made up.
 import { test, type Page } from "@playwright/test";
@@ -161,7 +161,7 @@ test.describe("behaviour", () => {
   );
   test.beforeEach(async ({ page }) => keepOpened(page));
 
-  test("F-482: one press opens T3 Code's approval in the browser, says it is on for every bot while it waits, then Connected", async ({
+  test("F-482: one press opens T3 Code's approval in the browser, says it is on for the sign-in, then Connected", async ({
     page,
   }) => {
     await openFixture(page, ADMIN, "dark");
@@ -238,7 +238,7 @@ test.describe("behaviour", () => {
     expect(await sent(page, ["endT3SignIn"])).toHaveLength(1);
   });
 
-  test("F-482: on for every bot by no window of this screen's: it says so and offers to turn it off", async ({
+  test("F-482: on outside this screen's sign-in window: it says On and offers to turn it off", async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&t3=on`, "dark");
