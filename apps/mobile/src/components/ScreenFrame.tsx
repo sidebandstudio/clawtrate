@@ -77,7 +77,9 @@ export function ScreenFrame({
           : (style ?? { flex: 1 })
       }
     >
-      <Frame.Provider value={{ margin, clockWidth }}>{children}</Frame.Provider>
+      <Frame.Provider value={{ margin: edgeToEdge ? margin : 0, clockWidth }}>
+        {children}
+      </Frame.Provider>
     </SafeAreaView>
   );
 }

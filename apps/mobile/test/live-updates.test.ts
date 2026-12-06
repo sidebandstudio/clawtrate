@@ -97,7 +97,7 @@ vi.mock("react", async (load) => {
   };
 });
 vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
-  ...(await load<typeof import("../src/components/VerticalBar.tsx")>()),
+  ...(await load<Record<string, unknown>>()),
   useVerticalBar: () => false,
 }));
 vi.mock("react-native", async () => ({
