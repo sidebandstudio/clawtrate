@@ -454,11 +454,17 @@ test.describe("the card", () => {
     // Step one names the address before a sign-in has started there, with Change at its end.
     await expect(part.getByTestId("t3-where")).toHaveText("T3 Code at code.example.net");
     await expect(steps.nth(0).getByRole("button", { name: "Change" })).toBeVisible();
-    await expect(steps.nth(1)).toContainText("Sign in with your browser");
+    // At rest, step two is its title and its button: where the pairing code is waits for the
+    // sign-in.
+    await expect(steps.nth(1).locator("p")).toHaveText(["Sign in with your browser"]);
+    await expect(part.getByRole("button", { name: "Open browser" })).toBeFocused();
+    await part.getByRole("button", { name: "Open browser" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await expect(steps.nth(1)).toContainText(
       "If T3 Code asks for a pairing code, it is in T3 Code's Settings, Sharing & access.",
     );
-    await expect(part.getByRole("button", { name: "Open browser" })).toBeFocused();
+    await part.getByRole("button", { name: "Cancel" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     // What T3 Code is for, true connected or not.
     await expect(part.locator(".t3-line")).toHaveText(
       "Lets your bots send work to your T3 Code threads.",
@@ -486,6 +492,37 @@ test.describe("the card", () => {
     expect(connected).toMatchObject({ address: "https://other.example.net/" });
     expect(connected).not.toHaveProperty("remembered");
     await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
+  });
+
+  test("F-482: on another computer, a typed address that starts the sign-in is the one Found names", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
+    const part = await t3Part(page);
+    await expect(part.getByTestId("t3-where")).toHaveText("T3 Code at gateway.example.net");
+    await part.getByRole("button", { name: "Open browser" }).click();
+    await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
+    await part.getByRole("textbox", { name: FIELD }).fill(PAGE);
+    await part.getByRole("button", { name: "Open browser" }).click();
+    // Step one names what this attempt sent, never the address beside the gateway.
+    await expect(part.getByTestId("t3-where")).toHaveText("Found T3 Code at code.example.net");
+  });
+
+  test("F-482: a slow first read leaves focus where the person put it", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    await hold(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await settings.getByRole("button", { name: /^T3 Code/ }).click();
+    const part = settings.getByTestId("t3-connect");
+    await expect(part.getByTestId("t3-state")).toHaveText("Reading…");
+    const about = part.getByRole("button", { name: "About T3 Code" });
+    await about.focus();
+    await release(page);
+    await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    await expect(about).toBeFocused();
   });
 
   test("F-482: an untouched Change sends nothing new: the address step one shows, as the engine chose it", async ({
