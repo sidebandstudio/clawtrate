@@ -4,7 +4,7 @@
 // would be.
 
 import { MAX_DOCX_READ_MS, MAX_MARKDOWN_NESTING, type ChatFile } from "@clawtrate/core";
-import type { Root } from "mdast";
+import type { Nodes, Root } from "mdast";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +67,40 @@ const emphasis = (levels: number, mark = "*") =>
 /** The 262,019-character file of 32-level list lines the issue measured. */
 const lists = Array.from({ length: 3_970 }, () => "- ".repeat(32) + "x").join("\n");
 
+/** How many characters regular expressions searched while `run` ran. */
+function searched(run: () => void) {
+  const exec = RegExp.prototype.exec;
+  let chars = 0;
+  const spy = vi.spyOn(RegExp.prototype, "exec").mockImplementation(function (
+    this: RegExp,
+    string: string,
+  ) {
+    const from = this.global || this.sticky ? this.lastIndex : 0;
+    const found = exec.call(this, string);
+    chars += (found ? found.index + found[0].length : string.length) - from;
+    return found;
+  });
+  try {
+    run();
+  } finally {
+    spy.mockRestore();
+  }
+  return chars;
+}
+
+/** The deepest emphasis and strikethrough the parser makes of `markdown`. */
+function parsedDepth(markdown: string) {
+  let deepest = 0;
+  const stack: [Nodes, number][] = [[parseMarkdownTree(markdown), 0]];
+  for (let item = stack.pop(); item; item = stack.pop()) {
+    const [node, above] = item;
+    const depth = above + Number(["emphasis", "strong", "delete"].includes(node.type));
+    deepest = Math.max(deepest, depth);
+    if ("children" in node) for (const child of node.children) stack.push([child, depth]);
+  }
+  return deepest;
+}
+
 /** A worker stood in for, answering each text as `answer` says, or never. */
 function standIn(answer: (text: string) => { ok: boolean; doc?: Root } | "never") {
   const seen = { made: 0, ended: 0, text: "" };
@@ -110,18 +144,76 @@ describe("#1632: emphasis nested past the bound", () => {
   });
 
   it("stops counting on a long line as soon as it passes the bound", () => {
-    const text = emphasis(5_000);
     let furthest = 0;
-    const watched = new Proxy(new String(text), {
-      get(target, key) {
-        if (typeof key === "string" && /^\d+$/.test(key)) furthest = Math.max(furthest, +key);
-        const value = Reflect.get(target, key) as unknown;
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    }) as unknown as string;
-    expect(nestingOf(watched)).toBe(MAX_MARKDOWN_NESTING + 1);
+    // `text` as a string whose characters read are noted, and so are those of its slices.
+    const watch = (text: string, from: number): string =>
+      new Proxy(new String(text), {
+        get(target, key) {
+          if (key === "slice")
+            return (start: number, end?: number) => watch(text.slice(start, end), from + start);
+          if (typeof key === "string" && /^\d+$/.test(key))
+            furthest = Math.max(furthest, from + +key);
+          const value = Reflect.get(target, key) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as unknown as string;
+    expect(nestingOf(watch(emphasis(5_000), 0))).toBe(MAX_MARKDOWN_NESTING + 1);
     // The 33rd opener is at character 96: nothing past the next few is read.
+    expect(furthest).toBeGreaterThan(96);
     expect(furthest).toBeLessThan(200);
+  });
+
+  it("reads a line of code spans that never close a few times, not once for each length", () => {
+    // Runs of 1 to 722 backticks, each a length of its own, so none is closed.
+    const text = Array.from({ length: 722 }, (_, n) => "`".repeat(n + 1) + "a").join("");
+    expect(text.length).toBe(261_725);
+    let nesting = -1;
+    const read = searched(() => (nesting = nestingOf(text)));
+    expect(nesting).toBe(0);
+    expect(read).toBeLessThan(8 * text.length);
+  });
+
+  it("a paragraph of links keeps its Preview: what a destination holds opens no emphasis", () => {
+    for (const flat of [
+      "[x](/_a) ".repeat(40),
+      '![p](/_a.png "t_*") [home](/~user) [w](https://example.invalid/wiki/A_(b)) '.repeat(40),
+      "<https://example.invalid/_a> ".repeat(40),
+      // A tag is HTML to the parser, so a long table of placeholders reads on as before.
+      `| a | b |\n| - | - |\n${'| Held until <Bot>\'s turn ends | *said* <a href="/_x">x</a> |\n'.repeat(40)}`,
+      Array.from({ length: 40 }, (_, n) => `[r${n}]: https://example.invalid/_${n}`).join("\n"),
+    ]) {
+      expect(nestingOf(flat)).toBeLessThanOrEqual(1);
+      expect(phaseOf(flat).sourceOnly).toBe(false);
+    }
+    // Where the parser reads a destination's characters as text, they still count.
+    const deep = "/*a".repeat(40) + "a*/".repeat(40);
+    for (const text of [
+      `](${deep})`,
+      `<b title="[">](${deep})`,
+      `| [ | b |\n| - | - |\n| c | ](${deep}) |`,
+      `[^1](${deep})\n\n[^1]: A note.`,
+      `[a](b\\c[) ](${deep})`,
+      `a\n[r]: /${deep}`,
+    ]) {
+      expect(parsedDepth(text)).toBe(40);
+      expect(nestingOf(text)).toBe(MAX_MARKDOWN_NESTING + 1);
+    }
+  });
+
+  it("a code span the parser may end elsewhere hides no emphasis", () => {
+    const deep = "/*a".repeat(40) + "a*/".repeat(40);
+    for (const text of [
+      // It closes on a later line, so that line's closing run opens nothing here.
+      `\`a\nb\` ${deep} \``,
+      // Its opening run is inside a destination or a tag the parser reads first.
+      `[](\`<)${deep}\``,
+      `<a title="\`">${deep}\``,
+      // Past a code span left open, code the parser closes closes no delimiter here.
+      `\` ${"/*a ``*`` ".repeat(40)}${"a*/".repeat(40)}`,
+    ]) {
+      expect(parsedDepth(text)).toBe(40);
+      expect(nestingOf(text)).toBe(MAX_MARKDOWN_NESTING + 1);
+    }
   });
 
   it("counts ordinary emphasis as the parser nests it, and the bound itself is drawn", () => {
