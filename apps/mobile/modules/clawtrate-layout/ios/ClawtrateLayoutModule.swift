@@ -8,5 +8,11 @@ public final class ClawtrateLayoutModule: Module {
     View(ClawtrateLayoutView.self) {
       Events("onLayoutChange")
     }
+    View(ClawtrateScrollHeaderGuide.self) {
+      Events("onClearanceChange")
+      Prop("bodyID") { (view: ClawtrateScrollHeaderGuide, id: String) in
+        view.bodyID = id
+      }
+    }
   }
 }

@@ -20,7 +20,7 @@ vi.mock("react-native", () => ({
   StyleSheet: { absoluteFill: {} },
 }));
 vi.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  SafeAreaView: "SafeAreaView",
 }));
 vi.mock("../src/components/MessageActions.tsx", () => ({}));
 vi.mock("../src/components/icons.tsx", () => ({ CloseIcon: "CloseIcon", FileIcon: "FileIcon" }));

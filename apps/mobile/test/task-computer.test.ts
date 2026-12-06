@@ -34,7 +34,7 @@ vi.mock("../src/theme/index.ts", () => ({
   stacked: () => false,
 }));
 vi.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0 }),
+  SafeAreaView: "SafeAreaView",
 }));
 vi.mock("react-native", () => ({
   AppState: native.app,
