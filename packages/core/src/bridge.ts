@@ -138,7 +138,7 @@ import {
   type MessageSearch,
   type RoutineSearch,
 } from "./search.ts";
-import type { MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
 import type { SettingsSearch } from "./gateway-schema.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
@@ -304,7 +304,7 @@ export type BridgeCommand =
    * What the composer's "/" or "@" menu lists for a task: read now, kept nowhere (F-071, F-070).
    * `key` null is a new task not made yet, which only "@" lists for: what "/" lists is the task's.
    */
-  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@" }
+  | { type: "readComposerMenu"; key: string | null; trigger: "/" | "@"; query?: string }
   /**
    * The links of these tasks for a message or a copy (`linkTasks`): only those the sidebar lists on
    * the connected gateway whose titles carry no credential the client holds.
@@ -2671,13 +2671,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setShowGatewayBot":
       if (typeof command.on !== "boolean") throw new Error("invalid gateway bot setting");
       return { type: "setShowGatewayBot", on: command.on };
-    case "readComposerMenu":
+    case "readComposerMenu": {
       if (command.trigger !== "/" && command.trigger !== "@") throw new Error("invalid menu");
+      const query =
+        command.query === undefined
+          ? undefined
+          : shortText(command.query, MAX_MENU_QUERY_CHARS, "query");
       return {
         type: "readComposerMenu",
         key: command.key === null && command.trigger === "@" ? null : sessionKey(command.key),
         trigger: command.trigger,
+        ...(query !== undefined ? { query } : {}),
       };
+    }
     case "linkTasks":
       if (!Array.isArray(command.keys) || command.keys.length > MAX_LINKED_TASKS)
         throw new Error("invalid task list");
@@ -4016,6 +4022,7 @@ class ViewerSession implements BridgeSession {
         return client.readComposerMenu(
           command.key === null ? null : this.mine(command.key),
           command.trigger,
+          command.query,
         );
       case "attachLibrarySkill":
         return client.attachLibrarySkill(this.mine(command.key), command.skillId, command.revision);

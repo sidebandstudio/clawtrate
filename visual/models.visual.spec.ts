@@ -73,6 +73,8 @@ const SCENES: Scene[] = [
     ready: heldFailed,
   },
   { name: "settings-openclaw-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: models },
+  // A bot whose unapplied model removal has no applied binding yet says it is waiting (#1279).
+  { name: "settings-openclaw-waiting", query: `${ADMIN}&lock=waiting`, ready: models },
   // A failed accounts load: the heading's words and Try again, never the gateway's sentence (#1292).
   {
     name: "settings-openclaw-failed",

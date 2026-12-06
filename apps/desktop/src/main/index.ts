@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  macOSSetsUp,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
@@ -196,7 +197,7 @@ const thisMacHost = computerHost(
  * The pill: small, on top of everything, on every Space, never taking focus from what the person
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
-function makePill(html: string, onStop: () => void): { close(): void } {
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> } {
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
     ...PILL_WINDOW,
@@ -210,9 +211,17 @@ function makePill(html: string, onStop: () => void): { close(): void } {
     event.preventDefault();
     if (url === PILL_STOP) onStop();
   });
-  pill.once("ready-to-show", () => pill.showInactive());
+  // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  const shown = new Promise<boolean>((resolve) => {
+    pill.once("ready-to-show", () => {
+      pill.showInactive();
+      resolve(true);
+    });
+    pill.once("closed", () => resolve(false));
+  });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
+    shown,
     close: () => {
       if (pill.isDestroyed()) return;
       // It fades from here, as it came, then goes; under reduced motion it just goes.
@@ -543,6 +552,7 @@ function setupInstaller(): (() => Installer) | null {
       programsLeft: () => installPrograms.stillRunning(),
       personsApp: true,
       accountHome: home,
+      macOSVersion: process.getSystemVersion(),
       log: (line) => console.log(line),
     });
 }
@@ -847,7 +857,10 @@ async function main(): Promise<void> {
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
-  const installer = setupInstaller();
+  const offered = setupInstaller();
+  // A Mac too old for setup gets no installer, and the card says why (#1156).
+  const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
+  const installer = macOSTooOld ? null : offered;
   const setup = new SetupController({
     client,
     installer,
@@ -876,6 +889,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    ...(macOSTooOld ? { macOSTooOld } : {}),
     code: runtime.takesSetupCodes === true,
     phone: true,
   };

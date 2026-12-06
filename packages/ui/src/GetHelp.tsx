@@ -4,12 +4,21 @@
 // repair reconnects on the route already chosen and reads again. Nothing here reaches a provider.
 // Opened from a bot's failure (step 2, F-654), it adds that bot's account, sign-in, model, last
 // attempt and routine, each with the app's own repair opened for the person: Change model, Change
-// account, Connect an account (the gateway's own sign-in), or reading the accounts again.
+// account, Connect an account (the gateway's own sign-in), or reading the accounts again. Its
+// AI prompt (#1756, F-677) shows exactly what it would copy, then copies it.
 
-import type { HelpCheck, HelpFix, HelpRepair, HelpState, HelpSubject } from "@clawtrate/core";
-import { createContext, useContext, useEffect, type ReactNode } from "react";
-import { useClawtrateState, useCommand } from "./bridge.tsx";
+import type { HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
+import { copyText, selectContents } from "./clipboard.ts";
+import {
+  helpPrompt,
+  OUTCOME_WORDS,
+  REPAIR_WORDS,
+  systemName,
+  type HelpPromptFacts,
+} from "./help-prompt.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { CloseIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
@@ -49,25 +58,6 @@ export function GetHelpButton({
     </button>
   );
 }
-
-/** How each outcome is said to a screen reader, before its line. */
-const OUTCOME_WORDS: Record<HelpCheck["outcome"], string> = {
-  ok: "Fine",
-  note: "Note",
-  problem: "Problem",
-  waiting: "In progress",
-  unknown: "Not known",
-};
-
-const REPAIR_WORDS: Record<HelpRepair, string> = {
-  restored: "Your gateway answers again.",
-  "not-restored": "Clawtrate couldn't reach your gateway again.",
-  "other-gateway": "A different gateway answered, so Clawtrate doesn't count this as fixed.",
-  unconfirmed:
-    "A gateway answers, but Clawtrate couldn't tell whether it's the one you asked about.",
-  disconnected:
-    "You disconnected from this gateway, so Help didn't reconnect. Choose Reconnect in Settings to connect again.",
-};
 
 /** Whether the repair has something to do: the connection, or a restart, isn't fine. */
 export function repairOffered(help: HelpState): boolean {
@@ -141,9 +131,12 @@ function CheckRow({
 export function GetHelp({
   onClose,
   subject,
+  build,
 }: {
   onClose: () => void;
   subject?: HelpSubject | undefined;
+  /** The running build's date and commit, for the AI prompt, where the host gives them. */
+  build?: HelpPromptFacts["build"];
 }) {
   const send = useCommand();
   useEffect(() => {
@@ -157,15 +150,33 @@ export function GetHelp({
   };
   return (
     <Dialog kind="confirm" labelledBy="help-title" onClose={close} testId="get-help-panel">
-      <HelpSheet onClose={close} />
+      <HelpSheet onClose={close} build={build} />
     </Dialog>
   );
 }
 
-/** What the panel shows: its checks, what it is doing, and its two buttons. */
-export function HelpSheet({ onClose }: { onClose: () => void }) {
+/** What the panel shows: its checks, what it is doing, and its buttons; or the AI prompt. */
+export function HelpSheet({
+  onClose,
+  build,
+}: {
+  onClose: () => void;
+  build?: HelpPromptFacts["build"];
+}) {
   const send = useCommand();
-  const help = useClawtrateState().help ?? null;
+  const { info } = useBridge();
+  const state = useClawtrateState();
+  const help = state.help ?? null;
+  // The prompt as it was when the person asked for it: what the preview shows is what is copied.
+  const [prompt, setPrompt] = useState<string | null>(null);
+  // Back returns focus to the button that opened the prompt.
+  const promptButton = useRef<HTMLButtonElement>(null);
+  const back = useRef(false);
+  useEffect(() => {
+    if (prompt !== null || !back.current) return;
+    back.current = false;
+    promptButton.current?.focus();
+  }, [prompt]);
   const busy = !help || help.status !== "ready";
   const said = statusWords(help);
   const botId = help?.subject?.botId ?? null;
@@ -183,6 +194,30 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
     if (botId === null) return;
     onClose();
     requestBotSettings(botId, fix);
+  };
+  if (prompt !== null)
+    return (
+      <PromptSheet
+        prompt={prompt}
+        onBack={() => {
+          back.current = true;
+          setPrompt(null);
+        }}
+        onClose={onClose}
+      />
+    );
+  const openPrompt = () => {
+    if (!help || busy) return;
+    setPrompt(
+      helpPrompt({
+        info,
+        build,
+        os: systemName(globalThis.navigator as Parameters<typeof systemName>[0]),
+        connection: state.connection,
+        setup: state.setup,
+        help,
+      }),
+    );
   };
   return (
     <div className="b-sheet get-help" aria-busy={busy}>
@@ -248,6 +283,98 @@ export function HelpSheet({ onClose }: { onClose: () => void }) {
           }}
         >
           Check again
+        </button>
+        <button
+          type="button"
+          className="button"
+          aria-disabled={busy || undefined}
+          data-testid="help-prompt"
+          ref={promptButton}
+          onClick={openPrompt}
+        >
+          Copy AI prompt…
+        </button>
+      </footer>
+    </div>
+  );
+}
+
+/** The AI prompt, exactly as it will be copied, with Copy prompt and Back. */
+function PromptSheet({
+  prompt,
+  onBack,
+  onClose,
+}: {
+  prompt: string;
+  onBack: () => void;
+  onClose: () => void;
+}) {
+  const [said, setSaid] = useState("");
+  const text = useRef<HTMLPreElement>(null);
+  const copyButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => copyButton.current?.focus(), []);
+  const copy = async () => {
+    const result = await copyText(prompt);
+    if (result === "copied") setSaid("Copied. Paste it into the AI assistant you use.");
+    else {
+      if (text.current) selectContents(text.current);
+      setSaid("The prompt is selected. Copy it with your keyboard.");
+    }
+  };
+  return (
+    <div className="b-sheet get-help" data-testid="help-prompt-sheet">
+      <header className="b-head">
+        <span />
+        <h2 id="help-title" tabIndex={-1}>
+          AI prompt
+        </h2>
+        <button
+          type="button"
+          className="icon-button b-close"
+          aria-label="Close"
+          title="Close (Esc)"
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      </header>
+      <div className="b-body">
+        <p className="help-lead">
+          This is exactly what Copy prompt copies; Clawtrate took out the addresses, names, ids and
+          credentials it recognised, so read it before you share it.
+        </p>
+        <pre
+          ref={text}
+          className="help-prompt-text"
+          tabIndex={0}
+          aria-label="AI prompt"
+          data-testid="help-prompt-text"
+        >
+          {prompt}
+        </pre>
+        <p
+          className="help-status"
+          role="status"
+          aria-live="polite"
+          data-testid="help-prompt-status"
+        >
+          {said}
+        </p>
+      </div>
+      <footer className="b-foot b-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-b-focus
+          data-testid="help-prompt-copy"
+          ref={copyButton}
+          onClick={() => void copy()}
+        >
+          Copy prompt
+        </button>
+        <button type="button" className="button" data-testid="help-prompt-back" onClick={onBack}>
+          Back
         </button>
       </footer>
     </div>

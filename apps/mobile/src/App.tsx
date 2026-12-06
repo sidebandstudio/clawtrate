@@ -144,7 +144,8 @@ function Screens({
     return client.store.subscribe(setupAsks.reconcile);
   }, [client, setupAsks]);
   const botDraft = useNewBotDraft(state.connection.gatewayId);
-  const settingsInBar = useVerticalBar(settingsOpen);
+  const verticalBar = useVerticalBar();
+  const settingsInBar = settingsOpen && verticalBar;
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
   const { seen, onRead } = usePhoneReads(state, sample?.readsStore ?? READS_STORE, reads);
@@ -456,6 +457,8 @@ function Screens({
   const chatUnderTasks = tasksReturn ? routeTask(state, tasksReturn) : undefined;
   const chatUnderTasksKey = chatUnderTasks ? `chat:${chatUnderTasks.key}` : null;
   const show = panesFor(shown, split, searching);
+  const listBarActive =
+    !settingsOpen && show.chat !== "task" && !(shown.name === "profile" && shown.page === "files");
   const statusInList = statusPane(show) === "list";
   const conversations = split && show.chat === "task" && bot !== undefined;
   const hidden = conversations && !!task && listHidden;
@@ -607,6 +610,7 @@ function Screens({
       </View>
       {paneSearching && (
         <Search
+          besideChat
           state={state}
           kept={keptBot}
           now={now}
@@ -814,7 +818,7 @@ function Screens({
                 ? { backLabel: `Back to ${beneathBot.name}` }
                 : {})}
       />
-    ) : show.chat === "none" ? (
+    ) : show.chat === "none" && show.list !== "search" ? (
       <NoChat />
     ) : null;
   const chatStyle: ViewStyle = {
@@ -831,15 +835,16 @@ function Screens({
         search && (
           <BackLayer
             key="search"
-            style={place("list")}
+            // The whole display while the chat pane is empty; the list pane once a result is open beside it.
+            style={split && show.chat !== "none" ? place("list") : StyleSheet.absoluteFill}
             shown={show.list === "search" && !conversations}
             reveal={revealOf("search")}
           >
             <SwipeBack
               page="search"
-              left={listLeft}
+              left={split && show.chat !== "none" ? listLeft : 0}
               onBack={show.list === "search" ? closeSearch : undefined}
-              preview={home}
+              preview={<View style={place("list")}>{home}</View>}
             >
               {search}
             </SwipeBack>
@@ -857,15 +862,7 @@ function Screens({
             pointerEvents={settingsInBar || hidden ? "none" : "auto"}
             accessibilityElementsHidden={settingsInBar || hidden}
           >
-            <VerticalBarScope
-              active={
-                !settingsOpen &&
-                show.chat !== "task" &&
-                !(shown.name === "profile" && shown.page === "files")
-              }
-            >
-              {list}
-            </VerticalBarScope>
+            <VerticalBarScope active={listBarActive}>{list}</VerticalBarScope>
           </View>
         ),
         profile && profileBot && profileKey && sameRoutineGateway(profile, state.connection) && (
@@ -880,6 +877,7 @@ function Screens({
               state={state}
               stamp={profile}
               left={chatLeft}
+              rail={verticalBar && listBarActive && list !== null}
               reader={readProfile}
               visible={profileVisible && !settingsOpen && !newBotOpen}
               preview={
