@@ -857,10 +857,12 @@ button.b-choice:hover {
 /* Sign-in stages ------------------------------------------------------------------ */
 
 /* new: the code a person types on the provider's page. Large, in mono, on an inset. */
+/* The code at the left of its block, its copy button at the block's right end (inside a card,
+   everything is left-aligned). */
 .b-code {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 4px 0 0;
   padding: 14px 10px 14px 18px;

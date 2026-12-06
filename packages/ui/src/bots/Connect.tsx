@@ -27,13 +27,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Presence } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { copyText } from "../clipboard.ts";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { recall, remember } from "./memory.ts";
 import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
+import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
@@ -980,32 +980,26 @@ export function useConnect({
           ) : (
             // Done, the card is one row: the provider's mark, the account, and its state. Focus
             // comes here first.
-            <div className="b-connect-card" data-testid="connect-done">
-              <div className="b-connect-head" tabIndex={-1} data-b-focus="">
-                {/* What happened, said first to a screen reader; the row shows it as its state. */}
-                <h3 className="visually-hidden">
-                  {where.byKey ? "Key saved" : `Connected to ${doneName}`}
-                </h3>
+            <ConnectCard
+              testId="connect-done"
+              focus
+              heading={where.byKey ? "Key saved" : `Connected to ${doneName}`}
+              mark={
                 <ProviderLogo
                   logo={
                     KNOWN_PROVIDERS.find((each) => each.providers.includes(provider))?.logo ?? null
                   }
                   name={who}
                 />
-                <span className="b-connect-name">
-                  <span className="b-connect-title">{doneName}</span>
-                  <small>
-                    {where.byKey
-                      ? "Your gateway keeps the key."
-                      : "Your gateway keeps the sign-in."}
-                  </small>
-                </span>
-                <span className="settings-card-state">
-                  <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
-                  {where.byKey ? "Key saved" : "Connected"}
-                </span>
-              </div>
-            </div>
+              }
+              title={doneName}
+              line={
+                <small>
+                  {where.byKey ? "Your gateway keeps the key." : "Your gateway keeps the sign-in."}
+                </small>
+              }
+              state={{ tone: "ok", words: where.byKey ? "Key saved" : "Connected" }}
+            />
           )}
           {landedText && (
             <p
@@ -1291,24 +1285,24 @@ export function useConnect({
     await toKey(provider, live?.id ?? null);
   };
   const card = (content: ReactNode) => (
-    <div className="b-connect-card" data-testid="connect-card">
-      <div className="b-connect-head">
-        <ProviderLogo logo={flowTile?.logo ?? null} name={who} />
-        <span className="b-connect-name">
-          <span className="b-connect-title">{providerTitle}</span>
-          {chosen && <small>{flowWords(chosen.flow)}</small>}
-        </span>
-      </div>
-      <div className="b-connect-body">{content}</div>
-      {keyFor && (
-        <div className="b-connect-key">
-          <span>Have a key instead?</span>
-          <button type="button" className="link-button" onClick={() => void keyInstead(keyFor)}>
-            Use an API key
-          </button>
-        </div>
-      )}
-    </div>
+    <ConnectCard
+      testId="connect-card"
+      mark={<ProviderLogo logo={flowTile?.logo ?? null} name={who} />}
+      title={providerTitle}
+      line={chosen && <small>{flowWords(chosen.flow)}</small>}
+      foot={
+        keyFor && (
+          <>
+            <span>Have a key instead?</span>
+            <button type="button" className="link-button" onClick={() => void keyInstead(keyFor)}>
+              Use an API key
+            </button>
+          </>
+        )
+      }
+    >
+      {content}
+    </ConnectCard>
   );
   // Step one: the provider's page in the browser, its link to copy for another device, and Cancel.
   // Once it has been opened it says so, and the cursor goes to the code's field.
@@ -1866,23 +1860,6 @@ export function useConnect({
     foot,
     onBack: () => void toMethods(),
   };
-}
-
-/**
- * The card's waiting line: the bot's small creature at work, and words a light crosses, as in a
- * running turn. Without a bot, the waiting dot. Reduced motion holds both still.
- */
-function CardWait({ bot, children }: { bot: Bot | null; children: ReactNode }) {
-  return (
-    <p className="b-wait b-connect-wait" role="status">
-      {bot ? (
-        <Presence bot={bot} state="working" hidden />
-      ) : (
-        <span className="status-dot" data-status="connecting" />
-      )}
-      <span className="b-connect-phrase">{children}</span>
-    </p>
-  );
 }
 
 /**
