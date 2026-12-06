@@ -9103,6 +9103,9 @@ describe("the iOS app", () => {
       await fill("computer-refuses-password", password, "refused", {
         after: [signIn, ...waitOrRetry(refusal), see(password), notSee(retryButton)],
       });
+      if (isDuo) {
+        await steps("computer-refusal-keyboard", [tap(why(true)), still, see(refusal)]);
+      }
       await shootSignIn("refusal", refusal);
       await fill("computer-live-row", password, DESKTOP_ACCOUNT.password, {
         after: [signIn, ...waitOrRetry(row("Awake"), "Awake")],
