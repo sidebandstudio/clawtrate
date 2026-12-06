@@ -27,6 +27,7 @@
   - contentinfo:
     - button "Reconnect and check again"
     - button "Check again"
+    - button "Copy AI prompt…"
 - navigation "Bots":
   - text: Clawtrate
   - button "Routines"
