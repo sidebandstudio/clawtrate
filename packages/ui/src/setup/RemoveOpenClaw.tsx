@@ -59,6 +59,7 @@ const FAILED: Record<RemovalFailure, string> = {
   data: "OpenClaw's program is already removed, so its uninstall can't delete the gateway's settings, bots and conversations.",
   restore:
     "Clawtrate couldn't put the .openclaw-clawtrate folder back. It is in your home folder, under a name that starts with .openclaw-clawtrate-removing.",
+  unconfirmed: "Clawtrate couldn't confirm the .openclaw-clawtrate folder is back in place.",
 };
 
 const ITEM: Record<RemovalItem, string> = {

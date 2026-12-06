@@ -383,7 +383,7 @@ export type RemovalRefusal =
  * aside (`aside`), and is left alone; the profile's folder couldn't be deleted (`profile`); it
  * was to be deleted and is there, with the program already gone, so OpenClaw's uninstall can't
  * run first (`data`); or, kept, it couldn't be put back from where an earlier removal set it aside
- * (`restore`).
+ * (`restore`), or where it would be set aside couldn't be read (`unconfirmed`).
  */
 export type RemovalFailure =
   | "uninstall"
@@ -394,7 +394,8 @@ export type RemovalFailure =
   | "aside"
   | "profile"
   | "data"
-  | "restore";
+  | "restore"
+  | "unconfirmed";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {

@@ -5,7 +5,8 @@
 // the program went, so a press without Keep can't delete the data, and Finish removing finishes;
 // `profile` can't delete the profile's folder without Keep; `gateway` removes it but can't forget
 // the gateway, and the report's Forget does; `restore` is an earlier removal that stopped with the
-// profile's folder set aside, which Keep can't put back until Try again.
+// profile's folder set aside, which Keep can't put back until Try again; `unconfirmed` keeps the
+// profile's folder but can't read where a removal would have set it aside.
 // Every value is made up.
 
 import {
@@ -26,6 +27,7 @@ const PARAMS = [
   "profile",
   "gateway",
   "restore",
+  "unconfirmed",
 ] as const;
 export type RemovalParam = (typeof PARAMS)[number];
 
@@ -103,12 +105,12 @@ export function removalFixture(
         );
         return true;
       }
-      if (param === "restore" && keepData && presses === 1) {
+      if ((param === "restore" || param === "unconfirmed") && keepData && presses === 1) {
         later(300, () =>
           publish({
             ...at(1),
             phase: "failed",
-            failure: "restore",
+            failure: param,
             report: [
               { item: "service", state: "removed" },
               { item: "profile", state: "left" },
@@ -166,7 +168,7 @@ export function removalFixture(
               item: "profile",
               state: !keepData
                 ? "removed"
-                : param === "unfinished" || param === "restore"
+                : param === "unfinished" || param === "restore" || param === "unconfirmed"
                   ? "left"
                   : "kept",
             },

@@ -267,6 +267,24 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page).toHaveScreenshot(`remove-openclaw-restore-${size.name}.png`);
     });
 
+    test("F-514: a kept folder whose set-aside place can't be read is only not confirmed back, with Try again", async ({
+      page,
+    }) => {
+      const dialog = await sheet(page, "unconfirmed");
+      await dialog.getByRole("button", { name: "Remove OpenClaw" }).click();
+      await expect(
+        dialog.getByRole("heading", { name: "OpenClaw wasn't fully removed" }),
+      ).toBeVisible();
+      await expect(dialog).toContainText(
+        "Clawtrate couldn't confirm the .openclaw-clawtrate folder is back in place.",
+      );
+      await expect(dialog).not.toContainText(".openclaw-clawtrate-removing");
+      await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`remove-openclaw-unconfirmed-${size.name}.png`);
+    });
+
     test("F-514: a gateway that couldn't be forgotten is listed, and Forget tries only that again", async ({
       page,
     }) => {

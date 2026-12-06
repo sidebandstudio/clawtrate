@@ -46,6 +46,7 @@ const between = vi.hoisted(() => ({
   rm: null as ((path: string) => void) | null,
   rename: null as ((from: string) => void) | null,
   lstat: null as ((path: string, stat: Stats) => void) | null,
+  beforeLstat: null as ((path: string) => void) | null,
 }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof fsPromises>();
@@ -61,6 +62,7 @@ vi.mock("node:fs/promises", async (original) => {
       return real.rename(...args);
     },
     lstat: async (...args: Parameters<typeof real.lstat>) => {
+      between.beforeLstat?.(String(args[0]));
       const stat = await real.lstat(...args);
       between.lstat?.(String(args[0]), stat as Stats);
       return stat;
@@ -73,6 +75,7 @@ afterEach(async () => {
   between.rm = null;
   between.rename = null;
   between.lstat = null;
+  between.beforeLstat = null;
   await Promise.all(open.map((stand) => stand.close()));
   open = [];
 });
@@ -295,6 +298,24 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(outcome).toMatchObject({ phase: "done", failure: null });
     expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
     expect(existsSync(stand.place.recordFile)).toBe(false);
+  });
+
+  it("F-514: a kept profile whose set-aside place can't be read isn't said to be there, and the record stays", async () => {
+    const stand = await installed();
+    const notes = workspace(stand);
+    between.beforeLstat = (path) => {
+      if (path.includes(".openclaw-clawtrate-removing-"))
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    const unread = (await remove(stand, true)).outcome;
+    between.beforeLstat = null;
+    expect(unread).toMatchObject({ phase: "failed", failure: "unconfirmed" });
+    expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    const { outcome } = await remove(stand, true);
+    expect(outcome).toMatchObject({ phase: "done", failure: null });
+    expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
   });
 
   it("F-514: a record write stopped before it was put in place leaves its file, and the next removal goes ahead", async () => {
