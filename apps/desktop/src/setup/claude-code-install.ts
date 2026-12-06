@@ -221,6 +221,8 @@ const RECORD = /^[0-9a-f]{32}\.start$/;
 
 /** How a record file is removed: `unlinkSync`'s own shape, so a test can act in between. */
 export type Unlink = (path: string) => void;
+/** How the records' folder is listed: `readdirSync`'s own shape, so a test can act in between. */
+export type List = (path: string) => string[];
 
 /**
  * The start record, one for every copy of the app: in `folder` (beside the shared lock), the
@@ -236,14 +238,18 @@ export type Unlink = (path: string) => void;
  * attempt's own, `remove` (the check found Claude Code) the ones it listed. As no name is ever
  * reused, neither can remove a record another copy put there meanwhile.
  */
-export const startRecord = (folder: string, hooks: { write?: WriteSome; unlink?: Unlink } = {}) => {
+export const startRecord = (
+  folder: string,
+  hooks: { write?: WriteSome; unlink?: Unlink; list?: List } = {},
+) => {
   const records = join(folder, "claude-code-install-starts");
   const write = hooks.write ?? writeSync;
   const unlink = hooks.unlink ?? ((path: string) => rmSync(path, { force: true }));
+  const list = hooks.list ?? ((path: string) => readdirSync(path));
   /** The records there, by name; throws when the folder can't be read (absent: none). */
   const names = (): string[] | null => {
     try {
-      return readdirSync(records).filter((name) => RECORD.test(name));
+      return list(records).filter((name) => RECORD.test(name));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;
@@ -295,9 +301,25 @@ export const startRecord = (folder: string, hooks: { write?: WriteSome; unlink?:
         rmSync(draft, { force: true });
         throw error;
       }
-      // Another published meanwhile: this one withdraws, by its own name.
-      if (names()!.some((other) => other !== name)) {
-        unlink(join(records, name));
+      // Granted only when the records there are exactly this attempt's own. Anything else (another
+      // beside it, its own gone, none, no folder, a listing that fails) grants nothing, and this
+      // attempt's own name goes, a removal that fails stopping nothing.
+      const withdraw = () => {
+        try {
+          unlink(join(records, name));
+        } catch {
+          // Left as it is, which fails closed.
+        }
+      };
+      let after: string[] | null;
+      try {
+        after = names();
+      } catch (error) {
+        withdraw();
+        throw error;
+      }
+      if (after?.length !== 1 || after[0] !== name) {
+        withdraw();
         return null;
       }
       return { name };

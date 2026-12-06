@@ -903,6 +903,65 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: true });
   });
 
+  it("F-644 term 5: a record taken away between its publishing and the check after it grants nothing: no installer starts without its record", async () => {
+    for (const away of ["the record", "the folder"] as const) {
+      const folder = tempDir("set-up-gone-");
+      const records = join(folder, "claude-code-install-starts");
+      let armed = true;
+      const record = startRecord(folder, {
+        // The first listing that finds a published record is the one after the rename: right
+        // before it answers, the record goes, as another copy's check finding Claude Code would
+        // take it, or its whole folder.
+        list: (path) => {
+          const there = readdirSync(path);
+          const published = there.find((name) => name.endsWith(".start"));
+          if (armed && published) {
+            armed = false;
+            rmSync(away === "the folder" ? records : join(records, published), {
+              recursive: true,
+              force: true,
+            });
+          }
+          return readdirSync(path);
+        },
+      });
+      expect({ away, reserved: record.reserve(1_000) }).toEqual({ away, reserved: null });
+      expect(record.read()).toBeNull();
+      // Through the host: the press starts nothing.
+      armed = true;
+      const made = setUpHost();
+      made.host.record = record;
+      expect(await new ClaudeCodeSetUps().setUp(STAMP, made.host, page)).toEqual({
+        started: false,
+      });
+      expect(made.started).toEqual([]);
+    }
+  });
+
+  it("F-644 term 5: a listing that fails right after publishing leaves no record behind: the next press may start", async () => {
+    const folder = tempDir("set-up-unread-");
+    let failing = true;
+    const record = startRecord(folder, {
+      // The first listing that finds a published record, the one after the rename, fails once.
+      list: (path) => {
+        const there = readdirSync(path);
+        if (failing && there.some((name) => name.endsWith(".start"))) {
+          failing = false;
+          throw Object.assign(new Error("input/output error"), { code: "EIO" });
+        }
+        return there;
+      },
+    });
+    expect(() => record.reserve(1_000)).toThrow(/input\/output error/);
+    // Its own published name went with the failure: nothing fails closed for an installer that
+    // never started.
+    expect(readdirSync(join(folder, "claude-code-install-starts"))).toEqual([]);
+    expect(record.read()).toBeNull();
+    const made = setUpHost();
+    made.host.record = record;
+    expect(await new ClaudeCodeSetUps().setUp(STAMP, made.host, page)).toEqual({ started: true });
+  });
+
   it("F-644 term 5: a release never removes a record another copy put there while the release was under way", () => {
     const folder = tempDir("set-up-race-");
     let during: (() => void) | null = null;
