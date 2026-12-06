@@ -26,6 +26,8 @@ A screen shows what the gateway confirmed and no more. Where the gateway lacks s
 
 `docs/parity.md` is the definition of done. Every flow has a stable id such as `F-012`. Work is done when its flow passes an automated check whose title begins with that id.
 
+Every change a person can see follows [docs/design/standard.md](docs/design/standard.md).
+
 ### Our own identity
 
 The name Clawtrate and the slogan "Your OpenClaw agents, orchestrated." are fixed. Saying what Clawtrate works with, including naming OpenClaw, is fine, and so is using common layout and interaction patterns. Never use OpenClaw's or any other product's logos, icons or copied assets, with two exceptions: a model provider's own logo where that provider, or an account or plan of it, is shown for a person to choose or recognise (its tile in Connect an account, a found account's row, a saved account's row in Settings, and the plan's own row and tile), and T3 Code's own logo on its cards (`docs/decisions.md`, Brand). The logo is `assets/brand/logo.png`. App icons, the favicon and the interface's accent color all come from that one file, so it can be swapped in one place.

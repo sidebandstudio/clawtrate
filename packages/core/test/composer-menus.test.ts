@@ -104,6 +104,15 @@ const moon = {
 };
 
 describe("the composer's menus", () => {
+  it("keeps safe secondary aliases available for typed commands", () => {
+    const commands = [{ name: "status", textAliases: ["/status", "/s", "/held-credential"] }];
+    expect(
+      slashRows(null, { commands }, null, false, (text) => text.replace("held-credential", "…")),
+    ).toEqual([
+      { kind: "command", name: "status", description: null, insert: "/status", aliases: ["/s"] },
+    ]);
+  });
+
   it("F-071: / lists the skills a person may run as Skill, with their own command, then the gateway's other commands as Command, and no app's action", () => {
     expect(slashRows(skills, metadata)).toEqual([
       { kind: "skill", name: "weather", description: "Get the weather.", insert: "/weather" },

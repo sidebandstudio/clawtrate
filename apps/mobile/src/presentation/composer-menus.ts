@@ -47,7 +47,8 @@ export function shownRows(
   return rows
     .flatMap((row) => {
       const clean = scrubbedRow(row, redact);
-      const whole = row.insert.length <= MAX_INSERT_CHARS;
+      // A task row supplies a key. Its Markdown is never inserted into the field.
+      const whole = row.kind === "thread" || row.insert.length <= MAX_INSERT_CHARS;
       const safeAttach =
         !row.attach ||
         [row.attach.skillId, row.attach.revision].every(

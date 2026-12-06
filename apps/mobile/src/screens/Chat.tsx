@@ -895,6 +895,7 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   // A task opens at its start. The main conversation starts by following its latest message.
@@ -940,8 +941,6 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
-  // How tall the reply bar over the composer is: its "/" and "@" menus leave it room.
-  const [replyHeight, setReplyHeight] = useState(0);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -2038,12 +2037,7 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {actions.replying && (
-          <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
-            <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
-          </View>
-        )}
-        {writes && (
+        {hasComposer && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -2059,7 +2053,11 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
-            replyHeight={actions.replying ? replyHeight : 0}
+            replyPreview={
+              actions.replying && (
+                <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+              )
+            }
             fieldLines={tightChat ? 1 : undefined}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
@@ -2070,7 +2068,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
-      {!writes && (
+      {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"
           style={{ flexGrow: 0, maxHeight: "35%" }}

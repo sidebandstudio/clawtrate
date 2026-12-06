@@ -66,7 +66,7 @@ export function SettingsRow({
   label: string;
   value?: string;
   valueID?: string;
-  onPress: () => void;
+  onPress?: (() => void) | undefined;
   testID: string;
   disabled?: boolean;
   busy?: boolean;
@@ -89,6 +89,28 @@ export function SettingsRow({
       {value}
     </Txt>
   );
+  const content = (
+    <>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Txt color={tone} weight={strong ? "strong" : "regular"}>
+          {label}
+        </Txt>
+        {below && valueText}
+      </View>
+      {!below && valueText}
+    </>
+  );
+  if (!onPress)
+    return (
+      <View
+        testID={testID}
+        accessible
+        accessibilityLabel={value ? `${label}, ${value}` : label}
+        style={settingsRowStyle}
+      >
+        {content}
+      </View>
+    );
   return (
     <Pressable
       ref={rowRef}
@@ -103,13 +125,7 @@ export function SettingsRow({
         ...(pressed && { backgroundColor: c["bg-selected"] }),
       })}
     >
-      <View style={{ flex: 1, gap: 2 }}>
-        <Txt color={tone} weight={strong ? "strong" : "regular"}>
-          {label}
-        </Txt>
-        {below && valueText}
-      </View>
-      {!below && valueText}
+      {content}
       {navigates && <ChevronIcon color={c["text-faint"]} size={14} />}
     </Pressable>
   );
