@@ -367,7 +367,10 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(work.locator(".settings-card-state")).toHaveText("Connected");
     await expect(work.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
     const copilot = body.getByRole("button", { name: /^GitHub Copilot, Subscription, Expires/ });
-    await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "warn");
+    // A sign-in that still works: its expiry in words, with the ordinary dot; amber only once it
+    // has run out.
+    await expect(copilot.locator(".settings-card-state")).toHaveText("Expires in 3 days");
+    await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
     await expect(copilot.locator(".b-choice-sub")).toHaveText("Not used yet");
     const model = body.getByRole("button", { name: "Default model gpt-5.5, OpenAI" });
     await expect(model).toHaveAccessibleDescription(

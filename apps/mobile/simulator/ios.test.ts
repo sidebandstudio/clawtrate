@@ -108,6 +108,7 @@ import {
   duoPosture,
   duoTouchTool,
   foldTool,
+  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
@@ -134,6 +135,7 @@ import {
 } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
+import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { scriptedRoutine } from "../../../tools/dev-gateway/src/routines.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { HOLD_PATH } from "../../../tools/dev-gateway/src/fake-provider.ts";
@@ -4900,6 +4902,117 @@ describe("the iOS app", () => {
     },
   );
 
+  it("F-683: on iPhone, pictures the bot looked at fold under its reply and its full-size picture", async () => {
+    const task = await gatewayTask("pip", "Pictures looked at");
+    await gatewayCall("chat.send", {
+      sessionKey: task.key,
+      message: "show what you looked at",
+      idempotencyKey: task.key,
+    });
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    await pairWritingPhone(front.url);
+
+    const entry = { id: `task-${lit(task.key)}` };
+    const line = { id: "looked-at", text: "Looked at 2 pictures" };
+    const full = { id: "bot-picture", text: "A picture the bot handed over" };
+    const latest = { id: "jump-to-latest" };
+    const follow = {
+      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
+    };
+    const thumbnail = (n: number) => ({
+      id: "looked-at-thumbnail",
+      text: `Looked at picture ${n}`,
+    });
+    const openTask = [
+      waitFor(entry, 120_000),
+      tap(entry),
+      waitFor({ id: "transcript" }),
+      waitFor(line, 120_000),
+    ];
+    const posture = process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone";
+    const pictures = await shoot();
+    const take = async (part: "closed" | "open") => {
+      if (!pictures) return;
+      await steps(`looked-at-${part}-in-view`, [follow, still]);
+      await shoot(`looked-at-${part}-${posture}`, "dark");
+    };
+    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+    await steps("looked-at-closed", [
+      waitFor({ id: "bot-pip" }, 120_000),
+      ...openBotTasks("pip"),
+      ...openTask,
+      waitFor(full, 120_000),
+      follow,
+      notSee(thumbnail(1)),
+      notSee(thumbnail(2)),
+    ]);
+    const before = await layout(LOOKED_AT_TEXT);
+    const made = before.get(full.id) ?? [];
+    expect(made).toHaveLength(1);
+    const count = before.get(line.id)![0]!;
+    expect(before.get(LOOKED_AT_TEXT)![0]!.y2).toBeLessThanOrEqual(made[0]!.y1);
+    expect(made[0]!.y2).toBeLessThanOrEqual(count.y1);
+    expect(made[0]!.x2 - made[0]!.x1).toBeGreaterThan(150);
+    expect(
+      front.requests.filter((request) => request.url.includes("/media/outgoing/")),
+    ).toHaveLength(1);
+    await take("closed");
+
+    await steps("looked-at-open", [
+      follow,
+      tap(line),
+      waitFor(thumbnail(1), 120_000),
+      waitFor(thumbnail(2), 120_000),
+    ]);
+    const after = await layout();
+    const thumbs = after.get(thumbnail(1).id) ?? [];
+    expect(thumbs).toHaveLength(2);
+    for (const box of thumbs) {
+      expect(box.x2 - box.x1).toBeCloseTo(96, 0);
+      expect(box.y2 - box.y1).toBeCloseTo(96, 0);
+    }
+    await take("open");
+
+    const viewer = { id: "picture-viewer-close" };
+    await steps("looked-at-viewer", [
+      follow,
+      tap(thumbnail(1)),
+      waitFor(viewer),
+      tap(viewer),
+      waitGone(viewer),
+      tap({ id: "back" }),
+      ...openTask,
+      follow,
+      notSee(thumbnail(1)),
+      notSee(thumbnail(2)),
+    ]);
+    if (pictures && canUnfold && duoTouchTool) {
+      // Finish the cover-display check before switching displays. The inner display uses a
+      // different driver for taps, so the posture changes don't interrupt the cover-display driver.
+      const followDuo = () => {
+        if (hasDuoLabel(/Jump to latest/)) tapDuo(latest);
+      };
+      try {
+        for (const inner of ["upright", "wide"] as const) {
+          await duoPosture(inner);
+          await waitForDuoLabels(/^Looked at 2 pictures$/);
+          followDuo();
+          await waitForDuoLabels(/^A picture the bot handed over$/);
+          await shoot(`looked-at-closed-${inner}`, "dark");
+          tapDuo(line);
+          await waitForDuoLabels(/^Looked at picture 1$/, /^Looked at picture 2$/);
+          followDuo();
+          await shoot(`looked-at-open-${inner}`, "dark");
+          tapDuo(line);
+        }
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    }
+  });
+
   it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
     annotate,
   }) => {
@@ -5289,28 +5402,46 @@ describe("the iOS app", () => {
     let configWrites = 0;
     let loginAsked = 0;
     const returns = new Map<string, boolean>();
-    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
-      fromPhone(frame) {
-        if (frame.method === "device.scopes.waitUpgrade")
-          waitingForUpgrade = frame.params?.requestId;
-        if (frame.method === "config.patch") configWrites += 1;
-        if (frame.method === "mcp.authLogin" && frame.params?.serverName === T3_SERVER)
-          loginAsked += 1;
-        // Keep only the RPC id. The callback URL and its code never enter a test record.
-        if (
-          frame.id &&
-          frame.method === "mcp.authLogin" &&
-          frame.params?.serverName === T3_SERVER &&
-          typeof frame.params?.callbackUrl === "string"
-        )
-          returns.set(frame.id, false);
-        return null;
+    const takeApproving = await shoot();
+    const discovery = Promise.withResolvers<void>();
+    const through = takeApproving
+      ? await relay(env.gateway, {
+          async fromPhone(frame) {
+            // Keep the Settings row visible after the gateway confirms the server is on
+            // and before the first discovery finishes and another screen takes its place.
+            if (frame.method === "mcp.authLogin") await discovery.promise;
+            return null;
+          },
+        })
+      : null;
+    if (through) onTestFinished(() => through.close());
+    const front = await protectedFront(
+      Number(new URL(through?.url ?? env.gateway).port),
+      undefined,
+      undefined,
+      {
+        fromPhone(frame) {
+          if (frame.method === "device.scopes.waitUpgrade")
+            waitingForUpgrade = frame.params?.requestId;
+          if (frame.method === "config.patch") configWrites += 1;
+          if (frame.method === "mcp.authLogin" && frame.params?.serverName === T3_SERVER)
+            loginAsked += 1;
+          // Keep only the RPC id. The callback URL and its code never enter a test record.
+          if (
+            frame.id &&
+            frame.method === "mcp.authLogin" &&
+            frame.params?.serverName === T3_SERVER &&
+            typeof frame.params?.callbackUrl === "string"
+          )
+            returns.set(frame.id, false);
+          return null;
+        },
+        fromGateway(frame) {
+          if (frame.id && returns.has(frame.id))
+            returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
+        },
       },
-      fromGateway(frame) {
-        if (frame.id && returns.has(frame.id))
-          returns.set(frame.id, frame.ok === true && frame.payload?.status === "authorized");
-      },
-    });
+    );
     onTestFinished(() => front.close());
     const phone = await pairWritingPhone(front.url);
     const inferred = `https://${new URL(front.url).hostname}/mcp`;
@@ -5378,8 +5509,27 @@ describe("the iOS app", () => {
     ]);
     await shoot("t3-code-one-press");
     // The fixture is on an unprivileged port, so discovery on HTTPS's default port misses it.
+    if (takeApproving) {
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        await steps("t3-code-approving-row", [
+          tap(connect),
+          waitFor(
+            { id: "t3-code-status", text: lit(`T3 Code, ${T3_STATE_WORDS.approving}`) },
+            gatewayChangeTimeout,
+          ),
+          notSee(sheet),
+        ]);
+        await shoot(
+          `t3-code-approving-${process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone"}`,
+          "dark",
+        );
+      } finally {
+        discovery.resolve();
+      }
+    }
     await steps("t3-code-find", [
-      tap(connect),
+      ...(takeApproving ? [] : [tap(connect)]),
       waitFor(
         { id: "t3-code-not-found", text: lit("Couldn't find T3 Code") },
         gatewayChangeTimeout,

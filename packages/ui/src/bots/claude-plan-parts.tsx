@@ -8,11 +8,13 @@ import type {
   ClaudeCodeCheck,
   ClaudeCodeMove,
   ClaudeCodeSetUpState,
+  ClaudeCodeShown,
   ClaudeCodeSignInEnd,
 } from "@clawtrate/core";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -21,6 +23,7 @@ import {
 } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { Note } from "./parts.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
@@ -32,18 +35,18 @@ export const SIGN_IN_PAGE = "https://code.claude.com/docs/en/authentication";
 export const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+/**
+ * A link to Claude Code's own page, drawn as a link (rule 9: a link stays a link), with where it
+ * goes after it on the same line.
+ */
 export function PlanLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a
-      className="button"
-      data-variant="quiet"
-      data-size="sm"
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-    >
-      {children}
-    </a>
+    <span className="b-plan-link">
+      <a href={href} target="_blank" rel="noreferrer noopener">
+        {children}
+      </a>{" "}
+      <span className="b-hint">({W.offerWhere})</span>
+    </span>
   );
 }
 
@@ -54,7 +57,7 @@ export function PlanLink({ href, children }: { href: string; children: ReactNode
  * in); `drop` throws away the answer of the ask out now when it comes, and the last stays shown.
  * `pending`: an ask is out and its answer hasn't come.
  */
-export function useClaudeCodeCheck(): {
+export function useClaudeCodeCheck(hello: number | null = null): {
   check: ClaudeCodeCheck | null;
   last: ClaudeCodeCheck | null;
   pending: boolean;
@@ -71,6 +74,13 @@ export function useClaudeCodeCheck(): {
   useLayoutEffect(() => {
     askedNow.current = asked;
   });
+  // A new handshake (F-681): what the card showed is for the connection before, so it asks again,
+  // and a press is one step from a fresh one. Nothing is drawn from the old answer meanwhile.
+  const [helloSeen, setHelloSeen] = useState(hello);
+  if (hello !== helloSeen) {
+    setHelloSeen(hello);
+    setAsk((was) => ({ asked: was.asked + 1, quiet: false }));
+  }
   useEffect(() => {
     let current = true;
     const take = (check: ClaudeCodeCheck) =>
@@ -258,7 +268,7 @@ export function useClaudeCodeSetUp(
  * Claude Code not found on this Mac (the product desk's rule 10). Where Set up may be offered: the
  * state and Set up, filled where Sign in is; under way, the shimmering line, which takes focus, and
  * nothing to press; not found at the end, a cause only when it says more than the title, Try again
- * (filled) only when the app saw the installer end, Check again (a grey pill) and Claude Code's
+ * (filled) only when the app saw the installer end, Check again (the ordinary button) and Claude Code's
  * setup page. Where it may not (no lock, or not the Mac app): today's words and the link. One live
  * region, there from the start, so each change is said once; focus goes to each face's action.
  */
@@ -273,16 +283,18 @@ export function NotFoundNote({
   link: ReactNode;
 }) {
   const { state } = setUp;
+  const tipId = useId();
   const button = (
     label: string,
     onClick: () => void,
-    variant: "primary" | "pill",
+    /** Filled, or the ordinary button (rule 8: its fill shows on the card). */
+    variant: "primary" | null,
     focus: boolean,
   ) => (
     <button
       type="button"
       className="button"
-      data-variant={variant}
+      data-variant={variant ?? undefined}
       data-size="sm"
       data-plan-focus={focus ? "" : undefined}
       onClick={onClick}
@@ -293,6 +305,10 @@ export function NotFoundNote({
   const installing = state?.phase === "installing";
   const unfinished = state?.phase === "unfinished" ? state : null;
   const offered = state?.phase === "none" && state.available;
+  const title = installing ? W.installing : unfinished ? W.setUpUnfinished : W.offerNotFound;
+  // One grey sentence on every face (rule 20), and its "i": the plan's limits, beside what to do
+  // where the grey line is the cause. Installing has nothing to press, so no "i".
+  const tip = <InfoTip id={tipId} about={title} />;
   return (
     <Note icon={false} testId="claude-plan-status">
       <div role="status">
@@ -301,27 +317,40 @@ export function NotFoundNote({
             <p className="b-plan-wait" data-waiting="" tabIndex={-1} data-plan-focus="">
               {W.installing}
             </p>
+            {/* Nothing to press while it installs (rule 10): no "i" either. */}
             <p className="b-hint">{W.installingHint}</p>
           </>
         ) : unfinished ? (
           <>
             <p>{W.setUpUnfinished}</p>
-            {unfinished.cause && <p className="b-hint">{W.setUpCause(unfinished.cause)}</p>}
-            <p className="b-hint">{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint}</p>
+            <p className="b-hint">
+              {unfinished.cause
+                ? W.setUpCause(unfinished.cause)
+                : unfinished.retry
+                  ? W.setUpRetryHint
+                  : W.setUpNoRetryHint}{" "}
+              {tip}
+            </p>
           </>
         ) : (
           <>
             <p>{W.offerNotFound}</p>
-            <p className="b-hint">{offered ? W.setUpHint : W.offerNotFoundHint}</p>
+            <p className="b-hint">
+              {offered ? W.setUpHint : W.offerNotFoundHint} {tip}
+            </p>
           </>
         )}
       </div>
+      <InfoCard id={tipId}>
+        {unfinished?.cause && <>{unfinished.retry ? W.setUpRetryHint : W.setUpNoRetryHint} </>}
+        {W.planLimits}
+      </InfoCard>
       {!installing && (
         <div className="b-actions">
           {unfinished ? (
             <>
               {unfinished.retry && button(W.tryAgain, setUp.start, "primary", true)}
-              {button(W.checkAgain, checkAgain, "pill", !unfinished.retry)}
+              {button(W.checkAgain, checkAgain, null, !unfinished.retry)}
               {link}
             </>
           ) : offered ? (
@@ -329,7 +358,7 @@ export function NotFoundNote({
           ) : (
             <>
               {link}
-              {button(W.checkAgain, checkAgain, "pill", true)}
+              {button(W.checkAgain, checkAgain, null, true)}
             </>
           )}
         </div>
@@ -393,6 +422,7 @@ export function SignedOutNote({
   });
   useEffect(() => () => leave.current(), []);
   const { phase } = signIn;
+  const tipId = useId();
   return (
     <Note icon={false} testId="claude-plan-status">
       <div role="status">
@@ -405,15 +435,29 @@ export function SignedOutNote({
             ? W.signInWaiting
             : phase === "unfinished"
               ? W.signInUnfinishedHint
-              : W.signInHint}
+              : W.signInHint}{" "}
+          <InfoTip
+            id={tipId}
+            about={
+              phase === "idle"
+                ? W.signIn
+                : phase === "unfinished"
+                  ? W.signInUnfinished
+                  : W.offerSignedOut
+            }
+          />
         </p>
       </div>
+      {/* Behind the "i" on every face: the plan's limits, beside the privacy sentence where that is. */}
+      <InfoCard id={tipId}>
+        {phase === "idle" && <>{W.signInPrivate} </>}
+        {W.planLimits}
+      </InfoCard>
       <div className="b-actions">
         {phase === "waiting" ? (
           <button
             type="button"
             className="button"
-            data-variant="pill"
             data-size="sm"
             data-plan-focus=""
             onClick={signIn.cancel}
@@ -434,13 +478,7 @@ export function SignedOutNote({
         )}
         {phase === "unfinished" && (
           <>
-            <button
-              type="button"
-              className="button"
-              data-variant="pill"
-              data-size="sm"
-              onClick={checkAgain}
-            >
+            <button type="button" className="button" data-size="sm" onClick={checkAgain}>
               {W.checkAgain}
             </button>
             {link}
@@ -487,6 +525,8 @@ export function useStandingMoves(openedOn: ShownStamp) {
 export function MovedNote({
   name,
   move,
+  shown,
+  takeFocus = false,
   said,
   undoError,
   undoing,
@@ -495,6 +535,16 @@ export function MovedNote({
 }: {
   name: string;
   move: ClaudeCodeMove;
+  /**
+   * What the card's own check shows now (F-681): the checked words only while the move was made
+   * checked here and the gateway is still proven on this Mac; Undo only with an answer to carry.
+   */
+  shown: ClaudeCodeShown | null;
+  /**
+   * It follows a press on this card: focus goes to its first action once it is drawn (Message, or
+   * Undo), not to the "i", which opens its card when it takes focus.
+   */
+  takeFocus?: boolean;
   /** What an Undo answered while the host still lists the move (not put back): said above Undo. */
   said: string | null;
   undoError: string | null;
@@ -504,20 +554,42 @@ export function MovedNote({
   onMessage: (() => void) | null;
 }) {
   const confirmed = move.applied === "yes";
+  const checked = move.onThisMac && shown?.mode === "local";
+  const tipId = useId();
+  const status = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!takeFocus) return;
+    status.current
+      ?.closest('[data-testid="claude-plan-done"]')
+      ?.querySelector<HTMLElement>(".b-actions button")
+      ?.focus();
+  }, [takeFocus]);
   return (
     <Note
       tone={confirmed ? undefined : "warn"}
       icon={confirmed ? <CheckIcon /> : undefined}
       testId="claude-plan-done"
     >
-      <p role="status">
+      <p role="status" ref={status}>
         {confirmed
-          ? W.setToRun(name, move.plan)
+          ? checked
+            ? W.setToRun(name, move.plan)
+            : W.elsewhere.setToRun(name)
           : move.applied === "no"
             ? W.notApplied(name)
             : W.unknownApplied(name)}
       </p>
-      {confirmed && <p className="b-hint">{W.tryIt}</p>}
+      {/* Made unchecked (F-681): no plan is claimed. One grey sentence, what it costs behind its
+          "i"; Message says how to try it. */}
+      {confirmed && !checked && (
+        <>
+          <p className="b-hint">
+            {W.elsewhere.signedWith} <InfoTip id={tipId} about={W.elsewhere.costsAbout} />
+          </p>
+          <InfoCard id={tipId}>{W.elsewhere.costs}</InfoCard>
+        </>
+      )}
+      {confirmed && checked && <p className="b-hint">{W.tryIt}</p>}
       {said !== null && <p>{said}</p>}
       {undoError !== null && <p role="alert">{undoError}</p>}
       <div className="b-actions">
@@ -532,7 +604,13 @@ export function MovedNote({
             {W.message(name)}
           </button>
         )}
-        <button type="button" className="button" data-size="sm" disabled={undoing} onClick={onUndo}>
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          disabled={undoing || !shown}
+          onClick={onUndo}
+        >
           {W.undo}
         </button>
       </div>
