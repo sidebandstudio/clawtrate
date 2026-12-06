@@ -1536,7 +1536,6 @@ export function BotSettings({
           </p>
         </Note>,
         evidenceRow,
-        ...warnings,
         <p className="b-hint" key="does" data-testid="lock-does">
           A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
         </p>,
