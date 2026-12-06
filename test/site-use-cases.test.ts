@@ -110,6 +110,11 @@ describe("the use cases page (site/use-cases/index.html)", () => {
     expect(read("use-cases/use-cases.css")).not.toMatch(/--warn/);
   });
 
+  it("says only what a released build does, and promises nothing to come (#1914)", () => {
+    const words = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(words.match(/[^.>]*\b(?:coming|yet|soon|planned)\b[^.]*\./gi) ?? []).toEqual([]);
+  });
+
   it("holds no template token, so the Site workflow deploys it as written", () => {
     expect(page).not.toMatch(/__CLAWTRATE_[A-Z0-9_]+__/);
   });
