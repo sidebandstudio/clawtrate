@@ -135,27 +135,40 @@ const MASK_KEEPS_END = 4;
  * a vendor key, around "…" (`maskToken`, OpenClaw 2026.10.6), and that stretch can start inside
  * a credential or run past its end (#1944). So a piece of a secret's start just before an "…"
  * goes, and a piece of its end just after it; the "…" goes too when it stands inside the secret,
- * between the two, and stays otherwise, as it may mark where an excerpt was cut. Every secret
- * goes whole first, longest first, so a piece of one never takes part of another.
+ * between the two, and stays otherwise, as it may mark where an excerpt was cut. Every match is
+ * found in `text` as given, and matches that overlap or touch become one `mark`, so taking out
+ * one secret, whole or a piece, never hides another. `more`: other [start, end) spans of `text`
+ * to take out with them.
  */
-export function scrubHeld(text: string, secrets: readonly string[], mark: string): string {
-  const longest = [...secrets].sort((a, b) => b.length - a.length);
-  let out = text;
-  for (const secret of longest) out = out.split(secret).join(mark);
-  for (const secret of longest)
-    for (let at = out.indexOf("…"); at >= 0; at = out.indexOf("…", at + 1)) {
+export function scrubHeld(
+  text: string,
+  secrets: readonly string[],
+  mark: string,
+  more: readonly (readonly [number, number])[] = [],
+): string {
+  const spans = [...more];
+  for (const secret of secrets)
+    for (let at = text.indexOf(secret); at >= 0; at = text.indexOf(secret, at + 1))
+      spans.push([at, at + secret.length]);
+  for (let at = text.indexOf("…"); at >= 0; at = text.indexOf("…", at + 1))
+    for (const secret of secrets) {
       let head = Math.min(at, secret.length - 1);
-      while (head >= MASK_KEEPS_START && !out.endsWith(secret.slice(0, head), at)) head -= 1;
+      while (head >= MASK_KEEPS_START && !text.endsWith(secret.slice(0, head), at)) head -= 1;
       let tail = secret.length - 1;
-      while (tail >= MASK_KEEPS_END && !out.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
-      if (head < MASK_KEEPS_START) head = 0;
-      if (tail < MASK_KEEPS_END) tail = 0;
-      if (!head && !tail) continue;
-      const shown = head && tail ? mark : `${head ? mark : ""}…${tail ? mark : ""}`;
-      out = out.slice(0, at - head) + shown + out.slice(at + 1 + tail);
-      at += shown.length - head - 1;
+      while (tail >= MASK_KEEPS_END && !text.startsWith(secret.slice(-tail), at + 1)) tail -= 1;
+      if (head >= MASK_KEEPS_START && tail >= MASK_KEEPS_END)
+        spans.push([at - head, at + 1 + tail]);
+      else if (head >= MASK_KEEPS_START) spans.push([at - head, at]);
+      else if (tail >= MASK_KEEPS_END) spans.push([at + 1, at + 1 + tail]);
     }
-  return out;
+  let out = "";
+  let end = -1;
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0]))
+    if (from > end) {
+      out += text.slice(Math.max(end, 0), from) + mark;
+      end = to;
+    } else end = Math.max(end, to);
+  return out + text.slice(Math.max(end, 0));
 }
 
 /**

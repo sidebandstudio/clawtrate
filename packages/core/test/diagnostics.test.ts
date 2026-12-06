@@ -286,6 +286,13 @@ describe("F-653: what the gateway said is data", () => {
     const pair = ["abcdef-middle-WXYZ", "WXYZ12345678"];
     for (const held of [pair, [...pair].reverse()])
       expect(gatewayWords("…WXYZ12345678 and abcdef…WXYZ", held)).toBe("…[removed] and [removed]");
+    // A shortened one whose kept start holds another's shortened start goes whole, in either order.
+    const shared = [
+      ["Qx7pZm", "AKIDn3", "Rt5uVw8y", "Ab3dEf6g", "pL2e"].join(""),
+      "AKIDn3-more-padding-than-the-other-secret-WXYZ",
+    ];
+    for (const held of [shared, [...shared].reverse()])
+      expect(gatewayWords("was Qx7pZmAKIDn3…pL2e then", held)).toBe("was [removed] then");
     expect(gatewayWords("api_key: AIzaSyD-abcdef123")).not.toContain("AIza");
     expect(gatewayWords("password=hunter2!")).toBe("password=[removed]");
     // A quoted value with spaces goes whole, whatever its quotes, and to the end when unclosed.

@@ -555,4 +555,22 @@ describe("the iOS host's credential scrubbing", () => {
       for (const piece of ["WXYZ", "1234", "abcdef"]) expect(shown).not.toContain(piece);
     }
   });
+
+  it("finds every shortened and edge piece in the text as the gateway sent it, so one taken out never hides another (#1944)", () => {
+    const shared = [
+      ["Qx7pZm", "AKIDn3", "Rt5uVw8y", "Ab3dEf6g", "pL2e"].join(""),
+      "AKIDn3-more-padding-than-the-other-secret-WXYZ",
+    ];
+    const edge = ["AKIDn3-more-padding-than-the-other-secret-WXYZ", "other-secret-Qx7pZmAKIDn3"];
+    for (const order of [shared, [...shared].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      expect(secrets.redact("was Qx7pZmAKIDn3…pL2e then")).toBe(`was ${REDACTED} then`);
+    }
+    for (const order of [edge, [...edge].reverse()]) {
+      const secrets = createSecrets();
+      order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
+      expect(secrets.excerpt("Qx7pZmAKIDn3… more")).toBe(`${REDACTED}… more`);
+    }
+  });
 });
