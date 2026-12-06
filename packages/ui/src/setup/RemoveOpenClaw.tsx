@@ -246,17 +246,18 @@ function RemovalSheet({
   } else if (removal.phase === "refused") {
     const busyRefusal = removal.refusal === "busy" || removal.refusal === null;
     title = busyRefusal ? "OpenClaw is being set up" : "Clawtrate won't remove this OpenClaw";
-    body = (
-      <div data-testid="remove-openclaw-refused">
-        <p className="b-delete-lead">
-          {busyRefusal
-            ? "Wait until it finishes, then try again. Nothing was removed."
-            : "Clawtrate can't prove it set up this OpenClaw, so it won't remove it. Nothing was removed."}
+    body = busyRefusal ? (
+      <p className="b-delete-lead" data-testid="remove-openclaw-refused">
+        Wait until it finishes, then try again. Nothing was removed.
+      </p>
+    ) : (
+      <Note tone="danger" testId="remove-openclaw-refused">
+        <p>
+          Clawtrate can&apos;t prove it set up this OpenClaw, so it won&apos;t remove it. Nothing
+          was removed.
         </p>
-        {!busyRefusal && (
-          <p className="b-hint">{REFUSED[removal.refusal as Exclude<RemovalRefusal, "busy">]}</p>
-        )}
-      </div>
+        <p>{REFUSED[removal.refusal as Exclude<RemovalRefusal, "busy">]}</p>
+      </Note>
     );
     const retry = busyRefusal || removal.refusal === "unreadable";
     actions = (
@@ -287,11 +288,13 @@ function RemovalSheet({
     title = failed ? "OpenClaw wasn't fully removed" : "OpenClaw was removed";
     body = (
       <>
-        <p className="b-delete-lead">
-          {failed
-            ? `${FAILED[removal.failure ?? "uninstall"]} Try again finishes the removal.`
-            : "What is left on this Mac:"}
-        </p>
+        {failed ? (
+          <Note tone="danger">
+            <p>{FAILED[removal.failure ?? "uninstall"]} Try again finishes the removal.</p>
+          </Note>
+        ) : (
+          <p className="b-delete-lead">What is left on this Mac:</p>
+        )}
         {failed && <h3 className="b-group">What is left</h3>}
         {removal.report.length > 0 && (
           <dl className="facts settings-card" data-testid="remove-openclaw-report">
