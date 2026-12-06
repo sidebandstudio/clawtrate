@@ -663,7 +663,7 @@ for (const size of SIZES) {
 
 test.describe("1440 dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
-  test("F-676 a bot's Claude tile switches it to Claude Code's sign-in, and Put back restores the model", async ({
+  test("F-676: a bot's Claude tile switches it to Claude Code's sign-in, and Put back restores the model", async ({
     page,
   }) => {
     const sent = () =>
@@ -691,7 +691,7 @@ test.describe("1440 dark", () => {
     await expect(line).toContainText("again.");
     expect(await sent()).toEqual(["switchToClaudeCode"]);
   });
-  test("F-676 an expired Claude Code sign-in leaves the bot as it was and offers Try again", async ({
+  test("F-676: an expired Claude Code sign-in leaves the bot as it was and offers Try again", async ({
     page,
   }) => {
     await openFixture(page, `${page$("bound")}&claudecode=auth`, "dark");
