@@ -5,8 +5,11 @@ import { ClockRow, ScreenContent, ScreenFrame } from "../src/components/ScreenFr
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
-vi.mock("react-native", () => ({ View: "View" }));
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native", () => ({ StyleSheet: { absoluteFill: {} }, View: "View" }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaListener: "SafeAreaListener",
+  SafeAreaView: "SafeAreaView",
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -78,3 +81,33 @@ it.each(["left", "right"] as const)(
     await act(async () => screen.unmount());
   },
 );
+
+it("F-678: a native sheet uses the rail insets reported inside its own window", async () => {
+  const shape: WindowShape = {
+    ...duo,
+    verticalBarEdge: "none",
+    safeArea: { ...duo.safeArea, left: 0, right: 0 },
+  };
+  let screen!: ReactTestRenderer;
+  await act(async () => {
+    screen = create(
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape, BarView: () => null } },
+        createElement(ScreenFrame, null, createElement(ClockRow, { testID: "heading" })),
+      ),
+    );
+  });
+  const listener = screen.root.find((node) => String(node.type) === "SafeAreaListener");
+  await act(async () =>
+    listener.props.onChange({ insets: { left: 4, right: 80 }, frame: { width: 450 } }),
+  );
+  const frame = screen.root.find((node) => String(node.type) === "SafeAreaView");
+  const heading = screen.root.find(
+    (node) => String(node.type) === "View" && node.props.testID === "heading",
+  );
+  expect(frame.props.edges).toEqual(["top", "bottom"]);
+  expect(frame.props.style).toContainEqual({ paddingHorizontal: 4 });
+  expect(heading.props.style).toContainEqual({ width: "100%", maxWidth: 290, alignSelf: "center" });
+  await act(async () => screen.unmount());
+});

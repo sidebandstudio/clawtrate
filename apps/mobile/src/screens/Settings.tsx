@@ -441,9 +441,10 @@ export function Settings({
     </ClockRow>
   );
   const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
+  // Keep the Settings index in place when UIKit swaps its rail for a native modal.
   const settingsPage = (
     <ScreenFrame
-      rail={vertical}
+      rail={vertical || fullScreen}
       pane={split ? "list" : undefined}
       top={fullScreen || !!split}
       style={{ flex: 1 }}

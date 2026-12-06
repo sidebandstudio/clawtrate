@@ -1,6 +1,11 @@
-import { createContext, useContext, useMemo, type ComponentProps } from "react";
-import { View, type ViewProps } from "react-native";
-import { SafeAreaView, useSafeAreaInsets, type Edge } from "react-native-safe-area-context";
+import { createContext, useContext, useMemo, useState, type ComponentProps } from "react";
+import { StyleSheet, View, type ViewProps } from "react-native";
+import {
+  SafeAreaListener,
+  SafeAreaView,
+  useSafeAreaInsets,
+  type Edge,
+} from "react-native-safe-area-context";
 import { panes } from "../presentation/panes.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 
@@ -42,6 +47,9 @@ export function ScreenFrame({
 }: FrameProps) {
   const host = useContext(VerticalBarHost);
   const shape = host?.shape;
+  const [local, setLocal] = useState<{ left: number; right: number; width: number } | null>(null);
+  const measure = !rail && shape?.hasHinge === true;
+  const measured = measure ? local : null;
   const edges: Edge[] = [];
   if (top) edges.push("top");
   if (bottom) edges.push("bottom");
@@ -49,18 +57,28 @@ export function ScreenFrame({
   const right = pane !== "list";
   // A native sheet can change the provider's insets during a posture change.
   // The window still reports the space held by the system rail.
-  const leftInset = left ? Math.max(host?.insets?.left ?? 0, shape?.safeArea.left ?? 0) : 0;
-  const rightInset = right ? Math.max(host?.insets?.right ?? 0, shape?.safeArea.right ?? 0) : 0;
-  const bar = shape?.verticalBarEdge;
+  const leftInset = left
+    ? (measured?.left ?? Math.max(host?.insets?.left ?? 0, shape?.safeArea.left ?? 0))
+    : 0;
+  const rightInset = right
+    ? (measured?.right ?? Math.max(host?.insets?.right ?? 0, shape?.safeArea.right ?? 0))
+    : 0;
+  // UIKit can report the rail to the presented sheet before it reports it to
+  // the underlying window. On Duo an unequal side inset identifies that edge.
+  let bar = shape?.verticalBarEdge;
+  if (measured && measured.left !== measured.right)
+    bar = measured.left > measured.right ? "left" : "right";
   const onRailEdge = (bar === "left" && left) || (bar === "right" && right);
   const clockInset = bar === "left" ? leftInset : bar === "right" ? rightInset : 0;
-  const useNativeSides = rail || (!edgeToEdge && !onRailEdge && leftInset === rightInset);
+  const useNativeSides =
+    rail || (!measure && !edgeToEdge && !onRailEdge && leftInset === rightInset);
   const margin = useNativeSides
     ? 0
     : Math.max(bar === "left" ? 0 : leftInset, bar === "right" ? 0 : rightInset);
   const split = pane && shape ? panes(shape) : null;
   const width =
-    split?.kind === "split" ? (pane === "list" ? split.list : split.chat).width : shape?.width;
+    measured?.width ??
+    (split?.kind === "split" ? (pane === "list" ? split.list : split.chat).width : shape?.width);
   const clockWidth =
     !rail && clockInset > 0 && width
       ? Math.max(0, width - 2 * Math.max(clockInset, margin))
@@ -81,6 +99,21 @@ export function ScreenFrame({
           : (style ?? { flex: 1 })
       }
     >
+      {measure && (
+        <SafeAreaListener
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          onChange={({ insets: { left, right }, frame: { width } }) => {
+            setLocal((previous) =>
+              previous?.left === left && previous.right === right && previous.width === width
+                ? previous
+                : { left, right, width },
+            );
+          }}
+        />
+      )}
       <Frame.Provider value={frame}>{children}</Frame.Provider>
     </SafeAreaView>
   );
