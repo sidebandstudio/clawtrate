@@ -835,12 +835,14 @@ function Screens({
         search && (
           <BackLayer
             key="search"
-            style={StyleSheet.absoluteFill}
+            // The whole display while the chat pane is empty; the list pane once a result is open beside it.
+            style={split && show.chat !== "none" ? place("list") : StyleSheet.absoluteFill}
             shown={show.list === "search" && !conversations}
             reveal={revealOf("search")}
           >
             <SwipeBack
               page="search"
+              left={split && show.chat !== "none" ? listLeft : 0}
               onBack={show.list === "search" ? closeSearch : undefined}
               preview={<View style={place("list")}>{home}</View>}
             >
