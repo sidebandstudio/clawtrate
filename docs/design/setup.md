@@ -29,7 +29,7 @@ The prototype walks every path of this version to its outcome: `prototype/setup.
 8. The forward's life
 9. Approving a request
 10. Setting OpenClaw up (macOS and Linux, on this computer)
-11. Removing OpenClaw, or leaving it (not in this version)
+11. Removing OpenClaw, or leaving it
 12. Connect a phone
 13. A setup code on the desktop, and the iPhone's first screen
 14. Private access with Tailscale (read-only in this version)
@@ -100,6 +100,7 @@ Every operation that registers a device or changes something is confirmed in a d
 | Start                 | Start OpenClaw on this computer?                                      | The service's name; "It keeps running after Clawtrate closes."                                            |
 | Set up                | Set up OpenClaw on this computer?                                     | "Clawtrate downloads and sets up OpenClaw for your account only. It connects this Mac with full control." |
 | Remove a route        | Remove devbox from Clawtrate?                                         | What is forgotten, and what keeps running                                                                 |
+| Remove OpenClaw       | Remove OpenClaw from this Mac?                                        | What goes, and whether the gateway's settings, bots and conversations stay or are deleted                 |
 
 The web preview host has no native dialogs, so it offers none of these operations. A browser viewing it is on another device, so looking on this computer is off there unless the host is started with an explicit option, and then it looks only in a sandbox (`docs/decisions.md`, "Setting up on this computer").
 
@@ -385,22 +386,30 @@ What it doesn't cover is listed below, after how the keeper works.
 
 **What it costs in time.** Measured on the stand-ins on this Mac, ten installs each way, medians, a whole install watched (keepers) against unwatched (no lock file given to the runner). Before the waits were removed: 1,864 ms against 737 ms; each watched command waited for its keeper to let go before its result (up to a second), the service manager's checks included. After: 701 ms against 711 ms, inside the noise. A command now never waits on its keeper: the lock's descriptor is opened before it starts (0.07 ms), the keeper is started without waiting for it (0.2 to 1.5 ms to its start), and the result comes once the command's group has ended. A taker of the whole lock, and a look's check of the lock, wait for this app's keepers whose groups have just ended: a first check at once, then up to 500 more, 20 ms apart (`KEEPER_GONE_CHECKS`, `KEEPER_GONE_CHECK_MS`), ten seconds counted rather than timed, so a Mac that sleeps in the middle checks again once it wakes. The runner ends those keepers itself, so the wait is a few milliseconds. Only a keeper's group still alive ten seconds after it was told to end runs the count out: then the lock reads held as before, setup stops with the files kept ("changed"), and the app's log says `[install] a keeper had not let go after 500 waits`. The mount lookup that tells whether the app data is on this computer's own disk takes 4 to 10 ms, once per install. The service manager's checks have no keeper. Each command writes one line to the app's log: `[install] command <id> took <ms> ms (lock: <ms> ms before, <ms> ms after)`.
 
-If service installation fails and leaves no service, Clawtrate verifies the new profile’s ownership, moves the program and profile folders to the Trash, and clears the install record. Once onboarding succeeds, Clawtrate records the profile and its identity. If setup stops there, Continue verifies the checkpoint and finishes service setup. Remove and start again checks for the same profile and an absent service before moving both folders together to the Trash. If the move fails, Clawtrate keeps the attempt and offers Continue. If removal was interrupted while the folders were being moved, the next look names the saved location and offers to put them back or finish moving them. When a matching service remains, Continue checks it without reinstalling it. Records that name an OpenClaw an earlier Clawtrate pinned stay Clawtrate's own when both name the same version and it is one of `INSTALL_OPENCLAW_VERSIONS` (2026.11.10, 2026.11.11, 2026.11.12 and 2026.11.13; a pin is listed before the pin moves to it, so a build rolled back still recognises an install of it, and none is ever taken out): Continue finishes such an attempt as that version, with the program already there and nothing downloaded, and a new attempt always installs the pin. An unproven replacement is left in place. Cancelling a running install and removing an installed gateway from Settings are separate work. The Linux installer is covered by stand-ins. Install is offered on macOS.
+If service installation fails and leaves no service, Clawtrate verifies the new profile’s ownership, moves the program and profile folders to the Trash, and clears the install record. Once onboarding succeeds, Clawtrate records the profile and its identity. If setup stops there, Continue verifies the checkpoint and finishes service setup. Remove and start again checks for the same profile and an absent service before moving both folders together to the Trash. If the move fails, Clawtrate keeps the attempt and offers Continue. If removal was interrupted while the folders were being moved, the next look names the saved location and offers to put them back or finish moving them. When a matching service remains, Continue checks it without reinstalling it. Records that name an OpenClaw an earlier Clawtrate pinned stay Clawtrate's own when both name the same version and it is one of `INSTALL_OPENCLAW_VERSIONS` (2026.11.10, 2026.11.11, 2026.11.12 and 2026.11.13; a pin is listed before the pin moves to it, so a build rolled back still recognises an install of it, and none is ever taken out): Continue finishes such an attempt as that version, with the program already there and nothing downloaded, and a new attempt always installs the pin. An unproven replacement is left in place. Cancelling a running install is separate work; removing an install from Settings is section 11. The Linux installer is covered by stand-ins. Install is offered on macOS.
 
-## 11. Removing OpenClaw, or leaving it (not in this version)
+## 11. Removing OpenClaw, or leaving it
 
-Removing OpenClaw is `todo` (F-514): it waits until each attempt's ownership is proved, including an install stopped before its owner file was written. When it comes, it works as follows, and reports only verified cleanup.
+Settings, Gateway shows "On this Mac" with a row for OpenClaw when Clawtrate's record says it set OpenClaw up here, and only then: "Clawtrate set up OpenClaw <version> here.", or "An earlier removal stopped part way.", with **Remove OpenClaw…**. A gateway Clawtrate didn't set up has no row. Only a host that sets OpenClaw up offers it, so the web preview never does.
 
-**Ownership, proven again before anything is removed.** All of these must hold, or nothing is removed and the page says "Clawtrate can't prove it installed this OpenClaw, so it won't remove it.":
+**The sheet** asks "Remove OpenClaw from this Mac?": bots on this gateway stop working until OpenClaw is set up again. It lists what Clawtrate removes (the program in Clawtrate's app data, the service that starts the gateway at login, and Clawtrate's record of the setup) and has a checkbox, ticked: "Keep the gateway's settings, bots and conversations". Unticked, they join the list and the hint says they can't be brought back. Remove OpenClaw asks the host, which shows its own dialog with the same list (section 2). Cancel in either removes nothing.
 
-- the install record in the program folder, the owner file in the profile's state folder and Clawtrate's own record carry the same id;
-- the profile is `clawtrate`;
-- the service's label is the profile's own;
-- the service's command runs the program in Clawtrate's program folder.
+**Ownership, proven before anything is removed and again under the install's lock.** All of these must hold, or nothing is removed, nothing is written, and the sheet says "Clawtrate can't prove it set up this OpenClaw, so it won't remove it." with the one that failed:
 
-**The page** names the computer by the full destination and the name it reports, and lists exactly what will be removed: the service, the program folder, and the gateway's settings, bots and conversations in `~/.openclaw-clawtrate`, with a checkbox, unticked: "Keep the gateway's settings, bots and conversations". The host's dialog repeats the list. What runs is `openclaw --profile clawtrate uninstall --service --yes --non-interactive`, with `--state --workspace` unless Keep is ticked, then removal of the program folder. The host then checks each item and reports exactly what is left, including the LaunchAgent's file that macOS moves to the Trash (research §6.8) and any log file.
+- Clawtrate's record names a finished install of the `clawtrate` profile, its program folder, state folder, service and port;
+- the install record in the program folder carries the record's id, profile and version;
+- the owner file in the profile's state folder carries the same id;
+- the profile's service exists under its own label, and its command runs the program in Clawtrate's program folder.
 
-**Leaving it**: removing the Clawtrate app does not remove OpenClaw. The install's sheet says so once.
+**What runs**, in steps the sheet shows one at a time: Clawtrate writes the record's stage as `removing`, with the profile folder's identity; runs `openclaw --profile clawtrate uninstall --service --yes --non-interactive`, with `--state --workspace` unless Keep is ticked; checks the service is gone and, without Keep, the profile folder too; moves the program folder aside by name, checks it is the same folder, and removes it; and removes the record. OpenClaw's uninstall can fail with `ENOTEMPTY` on the profile's logs folder while the stopping gateway still writes there; Clawtrate runs it once more, and a second failure is reported as that.
+
+**A removal stopped part way** leaves the record at `removing`. The row says so, and the next Remove OpenClaw finishes it: the uninstall may have taken the owner file, so the profile folder is proved by the identity the record kept, or by being gone, and the service by being gone from both its file and `launchctl`.
+
+**Failures** say what failed in fixed words ("OpenClaw's uninstall didn't finish.", "…couldn't delete the gateway's logs folder, twice.", "The gateway's service is still there…", "Clawtrate couldn't remove the program folder.") and list what is left, with Try again, which finishes the removal. A press while OpenClaw is being set up is refused with "OpenClaw is being set up".
+
+**Afterwards** the sheet lists what is left, item by item: the service, the service's file in the Trash (macOS moves the LaunchAgent's file there, research §6.8), the settings, bots and conversations kept or deleted, the program, the record, and the service's log file in the account's Logs folder, which OpenClaw's uninstall leaves. When the gateway removed is the one selected, Clawtrate forgets it, and Done goes back to the first screen. A kept profile folder stops a new setup, so the report says to move `.openclaw-clawtrate` to the Trash first.
+
+**Leaving it**: removing the Clawtrate app does not remove OpenClaw. The install's information says so, and that Remove OpenClaw… is in Settings, under Gateway.
 
 ## 12. Connect a phone
 
@@ -559,7 +568,7 @@ The rows this design governs are in `docs/parity.md`. Statuses do not change. In
 
 - **F-500 and F-507** stay `todo`. **F-506** is built (§12): a limited code, after the host's dialog. F-500 now carries `setup-effortless.md` §6, whose offer for a remote pairing is built; this Mac's upgrade waits for §3's send gate.
 - **F-510 to F-512** stay `todo`: the Tailscale row is read-only, with OpenClaw's own instructions.
-- **F-501 to F-505** are on this Mac; remote setup, cancelling (F-502) and removal (F-514) wait for their proofs. **F-517** is for installing on Windows, `todo`.
+- **F-501 to F-505** are on this Mac; remote setup and cancelling (F-502) wait for their proofs. **F-514**, removal from Settings, is built (§11). **F-517** is for installing on Windows, `todo`.
 - **F-513** keeps ordered failover and failback, with one token per route.
 - **F-003 and F-009** keep their `desktop done` scope for what the existing check drives.
 
@@ -679,7 +688,7 @@ The packages, in this order, each with checks of its security and failure cases 
 
 1. **This computer, found** (F-491 to F-494, F-515, F-516): the first screen; the look and what "found" means; the pairing consent; Connect with a host-private voice-node code; the token written only for exact read; Advanced.
 2. **Another computer over SSH** (F-495 to F-499): the configuration subset and its refusals; the account's confirmation; the LOOK script; the three failures; first contact, an already trusted key, a changed key; the forward and its life. Checks run against an `sshd` the test starts.
-3. **Setting up on this computer, macOS and Linux** (F-501 to F-505): ownership; the fail-closed verified chain; the steps. A real install runs only on hosted runners. Cancelling, removal and setting up over SSH follow their proofs.
+3. **Setting up on this computer, macOS and Linux** (F-501 to F-505): ownership; the fail-closed verified chain; the steps. A real install runs only on hosted runners. Removal follows (§11); cancelling and setting up over SSH follow their proofs.
 4. **A computer without SSH, and the iPhone** (F-507 to F-509): the validated code entry; the pending screens; the manual, profile-qualified approval.
 5. **Several routes** (F-513), after the iPhone work: per-route pairing, grouping and continuity, failover and failback.
 
@@ -705,7 +714,7 @@ The packages, in this order, each with checks of its security and failure cases 
 
 ## 20. Not covered here
 
-- Setting OpenClaw up on Windows (F-517), on musl Linux or FreeBSD, or on another computer over SSH; cancelling a setup; removing OpenClaw (F-514).
+- Setting OpenClaw up on Windows (F-517), on musl Linux or FreeBSD, or on another computer over SSH; cancelling a setup; removing an OpenClaw Clawtrate didn't set up, or one on another computer.
 - Approving for the person (F-500), and the Tailscale switch (F-510 to F-512).
 - SSH through a jump host (`ProxyJump`, `ProxyCommand`), and settings outside the subset of section 5. The person uses a setup code or Advanced.
 - OpenClaw profiles other than the default and `clawtrate`: Advanced reaches them.

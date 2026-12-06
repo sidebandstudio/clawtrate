@@ -2573,23 +2573,20 @@
               pairing.
             </p>
             <p>
-              To remove the service from <b>Set up OpenClaw here</b>, run this command inside
-              <code>~/Library/Application Support/Clawtrate/openclaw</code>:
+              Removing Clawtrate leaves the OpenClaw that <b>Set up OpenClaw here</b> installed. To
+              remove it, open Settings, choose <b>Gateway</b>, then <b>Remove OpenClaw…</b> under
+              <b>On this Mac</b>. The sheet lists what goes: the program, the service that starts
+              the gateway when you log in, and Clawtrate's record of the setup.
+              <b>Keep the gateway's settings, bots and conversations</b> is ticked; untick it to
+              delete them too. Confirm "Remove OpenClaw from this Mac?" to start. Clawtrate first
+              checks that it set this OpenClaw up, and removes nothing if it can't.
             </p>
-            <div class="cmd-box">
-              <span class="cmd-tool">Uninstall</span>
-              <pre
-                tabindex="0"
-                aria-label="Uninstall command"
-              ><code>bin/openclaw --profile clawtrate uninstall</code></pre>
-              <button class="copy" type="button" data-copy>Copy</button>
-            </div>
             <p>
-              That command opens an interactive component picker. By default it removes only the
-              service, though selecting extra components can also remove data. Anything it leaves
-              behind, such as the <code>openclaw</code> folder,
-              <code>openclaw-install.json</code> and <code>~/.openclaw-clawtrate</code>, stays until
-              you delete it.
+              Afterwards the sheet lists what is left. The service's file goes to the Trash, and its
+              log file stays in <code>~/Library/Logs/openclaw</code>. Move a kept
+              <code>~/.openclaw-clawtrate</code> folder to the Trash before you set OpenClaw up here
+              again. If a step fails, the sheet says which and what is left, and <b>Try again</b>
+              finishes the removal.
             </p>
           </section>
         </article>
