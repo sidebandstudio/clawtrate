@@ -1053,7 +1053,11 @@ test.describe("unsigned build", () => {
     expect(server.requests).toEqual([]);
     await page.getByRole("button", { name: "Check for Updates" }).click();
     await expect(page.getByTestId("update-line")).toHaveText("Clawtrate 1.1.0 is available.");
-    await expect(page.locator(".b-note")).toContainText("This build can't install updates itself.");
+    // Merely so: a plain line, never the tinted note with its triangle.
+    await expect(page.locator(".updates-plain-note")).toHaveText(
+      "This build can't install updates itself.",
+    );
+    await expect(page.locator('.updates-section [data-tone="warn"]')).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
     expect(feedRequests(server)).toEqual(["/stable"]);
     const check = page.getByRole("button", { name: "Check for Updates" });
