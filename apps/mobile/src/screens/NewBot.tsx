@@ -98,7 +98,8 @@ function NewBot({
   onCreated: (botId: string, ask?: SetupAsk) => void;
 }) {
   const { c, scheme } = useTheme();
-  const largeText = stacked(useWindowDimensions().fontScale);
+  const { fontScale, width, height } = useWindowDimensions();
+  const largeText = stacked(fontScale);
   const { send, client, redact } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
@@ -432,7 +433,7 @@ function NewBot({
               </>
             ) : (
               <>
-                <ClockRow>
+                <ClockRow clear={width > height}>
                   <TextInput
                     testID="new-bot-name"
                     accessibilityLabel="Name"

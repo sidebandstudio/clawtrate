@@ -10224,7 +10224,6 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
-            if (name === "new-bot" && duoTouchTool) tapDuo({ id: "new-bot-name" });
             await pause(900);
             await shoot(`${name}-${posture}`, "dark");
           }
@@ -10278,7 +10277,6 @@ describe("the iOS app", () => {
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
         waitFor(name),
-        tap(name),
         still,
       ]);
       await take("new-bot", name);
@@ -10353,8 +10351,8 @@ describe("the iOS app", () => {
       const effort = { id: "profile-effort-value" };
       await steps("value-bot-profile", [
         tap({ id: "back", text: "Back to chat" }),
-        ...chatTasks(),
-        tap({ id: "bot-name" }),
+        waitFor({ id: "title-pill", text: "Pip" }),
+        tap({ id: "title-pill", text: "Pip" }),
         waitFor({ id: "bot-profile" }),
         scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
         still,
@@ -10394,7 +10392,6 @@ describe("the iOS app", () => {
     } finally {
       textSize("large");
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
-      if (canUnfold && duoTouchTool) stopDuoTouch();
     }
   });
 
