@@ -449,7 +449,7 @@ const claudeFind = LOCAL_CONNECT
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
 const claudeCode = claudeFind
-  ? () => claudeLooks.run(claudeFind).then((found) => found.check)
+  ? (still: () => boolean) => claudeLooks.run(claudeFind, still).then((found) => found.check)
   : null;
 /** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
 const claudeSignIns = new ClaudeCodeSignIns();

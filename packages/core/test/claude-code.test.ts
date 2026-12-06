@@ -594,17 +594,29 @@ describe("Undo", () => {
     expect(restoredAsBefore({ config: OTTO_ON_KEY }, change)).toBe(false);
   });
 
-  it("F-644: Undo is asked for by the host's id of the move, never with settings from a page", () => {
+  it("F-644, F-681: Undo is asked for by the host's id of the move and what its card showed, never with settings from a page", () => {
     const stamp = { gatewayId: "gateway-a", target: 1 };
-    expect(parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp })).toEqual({
+    const shown = { mode: "elsewhere", hello: 3 } as const;
+    expect(parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp, shown })).toEqual({
       type: "undoClaudeCode",
       id: "move-1",
       stamp,
+      shown,
     });
-    expect(() => parseBridgeCommand({ type: "undoClaudeCode", stamp })).toThrow();
+    expect(() => parseBridgeCommand({ type: "undoClaudeCode", stamp, shown })).toThrow();
+    // Without what its card showed, there is no Undo.
+    expect(() => parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp })).toThrow(
+      "invalid shown",
+    );
     // Settings sent along are dropped.
     expect(
-      parseBridgeCommand({ type: "undoClaudeCode", id: "move-1", stamp, change: { botId: "pip" } }),
+      parseBridgeCommand({
+        type: "undoClaudeCode",
+        id: "move-1",
+        stamp,
+        shown,
+        change: { botId: "pip" },
+      }),
     ).not.toHaveProperty("change");
   });
 });
@@ -623,12 +635,14 @@ describe("a bot made on the plan", () => {
 
   it("F-644: is asked for with its name, picture and job only, and nowhere but the desktop host", () => {
     const stamp = { gatewayId: "gateway-a", target: 1 };
+    const shown = { mode: "local", hello: 1 } as const;
     const parsed = parseBridgeCommand({
       type: "createClaudeCodeBot",
       name: "Juniper",
       avatar: null,
       job: "Plans trips",
       stamp,
+      shown,
       // An account, a provider or a model sent along is dropped: the host chooses the model.
       account: "anthropic:work",
       provider: "openai",
@@ -640,6 +654,7 @@ describe("a bot made on the plan", () => {
       avatar: null,
       job: "Plans trips",
       stamp,
+      shown,
     });
   });
 });
