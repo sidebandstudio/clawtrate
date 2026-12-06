@@ -9,11 +9,12 @@ import {
   View,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import { GatewayNameDialog } from "../components/GatewayNameDialog.tsx";
 import { BackIcon, ChevronIcon } from "../components/icons.tsx";
 import { SwipeRow } from "../components/SwipeRow.tsx";
 import { HOLD_MS } from "../components/TaskActions.tsx";
-import { Button, Dot, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, RoundButton, Txt } from "../components/ui.tsx";
 import { GATEWAY_LIMIT, MAX_GATEWAYS } from "../host/gateways.ts";
 import { addressWords, GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
 import { useRuntime } from "../runtime.ts";
@@ -165,9 +166,7 @@ export function GatewaysPage({
           const title = localName ? redact(localName) : address;
           const state = selected ? GATEWAY_APPEARANCE[gatewayState(connection)] : null;
           const subtitle =
-            localName && (!state || state === GATEWAY_APPEARANCE.connected)
-              ? address
-              : state?.label;
+            localName && (!state || state === GATEWAY_APPEARANCE.connected) ? address : undefined;
           const nameAddress = selected ? gatewayAddress(url) : null;
           const edit = () => {
             if (nameAddress && selectedNow(url, connection.target))
@@ -213,13 +212,7 @@ export function GatewaysPage({
               <Pressable
                 testID={`saved-gateway-${index}`}
                 accessibilityRole="button"
-                accessibilityLabel={[
-                  title,
-                  localName && subtitle === address && address,
-                  state?.label,
-                ]
-                  .filter(Boolean)
-                  .join(". ")}
+                accessibilityLabel={[title, subtitle, state?.label].filter(Boolean).join(". ")}
                 accessibilityState={{ selected, disabled: busy }}
                 accessibilityHint={selected ? "Opens the gateway menu" : undefined}
                 accessibilityActions={[
@@ -249,9 +242,19 @@ export function GatewaysPage({
                   gap: S["space-3"],
                 })}
               >
-                {state && <Dot tone={state.dot === "disconnected" ? "off" : state.dot} />}
                 <View style={{ flex: 1 }}>
-                  <Txt weight="medium">{title}</Txt>
+                  <NameValueRow
+                    label={title}
+                    labelProps={{ weight: "medium" }}
+                    state={
+                      state
+                        ? {
+                            label: state.label,
+                            tone: state.dot === "disconnected" ? "off" : state.dot,
+                          }
+                        : undefined
+                    }
+                  />
                   {subtitle && <Txt color="text-muted">{subtitle}</Txt>}
                 </View>
                 {selected && <ChevronIcon color={c["text-faint"]} />}
