@@ -36,7 +36,6 @@ import { gatewayTitle } from "../../../../packages/ui/src/format.ts";
 import {
   DESKTOP_WORDS,
   desktopAccountLabel,
-  desktopSignInBody,
 } from "../../../../packages/ui/src/work/desktop-words.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { fileConnection } from "../task-files.ts";
@@ -133,7 +132,9 @@ function SignIn({
   return (
     <View style={styles.form}>
       <Txt color="text-muted" testID="phone-computer-sign-in-why">
-        {desktopSignInBody(name, asks !== "account")}
+        {asks === "account"
+          ? `${name} asks for a login before it shares its screen.`
+          : `${name} asks for its screen-sharing password before it shares its screen.`}
       </Txt>
       {asks === "account" && (
         <View style={styles.fieldGroup}>
@@ -184,7 +185,7 @@ function SignIn({
       </View>
       {refused && (
         <Txt color="danger" accessibilityRole="alert" testID="phone-computer-refused">
-          {DESKTOP_WORDS.accountRefused}
+          {asks === "account" ? DESKTOP_WORDS.accountRefused : "That password wasn't accepted."}
         </Txt>
       )}
       {tooLong && <Txt color="danger">Name or password is too long</Txt>}
@@ -474,7 +475,7 @@ export function TaskComputer({
   const expandable = status === "off" || (status === "sign-in" && notNow) || (live && !control);
   const name = redact(gatewayTitle(state.connection));
   const signingIn = online && advertised && status === "sign-in" && !notNow;
-  const setupLine = status === "off" ? DESKTOP_WORDS.setupLine : "";
+  const setupLine = status === "off" ? "Press to show this computer's screen here." : "";
   const scrollSetup = stack && status === "off";
   const box = full ? frame : thumb;
   const transform = transition
@@ -589,9 +590,6 @@ export function TaskComputer({
                   <StateWord key={word} word={word} reduce={reduce} />
                 </View>
               </View>
-              <Txt size={S["text-sm"]} color="text-muted" testID="phone-computer-line">
-                {DESKTOP_WORDS.signInLine}
-              </Txt>
               <SignIn
                 name={name}
                 asks={desktop.asks}

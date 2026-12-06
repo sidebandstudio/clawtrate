@@ -65,10 +65,12 @@ export type TurnErrorRow = {
   tryAgain: "offered" | "busy" | null;
   /** The id of the request that started the run, where this device sent it (F-301). */
   requestId: string | null;
-  /** The gateway's own words for a message it couldn't run, behind "Details" in place of Raw. */
+  /** The gateway's own words, behind "Details" in place of Raw. */
   details: string | null;
-  /** Raw is offered: what the gateway sent of the failure was kept, or there is a request id. */
+  /** The card can show its Details or Raw disclosure. */
   raw: boolean;
+  /** The gateway event can also be read behind Details for an ordinary failed turn. */
+  rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
 };
@@ -224,7 +226,7 @@ function turnError(
       : []),
   ];
   const requestId = run.requestId ?? null;
-  const details = said.cause?.words ?? null;
+  const { details } = said;
   return {
     kind: "turn-error",
     id: `turn-error:${run.id}`,
@@ -236,6 +238,7 @@ function turnError(
     requestId,
     details,
     raw: requestId !== null || run.error?.raw !== undefined || details !== null,
+    rawEvent: ending.kind === "failed" && run.error?.raw !== undefined,
     releases: said.notRun !== null && (retry?.kind === "retained" || retry?.kind === "again"),
   };
 }
@@ -396,9 +399,11 @@ function placeRuns(transcript: Transcript): EndPlaces {
       ],
       () => {
         if (run.state === "queued" || run.state === "cancelled") return null;
-        if (run === active || heldByEngine(run, transcript) || run.anchorItemId === null)
-          return { foot: true, next: null, cut: null };
+        const atFoot = run === active || heldByEngine(run, transcript) || run.anchorItemId === null;
+        if (atFoot && run.anchorItemId === null) return { foot: true, next: null, cut: null };
         const ending = historyEnding(run, history);
+        if (atFoot)
+          return { foot: true, next: null, cut: ending.cut?.kind === "echo" ? ending.cut : null };
         return { foot: ending.foot.length > 0, next: ending.at, cut: ending.cut };
       },
     );
