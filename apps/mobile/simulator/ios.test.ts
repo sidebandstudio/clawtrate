@@ -4998,6 +4998,7 @@ describe("the iOS app", () => {
           await duoPosture(inner);
           await waitForDuoLabels(/^Looked at 2 pictures$/);
           followDuo();
+          await waitForDuoLabels(/^A picture the bot handed over$/);
           await shoot(`looked-at-closed-${inner}`, "dark");
           tapDuo(line);
           await waitForDuoLabels(/^Looked at picture 1$/, /^Looked at picture 2$/);
