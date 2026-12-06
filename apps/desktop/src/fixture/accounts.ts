@@ -70,8 +70,9 @@
 //                             releaseFound() only
 //   claudecode=1              the finder also lists Claude Code on the gateway's computer, and a
 //                             bot's Connect offers its sign-in on Claude's tile (#934); the switch
-//                             answers that the bot moved to it; claudecode=auth: that Claude Code
-//                             isn't signed in
+//                             answers that the bot moved to it, and the catalog names both models;
+//                             claudecode=auth: that Claude Code isn't signed in; claudecode=lost:
+//                             no answer, though the settings show the bot moved
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -209,7 +210,7 @@ export type AccountParams = {
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
   /** The finder lists Claude Code, and how switching a bot to it ends. */
-  claudeCode: "1" | "auth" | null;
+  claudeCode: "1" | "auth" | "lost" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -316,9 +317,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
         ? (params.get("found") as "1" | "slow")
         : null,
     claudeCode:
-      params.get("claudecode") === "1" || params.get("claudecode") === "auth"
-        ? (params.get("claudecode") as "1" | "auth")
-        : null,
+      (["1", "auth", "lost"] as const).find((each) => each === params.get("claudecode")) ?? null,
   };
 }
 
@@ -812,10 +811,22 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
       { provider: "openrouter", hasKey: false, method: null },
     ],
     models: [
+      ...(params.claudeCode
+        ? [
+            {
+              provider: "anthropic",
+              id: "claude-opus-5-5",
+              name: "Claude Opus 5.5",
+              available: true,
+              levels: ["off", "low", "medium", "high"],
+              defaultLevel: "medium",
+            },
+          ]
+        : []),
       {
         provider: "openai",
         id: "gpt-5.5",
-        name: null,
+        name: params.claudeCode ? "GPT-5.5" : null,
         available: true,
         levels: ["off", "low", "medium", "high"],
         defaultLevel: "medium",
@@ -2150,11 +2161,17 @@ export function accountCommand(
                     "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
                   modelChange: null,
                 }
-              : {
-                  switched: true,
-                  problem: null,
-                  modelChange: { before, after: "anthropic/claude-opus-5-5" },
-                },
+              : params.claudeCode === "lost"
+                ? {
+                    switched: null,
+                    problem: "The gateway didn't answer.",
+                    modelChange: { before, after: "anthropic/claude-opus-5-5" },
+                  }
+                : {
+                    switched: true,
+                    problem: null,
+                    modelChange: { before, after: "anthropic/claude-opus-5-5" },
+                  },
           ),
         ),
       );

@@ -320,6 +320,7 @@ test("a bot's Claude tile switches it to the Claude Code the finder found, and P
     const offer = settings.getByRole("button", { name: /^Use Claude Code's sign-in/ });
     await expect(offer).toContainText("Found on");
     await offer.click();
+    await settings.getByRole("button", { name: "Use", exact: true }).click();
     await expect(settings.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible({
       timeout: 150_000,
     });
@@ -328,10 +329,11 @@ test("a bot's Claude tile switches it to the Claude Code the finder found, and P
     expect(switched.models).toEqual({
       "anthropic/claude-opus-5-5": { agentRuntime: { id: "claude-cli" } },
     });
-    const line = settings.getByTestId("model-change");
-    await expect(line).toContainText("Otto now uses");
-    await line.getByRole("button", { name: /^Put back/ }).click();
-    await expect(line).toContainText("again.", { timeout: 30_000 });
+    await expect(settings.getByTestId("model-change")).toContainText("Otto now uses");
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(settings.getByRole("heading", { name: "Put back" })).toBeVisible({
+      timeout: 30_000,
+    });
     await expect.poll(otto, { timeout: 30_000 }).toEqual(ottoBefore);
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);

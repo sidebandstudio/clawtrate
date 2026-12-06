@@ -6,12 +6,14 @@
 
 import {
   claudeCodeOn,
+  CONNECTION_CHANGED_AFTER_SEND,
   isSignInActive,
   labelProblem,
   normalizeLabel,
   parseModelRef,
   SETUP_TOKEN_METHOD,
   signInTeamBilled,
+  SWITCH_NOT_KEPT,
   type AccountsState,
   type Bot,
   type ClaudeCodeSwitch,
@@ -89,45 +91,6 @@ export function keptLabel(accounts: AccountsState): KeptLabel | null {
   return there ? kept : null;
 }
 
-type PutBackStatus = "idle" | "saving" | "done" | "failed";
-
-/** What a setup sign-in or a switch to Claude Code changed on the bot's model, with Put back. */
-function ModelChangeLine({
-  bot,
-  change,
-  status,
-  words,
-  onPutBack,
-}: {
-  bot: string;
-  change: { before: string | null; after: string | null };
-  status: PutBackStatus;
-  words: (ref: string) => string;
-  onPutBack: () => void;
-}) {
-  return (
-    <p className="b-hint" role="status" style={{ textAlign: "center" }} data-testid="model-change">
-      {status === "done"
-        ? `${bot} uses ${change.before ? words(change.before) : "the gateway's default model"} again.`
-        : status === "failed"
-          ? "The model wasn't put back: it has changed since, or the gateway didn't take it. Nothing else changed."
-          : `${bot} now uses ${change.after ? words(change.after) : "the gateway's default model"}.`}{" "}
-      {(status === "idle" || status === "saving") && (
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          data-size="sm"
-          disabled={status === "saving"}
-          onClick={onPutBack}
-        >
-          Put back {change.before ? words(change.before) : "the default model"}
-        </button>
-      )}
-    </p>
-  );
-}
-
 export type ConnectView = {
   title: string;
   backLabel: string;
@@ -145,8 +108,11 @@ type Where =
   | { view: "provider"; tile: string }
   /** The person's Claude plan through Claude Code, from its tile (the offer draws the card). */
   | { view: "claude-plan" }
-  /** The bot switched to Claude Code's sign-in on the gateway's computer, from Claude's tile (#934). */
-  | { view: "claude-code" }
+  /**
+   * Switching the bot to Claude Code's sign-in on the gateway's computer, from Claude's tile (#934).
+   * `shownOn`: the hello of the connection whose find showed the offer; Use sends it.
+   */
+  | { view: "claude-code"; shownOn: number | null }
   /** `tile`: the provider whose methods it was chosen from, where Back goes. */
   | { view: "flow"; method: string; tile?: string }
   /** `foreign`: another screen's sign-in added it; first setup doesn't choose it for the person. */
@@ -337,7 +303,10 @@ export function useConnect({
   } | null>(null);
   // Switching the bot to Claude Code's sign-in on the gateway's computer, and its Put back (#934).
   const [codeSwitch, setCodeSwitch] = useState<ClaudeCodeSwitch | "working" | null>(null);
-  const [codePutBack, setCodePutBack] = useState<PutBackStatus>("idle");
+  // `kept-none`: Clawtrate had no record of the switch, so Undo sent nothing.
+  const [codeUndo, setCodeUndo] = useState<"idle" | "saving" | "done" | "failed" | "kept-none">(
+    "idle",
+  );
 
   // A sign-in that finished moves on to its label; one that found no new account says so.
   const stage = signIn?.stage ?? null;
@@ -485,23 +454,25 @@ export function useConnect({
     accounts.keyProviders,
     claudeCode !== null,
   );
-  const switchToClaudeCode = async () => {
-    setWhere({ view: "claude-code" });
+  const switchToClaudeCode = async (shownOn: number | null) => {
     // One switch at a time: coming back while it runs shows it, and sends nothing more.
     if (codeSwitch === "working" || forBot === null) return;
     setCodeSwitch("working");
-    setCodePutBack("idle");
+    setCodeUndo("idle");
     let ended: ClaudeCodeSwitch;
     try {
       ended = await bridge.invoke({
         type: "switchToClaudeCode",
         botId: forBot,
         stamp: await screenStamp(bridge, openedOn),
+        connectedAt: shownOn,
       });
     } catch (error) {
+      const said = error instanceof Error ? error.message : String(error);
+      // Stopped after the activation went: whether it switched the bot isn't known.
       ended = {
-        switched: false,
-        problem: error instanceof Error ? error.message : String(error),
+        switched: said === CONNECTION_CHANGED_AFTER_SEND ? null : false,
+        problem: said,
         modelChange: null,
       };
     }
@@ -583,7 +554,7 @@ export function useConnect({
                   type="button"
                   className="b-choice"
                   data-method="claude-code"
-                  onClick={() => void switchToClaudeCode()}
+                  onClick={() => setWhere({ view: "claude-code", shownOn: connection.connectedAt })}
                 >
                   <span className="b-choice-text">
                     <span className="b-choice-title">Use Claude Code's sign-in</span>
@@ -990,15 +961,16 @@ export function useConnect({
     return named ?? parsed?.model ?? ref;
   };
 
-  // --- Switched to Claude Code's sign-in -------------------------------------------
+  // --- Claude Code's sign-in on the gateway's computer --------------------------------
   if (where.view === "claude-code") {
     const ended = codeSwitch === "working" ? null : codeSwitch;
     const bot = bots.find((each) => each.id === forBot)?.name ?? "The bot";
     const place = foundPlace(connection);
     const change = ended?.modelChange ?? null;
-    const putCodeBack = async (what: { before: string | null; after: string | null }) => {
+    const named = (ref: string | null) => (ref ? modelWords(ref) : "the gateway's default model");
+    const undo = async (what: { before: string | null; after: string | null }) => {
       if (forBot === null) return;
-      setCodePutBack("saving");
+      setCodeUndo("saving");
       try {
         await bridge.invoke({
           type: "putBackModel",
@@ -1008,67 +980,122 @@ export function useConnect({
           stamp: await screenStamp(bridge, openedOn),
         });
         if (!mounted.current) return;
-        setCodePutBack("done");
-        announce("Model put back");
-      } catch {
-        if (mounted.current) setCodePutBack("failed");
+        setCodeUndo("done");
+        announce("Put back");
+      } catch (error) {
+        if (!mounted.current) return;
+        setCodeUndo(
+          error instanceof Error && error.message === SWITCH_NOT_KEPT ? "kept-none" : "failed",
+        );
       }
     };
-    return {
-      title: "Claude Code's sign-in",
-      backLabel: "Back to sign-in methods",
-      body: !ended ? (
+    const use = (label: string, size: "sm" | "lg") => (
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-size={size}
+        onClick={() => void switchToClaudeCode(where.shownOn)}
+      >
+        {label}
+      </button>
+    );
+    const done = (
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        data-size="lg"
+        onClick={() => finish(null)}
+      >
+        Done
+      </button>
+    );
+    const undoable = change !== null && (codeUndo === "idle" || codeUndo === "saving");
+    let body: ReactNode;
+    if (codeSwitch === null)
+      body = (
+        <>
+          <p className="b-hint">Runs Claude Code on the computer that runs your gateway.</p>
+          <Note icon={false} testId="claude-code-offer">
+            <p>The gateway found Claude Code on {place}.</p>
+            <p className="b-hint">
+              It has Claude Code answer a test first, and switches {bot} only if it answers.
+            </p>
+            <div className="b-actions">{use("Use", "sm")}</div>
+          </Note>
+        </>
+      );
+    else if (!ended)
+      body = (
         <Wait>
           The gateway is asking Claude Code on {place} to answer a test, which can take a minute.
         </Wait>
-      ) : (
+      );
+    else
+      body = (
         <>
-          {ended.switched ? (
+          {codeUndo === "done" ? (
+            <Result tone="ok" mark="check" title="Put back">
+              {bot} uses {named(change!.before)} again.
+            </Result>
+          ) : ended.switched ? (
             <Result tone="ok" mark="check" title="Switched to Claude Code">
               Claude Code on {place} answered the gateway's test, so {bot} now runs on its sign-in.
+            </Result>
+          ) : ended.switched === null ? (
+            <Result tone="warn" mark="warning" title="Switch not confirmed">
+              {change
+                ? `The gateway didn't answer, but its settings show ${bot} on ${named(change.after)}.`
+                : ended.problem}
             </Result>
           ) : (
             <Result tone="warn" mark="warning" title={`${bot} wasn't switched`}>
               {ended.problem}
             </Result>
           )}
-          {change && (
-            <ModelChangeLine
-              bot={bot}
-              change={change}
-              status={codePutBack}
-              words={modelWords}
-              onPutBack={() => void putCodeBack(change)}
-            />
+          {change && codeUndo !== "done" && (
+            <p
+              className="b-hint"
+              role="status"
+              style={{ textAlign: "center" }}
+              data-testid="model-change"
+            >
+              {codeUndo === "kept-none"
+                ? SWITCH_NOT_KEPT
+                : codeUndo === "failed"
+                  ? "The model wasn't put back: it has changed since, or the gateway didn't take it. Nothing else changed."
+                  : `${bot} now uses ${named(change.after)} instead of ${named(change.before)}.`}
+            </p>
           )}
         </>
-      ),
-      foot: !ended ? null : ended.switched ? (
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          data-size="lg"
-          onClick={() => finish(null)}
-        >
-          Done
-        </button>
+      );
+    return {
+      title: "Claude Code's sign-in",
+      backLabel: "Back to sign-in methods",
+      body,
+      // An unanswered switch the settings show made is done: Undo, never a second switch.
+      foot: !ended ? null : change || ended.switched ? (
+        <>
+          {undoable && (
+            <button
+              type="button"
+              className="button"
+              data-size="lg"
+              disabled={codeUndo === "saving"}
+              onClick={() => void undo(change)}
+            >
+              Undo
+            </button>
+          )}
+          {done}
+        </>
       ) : (
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          data-size="lg"
-          onClick={() => {
-            setCodeSwitch(null);
-            void switchToClaudeCode();
-          }}
-        >
-          Try again
-        </button>
+        use("Try again", "lg")
       ),
       onBack: () => {
         if (codeSwitch !== "working") setCodeSwitch(null);
+        setCodeUndo("idle");
         setWhere({ view: "provider", tile: "claude" });
       },
     };
@@ -1215,13 +1242,30 @@ export function useConnect({
             </p>
           )}
           {change && (
-            <ModelChangeLine
-              bot={changedBot}
-              change={change}
-              status={putStatus}
-              words={modelWords}
-              onPutBack={() => void putModelBack(change)}
-            />
+            <p
+              className="b-hint"
+              role="status"
+              style={{ textAlign: "center" }}
+              data-testid="model-change"
+            >
+              {putStatus === "done"
+                ? `${changedBot} uses ${change.before ? modelWords(change.before) : "the gateway's default model"} again.`
+                : putStatus === "failed"
+                  ? "The model wasn't put back: it has changed since, or the gateway didn't take it. Nothing else changed."
+                  : `${changedBot} now uses ${change.after ? modelWords(change.after) : "the gateway's default model"}.`}{" "}
+              {(putStatus === "idle" || putStatus === "saving") && (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="quiet"
+                  data-size="sm"
+                  disabled={putStatus === "saving"}
+                  onClick={() => void putModelBack(change)}
+                >
+                  Put back {change.before ? modelWords(change.before) : "the default model"}
+                </button>
+              )}
+            </p>
           )}
           <label className="b-field">
             <span>Label</span>

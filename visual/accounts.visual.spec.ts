@@ -476,12 +476,36 @@ const SCENES: Scene[] = [
     },
   },
   {
-    // The bot switched to it: what changed on the bot, with Put back.
+    // Its page: what the gateway does before it switches the bot, and Use.
+    name: "bot-claude-code-offer",
+    query: `${page$("bound")}&claudecode=1`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await expect(page.getByRole("button", { name: "Use", exact: true })).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The bot switched to it: what changed on the bot, with Undo.
     name: "bot-claude-code-done",
     query: `${page$("bound")}&claudecode=1`,
     ready: async (page) => {
       await claudeCodeWays(page);
       await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
+      await expect(page.getByTestId("model-change")).toBeVisible();
+      await page.mouse.move(0, 0);
+    },
+  },
+  {
+    // The gateway didn't answer, but its settings show the bot switched: unconfirmed, with Undo.
+    name: "bot-claude-code-unconfirmed",
+    query: `${page$("bound")}&claudecode=lost`,
+    ready: async (page) => {
+      await claudeCodeWays(page);
+      await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+      await page.getByRole("button", { name: "Use", exact: true }).click();
       await expect(page.getByTestId("model-change")).toBeVisible();
       await page.mouse.move(0, 0);
     },
@@ -682,14 +706,38 @@ test.describe("1440 dark", () => {
     ).toHaveCount(0);
     await openFixture(page, `${page$("bound")}&claudecode=1`, "dark");
     await claudeCodeWays(page);
-    expect(await sent()).toEqual([]);
+    // The row opens its page; only Use switches the bot.
     await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await expect(page.getByTestId("claude-code-offer")).toContainText(
+      "The gateway found Claude Code on",
+    );
+    expect(await sent()).toEqual([]);
+    await page.getByRole("button", { name: "Use", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
-    const line = page.getByTestId("model-change");
-    await expect(line).toContainText("Otto now uses");
-    await line.getByRole("button", { name: /^Put back/ }).click();
-    await expect(line).toContainText("again.");
+    await expect(page.getByTestId("model-change")).toHaveText(
+      "Otto now uses Claude Opus 5.5 instead of GPT-5.5.",
+    );
+    await page.getByRole("button", { name: "Undo" }).click();
+    // Put back, the page says what the bot runs on now, and no longer that it runs on Claude Code.
+    await expect(page.getByRole("heading", { name: "Put back" })).toBeVisible();
+    await expect(page.getByText("Otto uses GPT-5.5 again.")).toBeVisible();
+    await expect(page.getByText(/now runs on its sign-in/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
     expect(await sent()).toEqual(["switchToClaudeCode"]);
+  });
+  test("F-676: a switch the gateway didn't answer is unconfirmed, with Undo and no second switch", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=lost`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch not confirmed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toHaveCount(0);
+    await expect(page.getByText(/its settings show Otto on Claude Opus 5\.5/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   });
   test("F-676: an expired Claude Code sign-in leaves the bot as it was and offers Try again", async ({
     page,
@@ -697,6 +745,7 @@ test.describe("1440 dark", () => {
     await openFixture(page, `${page$("bound")}&claudecode=auth`, "dark");
     await claudeCodeWays(page);
     await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toBeVisible();
     await expect(page.getByText(/isn't signed in, or its sign-in has expired/)).toBeVisible();
     await expect(page.getByTestId("model-change")).toHaveCount(0);
