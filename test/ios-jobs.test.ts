@@ -114,6 +114,7 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
         expect.stringMatching(/^F-622 F-665:/),
+        expect.stringMatching(/^F-622 F-002:/),
         sample,
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
