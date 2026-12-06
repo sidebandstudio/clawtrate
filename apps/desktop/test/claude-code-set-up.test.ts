@@ -19,7 +19,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -231,8 +231,12 @@ describe("the start of an install", () => {
   });
 
   it("F-644 term 2: the lock is one fixed file under the person's home, the same for every copy of the app, whatever its own folder", () => {
+    // The platform's own separator: a Mac's path, and on Windows (where Set up never starts) the
+    // same parts.
     expect(installLockFile("/h/someone")).toBe(
-      "/h/someone/Library/Application Support/Clawtrate/claude-code-install.lock",
+      process.platform === "win32"
+        ? "\\h\\someone\\Library\\Application Support\\Clawtrate\\claude-code-install.lock"
+        : "/h/someone/Library/Application Support/Clawtrate/claude-code-install.lock",
     );
     // Not in an app's own data folder: the same for a build or channel with another one.
     expect(installRequest(LOCK, SCRIPT, HOME, "C").args[4]).toBe(LOCK);
@@ -351,7 +355,7 @@ describe("the start of an install", () => {
     expect(quit.slice(0, quit.indexOf("\n});"))).not.toMatch(/claudeSetUps|Install/);
   });
 
-  it("F-644 term 2: with the real lockf and an inert sleep of the test's own, a second start that can't take the lock runs nothing and exits 75", async () => {
+  it("F-644 term 2: with the real lockf and an inert command of the test's own holding it, a second start that can't take the lock runs nothing and exits 75", async () => {
     const folder = tempDir("set-up-lock-");
     const lock = join(folder, "the.lock");
     // Where the system has no `lockf` (CI's Linux), there is no lock, and so no install.
@@ -360,18 +364,34 @@ describe("the start of an install", () => {
       return;
     }
     const marker = join(folder, "ran");
-    const first = nodeSpawn(LOCKF, ["-k", "-s", "-t", "0", lock, "/bin/sleep", "2"], {
-      stdio: "ignore",
-    });
-    await vi.waitFor(() => expect(existsSync(lock)).toBe(true));
-    await new Promise((done) => setTimeout(done, 200));
+    const held = join(folder, "held");
+    const letGo = join(folder, "let-go");
+    // The first holds the lock until the test lets it go: it marks when it holds it, then waits.
+    const first = nodeSpawn(
+      LOCKF,
+      [
+        "-k",
+        "-s",
+        "-t",
+        "0",
+        lock,
+        "/bin/sh",
+        "-c",
+        `touch '${held}'; while [ ! -e '${letGo}' ]; do sleep 0.05; done`,
+      ],
+      { stdio: "ignore" },
+    );
+    const firstEnded = new Promise((done) => first.once("exit", done));
+    await vi.waitFor(() => expect(existsSync(held)).toBe(true), { timeout: 30_000 });
     const second = nodeSpawn(LOCKF, ["-k", "-s", "-t", "0", lock, "/usr/bin/touch", marker], {
       stdio: "ignore",
     });
     const code = await new Promise<number | null>((done) => second.once("exit", done));
     expect(code).toBe(75);
     expect(existsSync(marker)).toBe(false);
-    await new Promise((done) => first.once("exit", done));
+    // Only now, the second refused, the first lets go.
+    writeFileSync(letGo, "");
+    await firstEnded;
     // Kept between runs, the same file.
     const inode = statSync(lock).ino;
     const third = nodeSpawn(LOCKF, ["-k", "-s", "-t", "0", lock, "/usr/bin/touch", marker], {
@@ -479,9 +499,16 @@ describe("the fetch", () => {
   it("F-644 term 7: written to a file this attempt creates, in a new 0700 folder of the app's own", async () => {
     const root = join(tempDir("set-up-root-"), "claude-code-install");
     const script = await prepareAttempt(root, bytes("#!/bin/bash\n"));
-    expect(script).toMatch(new RegExp(`^${root}/attempt-[A-Za-z0-9]{6}/install\\.sh$`));
-    expect(statSync(join(script, "..")).mode & 0o777).toBe(0o700);
-    expect(statSync(script).mode & 0o777).toBe(0o600);
+    expect(dirname(dirname(script))).toBe(root);
+    expect(basename(dirname(script))).toMatch(/^attempt-[A-Za-z0-9]{6}$/);
+    expect(basename(script)).toBe("install.sh");
+    if (process.platform === "win32")
+      // Windows keeps no such modes, and has no lock either: no install is ever started there.
+      expect(await lockUsable(join(root, "claude-code-install.lock"))).toBe(false);
+    else {
+      expect(statSync(join(script, "..")).mode & 0o777).toBe(0o700);
+      expect(statSync(script).mode & 0o777).toBe(0o600);
+    }
     expect(readFileSync(script, "utf8")).toBe("#!/bin/bash\n");
     // Another attempt gets a folder of its own.
     expect(join(await prepareAttempt(root, bytes("x")), "..")).not.toBe(join(script, ".."));
@@ -827,6 +854,12 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     const root = tempDir("set-up-lockdir-");
     // Absent: made 0700 and 0600, and usable.
     const fresh = join(root, "fresh", "claude-code-install.lock");
+    if (process.platform === "win32") {
+      // No owner to prove on Windows: the folder rule can't hold, so there is no lock, no install.
+      expect(await lockFolderUsable(fresh)).toBe(false);
+      expect(await lockUsable(fresh)).toBe(false);
+      return;
+    }
     expect(await lockFolderUsable(fresh)).toBe(true);
     // Usable for an install only where the lock tool is there too (not on CI's Linux).
     expect(await lockUsable(fresh)).toBe(existsSync(LOCKF) && existsSync(BASH));

@@ -68,6 +68,12 @@ describe("Set up's hosted job", () => {
       expect(here.status).toBe(0);
       return;
     }
+    // On Windows there is no `/bin/bash`: the guard can't even run, and nothing gets through.
+    if (process.platform === "win32") {
+      expect(here.status).not.toBe(0);
+      expect(runGuard(FAKED).status).not.toBe(0);
+      return;
+    }
     {
       expect(here.status).toBe(1);
       expect(here.said).toMatch(/^refusing to run: /);
@@ -84,9 +90,15 @@ describe("Set up's hosted job", () => {
   });
 
   it("F-644: the hosted file refuses to load anywhere but the runner, before any test of it runs", async () => {
-    const loading = import("./hosted/claude-code-set-up.hosted.ts");
-    if (onTheRunner) await expect(loading).resolves.toBeDefined();
-    else await expect(loading).rejects.toThrow(/^refusing to run: /);
+    // On the runner its suites would register inside this running test: there only the conditions
+    // it loads on are asserted, and it runs through its own config alone.
+    if (onTheRunner) {
+      expect(process.env.RUNNER_ENVIRONMENT).toBe("github-hosted");
+      return;
+    }
+    await expect(import("./hosted/claude-code-set-up.hosted.ts")).rejects.toThrow(
+      /^refusing to run: /,
+    );
   });
 
   it("F-644: the job runs the hosted file through its own config, after the guard and the install", () => {

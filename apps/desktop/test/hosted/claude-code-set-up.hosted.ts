@@ -123,23 +123,33 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     const first = app(home, data, writer("sleep 20\nexit 0"));
     expect(await first.setUps.setUp(STAMP, first.host, page)).toEqual({ started: true });
     await expect.poll(() => writers(home)).toBe(1);
+    // The first writer's own record, the one start on record.
+    const starts = join(installLockFile(home), "..", "claude-code-install-starts");
+    const own = readdirSync(starts).filter((name) => name.endsWith(".start"));
+    expect(own).toHaveLength(1);
+    const recordFile = join(starts, own[0]!);
     // The app quits and opens again: a new run, the same record, the writer still going.
     for (const record of ["as left", "expired", "malformed", "removed"] as const) {
       const again = app(home, data, writer("exit 0"));
-      // A record of another start beside the first's, as a relaunch could find it.
-      const recordFile = join(
-        installLockFile(home),
-        "..",
-        "claude-code-install-starts",
-        `${"0".repeat(32)}.start`,
-      );
+      // That very record aged an hour, or made unreadable as a time, in place.
       if (record === "expired")
         writeFileSync(recordFile, new Date(Date.now() - 60 * 60_000).toISOString());
       if (record === "malformed") writeFileSync(recordFile, "x");
       if (record === "removed") again.host.record.remove();
+      if (record !== "removed")
+        expect(await again.setUps.state(again.host, page), record).toEqual(
+          record === "as left"
+            ? { phase: "installing" }
+            : { phase: "unfinished", retry: false, cause: null },
+        );
       await again.setUps.setUp(STAMP, again.host, page);
-      // Removed, the start goes as far as the lock, which the first writer's start holds.
       await Promise.all(again.children.map(ended));
+      if (record === "removed") {
+        // With no record, the start goes as far as the lock, which the first writer's holds:
+        // exactly one child, refused there (75), and nothing of its script ran.
+        expect(again.children).toHaveLength(1);
+        expect(again.children[0]!.exitCode).toBe(75);
+      } else expect(again.children, record).toHaveLength(0);
       expect(writers(home), record).toBe(1);
       expect(existsSync(first.scripts[0]!), record).toBe(true);
     }
@@ -163,7 +173,9 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
 
   it("F-644: the lock's owner lost with its writer still alive: it fails closed", async () => {
     const { home, data } = fresh();
-    const run = app(home, data, writer("sleep 20\nexit 0"));
+    // It leaves a second mark only once it ends: no mark, still writing.
+    const run = app(home, data, writer('sleep 20\ntouch "$HOME/writer-ended"\nexit 0'));
+    const alive = () => !existsSync(join(home, "writer-ended"));
     expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: true });
     await expect.poll(() => writers(home)).toBe(1);
     // `lockf` ended by its own handle; the writer it started goes on.
@@ -173,11 +185,14 @@ describe("Set up on a GitHub-hosted macOS runner", () => {
     expect(await run.setUps.state(run.host, page)).toEqual({ phase: "installing" });
     expect(await run.setUps.setUp(STAMP, run.host, page)).toEqual({ started: false });
     expect(run.children).toHaveLength(1);
+    // Refused while the writer is still alive.
+    expect(alive()).toBe(true);
     // Another copy of the app, its own data folder, the same home: the shared record stops it.
     const other = app(home, fresh().data, writer("sleep 20\nexit 0"));
     expect(await other.setUps.setUp(STAMP, other.host, page)).toEqual({ started: false });
     expect(other.children).toHaveLength(0);
     expect(writers(home)).toBe(1);
+    expect(alive()).toBe(true);
   }, 120_000);
 
   it("F-644: the app's own code fetches and runs Anthropic's installer, and its own check finds Claude Code; a second press during it starts nothing", async () => {

@@ -52,10 +52,12 @@ export function PlanLink({ href, children }: { href: string; children: ReactNode
  * answers, so Check again shows the look until its own answer comes (`last` is the answer before
  * it). `refresh` asks again and keeps the last answer shown until the new one comes (after Sign
  * in); `drop` throws away the answer of the ask out now when it comes, and the last stays shown.
+ * `pending`: an ask is out and its answer hasn't come.
  */
 export function useClaudeCodeCheck(): {
   check: ClaudeCodeCheck | null;
   last: ClaudeCodeCheck | null;
+  pending: boolean;
   again: () => void;
   refresh: () => void;
   drop: () => void;
@@ -83,6 +85,7 @@ export function useClaudeCodeCheck(): {
   return {
     check: answer && (answer.asked === asked || ask.quiet) ? answer.check : null,
     last: answer?.check ?? null,
+    pending: answer?.asked !== asked,
     again: () => setAsk((was) => ({ asked: was.asked + 1, quiet: false })),
     refresh: () => setAsk((was) => ({ asked: was.asked + 1, quiet: true })),
     drop: () => void (dropped.current = askedNow.current),
@@ -198,7 +201,7 @@ export const SET_UP_POLL_MS = 5_000;
  */
 export function useClaudeCodeSetUp(
   openedOn: ShownStamp,
-  { refresh }: Pick<ReturnType<typeof useClaudeCodeCheck>, "refresh">,
+  { refresh, pending }: Pick<ReturnType<typeof useClaudeCodeCheck>, "refresh" | "pending">,
 ) {
   const bridge = useBridge();
   const [state, setState] = useState<ClaudeCodeSetUpState | null>(null);
@@ -219,16 +222,18 @@ export function useClaudeCodeSetUp(
     return () => void (live.current = false);
   }, [read]);
   const installing = state?.phase === "installing";
+  // Five seconds after the last answer, never while a check is still out: a look slower than the
+  // tick is waited for, and its answer is shown, so the card moves on once Claude Code is there.
   useEffect(() => {
-    if (!installing) return;
-    const timer = setInterval(() => {
+    if (!installing || pending) return;
+    const timer = setTimeout(() => {
       void read();
       refresh();
     }, SET_UP_POLL_MS);
-    return () => clearInterval(timer);
-    // `refresh` is the check's own and changes with each render; the timer keeps the first.
+    return () => clearTimeout(timer);
+    // `refresh` is the check's own and changes with each render; the timer takes the latest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [installing, read]);
+  }, [installing, pending, read]);
   const [pressing, setPressing] = useState(false);
   const start = async () => {
     setPressing(true);
