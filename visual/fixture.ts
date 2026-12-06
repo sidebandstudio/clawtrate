@@ -84,23 +84,31 @@ const BARE_BUTTON_SCENES: Record<string, string> = {};
 
 /**
  * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
- * fill that differs from the fill of the surface under it (its nearest ancestor with a fill).
- * Colours are compared as drawn, so `color-mix()` and `rgb()` of one grey are the same.
+ * fill that differs from the surface under it. Colours are compared as they land: each fill from
+ * the page down to the element is drawn over the one before, so a transparent or half-transparent
+ * fill that lets its surface through counts as that surface, and `color-mix()` and `rgb()` of one
+ * grey are the same.
  */
-async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
+export async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
   if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
   const region = "goto" in target ? target.locator("body") : target;
   const bare = await region.evaluate((root) => {
     const context = document
       .createElement("canvas")
       .getContext("2d", { willReadFrequently: true })!;
-    const drawn = (colour: string) => {
+    /** The colour drawn where `element` is: its fill and every ancestor's, over a white page. */
+    const landed = (element: Element) => {
+      const chain: Element[] = [];
+      for (let each: Element | null = element; each; each = each.parentElement) chain.unshift(each);
       context.clearRect(0, 0, 1, 1);
-      context.fillStyle = colour;
+      context.fillStyle = "#fff";
       context.fillRect(0, 0, 1, 1);
+      for (const each of chain) {
+        context.fillStyle = getComputedStyle(each).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+      }
       return context.getImageData(0, 0, 1, 1).data.join(",");
     };
-    const fill = (element: Element) => drawn(getComputedStyle(element).backgroundColor);
     const buttons = [root, ...root.querySelectorAll(".button")].filter(
       (button): button is HTMLElement =>
         button instanceof HTMLElement &&
@@ -108,11 +116,7 @@ async function bareButtons(target: Page | Locator, name: string): Promise<string
         button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
     );
     return buttons
-      .filter((button) => {
-        let surface = button.parentElement;
-        while (surface && fill(surface).endsWith(",0")) surface = surface.parentElement;
-        return surface !== null && fill(button) === fill(surface);
-      })
+      .filter((button) => button.parentElement && landed(button) === landed(button.parentElement))
       .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
   });
   return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
