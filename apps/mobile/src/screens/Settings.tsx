@@ -500,7 +500,13 @@ export function Settings({
                       }
                       disabled={busy}
                       small
-                      style={{ alignSelf: "stretch", ...(stacked(fontScale) ? {} : { flex: 1 }) }}
+                      // As wide as its word beside "Use another gateway", which takes the rest of the row on one line;
+                      // its own height when that one grows an error line.
+                      style={
+                        stacked(fontScale)
+                          ? { alignSelf: "stretch" }
+                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
+                      }
                     />
                   )}
                   {actions.forget && (

@@ -4069,12 +4069,12 @@ describe("the iOS app", () => {
       tap(lit("Forget")),
       waitFor({ id: "address-field" }, 30_000),
     ]);
-    // Opened again, the app remembers no gateway, and is still the same device.
+    // Opened again, the app remembers no gateway; Welcome's foot names only the app. The gateway's list below shows it is still the same device.
     launch({ devGateway: gateway });
     await steps("forgotten", [
       waitFor({ id: "welcome" }, 60_000),
       notSee({ id: "reconnect-saved" }),
-      see({ id: "connect-foot", text: lit(`This device ${deviceId.slice(0, 8)} · iPhone 0.1.0`) }),
+      see({ id: "connect-foot", text: "^Clawtrate [^ ]+$" }),
     ]);
     // Through the whole session the device asked for nothing but read.
     const listed = await devices();
