@@ -84,7 +84,7 @@
     - button "Back to sign-in methods"
     - heading "Claude Code's sign-in" [level=3]
     - heading "Switched to Claude Code" [level=3]
-    - paragraph: Claude Code on this computer answered the gateway's test. Otto now runs through it, on the account Claude Code is signed in to.
+    - paragraph: Claude Code on this computer answered the gateway's test, so Otto now runs on its sign-in.
     - status:
       - text: Otto now uses claude-opus-5-5.
       - button "Put back gpt-5.5"

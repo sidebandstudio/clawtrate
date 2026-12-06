@@ -1019,14 +1019,13 @@ export function useConnect({
       backLabel: "Back to sign-in methods",
       body: !ended ? (
         <Wait>
-          The gateway is asking Claude Code on {place} to answer a test. This can take a minute.
+          The gateway is asking Claude Code on {place} to answer a test, which can take a minute.
         </Wait>
       ) : (
         <>
           {ended.switched ? (
             <Result tone="ok" mark="check" title="Switched to Claude Code">
-              Claude Code on {place} answered the gateway's test. {bot} now runs through it, on the
-              account Claude Code is signed in to.
+              Claude Code on {place} answered the gateway's test, so {bot} now runs on its sign-in.
             </Result>
           ) : (
             <Result tone="warn" mark="warning" title={`${bot} wasn't switched`}>
