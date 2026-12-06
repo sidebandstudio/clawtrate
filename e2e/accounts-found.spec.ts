@@ -5,8 +5,8 @@
 // Codex sign-in file. First setup's Connect an account then offers the key and Codex above the
 // providers, under the gateway's name, never Claude Code, and never as ready. A second gateway's
 // finder finds the scripted Claude Code stand-in, installed as a package as the gateway's activation
-// needs it: a bot's Connect an account offers its sign-in on Claude's tile, the press switches the
-// bot through the gateway, and Put back restores it (#934).
+// needs it: a bot's Connect an account offers its sign-in on Claude's tile, and the press switches
+// the bot through the gateway (#934).
 //
 // The finder runs every agent tool's version check it can find and, on macOS, the Codex inside
 // apps under /Applications: on a person's computer those are their own, signed-in tools. So this
@@ -247,9 +247,7 @@ test("first setup offers the key and the Codex the gateway's finder found", asyn
   }
 });
 
-test("a bot's Claude tile switches it to the Claude Code the finder found, and Put back restores it", async ({
-  page,
-}) => {
+test("a bot's Claude tile switches it to the Claude Code the finder found", async ({ page }) => {
   test.setTimeout(420_000);
   const record = newRun("claude");
   try {
@@ -330,11 +328,7 @@ test("a bot's Claude tile switches it to the Claude Code the finder found, and P
       "anthropic/claude-opus-5-5": { agentRuntime: { id: "claude-cli" } },
     });
     await expect(settings.getByTestId("model-change")).toContainText("Otto now uses");
-    await page.getByRole("button", { name: "Undo" }).click();
-    await expect(settings.getByRole("heading", { name: "Put back" })).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect.poll(otto, { timeout: 30_000 }).toEqual(ottoBefore);
+    await expect(settings.getByRole("button", { name: "Undo" })).toHaveCount(0);
   } finally {
     expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
   }

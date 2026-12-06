@@ -72,7 +72,8 @@
 //                             bot's Connect offers its sign-in on Claude's tile (#934); the switch
 //                             answers that the bot moved to it, and the catalog names both models;
 //                             claudecode=auth: that Claude Code isn't signed in; claudecode=lost:
-//                             no answer, though the settings show the bot moved
+//                             no answer, though the settings show the bot moved; since: it moved,
+//                             and another device set GPT-5.5 mini before the read after
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -210,7 +211,7 @@ export type AccountParams = {
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
   /** The finder lists Claude Code, and how switching a bot to it ends. */
-  claudeCode: "1" | "auth" | "lost" | null;
+  claudeCode: "1" | "auth" | "lost" | "since" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -317,7 +318,8 @@ export function accountParams(params: URLSearchParams): AccountParams {
         ? (params.get("found") as "1" | "slow")
         : null,
     claudeCode:
-      (["1", "auth", "lost"] as const).find((each) => each === params.get("claudecode")) ?? null,
+      (["1", "auth", "lost", "since"] as const).find((each) => each === params.get("claudecode")) ??
+      null,
   };
 }
 
@@ -2161,34 +2163,49 @@ export function accountCommand(
       put((a) => ({ ...a, creation: null }));
       return Promise.resolve();
     case "switchToClaudeCode": {
-      const before = accounts().bindings.find((b) => b.botId === command.botId)?.primary ?? null;
-      return new Promise((resolve) =>
-        later(800, () =>
-          resolve(
-            params.claudeCode === "auth"
-              ? {
-                  switched: false,
-                  problem:
-                    "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
-                  modelChange: null,
-                }
-              : params.claudeCode === "lost"
-                ? {
-                    switched: null,
-                    problem: "The gateway didn't answer.",
-                    modelChange: { before, after: "anthropic/claude-opus-5-5", id: 1 },
-                  }
-                : {
-                    switched: true,
-                    problem: null,
-                    modelChange: { before, after: "anthropic/claude-opus-5-5", id: 1 },
-                  },
+      const { botId } = command;
+      const before = accounts().bindings.find((b) => b.botId === botId)?.primary ?? null;
+      const ending = params.claudeCode;
+      // As the client does: only on the connection whose find showed the offer.
+      if (command.connectedAt !== get().connection.connectedAt)
+        return Promise.reject(
+          new Error(
+            "The connection changed since the gateway found Claude Code. Nothing was sent.",
           ),
-        ),
+        );
+      // As activation writes it, then, for `since`, another device's model over it.
+      const after = ending === "since" ? "openai/gpt-5.5-mini" : "anthropic/claude-opus-5-5";
+      return new Promise((resolve) =>
+        later(800, () => {
+          if (ending === "auth")
+            return resolve({
+              switched: false,
+              problem:
+                "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
+              modelChange: null,
+            });
+          const [provider, model] = after.split("/") as [string, string];
+          put((a) => ({
+            ...a,
+            bindings: a.bindings.map((b) =>
+              b.botId === botId
+                ? { ...b, primary: after, provider, model, account: null, mode: "gateway" }
+                : b,
+            ),
+          }));
+          resolve({
+            switched: ending === "lost" ? null : true,
+            problem:
+              ending === "lost"
+                ? "The gateway didn't answer."
+                : ending === "since"
+                  ? "Claude Code answered the gateway's test, but the bot's model has changed since."
+                  : null,
+            modelChange: { before, after },
+          });
+        }),
       );
     }
-    case "undoSwitchToClaudeCode":
-      return Promise.resolve();
     case "putBackModel": {
       // The model the setup sign-in gave the bot, put back; the line then says so.
       put((a) => ({

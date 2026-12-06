@@ -13,7 +13,6 @@ import {
   parseModelRef,
   SETUP_TOKEN_METHOD,
   signInTeamBilled,
-  SWITCH_NOT_KEPT,
   type AccountsState,
   type Bot,
   type ClaudeCodeSwitch,
@@ -301,12 +300,8 @@ export function useConnect({
     status: "saving" | "done" | "failed";
     change: { before: string | null; after: string | null };
   } | null>(null);
-  // Switching the bot to Claude Code's sign-in on the gateway's computer, and its Put back (#934).
+  // Switching the bot to Claude Code's sign-in on the gateway's computer (#934).
   const [codeSwitch, setCodeSwitch] = useState<ClaudeCodeSwitch | "working" | null>(null);
-  // `kept-none`: Clawtrate had no record of the switch, so Undo sent nothing.
-  const [codeUndo, setCodeUndo] = useState<"idle" | "saving" | "done" | "failed" | "kept-none">(
-    "idle",
-  );
 
   // A sign-in that finished moves on to its label; one that found no new account says so.
   const stage = signIn?.stage ?? null;
@@ -458,7 +453,6 @@ export function useConnect({
     // One switch at a time: coming back while it runs shows it, and sends nothing more.
     if (codeSwitch === "working" || forBot === null) return;
     setCodeSwitch("working");
-    setCodeUndo("idle");
     let ended: ClaudeCodeSwitch;
     try {
       ended = await bridge.invoke({
@@ -968,25 +962,9 @@ export function useConnect({
     const place = foundPlace(connection);
     const change = ended?.modelChange ?? null;
     const named = (ref: string | null) => (ref ? modelWords(ref) : "the gateway's default model");
-    const undo = async (what: { id: number }) => {
-      if (forBot === null) return;
-      setCodeUndo("saving");
-      try {
-        await bridge.invoke({
-          type: "undoSwitchToClaudeCode",
-          botId: forBot,
-          id: what.id,
-          stamp: await screenStamp(bridge, openedOn),
-        });
-        if (!mounted.current) return;
-        setCodeUndo("done");
-        announce("Put back");
-      } catch (error) {
-        if (!mounted.current) return;
-        setCodeUndo(
-          error instanceof Error && error.message === SWITCH_NOT_KEPT ? "kept-none" : "failed",
-        );
-      }
+    const back = () => {
+      if (codeSwitch !== "working") setCodeSwitch(null);
+      setWhere({ view: "provider", tile: "claude" });
     };
     const use = (label: string, size: "sm" | "lg") => (
       <button
@@ -999,18 +977,6 @@ export function useConnect({
         {label}
       </button>
     );
-    const done = (
-      <button
-        type="button"
-        className="button"
-        data-variant="primary"
-        data-size="lg"
-        onClick={() => finish(null)}
-      >
-        Done
-      </button>
-    );
-    const undoable = change !== null && (codeUndo === "idle" || codeUndo === "saving");
     let body: ReactNode;
     if (codeSwitch === null)
       body = (
@@ -1034,9 +1000,10 @@ export function useConnect({
     else
       body = (
         <>
-          {codeUndo === "done" ? (
-            <Result tone="ok" mark="check" title="Put back">
-              {bot} uses {named(change!.before)} again.
+          {ended.switched && ended.problem ? (
+            <Result tone="warn" mark="warning" title={`${bot}'s model changed since`}>
+              Claude Code on {place} answered the gateway's test, but {bot}'s model has changed
+              since the switch.
             </Result>
           ) : ended.switched ? (
             <Result tone="ok" mark="check" title="Switched to Claude Code">
@@ -1053,18 +1020,14 @@ export function useConnect({
               {ended.problem}
             </Result>
           )}
-          {change && codeUndo !== "done" && (
+          {change && (
             <p
               className="b-hint"
               role="status"
               style={{ textAlign: "center" }}
               data-testid="model-change"
             >
-              {codeUndo === "kept-none"
-                ? SWITCH_NOT_KEPT
-                : codeUndo === "failed"
-                  ? "The model wasn't put back: it has changed since, or the gateway didn't take it. Nothing else changed."
-                  : `${bot} now uses ${named(change.after)} instead of ${named(change.before)}.`}
+              {bot} now uses {named(change.after)} instead of {named(change.before)}.
             </p>
           )}
         </>
@@ -1073,30 +1036,33 @@ export function useConnect({
       title: "Claude Code's sign-in",
       backLabel: "Back to sign-in methods",
       body,
-      // An unanswered switch the settings show made is done: Undo, never a second switch.
+      // An unanswered switch the settings show made is done, never a second switch. An offer found
+      // on an earlier connection is found again before another press.
       foot: !ended ? null : change || ended.switched ? (
-        <>
-          {undoable && (
-            <button
-              type="button"
-              className="button"
-              data-size="lg"
-              disabled={codeUndo === "saving"}
-              onClick={() => void undo(change)}
-            >
-              Undo
-            </button>
-          )}
-          {done}
-        </>
+        // Not `finish`: this page started no sign-in, so it dismisses none.
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="lg"
+          onClick={() => onDone(null)}
+        >
+          Done
+        </button>
+      ) : where.shownOn !== connection.connectedAt ? (
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-size="lg"
+          onClick={back}
+        >
+          Choose again
+        </button>
       ) : (
         use("Try again", "lg")
       ),
-      onBack: () => {
-        if (codeSwitch !== "working") setCodeSwitch(null);
-        setCodeUndo("idle");
-        setWhere({ view: "provider", tile: "claude" });
-      },
+      onBack: back,
     };
   }
 

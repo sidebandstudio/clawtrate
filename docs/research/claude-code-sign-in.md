@@ -33,7 +33,13 @@ The row comes from `probeLocalCommand("claude")`, which only checks that the pro
 
 It writes no auth profile, keeps no credential and turns on no session catalogue unless asked. The credential stays with Claude Code on the gateway's computer.
 
-There is no method that undoes an activation. Clawtrate puts it back with one `config.patch` held to the config it read: the bot's earlier model, the runtime entry removed (or set back to what it was), and the list entry removed when the activation added it and it is still empty (`AccountsEngine.undoSwitchToClaudeCode`). Each is put back only while it is still as the activation left it.
+There is no method that undoes an activation, and nothing ties one to the config a client read before it, so Clawtrate offers no Undo of a switch:
+
+- Activation's parameters are a closed object of `modelTarget`, `agentId`, `kind`, `modelRef`, `authChoice`, `apiKey`, `workspace` and `nativeSessionCatalogsEnabled`, with no base hash (`SystemAgentSetupActivateParamsSchema`, `dist/src-*.mjs` in 2026.10.6). It reads the config itself when the request arrives (`activateCandidate`, `dist/setup-inference-*.mjs`).
+- Its check for changes made during the test turn compares the config at commit with its own read, not with any client's (`revalidate` and `setupConfigPatchConflicts`, same file). A model another admin saves after Clawtrate's read and before the request arrives is the one activation replaces.
+- Its answer has `ok`, `modelRef`, `modelTarget`, `latencyMs`, `lines`, `gatewayRestartRequired`, `status`, `error` and `disposition`, and nothing of what it replaced (`SystemAgentSetupActivateResultSchema`). The hashes before and after that it records for its audit (`appendSystemAgentAuditEntry`) never reach a client: `openclaw.changes.list` returns only an entry's id, time, kind, source, summary, changed paths and two flags for edits made outside OpenClaw (`dist/system-changes-*.mjs`), and `audit.list` lists run events, not setup.
+
+So a model Clawtrate read before the switch can't be told from one saved just before it, and an Undo that wrote it back could overwrite another person's choice. The page names the model the bot had before, read just before the switch, and the bot's model can be changed in its settings like any other.
 
 ## When it doesn't switch
 

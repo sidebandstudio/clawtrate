@@ -36,18 +36,14 @@ export type ClaudeCodeSwitch = {
    * gateway refused or its test failed; null when it didn't answer, so whether it did is unconfirmed.
    */
   switched: boolean | null;
-  /** Why it didn't, or why that is unconfirmed, in plain words; null when it did. */
-  problem: string | null;
   /**
-   * The bot's own model before and after, when it changed, and the id of this switch, which its
-   * Undo (`undoSwitchToClaudeCode`) names.
+   * Why it didn't, or why that is unconfirmed, in plain words; with `switched` true, that the bot's
+   * model read after it is another, set since; otherwise null.
    */
-  modelChange: { before: string | null; after: string | null; id: number } | null;
+  problem: string | null;
+  /** The bot's own model before and after, as the config read them, when it changed. */
+  modelChange: { before: string | null; after: string | null } | null;
 };
-
-/** Said when an Undo of a switch to Claude Code has no record of that switch: nothing is sent. */
-export const SWITCH_NOT_KEPT =
-  "Undo couldn't run: Clawtrate has no record of what the switch changed.";
 
 /** The found rows kept: the finder names a few, one a kind. */
 export const MAX_FOUND = 8;
