@@ -33,6 +33,7 @@ import { barAction } from "../presentation/vertical-bar.ts";
 import { SearchButton, SettingsButton, settingsButtonLabel, Top } from "../components/Top.tsx";
 import { Button, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
+import { PriorityRow } from "../components/PriorityRow.tsx";
 import { homeModel, type BotRow } from "../lists.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
@@ -45,48 +46,40 @@ function Row({ row, onOpen, held, animate }: BotItem) {
   const { redact } = useRuntime();
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
+  const nameText = redact(row.name);
+  const labelText = row.label ? redact(row.label) : null;
   const name = (
     <Txt
       testID={`bot-name-${redact(row.bot.id)}`}
       size={TOUCH.bodyText}
       weight="strong"
       numberOfLines={stack ? undefined : 1}
-      style={{ flexShrink: 1 }}
     >
-      {redact(row.name)}
+      {nameText}
     </Txt>
   );
-  const label = row.label && (
-    <View
-      style={{
-        backgroundColor: c["bg-bubble"],
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 1,
-        flexShrink: 2,
-        alignSelf: "flex-start",
-      }}
+  const label = labelText && (
+    <Txt
+      testID={`bot-label-${redact(row.bot.id)}`}
+      size={S["text-xs"]}
+      color="text-muted"
+      numberOfLines={1}
     >
-      <Txt
-        testID={`bot-label-${redact(row.bot.id)}`}
-        size={S["text-xs"]}
-        color="text-muted"
-        numberOfLines={1}
-      >
-        {redact(row.label)}
-      </Txt>
-    </View>
+      {labelText}
+    </Txt>
   );
-  const time = (
+  const pill = { backgroundColor: c["bg-bubble"], borderRadius: 999, paddingVertical: 1 };
+  const time = row.time ? (
     <Txt
       testID={`bot-time-${redact(row.bot.id)}`}
       size={S["text-xs"]}
       color="text-faint"
-      style={[{ fontVariant: ["tabular-nums"] }, stack ? null : { marginLeft: "auto" }]}
+      numberOfLines={1}
+      style={{ fontVariant: ["tabular-nums"] }}
     >
       {row.time}
     </Txt>
-  );
+  ) : null;
   const preview = (
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
@@ -127,7 +120,9 @@ function Row({ row, onOpen, held, animate }: BotItem) {
       {stack ? (
         <View style={{ flex: 1, gap: 4 }}>
           {name}
-          {label}
+          {label && (
+            <View style={{ ...pill, alignSelf: "flex-start", paddingHorizontal: 8 }}>{label}</View>
+          )}
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
             {preview}
@@ -139,11 +134,16 @@ function Row({ row, onOpen, held, animate }: BotItem) {
         </View>
       ) : (
         <View style={{ flex: 1, gap: 2 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {name}
-            {label}
-            {time}
-          </View>
+          <PriorityRow
+            name={name}
+            nameKey={nameText}
+            time={time}
+            {...(labelText && label
+              ? { tag: { text: labelText, node: label, padding: 8, style: pill } }
+              : {})}
+            gap={S["space-2"]}
+            alignTimeRight
+          />
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
             {preview}

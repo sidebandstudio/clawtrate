@@ -142,6 +142,7 @@ import { NO_REPLY_WRITTEN } from "../../../tools/dev-gateway/src/scripts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
+import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -2757,9 +2758,9 @@ describe("the iOS app", () => {
       agents: Array<{ id: string; identity?: { theme?: string } }>;
     }>("agents.list", {});
     const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
-    /** The bot's row on Home, as it is spoken. */
+    /** The bot's row on Home, as it is spoken: its time, when it shows one, comes last. */
     const spoken = (count: number, unread: boolean) =>
-      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}`;
+      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}(, .*)?`;
     const task = (sessionKey: string) => ({ id: `task-${lit(sessionKey)}` });
 
     const hidden: Step[] = [
@@ -4263,7 +4264,8 @@ describe("the iOS app", () => {
       devGateway("approve");
       // The tries take about 15 seconds before the failure shows; the wait covers them.
       await steps("tasks-failed-home", [
-        waitFor({ id: "bot-otto", text: "Otto" }, 120_000),
+        // Spoken with its job tag (and its time, if one shows): "Otto, operations".
+        waitFor({ id: "bot-otto", text: "Otto(, .*)?" }, 120_000),
         waitFor({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }, 120_000),
         notSee(".*, 0 tasks.*"),
       ]);
@@ -9795,19 +9797,26 @@ describe("the iOS app", () => {
     };
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
-    const take = async (name: string) => {
+    const take = async (name: string, both = false) => {
       if (!pictures) return;
-      await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, "dark");
-      if (canUnfold) {
-        try {
+      try {
+        for (const appearance of both ? (["dark", "light"] as const) : (["dark"] as const)) {
+          if (canUnfold) await duoPosture("folded");
+          if (both) {
+            simctlOnce(["ui", env.device, "appearance", appearance]);
+            await pause(1200);
+          }
+          await shoot(`sample-${name}-${duo ? "folded" : "iphone"}`, appearance);
+          if (!canUnfold) continue;
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
             await pause(1200);
-            await shoot(`sample-${name}-${posture}`, "dark");
+            await shoot(`sample-${name}-${posture}`, appearance);
           }
-        } finally {
-          await duoPosture("folded");
         }
+      } finally {
+        if (canUnfold) await duoPosture("folded");
+        if (both) simctlOnce(["ui", env.device, "appearance", "dark"]);
       }
     };
     try {
@@ -9815,7 +9824,7 @@ describe("the iOS app", () => {
       if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
       quit();
       const connections = proxy.connections;
-      launch({ fresh: true, devGateway: gateway });
+      launch({ fresh: true, devGateway: gateway, args: [`-${SAMPLE_ROW_PROOF_ARG}`, "1"] });
       await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
       await take("welcome");
       if (pictures && !duo) {
@@ -9832,9 +9841,11 @@ describe("the iOS app", () => {
         see({ id: "bot-otto" }),
         see({ id: "bot-marlow" }),
         see({ id: "bot-pip" }),
+        see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
+        notSee(lit("No chat open")),
         notSee({ id: "new-bot-open" }),
       ]);
-      await take("home");
+      await take("home", true);
       await steps("sample-send", [
         tap({ id: "bot-otto" }),
         waitFor({ id: "composer-field" }),
