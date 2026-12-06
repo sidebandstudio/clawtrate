@@ -1,0 +1,33 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Nothing here yet" [level=1]
+  - paragraph: Ask Juniper anything, or to put work in a task.
+  - region "What Juniper is for":
+    - paragraph: Juniper has no job yet.
+    - button "Set what it's for"
+    - button "Close"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- dialog "Make your first bot":
+  - banner:
+    - heading "Make your first bot" [level=2]
+    - button "Close"
+  - paragraph: Juniper is ready.
+  - group "Starter bots":
+    - heading "Starter bots" [level=3]
+    - list:
+      - listitem:
+        - text: Sol Ask it for a morning brief and regular check-ins
+        - status: Added
+      - listitem:
+        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - status "Adding Keeper": Adding…
+  - contentinfo:
+    - button "Adding starter bots…" [disabled]
+  - status: Created Juniper. Adding the starter bots
+- status

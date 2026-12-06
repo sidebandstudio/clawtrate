@@ -25,7 +25,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import {
   openingOutcome,
   reason,
@@ -61,6 +61,7 @@ export function Search({
   kept,
   now,
   covered,
+  besideChat = false,
   onCancel,
   onOpen,
 }: {
@@ -70,6 +71,7 @@ export function Search({
   now: number;
   /** A place opened from it is over it: it keeps its state and hears nothing. */
   covered: boolean;
+  besideChat?: boolean;
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
@@ -353,8 +355,13 @@ export function Search({
   );
 
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
-      <View
+    <ScreenFrame
+      pane={besideChat ? "list" : undefined}
+      bottom={false}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
+      <ClockRow
+        testID="search-controls"
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -406,8 +413,8 @@ export function Search({
           />
         </View>
         <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
-      </View>
-      <View accessibilityRole="tablist" style={{ paddingVertical: S["space-2"] }}>
+      </ClockRow>
+      <ClockRow accessibilityRole="tablist" style={{ paddingVertical: S["space-2"] }}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -443,7 +450,7 @@ export function Search({
             );
           })}
         </ScrollView>
-      </View>
+      </ClockRow>
       <ScrollView
         testID="search-results"
         accessibilityLabel={scopeLabel}
@@ -510,7 +517,7 @@ export function Search({
         ))}
         {view.found > 0 && statusLines}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
 

@@ -48,7 +48,10 @@ vi.mock("react", async (load) => ({
   useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   useLayoutEffect: () => {},
 }));
-vi.mock("../src/components/VerticalBar.tsx", () => ({ useVerticalBar: () => false }));
+vi.mock("../src/components/VerticalBar.tsx", async (load) => ({
+  ...(await load<Record<string, unknown>>()),
+  useVerticalBar: () => false,
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./animated-native.ts")).animatedNative(),
   Pressable: "Pressable",
