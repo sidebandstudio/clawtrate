@@ -1902,7 +1902,14 @@ describe("F-480 #988: recovering a message that never ran", () => {
       await until(() => gateway.calls("chat.send").length === 1);
       // The lost reply leaves it unknown, and it gives way to the card: its key stays the one.
       await until(() => !first.transcript().outbox.some((message) => message.id === id));
-      await until(() => second.client.state.connection.gatewayId === "gateway");
+      // A dropped connection keeps its gateway's name while it reconnects: wait until both are back.
+      await until(() =>
+        [first, second].every(
+          ({ client }) =>
+            client.state.connection.status === "connected" &&
+            client.state.connection.gatewayId === "gateway",
+        ),
+      );
       expect(second.client.retryNotRun(KEY, original)).toBe(id);
       expect(first.client.retryNotRun(KEY, original)).toBe(id);
       await until(() => first.transcript().runs.some((run) => run.id === id && run.bound));
