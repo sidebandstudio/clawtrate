@@ -44,6 +44,7 @@ import {
   type Text,
 } from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { T3CodeConnect } from "../components/T3CodeConnect.tsx";
 import { Access } from "../components/Access.tsx";
@@ -57,7 +58,7 @@ import {
 import { DESKTOP_LICENSES, FONT_LICENSES, THIRD_PARTY_LICENSES } from "../font-licenses.ts";
 import { GatewaysPage, useGatewayStatus } from "./Gateways.tsx";
 import { Cleartext, UseAnotherGateway } from "./Connect.tsx";
-import { Button, Choice, Dot, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, Choice, RoundButton, Txt } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
@@ -102,9 +103,12 @@ function SettingsHeading({
   );
 }
 
+const factPadding = { paddingHorizontal: S["space-4"], paddingVertical: S["space-3"] };
+const factLabel = { size: S["text-sm"], color: "text-muted" } as const;
+
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <View style={{ paddingHorizontal: S["space-4"], paddingVertical: S["space-3"], gap: 2 }}>
+    <View style={[factPadding, { gap: 2 }]}>
       <Txt size={S["text-sm"]} color="text-muted">
         {label}
       </Txt>
@@ -226,39 +230,45 @@ function GatewayDetails({
         </View>
       )}
       <SettingsGroup title="Connection">
-        <Fact label={W.address}>
-          <Txt testID="gateway-address" selectable>
-            {redact(addressWords(connection.gatewayUrl))}
-          </Txt>
-        </Fact>
+        <NameValueRow
+          style={factPadding}
+          label={W.address}
+          labelProps={{ ...factLabel, testID: "gateway-address-label" }}
+          value={redact(addressWords(connection.gatewayUrl))}
+          valueProps={{ testID: "gateway-address", selectable: true }}
+          testID="gateway-address-row"
+        />
         <SettingsDivider />
-        <Fact label={W.state}>
-          <View
-            testID="gateway-state"
-            style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}
-          >
-            <Dot tone={dot === "disconnected" ? "off" : dot} />
-            <Txt testID="gateway-state-text" style={{ flexShrink: 1 }}>
-              {status}
-            </Txt>
-          </View>
-        </Fact>
+        <NameValueRow
+          style={factPadding}
+          label={W.state}
+          labelProps={factLabel}
+          state={{ label: status, tone: dot === "disconnected" ? "off" : dot }}
+          stateID="gateway-state"
+          valueProps={{ testID: "gateway-state-text" }}
+        />
         {server && (
           <>
             <SettingsDivider />
-            <Fact label="Software">
-              <Txt testID="gateway-version" selectable>
-                {redact(server)}
-              </Txt>
-            </Fact>
+            <NameValueRow
+              style={factPadding}
+              label="Software"
+              labelProps={{ ...factLabel, testID: "gateway-version-label" }}
+              value={redact(server)}
+              valueProps={{ testID: "gateway-version", selectable: true }}
+            />
           </>
         )}
       </SettingsGroup>
       {isCleartext(connection.gatewayUrl) && <Cleartext />}
       <SettingsGroup title={W.device}>
-        <Fact label="Name">
-          <Txt testID="gateway-device">{DEVICE_NAME}</Txt>
-        </Fact>
+        <NameValueRow
+          style={factPadding}
+          label="Name"
+          labelProps={factLabel}
+          value={DEVICE_NAME}
+          valueProps={{ testID: "gateway-device" }}
+        />
         {deviceId && (
           <>
             <SettingsDivider />
@@ -441,10 +451,9 @@ export function Settings({
     </ClockRow>
   );
   const leftPane = split ? { left: split.list.x, width: split.list.width } : undefined;
-  // Keep the Settings index in place when UIKit swaps its rail for a native modal.
   const settingsPage = (
     <ScreenFrame
-      rail={vertical || fullScreen}
+      rail={vertical}
       pane={split ? "list" : undefined}
       top={fullScreen || !!split}
       style={{ flex: 1 }}
@@ -460,50 +469,70 @@ export function Settings({
           <SettingsRow
             label={redact(settingsGatewayName(connection))}
             rowRef={gatewayRow}
-            {...(!sample && { value: status })}
+            {...(!sample && {
+              value: status,
+              valueID: "settings-gateway-state",
+              valueDot: dot === "disconnected" ? "off" : dot,
+            })}
             testID="gateway-details-open"
-            valueTone={dot === "connected" ? "accent" : "text-muted"}
             onPress={sample ? undefined : () => openPage("gateway")}
             strong
           />
-          {sample && (
-            <>
-              <SettingsDivider />
-              <SettingsRow
-                label="Connect your gateway"
-                testID="settings-leave-sample-bots"
-                onPress={sample.leave}
-                navigates={false}
-              />
-            </>
-          )}
-          {!sample && actions.disconnect && (
-            <>
-              <SettingsDivider />
-              <SettingsRow
-                label={W.disconnect}
-                testID="disconnect"
-                onPress={() =>
-                  void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(() => {})
-                }
-                disabled={busy}
-                navigates={false}
-              />
-            </>
-          )}
-          {!sample && actions.forget && (
-            <>
-              <SettingsDivider />
-              <UseAnotherGateway
-                gatewayUrl={connection.gatewayUrl}
-                label={W.useAnother}
-                testID="forget"
-                onForgotten={onForget}
-                rowTone="text"
-                confirm={gatewayStamp(connection)}
-                disabled={busy}
-              />
-            </>
+          {(sample || actions.disconnect || actions.forget) && (
+            <View
+              testID="settings-gateway-actions"
+              style={{
+                flexDirection: sample || stacked(fontScale) ? "column" : "row",
+                alignItems: "stretch",
+                gap: S["space-2"],
+                paddingHorizontal: S["space-4"],
+                paddingBottom: S["space-3"],
+              }}
+            >
+              {sample ? (
+                <Button
+                  label="Connect your gateway"
+                  testID="settings-leave-sample-bots"
+                  onPress={sample.leave}
+                  variant="primary"
+                  style={{ alignSelf: "stretch" }}
+                />
+              ) : (
+                <>
+                  {actions.disconnect && (
+                    <Button
+                      label={W.disconnect}
+                      testID="disconnect"
+                      onPress={() =>
+                        void send({ type: "suspend", stamp: gatewayStamp(connection) }).catch(
+                          () => {},
+                        )
+                      }
+                      disabled={busy}
+                      small
+                      // As wide as its word beside "Use another gateway", which takes the rest of the row on one line;
+                      // its own height when that one grows an error line.
+                      style={
+                        stacked(fontScale)
+                          ? { alignSelf: "stretch" }
+                          : { alignSelf: "flex-start", ...(!actions.forget && { flexGrow: 1 }) }
+                      }
+                    />
+                  )}
+                  {actions.forget && (
+                    <UseAnotherGateway
+                      gatewayUrl={connection.gatewayUrl}
+                      label={W.useAnother}
+                      testID="forget"
+                      onForgotten={onForget}
+                      confirm={gatewayStamp(connection)}
+                      disabled={busy}
+                      pill
+                    />
+                  )}
+                </>
+              )}
+            </View>
           )}
         </SettingsGroup>
         <SettingsGroup title="Tools">

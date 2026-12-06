@@ -8,6 +8,7 @@ import {
   type UsageReport,
 } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
   AccessibilityInfo,
   AppState,
@@ -219,21 +220,12 @@ function BotFigures({ report }: { report: UsageReport }) {
 
 function Fact({ id, label, value }: { id: string; label: string; value: string }) {
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "baseline",
-        flexWrap: "wrap",
-        columnGap: S["space-3"],
-      }}
-    >
-      <Txt weight="medium" style={{ flexShrink: 1 }}>
-        {label}
-      </Txt>
-      <Txt testID={`usage-${id}`} color="text-muted" style={{ flexShrink: 1 }}>
-        {value}
-      </Txt>
-    </View>
+    <NameValueRow
+      label={label}
+      labelProps={{ weight: "medium" }}
+      value={value}
+      valueProps={{ testID: `usage-${id}` }}
+    />
   );
 }
 
