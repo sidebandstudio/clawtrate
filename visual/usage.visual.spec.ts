@@ -137,7 +137,7 @@ test.describe("usage cards", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "dark");
     await settingsUsage(page);
     const none = page.getByTestId("limits-none");
-    await expect(none.locator("xpath=ancestor::*[contains(@class,'settings-card')]")).toHaveCount(
+    await expect(page.locator(".facts.settings-card.c-limits").filter({ has: none })).toHaveCount(
       1,
     );
     await expect(none.locator(".settings-card-title")).toHaveText("No limits reported");

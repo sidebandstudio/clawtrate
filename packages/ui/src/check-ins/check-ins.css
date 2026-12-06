@@ -14,7 +14,8 @@
 
 /* One card, a row a bot (rule 12): the creature, the name whole, the state at the right, and a
    chevron where the row opens the bot's schedule. */
-.ci-list {
+/* Two classes outweigh a list reset where the card sits, the Routines view's included. */
+ul.ci-list.settings-card {
   margin: var(--space-3) 0 0;
   padding: 0 14px;
   border-radius: var(--radius-lg);

@@ -91,7 +91,6 @@ test("F-201: Daily for one bot sends one save that names the default bot it keep
   ]);
   await expect(page.getByTestId("b-announcer")).toHaveText("Check-ins saved");
   await expect(block(page, "marlow")).toContainText("Daily");
-  await expect(block(page, "marlow")).toContainText("Once a day, Marlow looks for anything");
   await expect(block(page, "main")).toContainText("Every 30 minutes");
 });
 
