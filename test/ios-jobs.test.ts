@@ -78,7 +78,7 @@ describe("the iOS job lists", () => {
     async () => {
       const titles = (await listChecks()).map((path) => path[1]!);
       const codeChecks = titles.filter((title) => title.startsWith("F-507"));
-      expect(codeChecks).toHaveLength(3);
+      expect(codeChecks).toHaveLength(4);
       for (const title of codeChecks) {
         expect(startsOnItsOwn(title)).toBe(true);
         expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
@@ -109,15 +109,17 @@ describe("the iOS job lists", () => {
       );
       const open = [expect.stringMatching(/^F-666:/), expect.stringMatching(/^F-667:/)];
       const sample = expect.stringMatching(/^F-675:/);
+      const codeAgain = expect.stringMatching(/^F-507: on iPhone, a setup code whose connection/);
       expect(selected(duoPattern(), titles)).toEqual([
         ...open,
         expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
         expect.stringMatching(/^F-622 F-665:/),
+        codeAgain,
         sample,
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
-      expect(selected(duoPattern(), phoneTitles)).toEqual([...open, sample]);
+      expect(selected(duoPattern(), phoneTitles)).toEqual([...open, codeAgain, sample]);
       expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
       expect(
         selected(jobPattern(2), phoneTitles).filter((title) => title.startsWith("F-665:")),

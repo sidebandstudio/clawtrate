@@ -472,16 +472,16 @@ Off loopback the gateway does not approve a device by its code alone (research Â
 
 **How a connect with the code can end without a pairing**, each with Back and "Use another code", which returns to an empty field. It is the primary button, except after nothing answered: the gateway refused nothing there, so "Try again" (primary) sends the same code to the same address, and "Use another code" sits under it, grey.
 
-| The connect ended                                                              | Line                                                                                     |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| The gateway refused the code (invalid, expired, revoked and used answer alike) | "This code didn't work. Ask for a fresh one."                                            |
-| Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."                                  |
-| Sent from this run to another address                                          | "This code was already sent to another address from this computer. Ask for a fresh one." |
-| Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer."                       |
-| Nothing answered at its address, or the connection dropped before an answer    | "Nothing answered at gateway.example. You can try this code again."                      |
-| The request ended without approval                                             | "This request is no longer pending."                                                     |
-| The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                                                |
-| Anything else                                                                  | "Clawtrate couldn't connect with this code."                                             |
+| The connect ended                                                              | Line                                                                   |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| The gateway refused the code (invalid, expired, revoked and used answer alike) | "This code didn't work. Ask for a fresh one."                          |
+| Tried already in this run                                                      | "This code was already used here. Ask for a fresh one."                |
+| Sent from this run to another address                                          | "You already tried this code at another address. Ask for a fresh one." |
+| Expired while connecting                                                       | "This code has expired. Make a new one on the gateway's computer."     |
+| Nothing answered at its address, or the connection dropped before an answer    | "Nothing answered at gateway.example. You can try this code again."    |
+| The request ended without approval                                             | "This request is no longer pending."                                   |
+| The gateway speaks an older protocol                                           | "This OpenClaw is too old for Clawtrate."                              |
+| Anything else                                                                  | "Clawtrate couldn't connect with this code."                           |
 
 **On iPhone** (F-001, F-507), first launch:
 

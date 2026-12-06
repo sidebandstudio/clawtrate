@@ -25,6 +25,7 @@ import {
   NOT_CONNECTED_LINE,
   PasteCode,
   readLine,
+  retryCode,
   shownReading,
   UNREAD_LINE,
 } from "../src/setup/CodeScreens.tsx";
@@ -183,8 +184,7 @@ describe("F-508: a connect with the code", () => {
     const lines = {
       "code-refused": "This code didn't work. Ask for a fresh one.",
       "used-here": "This code was already used here. Ask for a fresh one.",
-      "other-address":
-        "This code was already sent to another address from this computer. Ask for a fresh one.",
+      "other-address": "You already tried this code at another address. Ask for a fresh one.",
       expired: "This code has expired. Make a new one on the gateway's computer.",
       unreachable: "Nothing answered at gateway.example. You can try this code again.",
       "pairing-ended": "This request is no longer pending.",
@@ -233,6 +233,38 @@ describe("F-508: a connect with the code", () => {
       expect(html).not.toContain("Try again");
       expect(html).toMatch(/data-variant="primary"[^>]*>Use another code<\/button>/);
     }
+  });
+
+  it("two quick presses of Try again send one connect and cancel no attempt", async () => {
+    const sent: string[] = [];
+    let reads: ((read: { kind: "ready"; readId: string }) => void)[] = [];
+    const answerRead = (read: { kind: "ready"; readId: string }) => {
+      for (const resolve of reads) resolve(read);
+      reads = [];
+    };
+    let connects = 0;
+    const bridge = {
+      info,
+      invoke: (command: { type: string }) => {
+        sent.push(command.type);
+        if (command.type === "setupReadCode") return new Promise((resolve) => reads.push(resolve));
+        // A later connect finds the first press's attempt holding the code.
+        if (command.type === "setupConnectCode")
+          return Promise.resolve({ kind: connects++ === 0 ? "connected" : "busy" });
+        return Promise.resolve(undefined);
+      },
+    } as unknown as ClawtrateBridge;
+    const running = { current: false };
+    const first = retryCode(bridge, "made-up-code", running);
+    const second = retryCode(bridge, "made-up-code", running);
+    answerRead({ kind: "ready", readId: "read-1" });
+    await Promise.all([first, second]);
+    expect(sent).toEqual(["setupReadCode", "setupConnectCode"]);
+    // A press after the first has finished is a retry of its own again.
+    const third = retryCode(bridge, "made-up-code", running);
+    answerRead({ kind: "ready", readId: "read-2" });
+    await third;
+    expect(sent.slice(2)).toEqual(["setupReadCode", "setupConnectCode"]);
   });
 
   it("a pairing that waits shows the pairing screen, not the setup flow", () => {

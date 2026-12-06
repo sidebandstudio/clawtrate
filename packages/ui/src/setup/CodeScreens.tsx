@@ -88,7 +88,7 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
     case "used-here":
       return "This code was already used here. Ask for a fresh one.";
     case "other-address":
-      return "This code was already sent to another address from this computer. Ask for a fresh one.";
+      return "You already tried this code at another address. Ask for a fresh one.";
     case "expired":
       return "This code has expired. Make a new one on the gateway's computer.";
     case "unreachable":
@@ -217,21 +217,33 @@ export function PasteCode({
 /**
  * Try again with the code the field held: read and connected as Connect does, the failure left in
  * view until the connect starts. A read that can't connect returns to the field with the code, to
- * say why.
+ * say why. One retry runs at a time: a second press while one is under way does nothing, and a
+ * connect answered `busy` belongs to another attempt, which is left running.
  */
-async function retryCode(bridge: ReturnType<typeof useBridge>, text: string) {
-  const read = await bridge
-    .invoke({ type: "setupReadCode", text: text.trim() })
-    .catch(() => ({ kind: "failed" }) as const);
-  // As Connect's own answer is read (PasteCode): only these say nothing was done.
-  const done =
-    read.kind === "ready" &&
-    (await bridge.invoke({ type: "setupConnectCode", readId: read.readId }).then(
-      (answer) =>
-        answer?.kind !== "no-code" && answer?.kind !== "busy" && answer?.kind !== "failed",
-      () => false,
-    ));
-  if (!done) await bridge.invoke({ type: "setupCancelCode" }).catch(() => {});
+export async function retryCode(
+  bridge: ReturnType<typeof useBridge>,
+  text: string,
+  running: { current: boolean },
+) {
+  if (running.current) return;
+  running.current = true;
+  try {
+    const read = await bridge
+      .invoke({ type: "setupReadCode", text: text.trim() })
+      .catch(() => ({ kind: "failed" }) as const);
+    // Only these say nothing was done and nothing holds the code; `busy` is another attempt.
+    const answer =
+      read.kind === "ready"
+        ? await bridge.invoke({ type: "setupConnectCode", readId: read.readId }).then(
+            (answer) => answer?.kind,
+            () => "failed" as const,
+          )
+        : "failed";
+    if (answer === "no-code" || answer === "failed")
+      await bridge.invoke({ type: "setupCancelCode" }).catch(() => {});
+  } finally {
+    running.current = false;
+  }
 }
 
 /** A connect with the code under way, or how it ended without a pairing. */
@@ -248,6 +260,7 @@ export function CodeProgress({
   onAnother: () => void;
 }) {
   const bridge = useBridge();
+  const retrying = useRef(false);
   const again = retryable(code.failure) && text.trim() !== "";
   return (
     <>
@@ -267,7 +280,7 @@ export function CodeProgress({
                 className="button"
                 data-variant="primary"
                 data-size="lg"
-                onClick={() => void retryCode(bridge, text)}
+                onClick={() => void retryCode(bridge, text, retrying)}
               >
                 Try again
               </button>

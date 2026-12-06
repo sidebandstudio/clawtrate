@@ -80,7 +80,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.getByTestId("setup-code-line")).toHaveText(LINES.ready!);
       await page.getByRole("button", { name: "Connect" }).click();
       await expect(page.getByTestId("setup-code-failure")).toHaveText(
-        "This code was already sent to another address from this computer. Ask for a fresh one.",
+        "You already tried this code at another address. Ask for a fresh one.",
       );
       await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
       await settle(page);
