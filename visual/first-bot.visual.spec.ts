@@ -640,6 +640,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+    test("F-676: starters are not offered while a Create the gateway left in doubt is checked again", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=uncertain`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await dialog.getByRole("button", { name: "Create 2 bots" }).click();
+      await expect(
+        dialog.getByText(
+          "The gateway didn’t confirm whether it made your bot. Create bot checks before trying again.",
+        ),
+      ).toBeVisible();
+      await expect(starters).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+    });
+
     test("F-676: a connection without admin access is offered no starter bots", async ({
       page,
     }) => {
