@@ -9815,12 +9815,17 @@ describe("the iOS app", () => {
       },
     });
     onTestFinished(() => proofGateway.close());
-    if (canUnfold) await duoPosture("folded");
-    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
     try {
       launch({ fresh: true, devGateway: gateway });
       const welcome = { id: "welcome" };
-      await open("welcome", [waitFor(welcome)]);
+      await steps("frame-welcome", [waitFor(welcome)]);
+      if (
+        canUnfold &&
+        !displays().some((d) => d.id === 1 && d.active && d.on && d.rotation === "rot0")
+      )
+        await duoPosture("folded");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      await take("welcome");
       await open("paste-code", [
         tap({ id: "paste-setup-code" }),
         waitFor({ id: "setup-code-field" }),
