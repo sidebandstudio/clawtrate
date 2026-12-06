@@ -131,8 +131,9 @@ test.describe("usage cards", () => {
   }) => {
     await openFixture(page, PAGE, "dark");
     await usagePage(page);
-    await expect(page.locator(".c-budget-card")).toHaveCount(1);
-    await expect(page.locator(".c-budget-card").getByTestId("budget")).toBeVisible();
+    const usage = page.getByTestId("usage-page").first();
+    await expect(usage.locator(".c-budget-card")).toHaveCount(1);
+    await expect(usage.locator(".c-budget-card").getByTestId("budget")).toBeVisible();
     await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "dark");
     await settingsUsage(page);
     const none = page.getByTestId("limits-none");

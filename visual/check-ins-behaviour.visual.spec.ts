@@ -90,7 +90,7 @@ test("F-201: Daily for one bot sends one save that names the default bot it keep
     },
   ]);
   await expect(page.getByTestId("b-announcer")).toHaveText("Check-ins saved");
-  await expect(block(page, "marlow")).toContainText("Checks in daily");
+  await expect(block(page, "marlow")).toContainText("Daily");
   await expect(block(page, "marlow")).toContainText("Once a day, Marlow looks for anything");
   await expect(block(page, "main")).toContainText("Every 30 minutes");
 });
@@ -152,11 +152,13 @@ test("F-366: Off says what it does not stop, sends every 0m, and the bot is then
   expect(await saves(page)).toEqual([
     { botId: "main", every: "0m", prompt: null, was: NOTHING, kept: [] },
   ]);
-  await expect(block(page, "main")).toContainText("Off");
-  await expect(block(page, "main")).toContainText(
-    "It still reports when a command it started in the background finishes.",
+  await expect(block(page, "main").locator(".ci-state")).toHaveText("Off");
+  // What Off does not stop is said where it is changed, once.
+  await page.getByRole("button", { name: "Change main's check-ins" }).click();
+  await expect(dialog(page, "main").getByTestId("off-note")).toContainText(
+    "main still reports when a command it started in the background finishes",
   );
-  await expect(block(page, "main")).not.toContainText("Next scheduled attempt");
+  await expect(dialog(page, "main").getByTestId("check-in-text")).toHaveCount(0);
 });
 
 test("F-201: below admin nothing can change check-ins, on any way in, and admin is asked for only by the bar's button", async ({
@@ -416,7 +418,7 @@ test("F-201: a prompt edited alone sends the prompt and no cadence", async ({ pa
       kept: [],
     },
   ]);
-  await expect(block(page, "marlow")).toContainText("Checks in daily");
+  await expect(block(page, "marlow")).toContainText("Daily");
 });
 
 test("F-201: a cadence changed elsewhere while the dialog is open is a conflict that keeps the draft, and saving again applies it", async ({
@@ -432,7 +434,7 @@ test("F-201: a cadence changed elsewhere while the dialog is open is a conflict 
   await juniper.getByRole("button", { name: "Save", exact: true }).click();
   await expect(juniper.getByTestId("save-conflict")).toContainText("Its cadence was changed.");
   await expect(page.getByTestId("b-announcer")).not.toHaveText("Check-ins saved");
-  await expect(block(page, "clawtrate-main-bot")).toContainText("Checks in daily");
+  await expect(block(page, "clawtrate-main-bot")).toContainText("Daily");
   await expect(juniper.getByRole("radio", { name: /^Off/ })).toHaveAttribute(
     "aria-checked",
     "true",
@@ -590,7 +592,7 @@ test("F-201: a cadence that is not whole minutes is shown exactly", async ({ pag
     "return { ...state, checkIns: { ...state.checkIns, jobs: state.checkIns.jobs.map((job) => ({ ...job, everyMs: 90000 })) } };",
   );
   await expect(block(page, "main")).toContainText("Every 90 seconds");
-  await expect(block(page, "main")).toContainText("Every 90 seconds, main looks");
+  await expect(block(page, "main").locator(".ci-state")).toHaveText("Every 90 seconds");
 });
 
 test("F-201: an inherited custom prompt is what an empty prompt means, and no words say the bot stays quiet", async ({
@@ -619,7 +621,7 @@ test("F-201: an inherited custom prompt is what an empty prompt means, and no wo
     "This prompt replaces the gateway's default for this bot. Whether main stays quiet depends on what this prompt asks.",
   );
   await own.getByRole("textbox", { name: "Prompt" }).fill("");
-  await expect(block(page, "main")).toContainText(
+  await expect(own.getByRole("radio", { name: /^As needed/ })).toContainText(
     "Every 30 minutes, main checks in with the prompt the gateway sets for every bot.",
   );
 });

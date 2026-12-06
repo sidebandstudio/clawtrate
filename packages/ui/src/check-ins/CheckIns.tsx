@@ -370,14 +370,17 @@ function CheckInsDialog({
   const typed = kind === "own";
   const checkedHere = save?.status === "unknown" && draft.rebased === save.id;
   const title = `${bot.name}'s check-ins`;
-  // What the list's row leaves out: why this bot doesn't check in, or when it next does.
+  // What the list's row leaves out: why this bot doesn't check in, or when it next does. A bot
+  // switched off is said by the Off choice and its note already.
   const job = checkIns.jobs.find((each) => each.botId === bot.id);
   const now =
-    stateWords(job, false) === "Off"
-      ? sentence(bot.name, job, checkIns.settings, checkIns.defaults)
-      : job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
-        ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
-        : null;
+    job && !job.enabled
+      ? null
+      : stateWords(job, false) === "Off"
+        ? sentence(bot.name, job, checkIns.settings, checkIns.defaults)
+        : job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
+          ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+          : null;
 
   return (
     <Dialog kind="create" labelledBy="ci-title" onClose={close} testId="check-ins-dialog">

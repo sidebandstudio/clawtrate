@@ -220,7 +220,7 @@ if (HEARTBEATS) {
       ["main", true, 1_800_000],
       ["marlow", true, 86_400_000],
     ]);
-    await expect(block("marlow")).toContainText("Checks in daily");
+    await expect(block("marlow")).toContainText("Daily");
     await expect(block("main")).toContainText("Every 30 minutes");
   });
 

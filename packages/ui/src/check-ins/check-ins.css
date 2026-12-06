@@ -17,6 +17,8 @@
 .ci-list {
   margin: var(--space-3) 0 0;
   padding: 0 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
   list-style: none;
 }
 
