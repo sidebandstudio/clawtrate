@@ -446,8 +446,13 @@ const ANGLE = new RegExp(
   String.raw`<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20\x7f<>|]*|${TAG})>`,
   "y",
 );
-// A table's delimiter row, read only where it starts with `|` right after its header's prefix.
-const DELIMITER_ROW = /\|(?:[ \t]*:?-+:?[ \t]*\|)*[ \t]*:?-+:?[ \t]*\|?[ \t]*(?=[\r\n]|$)/y;
+// A table's delimiter row right after its header's prefix, with a `|` somewhere: without one the
+// parser reads a heading underline. Outer pipes are optional, as in the header and the rows, but
+// a `-` and a space start a list item instead.
+const DELIMITER_ROW =
+  /(?=[^\r\n]*\|)(?!-[ \t])(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*(?=[\r\n]|$)/y;
+// A `|` not escaped, which ends a table's cell.
+const PIPE = /(?:^|[^\\])(?:\\\\)*\|/;
 // CommonMark's first five kinds of HTML block, as a line that opens one and doesn't close it, and
 // what closes it on a later line. A blank line doesn't, so the parser can read a table's lines as
 // HTML and those after its end as text.
@@ -462,16 +467,18 @@ const HTML_BLOCKS = (
 ).map(([start, end]) => [new RegExp(`^${start}(?!.*${end})`, "i"), new RegExp(end, "i")] as const);
 
 /**
- * Whether `header`, a line after `prefix` that starts with `|`, heads a table: the line at `next`
+ * Whether `header`, a line after `prefix` with a `|` not escaped, heads a table: the line at `next`
  * has the same prefix and then a delimiter row of as many cells.
  */
 function headsTable(text: string, header: string, prefix: string, next: number): boolean {
   DELIMITER_ROW.lastIndex = next + prefix.length;
   const delimiter = text.startsWith(prefix, next) && DELIMITER_ROW.exec(text);
   if (!delimiter) return false;
-  // The parser ends a cell at each `|` not escaped, and a last one only where text follows it.
+  // The parser ends a cell at each `|` not escaped; a first or last one ends no cell where only
+  // spaces stand before or after it.
   const cells = header.replace(/\\[^]/g, "").split("|");
-  return cells.length - 2 + (cells.at(-1)!.trim() ? 1 : 0) === delimiter[0].match(/-+/g)!.length;
+  const outer = Number(!cells[0]!.trim()) + Number(!cells.at(-1)!.trim());
+  return cells.length - outer === delimiter[0].match(/-+/g)!.length;
 }
 
 /**
@@ -560,13 +567,16 @@ export function nestingOf(text: string): number {
       endParagraph();
     } else {
       const heading = /^#{1,6}([ \t]|$)/.test(line);
-      // A table's rows have its prefix and start with `|`; any other line ends it.
-      const row = table !== null && prefix === table && line[0] === "|";
+      // A table's rows have its prefix and a `|`; any other line ends it. The parser reads on
+      // through a line without one, unless it starts another block: ending the table there only
+      // counts more.
+      const row = table !== null && prefix === table && PIPE.test(line);
       if (heading || listed || (table !== null && !row)) endParagraph();
       if (
         table === null &&
         !listed &&
-        line[0] === "|" &&
+        PIPE.test(line) &&
+        !line.startsWith("[^") &&
         html === null &&
         (!paragraph || container === prefix) &&
         end !== null &&

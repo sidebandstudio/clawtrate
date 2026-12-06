@@ -226,6 +226,35 @@ describe("#1632: emphasis nested past the bound", () => {
     }
   });
 
+  it("a flat table written without outer pipes keeps its Preview, and a deep cell is still found", () => {
+    const rows = Array.from({ length: 35 }, (_, n) => `Check ${n + 1} | **Passed**`).join("\n");
+    for (const checklist of [
+      `Check <!-- status --> | Result\n--- | ---\n${rows}`,
+      `Check <!-- status --> | Result |\n|--- | ---\n${rows}`,
+      `- item\n\n  Check <!-- status --> | Result\n  :-: | --:\n${rows.replace(/^/gm, "  ")}`,
+    ]) {
+      expect(parsedDepth(checklist)).toBe(1);
+      expect(phaseOf(checklist).sourceOnly).toBe(false);
+    }
+    const deep = "/*a".repeat(40) + "a*/".repeat(40);
+    const lines = "*a | b\n".repeat(40) + "a* | b\n".repeat(40);
+    for (const text of [
+      `a | b | c\n--- | --- | ---\n\` | ${deep} | \``,
+      // A `-` and a space start a list item, so the line before it is a paragraph's, not a header.
+      `${"*a | ".repeat(40)}${"a* | ".repeat(40)}x\n${"- | ".repeat(80)}-`,
+      // No `|` in the delimiter row: a heading, and the lines after it one paragraph.
+      `a | b\n---\n${lines}`,
+      // A heading or a footnote's start heads no table.
+      `# a | b\n--- | ---\n${lines}`,
+      `[^1]: a | b\n--- | ---\n${lines}`,
+      // A break ends the table, and the lines after it are one paragraph.
+      `a | b\n--- | ---\n***\n${lines}`,
+    ]) {
+      expect(parsedDepth(text)).toBe(40);
+      expect(nestingOf(text)).toBe(MAX_MARKDOWN_NESTING + 1);
+    }
+  });
+
   it("a code span the parser may end elsewhere hides no emphasis", () => {
     const deep = "/*a".repeat(40) + "a*/".repeat(40);
     for (const text of [
