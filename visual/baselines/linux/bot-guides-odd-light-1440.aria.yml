@@ -32,6 +32,7 @@
     - text: Asks your bots to talk plainly and kindly.
     - switch "Bot voice" [checked]
     - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
+    - button "Skills": Skills Your gateway skill library, and importing SKILL.md files.
     - paragraph: Clawtrate can't tell where its section is in Marlow's instructions, so it leaves them as they are.
     - paragraph: Pip's instructions aren't plain UTF-8 text, so Clawtrate leaves them as they are.
     - paragraph: "Quartermaster of the Family Calendar and Errands's instructions are too long for Clawtrate's section: the gateway would leave part of them out."

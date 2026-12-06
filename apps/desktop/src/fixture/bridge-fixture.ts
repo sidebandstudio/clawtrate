@@ -146,6 +146,7 @@ import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-in
 import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
 import { guidesCommands } from "./guides.ts";
+import { NO_SKILLS_PARAMS, skillsCommands, type SkillsParams } from "./skills.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -954,6 +955,7 @@ export function createFixtureBridge(
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
+    skills?: SkillsParams;
     /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
     taskModel?: string | null;
     /**
@@ -1356,8 +1358,11 @@ export function createFixtureBridge(
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
-  // Files are named and counted, never kept.
-  const files = new Map<string, { fileName: string; mimeType: string; sizeBytes: number }>();
+  const files = new Map<
+    string,
+    { fileName: string; mimeType: string; sizeBytes: number; bytes?: Uint8Array }
+  >();
+  let nextFileId = 0;
   // The rail's task actions, answered as the engine would.
   const railRefused = new Set<string>();
   // Rail commands whose answers wait for the test to let them go (`holdRail`, `releaseRail`).
@@ -1377,6 +1382,18 @@ export function createFixtureBridge(
     now,
   );
   const guides = guidesCommands(options.guides ?? null, () => gatewayStamp(state.connection));
+  const skills = skillsCommands(
+    now,
+    options.skills ?? NO_SKILLS_PARAMS,
+    () => gatewayStamp(state.connection),
+    (id) => {
+      const entry = files.get(id);
+      if (!entry?.bytes) return null;
+      files.delete(id);
+      return entry.bytes;
+    },
+    () => state.connection.canWrite,
+  );
   const routineCommand = routineCommands(now, routineParams);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
@@ -1401,6 +1418,14 @@ export function createFixtureBridge(
     if (command.type === "readBotGuides") {
       sent.push(command);
       return guides();
+    }
+    if (
+      command.type === "listSkillLibrary" ||
+      command.type === "importLibrarySkill" ||
+      command.type === "activateSkillLibrary"
+    ) {
+      sent.push(command);
+      return skills(command);
     }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
@@ -2551,12 +2576,12 @@ export function createFixtureBridge(
     openedPictures,
     attach: async (file) => {
       const info = {
-        id: `file-${files.size + 1}`,
+        id: `file-${++nextFileId}`,
         fileName: file.name,
         mimeType: file.type,
         sizeBytes: file.data.byteLength,
       };
-      files.set(info.id, info);
+      files.set(info.id, { ...info, bytes: new Uint8Array(file.data.slice(0)) });
       return info;
     },
     setState: (change) => set(change(state)),

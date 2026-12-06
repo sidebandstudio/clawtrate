@@ -38,10 +38,13 @@ export const useOpenHelp = () => useContext(OpenHelp);
 export function GetHelpButton({
   size = "sm",
   subject,
+  quiet = true,
 }: {
   size?: "sm" | "lg";
   /** The bot whose failure this button is under, with that run or routine. */
   subject?: HelpSubject;
+  /** False where it sits on a card: there it is an ordinary button, with its fill. */
+  quiet?: boolean;
 }) {
   const open = useOpenHelp();
   if (!open) return null;
@@ -50,7 +53,7 @@ export function GetHelpButton({
       type="button"
       className="button"
       data-size={size}
-      data-variant="quiet"
+      data-variant={quiet ? "quiet" : undefined}
       data-testid="get-help"
       onClick={() => open(subject)}
     >
