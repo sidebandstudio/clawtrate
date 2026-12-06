@@ -794,8 +794,14 @@ export class ThisComputer {
 
   private async perform(params: ActParams, use: string): Promise<void> {
     this.assertCurrent(use);
-    // The input waits for the current pill: one put up in place of another, before or after the
-    // other closes, is waited for in its turn, and only the current one's showing lets it through.
+    const status = await this.ready();
+    if (!status.screen) throw REFUSALS.screen();
+    if (!status.accessibility) throw REFUSALS.accessibility();
+    if (!status.postEvent) throw REFUSALS.postEvent();
+    const events = await this.events(params);
+    // Last before the first post, with no await after the check: the input waits for the current
+    // pill, and a pill put up in place of another, during any wait above or this one, is waited
+    // for in its turn. Only the current one's showing lets the input through.
     let pill = this.pillUp;
     while (pill) {
       const shown = await this.until(pill);
@@ -806,11 +812,6 @@ export class ThisComputer {
       }
       pill = this.pillUp;
     }
-    const status = await this.ready();
-    if (!status.screen) throw REFUSALS.screen();
-    if (!status.accessibility) throw REFUSALS.accessibility();
-    if (!status.postEvent) throw REFUSALS.postEvent();
-    const events = await this.events(params);
     try {
       for (const event of events) {
         this.assertCurrent(use);

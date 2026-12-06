@@ -414,6 +414,56 @@ describe("Stop", () => {
     expect(w.posts).toHaveLength(1);
     await w.nodes[0]!.computer.close();
   });
+
+  it.each([true, false])(
+    "F-680: a pill put up in place of a shown one while the input reads the permissions is waited for too (shows: %s)",
+    async (shows) => {
+      const w = world({ setUp: true });
+      const mac = new ThisMac(w.ctx);
+      await mac.refresh();
+      w.connect();
+      const ups: ((shown: boolean) => void)[] = [];
+      w.ctx.host.onUse = (use) => {
+        w.pills.push(use);
+        return use ? new Promise<boolean>((resolve) => void ups.push(resolve)) : undefined;
+      };
+      const shot = JSON.stringify({ executionId: USE });
+      await w.nodes[0]!.computer.snapshot(shot, null);
+      ups[0]!(true);
+      // The input's own read of the permissions is held, after the generic pill showed.
+      let answer!: () => void;
+      w.hands.status.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => (answer = () => resolve({ ...w.status, desktop: "unlocked" }))),
+      );
+      const press = w.nodes[0]!.computer.act(
+        JSON.stringify({
+          action: "left_mouse_down",
+          executionId: USE,
+          x: 100,
+          y: 100,
+          refWidth: 1440,
+          displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+        }),
+        null,
+      );
+      await vi.waitFor(() => expect(answer).toBeDefined());
+      w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+      await w.nodes[0]!.computer.snapshot(shot, null);
+      expect(w.pills.slice(-2)).toEqual([{ bot: null }, { bot: "Marlow" }]);
+      answer();
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      expect(w.posts).toEqual([]);
+      ups[1]!(shows);
+      if (shows) await press;
+      else
+        await expect(press).rejects.toThrow(
+          /^COMPUTER_REFUSED: this Mac could not show the person its Stop/,
+        );
+      expect(w.posts).toHaveLength(shows ? 1 : 0);
+      await w.nodes[0]!.computer.close();
+    },
+  );
 });
 
 describe("what ties a use to its task", () => {
