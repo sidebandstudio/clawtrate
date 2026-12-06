@@ -10562,9 +10562,11 @@ describe("the iOS app", () => {
       }
       if (!duo) {
         textSize("accessibility-extra-extra-extra-large");
+        const latest = { id: "jump-to-latest" };
         await steps("value-picture-ax5", [
           still,
-          ...scrollToChat(pictureRow, "DOWN", TRANSCRIPT_SCROLL_MS),
+          { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
+          ...scrollToChat(pictureRow, "UP", LARGEST_TEXT_SCROLL_MS),
         ]);
         await shoot("chat-picture-blocked-iphone-ax5", "dark");
       }
