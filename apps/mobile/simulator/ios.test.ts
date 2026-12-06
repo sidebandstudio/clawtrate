@@ -7470,6 +7470,11 @@ describe("the iOS app", () => {
     const ask = (directive: string): Step[] => [
       typeInto("composer-field", directive),
       tap({ id: "send" }),
+      // Send leaves the keyboard up, which lifts the card above the middle of the screen. Each
+      // later scroll to it then has to swipe the keyboard away first, and on a hosted runner that
+      // swipe and its settle took 21 s of the scroll's 30 s (#1954). "delete" is the keyboard's key.
+      "hideKeyboard",
+      notSee({ id: "delete" }),
       // A loaded hosted runner can take more than three minutes to deliver the question.
       waitFor({ id: "question-card" }, 300_000),
       scrollTo({ id: "question-title" }, "UP"),
