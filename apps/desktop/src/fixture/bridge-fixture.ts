@@ -903,7 +903,8 @@ export function createFixtureBridge(
     /**
      * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
      * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
-     * code whose Connect the gateway refuses.
+     * code whose Connect the gateway refuses; `unreachable`, one whose first Connect finds nothing
+     * answering and whose next connects; `other-address`, one this run sent to another address.
      */
     code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
@@ -1710,7 +1711,11 @@ export function createFixtureBridge(
         },
         (ms, run) => deferred(run, ms),
         setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
-        options.code === "refused" ? "refused" : "connected",
+        options.code === "refused" ||
+          options.code === "unreachable" ||
+          options.code === "other-address"
+          ? options.code
+          : "connected",
       )
     )
       return;

@@ -1200,15 +1200,19 @@ export function SetupFlow({
     onView("another");
   };
   // A pasted setup code (§13): the field, and back to it after a connect that ended.
+  const [codeText, setCodeText] = useState("");
   const pasteCode = () => {
+    setCodeText("");
     if (view === "here") void send({ type: "setupReset" });
     onView("code");
   };
   const leaveCode = () => {
+    setCodeText("");
     void send({ type: "setupCancelCode" });
     onView("first");
   };
   const anotherCode = () => {
+    setCodeText("");
     void send({ type: "setupCancelCode" });
     onView("code");
   };
@@ -1238,9 +1242,11 @@ export function SetupFlow({
 
   let body: ReactNode;
   if (setup.code) {
-    body = <CodeProgress code={setup.code} onBack={leaveCode} onAnother={anotherCode} />;
+    body = (
+      <CodeProgress code={setup.code} text={codeText} onBack={leaveCode} onAnother={anotherCode} />
+    );
   } else if (view === "code") {
-    body = <PasteCode onBack={leaveCode} />;
+    body = <PasteCode onBack={leaveCode} text={codeText} setText={setCodeText} />;
   } else if (setup.phase === "install-failed" && setup.install?.recovery && view === "first") {
     body = (
       <Installing setup={setup} onBack={toFirst} onRecover={installHere} onAdvanced={advanced} />

@@ -1,0 +1,7 @@
+- status
+- main:
+  - button "Back"
+  - heading "Use a setup code" [level=2]
+  - alert: This code was already sent to another address from this computer. Ask for a fresh one.
+  - button "Use another code"
+  - paragraph: Use a setup code

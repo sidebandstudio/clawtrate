@@ -92,36 +92,52 @@ export function setupCodeConnectionProblem(code: string): SetupCodeProblem {
 }
 
 /**
- * A credential claim belongs to this run and ends at the code's expiry, or when its attempt
- * ends with the code still good for this device (`release`).
+ * A credential claim belongs to this run and ends at the code's expiry. An attempt that ended
+ * with the code still good for this device (`release`) lets the same code go again to the address
+ * it was sent to, compared as the code spells it, and to no other.
  */
 export function setupCodeClaims(now = Date.now): {
   claim: SetupCodeClaim;
   release: (digest: string) => void;
 } {
-  const claims = new Map<string, { expiry: number; timer: ReturnType<typeof setTimeout> }>();
+  const claims = new Map<
+    string,
+    {
+      expiry: number;
+      url: string | null;
+      released: boolean;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
   return {
-    claim: async (digest, expiry) => {
+    claim: async (digest, expiry, url) => {
       const time = now();
       for (const [key, claim] of claims) {
         if (claim.expiry > time) continue;
         clearTimeout(claim.timer);
         claims.delete(key);
       }
-      if (expiry <= time || claims.has(digest) || claims.size >= 128) return false;
+      if (expiry <= time) return false;
+      const held = claims.get(digest);
+      if (held) {
+        if (!held.released || url === null || url !== held.url) return false;
+        held.released = false;
+        return true;
+      }
+      if (claims.size >= 128) return false;
       const expire = () => {
         if (claims.get(digest) !== claim) return;
         const remaining = expiry - now();
         if (remaining <= 0) claims.delete(digest);
         else claim.timer = setTimeout(expire, remaining);
       };
-      const claim = { expiry, timer: setTimeout(expire, expiry - time) };
+      const claim = { expiry, url, released: false, timer: setTimeout(expire, expiry - time) };
       claims.set(digest, claim);
       return true;
     },
     release: (digest) => {
-      clearTimeout(claims.get(digest)?.timer);
-      claims.delete(digest);
+      const held = claims.get(digest);
+      if (held) held.released = true;
     },
   };
 }
@@ -163,7 +179,8 @@ export function createSetupCodes(
             const attempt = openSetupCode(client, code, {
               createSocket,
               url,
-              claim: async (digest, expiry) => (reserved = await claims.claim(digest, expiry)),
+              claim: async (digest, expiry, claimed) =>
+                (reserved = await claims.claim(digest, expiry, claimed)),
               release: claims.release,
             });
             active = attempt;

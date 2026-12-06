@@ -294,25 +294,56 @@ describe("F-508: connecting with a pasted code", () => {
     expect(gateway.connects).toHaveLength(1);
   });
 
-  it("a code whose waiting request was cancelled is sent again from this device, and connects once approved", async () => {
-    const { setup, gateway, client } = harness();
-    let approved = false;
-    gateway.connectReply = () =>
-      approved
-        ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
-        : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
-    const { value } = madeUp();
-    await setup.readCode(value);
-    const first = setup.connectCode(last(setup));
-    await until(() => setup.current.code?.phase === "waiting");
-    expect(await setup.cancelCode()).toEqual({ kind: "cancelled" });
-    expect(await first).toEqual({ kind: "cancelled" });
-    approved = true;
-    await setup.readCode(value);
-    expect(await setup.connectCode(last(setup))).toEqual({ kind: "connected" });
-    expect(gateway.connects).toHaveLength(2);
-    expect(client.state.connection.status).toBe("connected");
-  });
+  it.each(["cancelled while it waits", "dropped before the gateway answered"])(
+    "a code whose request was %s goes again only to its address, and connects once approved",
+    async (ending) => {
+      const { setup, gateway, client } = harness();
+      let approved = false;
+      gateway.connectReply = () => {
+        // The gateway took the code and filed the request, and its answer never arrived.
+        if (ending.startsWith("dropped") && gateway.connects.length === 1)
+          gateway.sockets.at(-1)!.close(1006, "lost");
+        return approved
+          ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token") }
+          : refusal("PAIRING_REQUIRED", { requestId: "request-example" });
+      };
+      const { token, value } = madeUp();
+      await setup.readCode(value);
+      const first = setup.connectCode(last(setup));
+      if (ending.startsWith("cancelled")) {
+        await until(() => setup.current.code?.phase === "waiting");
+        expect(await setup.cancelCode()).toEqual({ kind: "cancelled" });
+        expect(await first).toEqual({ kind: "cancelled" });
+      } else {
+        expect(await first).toEqual({ kind: "ended" });
+        expect(setup.current.code?.failure).toBe("unreachable");
+      }
+      // The same code made to lead elsewhere: refused here, with nothing sent.
+      const opened = gateway.sockets.length;
+      await setup.readCode(madeUp({ bootstrapToken: token, url: "wss://other.example" }).value);
+      expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+      expect(setup.current.code).toEqual({
+        phase: "failed",
+        host: "other.example",
+        failure: "other-address",
+      });
+      expect(gateway.sockets).toHaveLength(opened);
+      approved = ending.startsWith("cancelled");
+      await setup.readCode(value);
+      const again = setup.connectCode(last(setup));
+      if (!approved) {
+        await until(() => setup.current.code?.phase === "waiting");
+        approved = true;
+        await client.retryNow();
+      }
+      expect(await again).toEqual({ kind: "connected" });
+      expect(client.state.connection.status).toBe("connected");
+      const sent = gateway.connects.map(
+        (params) => (params as { auth?: { bootstrapToken?: string } }).auth?.bootstrapToken,
+      );
+      expect(sent.every((each) => each === token)).toBe(true);
+    },
+  );
 
   it("a Cancel that arrives after the attempt has paired is answered as connected; after another read, as cancelled", async () => {
     const { setup, gateway, storage } = harness();

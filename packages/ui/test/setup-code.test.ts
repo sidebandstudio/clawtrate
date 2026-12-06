@@ -8,6 +8,7 @@ import {
   type ClawtrateBridge,
   type ConnectionState,
   type HostInfo,
+  type SetupCodeFailure,
   type SetupCodeUse,
   type SetupState,
 } from "@clawtrate/core";
@@ -17,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import {
+  CodeProgress,
   connectFor,
   failureLine,
   FULL_ACCESS_LINE,
@@ -99,7 +101,7 @@ describe("F-508: the field", () => {
         renderToStaticMarkup(
           createElement(BridgeProvider, {
             bridge: { info } as ClawtrateBridge,
-            children: createElement(PasteCode, { onBack: () => {} }),
+            children: createElement(PasteCode, { onBack: () => {}, text: "", setText: () => {} }),
           }),
         ),
       ),
@@ -181,8 +183,10 @@ describe("F-508: a connect with the code", () => {
     const lines = {
       "code-refused": "This code didn't work. Ask for a fresh one.",
       "used-here": "This code was already used here. Ask for a fresh one.",
+      "other-address":
+        "This code was already sent to another address from this computer. Ask for a fresh one.",
       expired: "This code has expired. Make a new one on the gateway's computer.",
-      unreachable: "Nothing answered at gateway.example.",
+      unreachable: "Nothing answered at gateway.example. You can try this code again.",
       "pairing-ended": "This request is no longer pending.",
       "too-old": "This OpenClaw is too old for Clawtrate.",
       failed: "Clawtrate couldn't connect with this code.",
@@ -200,6 +204,34 @@ describe("F-508: a connect with the code", () => {
       expect(html).toContain(line);
       expect(html).toContain("Use another code");
       expect(html.toLowerCase()).not.toContain("approved");
+    }
+  });
+
+  it("only a failure the gateway refused nothing in offers Try again with the same code", () => {
+    const progress = (failure: SetupCodeFailure) =>
+      clean(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: { info } as ClawtrateBridge,
+            children: createElement(CodeProgress, {
+              code: { phase: "failed", host: "gateway.example", failure },
+              text: "made-up-code",
+              onBack: () => {},
+              onAnother: () => {},
+            }),
+          }),
+        ),
+      );
+    const unreachable = progress("unreachable");
+    expect(unreachable).toMatch(/data-variant="primary"[^>]*>Try again<\/button>/);
+    // The other way out stays, grey beside it: one filled button on the screen.
+    expect(unreachable).toMatch(
+      /<button type="button" class="button" data-size="lg">Use another code/,
+    );
+    for (const failure of ["code-refused", "used-here", "other-address", "expired"] as const) {
+      const html = progress(failure);
+      expect(html).not.toContain("Try again");
+      expect(html).toMatch(/data-variant="primary"[^>]*>Use another code<\/button>/);
     }
   });
 

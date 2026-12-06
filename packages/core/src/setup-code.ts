@@ -27,7 +27,15 @@ export type SetupCodeOutcome =
         | "failed";
     };
 
-export type SetupCodeClaim = (digest: string, expiresAtMs: number) => Promise<boolean>;
+/**
+ * Reserves a credential's digest before any socket. `url` is the one address the attempt dials,
+ * as the code spells it (`SetupCode.urls`), or null when it may try several.
+ */
+export type SetupCodeClaim = (
+  digest: string,
+  expiresAtMs: number,
+  url: string | null,
+) => Promise<boolean>;
 
 export type SetupCodeOpenOptions = {
   /** Validates TLS for the given name and never follows a redirect. Required on every attempt. */
@@ -48,9 +56,10 @@ export type SetupCodeOpenOptions = {
   claim?: SetupCodeClaim;
   /**
    * Called with the claimed digest when the attempt ended cancelled or unreachable at its one
-   * address: the gateway refused nothing, so this device may send the same code there again. The
-   * gateway binds a code to the first device that sends it and accepts that device's retries until
-   * its hello or the code's expiry (docs/research/setup-flow.md §3).
+   * confirmed address: the gateway refused nothing, so this device may send the same code to that
+   * address again, and to no other. The host keeps the address it claimed with. The gateway binds
+   * a code to the first device that sends it and accepts that device's retries until its hello or
+   * the code's expiry (docs/research/setup-flow.md §3).
    */
   release?: (digest: string) => void;
   onWaiting?: (outcome: Extract<SetupCodeOutcome, { kind: "waiting" }>) => void;
@@ -331,7 +340,8 @@ function openParsedCode(
         return { kind: "invalid" };
       if (code.expiresAtMs <= now()) return { kind: "expired" };
       const digest = sha256Hex(utf8Bytes(token));
-      if (claim && !(await claim(digest, code.expiresAtMs))) return { kind: "code-refused" };
+      if (claim && !(await claim(digest, code.expiresAtMs, confirmed ?? null)))
+        return { kind: "code-refused" };
       claimed = digest;
       timer = setTimeout(
         () => {
@@ -379,8 +389,8 @@ function openParsedCode(
       // Released only where a retry dials the one address the code may have gone to.
       if (
         claimed !== null &&
-        (outcome.kind === "cancelled" || outcome.kind === "unreachable") &&
-        (confirmed !== undefined || !sent)
+        confirmed !== undefined &&
+        (outcome.kind === "cancelled" || outcome.kind === "unreachable")
       )
         release?.(claimed);
       return outcome;

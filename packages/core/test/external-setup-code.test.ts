@@ -9,6 +9,7 @@ import {
   toBase64,
   utf8Bytes,
   type SetupCode,
+  type SetupCodeClaim,
 } from "../src/index.ts";
 import {
   deferred,
@@ -283,11 +284,11 @@ describe("external setup codes", () => {
     expect(await openSetupCode(client, code, { createSocket, claim }).result).toEqual({
       kind: "code-refused",
     });
-    expect(claim).toHaveBeenCalledWith(sha256Hex(utf8Bytes(token)), code.expiresAtMs);
+    expect(claim).toHaveBeenCalledWith(sha256Hex(utf8Bytes(token)), code.expiresAtMs, null);
     expect(createSocket).not.toHaveBeenCalled();
   });
 
-  it("releases the host's claim only when the gateway refused nothing and a retry dials the same address", async () => {
+  it("releases the host's claim, which names the one address dialled, only when the gateway refused nothing there", async () => {
     const run = async (
       reply: "wait" | "refuse" | "drop",
       options: { url?: string; urls?: string[] } = { url: FIRST },
@@ -301,10 +302,11 @@ describe("external setup codes", () => {
       };
       const { token, value } = encoded(options.urls ? { urls: options.urls } : {});
       const release = vi.fn();
+      const claim = vi.fn<SetupCodeClaim>(async () => true);
       const attempt = openSetupCode(client, ready(value), {
         createSocket: gateway.createWebSocket,
         ...(options.url ? { url: options.url } : {}),
-        claim: async () => true,
+        claim,
         release,
       });
       if (reply === "wait") {
@@ -312,6 +314,7 @@ describe("external setup codes", () => {
         await attempt.cancel();
       }
       const outcome = (await attempt.result).kind;
+      expect(claim.mock.calls[0]?.[2]).toBe(options.url ?? null);
       return { outcome, released: release.mock.calls, digest: sha256Hex(utf8Bytes(token)) };
     };
     const cancelled = await run("wait");
@@ -321,9 +324,13 @@ describe("external setup codes", () => {
     expect(dropped.outcome).toBe("unreachable");
     expect(dropped.released).toEqual([[dropped.digest]]);
     expect(await run("refuse")).toMatchObject({ outcome: "code-refused", released: [] });
-    // Sent to the first of several addresses with none confirmed: a retry could dial another.
+    // With no address confirmed, a retry could dial another: the claim is kept, sent or not.
     expect(await run("drop", { urls: [SECOND] })).toMatchObject({
       outcome: "unreachable",
+      released: [],
+    });
+    expect(await run("wait", { urls: [SECOND] })).toMatchObject({
+      outcome: "cancelled",
       released: [],
     });
   });

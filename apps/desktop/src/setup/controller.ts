@@ -73,8 +73,11 @@ import { guardPort, programPath, SetupRefusedError } from "./world.ts";
 export const MAX_TRIED_CODES = 32;
 
 /** What a code's connect ended in, as the screen says it. */
-export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure {
-  if (kind === "code-refused") return triedHere ? "used-here" : "code-refused";
+export function codeFailure(
+  kind: string,
+  refusedHere: "used-here" | "other-address" | null,
+): SetupCodeFailure {
+  if (kind === "code-refused") return refusedHere ?? "code-refused";
   if (
     kind === "expired" ||
     kind === "unreachable" ||
@@ -257,10 +260,13 @@ export class SetupController implements SetupHost {
   } | null = null;
   /**
    * Digests of codes this run of the app has started a connect with, each until the code
-   * expires: one attempt per code across screens. At most `MAX_TRIED_CODES`; nothing of it
-   * is written anywhere.
+   * expires, with the address it went to and whether its attempt ended with nothing refused
+   * (`released`). At most `MAX_TRIED_CODES`; nothing of it is written anywhere.
    */
-  private readonly triedCodes = new Map<string, number>();
+  private readonly triedCodes = new Map<
+    string,
+    { expiresAtMs: number; url: string | null; released: boolean }
+  >();
   private codeAttempt: SetupCodeAttempt | null = null;
   /** The last code attempt ended paired: a Cancel after it is no longer the attempt's. */
   private codePaired = false;
@@ -824,7 +830,8 @@ export class SetupController implements SetupHost {
   /**
    * Connect with the code the read `readId` found, if it is still the one held; else nothing is
    * sent. Its request waits for the gateway's owner; the screen follows `SetupState.code`. A code
-   * this run has already tried isn't sent again. The attempt goes on only while `caller`, the page
+   * this run has already tried isn't sent again, except to the same address after an attempt the
+   * gateway refused nothing in. The attempt goes on only while `caller`, the page
    * that asked, is still the app's own: asked as the code is claimed, and by the client with no
    * wait before each socket, the frame that carries the code and its point of no return, just
    * before the pairing's first write; a no ends it with nothing more sent and nothing stored.
@@ -847,7 +854,7 @@ export class SetupController implements SetupHost {
         held.code.discard();
         return { kind: "gone" };
       }
-      let triedHere = false;
+      let refusedHere: "used-here" | "other-address" | null = null;
       let left = false;
       this.publishCode({ phase: "connecting", host, failure: null });
       const shown = host;
@@ -861,16 +868,18 @@ export class SetupController implements SetupHost {
           left = true;
           return false;
         },
-        claim: async (digest, expiresAtMs) => {
+        claim: async (digest, expiresAtMs, url) => {
           if (!caller()) {
             left = true;
             return false;
           }
-          const claimed = this.claimCode(digest, expiresAtMs);
-          triedHere = !claimed;
-          return claimed;
+          refusedHere = this.claimCode(digest, expiresAtMs, url);
+          return refusedHere === null;
         },
-        release: (digest) => this.triedCodes.delete(digest),
+        release: (digest) => {
+          const tried = this.triedCodes.get(digest);
+          if (tried) tried.released = true;
+        },
         onWaiting: () => {
           if (this.codeAttempt === attempt)
             this.publishCode({ phase: "waiting", host: shown, failure: null });
@@ -891,7 +900,7 @@ export class SetupController implements SetupHost {
         this.publishCode(null);
         return { kind: result.kind === "paired" ? "connected" : "cancelled" };
       }
-      this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
+      this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, refusedHere) });
       return { kind: "ended" };
     } catch {
       if (attempt && this.codeAttempt === attempt) {
@@ -934,13 +943,29 @@ export class SetupController implements SetupHost {
     held.code.discard();
   }
 
-  /** One attempt per code in this run: false if it was tried and hasn't expired. */
-  private claimCode(digest: string, expiresAtMs: number): boolean {
+  /**
+   * A code is sent from this run to one address until it expires: null when this attempt may send
+   * it. A code whose attempt ended with nothing refused (`release`) may go again to the address it
+   * was sent to, compared as the code spells it, and to no other.
+   */
+  private claimCode(
+    digest: string,
+    expiresAtMs: number,
+    url: string | null,
+  ): "used-here" | "other-address" | null {
     const now = this.now();
-    for (const [each, until] of this.triedCodes) if (until <= now) this.triedCodes.delete(each);
-    if (this.triedCodes.has(digest) || this.triedCodes.size >= MAX_TRIED_CODES) return false;
-    this.triedCodes.set(digest, expiresAtMs);
-    return true;
+    for (const [each, tried] of this.triedCodes)
+      if (tried.expiresAtMs <= now) this.triedCodes.delete(each);
+    const tried = this.triedCodes.get(digest);
+    if (tried) {
+      if (!tried.released) return "used-here";
+      if (url === null || url !== tried.url) return "other-address";
+      tried.released = false;
+      return null;
+    }
+    if (this.triedCodes.size >= MAX_TRIED_CODES) return "used-here";
+    this.triedCodes.set(digest, { expiresAtMs, url, released: false });
+    return null;
   }
 
   private publishCode(code: SetupCodeUse | null): void {

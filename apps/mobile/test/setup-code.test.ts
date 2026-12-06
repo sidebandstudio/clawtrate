@@ -179,7 +179,7 @@ describe("F-507 setup code entry", () => {
   });
 
   it.each(["cancelled while it waits", "dropped before the gateway answered"])(
-    "a code whose first connection was %s is sent again by this phone and pairs once approved",
+    "a code whose first connection was %s goes again only to its address, and pairs once approved",
     async (ending) => {
       const gateway = new FakeGateway();
       let approved = false;
@@ -205,9 +205,10 @@ describe("F-507 setup code entry", () => {
       onTestFinished(() => client.stop());
       const markInstalled = vi.fn();
       const codes = createSetupCodes(client, gateway.createWebSocket, markInstalled);
-      const value = setupInput("limited");
-      const redeem = () => {
-        const inspected = codes.inspect(value);
+      const token = randomId();
+      const value = setupInput("limited", { bootstrapToken: token });
+      const redeem = (code = value) => {
+        const inspected = codes.inspect(code);
         if ("problem" in inspected) throw new Error("Expected a code review");
         return inspected.review.redeem();
       };
@@ -219,6 +220,14 @@ describe("F-507 setup code entry", () => {
       } else {
         expect(await first).toBe("unreachable");
       }
+      // The same code made to lead elsewhere: refused here, with nothing sent.
+      const opened = gateway.sockets.length;
+      const elsewhere = setupInput("limited", {
+        bootstrapToken: token,
+        url: "wss://other.example",
+      });
+      expect(await redeem(elsewhere)).toBe("code-refused");
+      expect(gateway.sockets).toHaveLength(opened);
       const second = redeem();
       await until(() => client.state.connection.status === "pairing");
       approved = true;
@@ -282,14 +291,14 @@ describe("F-507 setup code entry", () => {
     const removed = vi.spyOn(Map.prototype, "delete");
     try {
       const { claim } = setupCodeClaims();
-      expect(await claim("digest", 200)).toBe(true);
-      expect(await claim("digest", 200)).toBe(false);
-      expect(await setupCodeClaims().claim("other-digest", 200)).toBe(true);
+      expect(await claim("digest", 200, null)).toBe(true);
+      expect(await claim("digest", 200, null)).toBe(false);
+      expect(await setupCodeClaims().claim("other-digest", 200, null)).toBe(true);
       await vi.advanceTimersByTimeAsync(99);
       expect(removed).not.toHaveBeenCalledWith("digest");
       await vi.advanceTimersByTimeAsync(1);
       expect(removed).toHaveBeenCalledWith("digest");
-      expect(await claim("digest", 300)).toBe(true);
+      expect(await claim("digest", 300, null)).toBe(true);
     } finally {
       removed.mockRestore();
       vi.useRealTimers();
