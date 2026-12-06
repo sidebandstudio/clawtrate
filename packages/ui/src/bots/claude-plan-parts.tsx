@@ -263,16 +263,18 @@ export function useClaudeCodeSetUp(
   const [pressing, setPressing] = useState(false);
   const start = async () => {
     setPressing(true);
+    let started = false;
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "setUpClaudeCode", stamp });
+      ({ started } = await bridge.invoke({ type: "setUpClaudeCode", stamp }));
     } catch {
       // Refused here: what the host says next is what the card shows.
     }
     if (!live.current) return;
     const now = await read();
     if (!live.current) return;
-    settle(now);
+    // A start the host accepted is under way even when the read after it fails.
+    settle(now ?? (started ? { phase: "installing" } : null));
     setPressing(false);
   };
   return {

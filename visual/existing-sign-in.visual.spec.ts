@@ -383,6 +383,24 @@ test.describe("use an existing sign-in, each answer", () => {
     await expect(status).toContainText(W.offerSignedOut, { timeout: 15_000 });
   });
 
+  test("F-644: a start the host accepted stays installing when the read after it fails", async ({
+    page,
+  }) => {
+    await existing(page, "not-found");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status.getByRole("button", { name: W.setUp })).toBeVisible();
+    const reads = await sentOf(page, "claudeCodeSetUp");
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.failClaudeSetUpRead(),
+    );
+    await status.getByRole("button", { name: W.setUp }).click();
+    // The read after the press failed; the tick that follows comes only while the card says
+    // installing, so offering Set up again would stop it.
+    await expect.poll(() => sentOf(page, "claudeCodeSetUp"), { timeout: 15_000 }).toBe(reads + 2);
+    await expect(status.getByRole("status")).toContainText(W.installing);
+    await expect(status.getByRole("button")).toHaveCount(0);
+  });
+
   test("F-644: an install under way in another copy of the app: the card says installing, with nothing to press", async ({
     page,
   }) => {
