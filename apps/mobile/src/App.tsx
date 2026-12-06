@@ -79,7 +79,14 @@ import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
-import { RuntimeContext, startRuntime, useClawtrateState, useRuntime } from "./runtime.ts";
+import {
+  RuntimeContext,
+  sampleRuntime,
+  startRuntime,
+  useClawtrateState,
+  useRuntime,
+  type Runtime,
+} from "./runtime.ts";
 import { setupWindowInsets, type SetupCodeProblem, type SetupCodeSource } from "./setup-code.ts";
 import { useSwitcherProbe } from "./switcher-probe.ts";
 import {
@@ -102,10 +109,16 @@ function useMinuteClock(): number {
   return now;
 }
 
-function Screens({ appearance }: { appearance: BubblePreference }) {
+function Screens({
+  appearance,
+  openSample,
+}: {
+  appearance: BubblePreference;
+  openSample: () => void;
+}) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, gateways, reads, send, setupCodes } = useRuntime();
+  const { client, gateways, reads, send, setupCodes, sample } = useRuntime();
   const entries = useSyncExternalStore(gateways.store.subscribe, gateways.store.entries);
   const gatewayStatus = useGatewayStatus();
   const [adding, setAdding] = useState(false);
@@ -134,7 +147,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
   const settingsInBar = useVerticalBar(settingsOpen);
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
-  const { seen, onRead } = usePhoneReads(state, READS_STORE, reads);
+  const { seen, onRead } = usePhoneReads(state, sample?.readsStore ?? READS_STORE, reads);
   // The bot kept on Home: the gateway's own bot, opened while the rule left it out, stays until
   // the person opens another bot, as on the desktop (F-562, `keptAfterOpening`).
   const [keptBot, setKeptBot] = useState<string | null>(null);
@@ -233,7 +246,7 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
     setAdding(true);
   };
   const { connection } = state;
-  if (gatewayStatus.loading || gatewayStatus.problem === "load")
+  if (!sample && (gatewayStatus.loading || gatewayStatus.problem === "load"))
     return (
       <View
         style={{
@@ -389,6 +402,11 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
           onConnect={openAddress}
           onCode={setCodeSource}
           onBack={adding ? leaveAdd : undefined}
+          onSample={
+            !adding && !gatewayStatus.busy && entries.length === 0 && !connection.gatewayUrl
+              ? openSample
+              : undefined
+          }
           gatewayLink={gatewayLink}
         />
       );
@@ -995,18 +1013,28 @@ function Screens({ appearance }: { appearance: BubblePreference }) {
 export function App({ switcherProbePort }: { switcherProbePort?: number }) {
   useSwitcherProbe(switcherProbePort);
   const [runtime] = useState(startRuntime);
+  const [sample, setSample] = useState<Runtime | null>(null);
+  const openSample = () => {
+    if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;
+    Keyboard.dismiss();
+    setSample(sampleRuntime(runtime, () => setSample(null)));
+  };
   const [announcement] = useState(createStatusAnnouncement);
   const scheme = useColorScheme();
   const appearance = useBubbleChoice(READS_STORE);
   const theme = themeFor(scheme, appearance.bubbles);
   return (
-    <RuntimeContext.Provider value={runtime}>
+    <RuntimeContext.Provider value={sample ?? runtime}>
       <ThemeContext.Provider value={theme}>
         <SafeAreaProvider>
           <StatusBar barStyle={theme.scheme === "dark" ? "light-content" : "dark-content"} />
           <WindowShapeProvider>
             <StatusAnnouncement.Provider value={announcement}>
-              <Screens appearance={appearance} />
+              <Screens
+                key={sample ? "sample" : "gateway"}
+                appearance={appearance}
+                openSample={openSample}
+              />
             </StatusAnnouncement.Provider>
           </WindowShapeProvider>
         </SafeAreaProvider>
