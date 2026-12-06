@@ -32,6 +32,7 @@
     - text: Asks your bots to talk plainly and kindly.
     - switch "Bot voice" [checked]
     - button "Check-ins 1 bot": Check-ins Bots check in on a schedule. 1 bot
+    - button "Skills": Skills Your gateway skill library, and importing SKILL.md files.
     - paragraph: "Clawtrate can't keep its section in Marlow, Otto, Pip and Quartermaster of the Family Calendar and Errands's instructions current: this device doesn't have admin access to the gateway."
   - status
 - navigation "Bots":
