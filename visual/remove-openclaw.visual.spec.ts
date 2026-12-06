@@ -136,6 +136,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "Clawtrate's recordRemoved",
         "The service's log fileStill there",
       ]);
+      await expect(dialog.getByTestId("remove-openclaw-again")).toHaveText(
+        "To set OpenClaw up here again, first move the .openclaw-clawtrate folder in your home folder to the Trash.",
+      );
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`remove-openclaw-done-${size.name}.png`);

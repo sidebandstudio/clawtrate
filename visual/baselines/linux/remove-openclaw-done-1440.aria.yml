@@ -38,6 +38,7 @@
       - definition: Removed
       - term: The service's log file
       - definition: Still there
+      - paragraph: To set OpenClaw up here again, first move the .openclaw-clawtrate folder in your home folder to the Trash.
       - button "Done"
     - heading "Advanced" [level=4]
     - button "OpenClaw settings": OpenClaw settings Everything the gateway has, for changes Clawtrate doesn't cover.
