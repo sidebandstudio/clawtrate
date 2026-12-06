@@ -178,18 +178,6 @@ jobs:
           echo "MAESTRO=$RUNNER_TEMP/maestro/bin/maestro" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - run: pnpm mobile:build
-      # What the runner spends its CPU, memory and disk on while the checks run (#1479): the
-      # system's figures and the busiest processes by name, every half minute.
-      - name: Sample the runner's load
-        run: |
-          echo "cpus $(sysctl -n hw.ncpu), memory $(( $(sysctl -n hw.memsize) / 1048576 )) MB" > "$RUNNER_TEMP/load.log"
-          nohup bash -c 'while :; do
-            echo "== $(date -u +%H:%M:%S) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage)"
-            memory_pressure -Q | tail -1
-            iostat -d -c 2 -w 1 disk0 | tail -1
-            top -l 2 -s 1 -o cpu -n 12 -stats pid,command,cpu,mem,pageins,state | awk "/^Processes:/ { n++ } n == 2"
-            sleep 25
-          done' >> "$RUNNER_TEMP/load.log" 2>&1 &
       - env:
           ONE_CHECK: ${{ steps.one.outputs.pattern }}
           CLAWTRATE_IOS_SHOTS: ${{ inputs.shots && format('{0}/ios-shots', runner.temp) || '' }}
@@ -218,12 +206,6 @@ jobs:
             apps/mobile/build/maestro/logs/profile/gateway.log
             apps/mobile/build/maestro/logs/profile/provider.log
           include-hidden-files: true
-          retention-days: 3
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-load-${{ matrix.job }}
-          path: ${{ runner.temp }}/load.log
           retention-days: 3
       # A run started by hand with shots on keeps the checks' pictures for 3 days, also when a
       # check fails. Only shoot() in apps/mobile/simulator/harness.ts reads CLAWTRATE_IOS_SHOTS,
