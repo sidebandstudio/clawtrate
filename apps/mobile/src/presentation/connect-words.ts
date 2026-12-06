@@ -38,12 +38,14 @@ export const CONNECT_WORDS = {
   setupLabel: "Setting up",
   waitingStep: "Waiting for approval",
   waiting: "Waiting for approval, checking again",
+  notApproved: "Not approved yet",
   notYet: "Not approved yet, checking again",
   protocolTitle: "This gateway speaks another protocol",
   retry: "Retry",
   retrying: "Retrying…",
   chooseAnother: "Choose another gateway",
   preparingIdentity: "Preparing device identity…",
+  details: "Details",
   /** The welcome screen's choice for a gateway kept from before: never taken without asking. */
   reconnectTo: (gateway: string) => `Reconnect to ${gateway}`,
 } as const;
@@ -209,45 +211,82 @@ export type SetupStep = {
 
 /**
  * Setting up a gateway, one step at a time: connecting, pairing this device,
- * loading its bots (F-003). The app opens as soon as the bots have loaded.
+ * loading its bots (F-003). The app opens as soon as the bots have loaded. Once
+ * the screen shows a failure nothing is under way, so the step that was goes
+ * back to its name.
  */
-export function setupSteps(connection: ConnectionState, loadingBots: boolean): SetupStep[] {
+export function setupSteps(
+  connection: ConnectionState,
+  loadingBots: boolean,
+  failed = false,
+): SetupStep[] {
   const gateway = pairingGateway(connection);
   const pairing = connection.status === "pairing";
   const reached = pairing || loadingBots;
   return [
     reached
       ? { state: "done", label: `Connected to ${gateway}` }
-      : { state: "current", label: `Connecting to ${gateway}` },
+      : failed
+        ? { state: "pending", label: `Connect to ${gateway}` }
+        : { state: "current", label: `Connecting to ${gateway}` },
     loadingBots || (connection.paired && !pairing)
       ? { state: "done", label: "This device is paired" }
-      : pairing
+      : pairing && !failed
         ? { state: "current", label: null, waiting: true }
         : { state: "pending", label: "Pair this device" },
-    loadingBots
+    loadingBots && !failed
       ? { state: "current", label: "Loading bots" }
       : { state: "pending", label: "Load bots" },
   ];
 }
 
 /**
- * The connection screens' foot line, for support: on the pairing screen the
- * request and this device, on the protocol notice the gateway and its version,
- * else this device; then the host and its version ("Desktop 0.1.0").
+ * The waiting step's words, with the next retry's countdown. Under the title "Waiting for
+ * approval" (a setup code's) it says what the gateway answered instead, so it doesn't repeat it.
+ */
+export function waitingWords(
+  check: "idle" | "checking" | "checked" | "failed",
+  countdown: string,
+  titled: boolean,
+): string {
+  if (check === "checking" || check === "failed")
+    return titled ? CONNECT_WORDS.notApproved : CONNECT_WORDS.waitingStep;
+  return `${titled || check === "checked" ? CONNECT_WORDS.notYet : CONNECT_WORDS.waiting}${countdown}`;
+}
+
+/**
+ * The connection screens' foot, for support: the host and its version ("iPhone 0.1.0"), on the
+ * protocol notice after the gateway and its version. The ids are one level down, in `details`:
+ * on the pairing screen the request and this device, else this device.
  */
 export function footWords(
   screen: "connect" | "pairing" | "protocol",
   connection: ConnectionState,
   host: string,
-): string {
+): { line: string; details: string | null } {
   switch (screen) {
     case "pairing": {
       const pairing = connection.pairing!;
-      return `Request ${pairing.requestId.slice(0, 8)} · this device ${(connection.deviceId ?? pairing.deviceId).slice(0, 8)} · ${host}`;
+      const device = (connection.deviceId ?? pairing.deviceId).slice(0, 8);
+      // A setup code's pairing keeps no request id (core's PAIRING_REQUIRED handling).
+      return {
+        line: host,
+        details: pairing.requestId
+          ? `Request ${pairing.requestId.slice(0, 8)} · this device ${device}`
+          : `This device ${device}`,
+      };
     }
     case "protocol":
-      return `${gatewayLabel(connection.gatewayUrl)}${connection.serverVersion ? ` · OpenClaw ${connection.serverVersion}` : ""} · ${host}`;
+      return {
+        line: `${gatewayLabel(connection.gatewayUrl)}${connection.serverVersion ? ` · OpenClaw ${connection.serverVersion}` : ""} · ${host}`,
+        details: null,
+      };
     case "connect":
-      return `${connection.deviceId ? `This device ${connection.deviceId.slice(0, 8)}` : CONNECT_WORDS.preparingIdentity} · ${host}`;
+      return {
+        line: host,
+        details: connection.deviceId
+          ? `This device ${connection.deviceId.slice(0, 8)}`
+          : CONNECT_WORDS.preparingIdentity,
+      };
   }
 }
