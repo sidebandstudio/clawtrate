@@ -28,6 +28,8 @@
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial|account-model   how New bot's Create goes
 //   create=failed-once   the first Create is refused as create=failed is, and the next makes it
+//   create=account-unchecked-once   the first Create's account check doesn't finish, as
+//                    create=account-unchecked; the next passes and makes the bot
 //   create=pending   the gateway refuses the bot: one of the same id is still being removed
 //                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
@@ -1421,7 +1423,7 @@ let signIns = 0;
  */
 /** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
 let pendingFinished = false;
-/** New bot's `create=failed-once`: whether a Create has been refused yet. */
+/** New bot's `create=failed-once` and `create=account-unchecked-once`: whether a Create has been refused yet. */
 let refusedOnce = false;
 
 export function accountCommand(
@@ -1963,7 +1965,9 @@ export function accountCommand(
       }
       const check =
         (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
-        (params.create === "account-unusable" || params.create === "account-unchecked")
+        (params.create === "account-unusable" ||
+          params.create === "account-unchecked" ||
+          (params.create === "account-unchecked-once" && !refusedOnce))
           ? params.create === "account-unusable"
             ? "unusable"
             : "unchecked"

@@ -44,7 +44,7 @@
       - listitem:
         - checkbox "Keeper Ask it about its machine’s disks, logs and backups" [checked]
         - text: Keeper Ask it about its machine’s disks, logs and backups
-  - paragraph: The gateway couldn’t create your bot. refused Try again or connect another account.
+  - paragraph: The gateway couldn’t create your bot. Try again or connect another account.
   - contentinfo:
     - button "Create 3 bots"
     - button "Connect another account"

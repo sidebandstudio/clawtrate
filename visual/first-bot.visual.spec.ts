@@ -640,6 +640,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+    test("F-676: after an account check that didn't finish, Create counts the ticked starters and makes each once", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-unchecked-once`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Scout/ }).check();
+      await starters.getByRole("checkbox", { name: /^Patch/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog.getByText("Clawtrate couldn’t check this account.")).toBeVisible();
+      await expect(starters.getByRole("checkbox", { name: /^Scout/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Patch/ })).toBeChecked();
+      const create = dialog.getByTestId("create");
+      await expect(create).toHaveText("Create 3 bots");
+      await expect(create).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(
+        `first-bot-starters-account-unchecked-dark-${size.name}.png`,
+      );
+      await create.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // The first Juniper is the Create whose account check didn't finish.
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Juniper", "Scout", "Patch"],
+        finished: [],
+      });
+    });
+
     test("F-676: starters are not offered while a Create the gateway left in doubt is checked again", async ({
       page,
     }) => {

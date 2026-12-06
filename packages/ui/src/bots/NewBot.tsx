@@ -1448,7 +1448,7 @@ export function NewBot({
             <p>
               {creation.uncertain
                 ? "The gateway didn’t confirm whether it made your bot. Create bot checks before trying again."
-                : `The gateway couldn’t create your bot. ${creation.error ?? ""} Try again or connect another account.`}
+                : "The gateway couldn’t create your bot. Try again or connect another account."}
             </p>
           </Note>
         )}
@@ -1513,7 +1513,7 @@ export function NewBot({
               ? "Checking…"
               : busy || preparing
                 ? "Creating…"
-                : problem === "unchecked" && !onPlan
+                : problem === "unchecked" && !onPlan && !(startersShown && ticked.length > 0)
                   ? "Try again"
                   : createLabel(startersShown ? ticked.length : 0)}
           </button>
@@ -1531,7 +1531,10 @@ export function NewBot({
             <button
               type="button"
               className="button"
-              data-variant={firstChoice || onPlan || planFound ? "quiet" : "primary"}
+              // Filled where Create isn't offered beside it: the account chosen can't run a model.
+              data-variant={
+                (firstChoice && problem !== "unusable") || onPlan || planFound ? "quiet" : "primary"
+              }
               onClick={() => {
                 if (!partial) void bridge.send({ type: "dismissBotCreation" }).catch(() => {});
                 openFirstConnect();
