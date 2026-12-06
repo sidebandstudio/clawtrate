@@ -2,64 +2,77 @@
    `.r-checkins`, under names of its own until the Routines view takes it. */
 
 .ci-intro {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
   margin: 0 0 var(--space-3);
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text-muted);
 }
 
-.ci-intro p {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-}
-
 .ci-intro .button {
-  flex: none;
+  margin-top: var(--space-2);
 }
 
+/* One card, a row a bot (rule 12): the creature, the name whole, the state at the right, and a
+   chevron where the row opens the bot's schedule. */
 .ci-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.ci-block {
-  padding: 14px;
+  margin: var(--space-3) 0 0;
+  padding: 0 14px;
   border-radius: var(--radius-lg);
   background: var(--bg-bubble);
+  list-style: none;
 }
 
-.ci-head {
+.ci-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.ci-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 30px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: start;
 }
 
-.ci-head .ci-avatar {
+button.ci-row {
+  cursor: pointer;
+}
+
+.ci-row .ci-avatar {
   width: 24px;
   height: 24px;
   flex: none;
 }
 
-.ci-head h4 {
-  flex: 0 0 auto;
-  max-width: 55%;
-  margin: 0;
+/* The name is never cut: it wraps, and the state keeps its place at the right (rule 7). */
+.ci-name {
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  font-size: var(--text-md);
+  overflow-wrap: anywhere;
   font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* On a narrow screen the name keeps its room and this gives way: the sentence below says it whole. */
+.ci-state {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.ci-chevron {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-faint);
+}
+
+/* The bot's check-ins at the right of a routines group head. */
 .ci-summary {
   flex: 0 1 auto;
   margin-left: auto;
@@ -71,32 +84,6 @@
   color: var(--text-muted);
 }
 
-.ci-head .button {
-  flex: none;
-}
-
-.ci-block p {
-  margin: 6px 0 0;
-  font-size: var(--text-md);
-  line-height: 1.5;
-  color: var(--text-muted);
-}
-
-/* On a gateway that keeps check-ins as routines: the link to the bot's routines, in the sentence's line. */
-.ci-block .link-button {
-  display: inline;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--text);
-  text-align: start;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.ci-block p.ci-faint,
 p.ci-faint {
   font-size: var(--text-sm);
   color: var(--text-muted);

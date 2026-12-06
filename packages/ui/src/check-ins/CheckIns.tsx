@@ -32,7 +32,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { useBridge } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { Deferred } from "../PanelBoundary.tsx";
-import { CheckIcon, CloseIcon } from "../icons.tsx";
+import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { AdminBar, GrantedBar, Note, Select, useGranted } from "../bots/parts.tsx";
 import { clock } from "../bots/words.ts";
@@ -45,7 +45,7 @@ import {
   DEFAULT_PROMPT,
   EVERY_CHOICES,
   sentence,
-  summary,
+  stateWords,
   type Choice,
 } from "./words.ts";
 import "./check-ins.css";
@@ -106,18 +106,6 @@ export function useCheckInsSection({
     const next = checkIns && openDraft(checkIns, bot.id);
     if (next) setDraft(next);
   };
-  const refreshButton = checkIns && (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-variant="quiet"
-      disabled={!connected || checkIns.status === "loading"}
-      onClick={refresh}
-    >
-      Refresh
-    </button>
-  );
 
   let body: ReactNode;
   if (!checkIns || (checkIns.status === "loading" && checkIns.jobs.length === 0)) {
@@ -129,19 +117,26 @@ export function useCheckInsSection({
           <strong>Couldn't read check-ins</strong>
           {checkIns.error}
         </div>
-        <div className="ci-intro">{refreshButton}</div>
+        <div className="ci-intro">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={!connected}
+            onClick={refresh}
+          >
+            Try again
+          </button>
+        </div>
       </>
     );
   } else {
     body = (
       <>
-        <div className="ci-intro">
-          <p>
-            A bot that checks in gets a turn on a schedule to look for anything that needs you. The
-            gateway can skip a scheduled attempt.
-          </p>
-          {refreshButton}
-        </div>
+        <p className="ci-intro">
+          A bot that checks in gets a turn on a schedule to look for anything that needs you. The
+          gateway can skip a scheduled attempt.
+        </p>
         {checkIns.scheduler === false && (
           <Note tone="warn" testId="scheduler-off">
             <p>
@@ -149,70 +144,60 @@ export function useCheckInsSection({
             </p>
           </Note>
         )}
-        <div className="ci-list" data-testid="check-ins">
+        {asRoutines && <p className="ci-intro">{AS_ROUTINES}</p>}
+        {/* One card, a row a bot: its creature, its name whole, how often it checks in, and a
+            chevron where the row opens its schedule (or, kept as routines, its routines). */}
+        <ul className="settings-card ci-list" data-testid="check-ins">
           <Deferred
             render={() =>
               bots.map((bot) => {
                 if (!checkIns.readBotIds?.includes(bot.id)) return null;
-                const job = jobOf(bot.id);
-                const next =
-                  job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
-                    ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+                const state = asRoutines
+                  ? null
+                  : stateWords(jobOf(bot.id), checkIns.scheduler === false);
+                const open = asRoutines
+                  ? openRoutines && (() => openRoutines(bot.id))
+                  : admin && checkIns.stamp?.gatewayId != null
+                    ? () => edit(bot)
                     : null;
-                return (
-                  <section
-                    key={bot.id}
-                    className="ci-block"
-                    aria-labelledby={`ci-${bot.id}`}
-                    data-testid="check-in"
-                    data-bot={bot.id}
-                  >
-                    <div className="ci-head">
-                      <Avatar bot={bot} className="ci-avatar" />
-                      <h4 id={`ci-${bot.id}`}>{bot.name}</h4>
-                      {!asRoutines && <span className="ci-summary">{summary(job)}</span>}
-                      {admin && !asRoutines && (
-                        <button
-                          type="button"
-                          className="button"
-                          data-size="sm"
-                          aria-label={`Change ${bot.name}'s check-ins`}
-                          disabled={checkIns.stamp?.gatewayId == null}
-                          onClick={() => edit(bot)}
-                        >
-                          Change
-                        </button>
-                      )}
-                    </div>
-                    {asRoutines ? (
-                      <p data-testid="check-in-text">
-                        {AS_ROUTINES}
-                        {openRoutines && (
-                          <>
-                            {" "}
-                            <button
-                              type="button"
-                              className="link-button"
-                              data-testid="check-in-routines"
-                              onClick={() => openRoutines(bot.id)}
-                            >
-                              {bot.name}'s routines
-                            </button>
-                          </>
-                        )}
-                      </p>
-                    ) : (
-                      <p data-testid="check-in-text">
-                        {sentence(bot.name, job, checkIns.settings, checkIns.defaults)}
-                      </p>
+                const inner = (
+                  <>
+                    <Avatar bot={bot} className="ci-avatar" />
+                    <span className="ci-name" id={`ci-${bot.id}`}>
+                      {bot.name}
+                    </span>
+                    {state && (
+                      <span className="ci-state" id={`ci-state-${bot.id}`}>
+                        {state}
+                      </span>
                     )}
-                    {next && <p className="ci-faint">{next}</p>}
-                  </section>
+                    {open && <ChevronIcon className="ci-chevron" />}
+                  </>
+                );
+                return (
+                  <li key={bot.id} data-testid="check-in" data-bot={bot.id}>
+                    {open ? (
+                      <button
+                        type="button"
+                        className="ci-row"
+                        aria-label={
+                          asRoutines ? `${bot.name}'s routines` : `Change ${bot.name}'s check-ins`
+                        }
+                        aria-describedby={state ? `ci-state-${bot.id}` : undefined}
+                        data-testid={asRoutines ? "check-in-routines" : undefined}
+                        onClick={open}
+                      >
+                        {inner}
+                      </button>
+                    ) : (
+                      <div className="ci-row">{inner}</div>
+                    )}
+                  </li>
                 );
               })
             }
           />
-        </div>
+        </ul>
       </>
     );
   }
@@ -385,6 +370,17 @@ function CheckInsDialog({
   const typed = kind === "own";
   const checkedHere = save?.status === "unknown" && draft.rebased === save.id;
   const title = `${bot.name}'s check-ins`;
+  // What the list's row leaves out: why this bot doesn't check in, or when it next does. A bot
+  // switched off is said by the Off choice and its note already.
+  const job = checkIns.jobs.find((each) => each.botId === bot.id);
+  const now =
+    job && !job.enabled
+      ? null
+      : stateWords(job, false) === "Off"
+        ? sentence(bot.name, job, checkIns.settings, checkIns.defaults)
+        : job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
+          ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+          : null;
 
   return (
     <Dialog kind="create" labelledBy="ci-title" onClose={close} testId="check-ins-dialog">
@@ -398,6 +394,11 @@ function CheckInsDialog({
           </button>
         </header>
         <div className="b-body ci-body">
+          {now && (
+            <p className="ci-hint" data-testid="check-in-text">
+              {now}
+            </p>
+          )}
           <ul
             className="b-choices"
             role="radiogroup"
