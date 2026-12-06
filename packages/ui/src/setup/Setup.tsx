@@ -476,9 +476,10 @@ function LookResult({
           heading="OpenClaw is running"
           facts={runningFacts(look)}
         >
-          <Lede>
+          {/* A plain line, said with the screen's title: it is why Advanced is the way on. */}
+          <p className="s-lede s-after-facts" data-s-announce="">
             {`OpenClaw ${look.version} isn't the version this ${PRODUCT_NAME} is tested with (${TESTED_OPENCLAW_VERSION}). Use Advanced to try connecting.`}
-          </Lede>
+          </p>
           <Actions>{advanced}</Actions>
         </Found>
       );
@@ -1188,7 +1189,9 @@ export function SetupFlow({
     shown.current = key;
     const title = root.current?.querySelector<HTMLElement>("[data-s-title]");
     if (!title) return;
-    setAnnounced(title.textContent ?? "");
+    // The title, and a line the screen says with it (`data-s-announce`).
+    const line = root.current?.querySelector<HTMLElement>("[data-s-announce]")?.textContent;
+    setAnnounced([title.textContent ?? "", line].filter(Boolean).join(". "));
     // Not on launch: nothing had focus to lose.
     if (!first) title.focus();
   }, [key]);
@@ -1466,7 +1469,7 @@ export function SetupFlow({
   return (
     <div className="setup" ref={root} onKeyDown={onKeyDown} data-testid="setup" data-screen={key}>
       {body}
-      <p className="visually-hidden" aria-live="polite">
+      <p className="visually-hidden" aria-live="polite" data-testid="setup-announced">
         {announced}
       </p>
     </div>
