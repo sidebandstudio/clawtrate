@@ -690,13 +690,16 @@ test.describe("1440 dark", () => {
   test("F-676: a bot's Claude tile switches it to Claude Code's sign-in, and Put back restores the model", async ({
     page,
   }) => {
+    // Undo names the switch by the id its answer gave.
     const sent = () =>
       page.evaluate(() =>
         (
-          window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          window as unknown as { clawtrateFixture: { sent: { type: string; id?: unknown }[] } }
         ).clawtrateFixture.sent
-          .map((command) => command.type)
-          .filter((type) => type === "switchToClaudeCode"),
+          .filter(({ type }) => type === "switchToClaudeCode" || type === "undoSwitchToClaudeCode")
+          .map(({ type, id }) =>
+            type === "undoSwitchToClaudeCode" ? `${type} ${String(id)}` : type,
+          ),
       );
     // No offer where the gateway didn't find Claude Code: the tile opens the key's fields.
     await openFixture(page, page$("bound"), "dark");
@@ -723,7 +726,7 @@ test.describe("1440 dark", () => {
     await expect(page.getByText("Otto uses GPT-5.5 again.")).toBeVisible();
     await expect(page.getByText(/now runs on its sign-in/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
-    expect(await sent()).toEqual(["switchToClaudeCode"]);
+    expect(await sent()).toEqual(["switchToClaudeCode", "undoSwitchToClaudeCode 1"]);
   });
   test("F-676: a switch the gateway didn't answer is unconfirmed, with Undo and no second switch", async ({
     page,

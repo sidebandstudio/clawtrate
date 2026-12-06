@@ -968,15 +968,14 @@ export function useConnect({
     const place = foundPlace(connection);
     const change = ended?.modelChange ?? null;
     const named = (ref: string | null) => (ref ? modelWords(ref) : "the gateway's default model");
-    const undo = async (what: { before: string | null; after: string | null }) => {
+    const undo = async (what: { id: number }) => {
       if (forBot === null) return;
       setCodeUndo("saving");
       try {
         await bridge.invoke({
-          type: "putBackModel",
+          type: "undoSwitchToClaudeCode",
           botId: forBot,
-          before: what.before,
-          after: what.after,
+          id: what.id,
           stamp: await screenStamp(bridge, openedOn),
         });
         if (!mounted.current) return;

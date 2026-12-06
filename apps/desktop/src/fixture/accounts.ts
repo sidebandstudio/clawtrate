@@ -2176,17 +2176,19 @@ export function accountCommand(
                 ? {
                     switched: null,
                     problem: "The gateway didn't answer.",
-                    modelChange: { before, after: "anthropic/claude-opus-5-5" },
+                    modelChange: { before, after: "anthropic/claude-opus-5-5", id: 1 },
                   }
                 : {
                     switched: true,
                     problem: null,
-                    modelChange: { before, after: "anthropic/claude-opus-5-5" },
+                    modelChange: { before, after: "anthropic/claude-opus-5-5", id: 1 },
                   },
           ),
         ),
       );
     }
+    case "undoSwitchToClaudeCode":
+      return Promise.resolve();
     case "putBackModel": {
       // The model the setup sign-in gave the bot, put back; the line then says so.
       put((a) => ({
