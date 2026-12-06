@@ -33,6 +33,25 @@
   background: var(--bg-bubble);
 }
 
+/* The card's surface is a grey pill's own fill, so its pills take a deeper one, as a settings
+   card's do. */
+.sk-preview .button:not([data-variant]) {
+  background: color-mix(in srgb, var(--bg-bubble) 88%, var(--text));
+}
+
+.sk-preview .button:not([data-variant]):hover {
+  background: color-mix(in srgb, var(--bg-bubble) 80%, var(--text));
+}
+
+/* The "i" stays with the sentence's last word: no line starts with it. */
+.sk-keep {
+  white-space: nowrap;
+}
+
+.sk-preview .button:not([data-variant]):disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 92%, var(--text));
+}
+
 .sk-preview-head {
   display: flex;
   align-items: baseline;

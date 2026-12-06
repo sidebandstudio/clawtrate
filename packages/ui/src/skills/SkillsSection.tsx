@@ -25,6 +25,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "r
 import { useBridge, useCommand } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { CheckIcon, WarnIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import "./skills.css";
 
 export type SkillsLoadState =
@@ -530,7 +531,8 @@ export function useSkillsSection({
               <button
                 type="button"
                 className="button"
-                data-variant="primary"
+                // While a file is previewed, Save is the one filled button; this picks another.
+                data-variant={activeDraft ? undefined : "primary"}
                 data-size="sm"
                 data-testid="skills-import-button"
                 disabled={activeDraft?.saving === true || currentStamp.gatewayId === null}
@@ -612,7 +614,7 @@ export function useSkillsSection({
             </dl>
 
             <div className="sk-slug-field">
-              <label htmlFor="skill-import-slug">Library slug</label>
+              <label htmlFor="skill-import-slug">Library name</label>
               <input
                 id="skill-import-slug"
                 className="input"
@@ -651,9 +653,14 @@ export function useSkillsSection({
             </div>
 
             <p className="sk-pin-note">
-              Saves a copy to your gateway skill library for new tasks. Existing tasks keep their
-              pinned revisions until you refresh them.
+              Saves a copy to your gateway skill library for new{" "}
+              <span className="sk-keep">
+                tasks. <InfoTip id="skill-import-pins" about="saving a copy" describes={false} />
+              </span>
             </p>
+            <InfoCard id="skill-import-pins">
+              Existing tasks keep their pinned revisions until you refresh them.
+            </InfoCard>
 
             {activeDraft.conflict && (
               <div
@@ -701,17 +708,6 @@ export function useSkillsSection({
               <button
                 type="button"
                 className="button"
-                data-variant="quiet"
-                data-size="sm"
-                disabled={activeDraft.saving}
-                onClick={pickFile}
-              >
-                Choose another file
-              </button>
-              <button
-                type="button"
-                className="button"
-                data-variant="quiet"
                 data-size="sm"
                 disabled={activeDraft.saving}
                 onClick={() => {

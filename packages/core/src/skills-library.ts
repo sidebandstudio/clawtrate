@@ -187,9 +187,9 @@ export function deriveSkillSlug(name: string): string {
 
 /** Plain-word problem with a library slug, or null when it matches the gateway's rule. */
 export function skillSlugProblem(slug: string): string | null {
-  if (slug.length === 0) return "Enter a slug for this skill.";
+  if (slug.length === 0) return "Enter a library name for this skill.";
   if (slug.length > MAX_SKILL_SLUG_CHARS)
-    return `A skill slug can be at most ${MAX_SKILL_SLUG_CHARS} characters.`;
+    return `A library name can be at most ${MAX_SKILL_SLUG_CHARS} characters.`;
   if (!SKILL_SLUG_PATTERN.test(slug))
     return "Use lowercase letters, numbers and hyphens, starting with a letter or number.";
   return null;

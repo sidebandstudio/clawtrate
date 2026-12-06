@@ -76,6 +76,19 @@ for (const size of [WIDE, PHONE]) {
         ).toHaveCount(0);
         await settle(page);
         await expect(page).toHaveScreenshot(`skills-import-preview-${theme}-${size.name}.png`);
+        // Save is the one filled button; Import, now grey, picks another file, and Cancel is a pill.
+        await expect(settings.locator('.button[data-variant="primary"]')).toHaveText([
+          "Save to library",
+        ]);
+        await expect(settings.getByTestId("skills-import-button")).toBeVisible();
+        await expect(settings.getByRole("button", { name: "Cancel" })).not.toHaveAttribute(
+          "data-variant",
+        );
+        // The second sentence is one step away, behind the "i".
+        const pins = "Existing tasks keep their pinned revisions until you refresh them.";
+        await expect(settings.getByText(pins)).toBeHidden();
+        await settings.getByRole("button", { name: "About saving a copy" }).click();
+        await expect(settings.getByText(pins)).toBeVisible();
       });
 
       test("F-361: skills-import-conflict shows the gateway conflict words and keeps the slug editable", async ({

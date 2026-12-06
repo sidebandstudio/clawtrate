@@ -17,12 +17,13 @@
       - definition: Harbour Tide Check
       - term: Description
       - definition: Use when checking high and low water before leaving harbour.
-      - text: Library slug
-      - textbox "Library slug": harbour-tide-check
+      - text: Library name
+      - textbox "Library name": harbour-tide-check
       - text: "Instructions # Harbour Tide Check 1. Read the harbour tide table for the requested day. 2. Report high and low water with <strong>exact</strong> local times."
-      - paragraph: Saves a copy to your gateway skill library for new tasks. Existing tasks keep their pinned revisions until you refresh them.
+      - paragraph:
+        - text: Saves a copy to your gateway skill library for new tasks.
+        - button "About saving a copy"
       - button "Save to library"
-      - button "Choose another file"
       - button "Cancel"
     - paragraph: Library
     - list:

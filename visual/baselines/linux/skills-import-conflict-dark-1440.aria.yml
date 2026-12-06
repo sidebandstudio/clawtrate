@@ -27,15 +27,16 @@
       - definition: Deploy Checklist
       - term: Description
       - definition: Checks release readiness before deploying a build.
-      - text: Library slug
-      - textbox "Library slug" [invalid]: deploy-checklist
+      - text: Library name
+      - textbox "Library name" [invalid]: deploy-checklist
       - text: Instructions Run tests and check logs before deploying.
-      - paragraph: Saves a copy to your gateway skill library for new tasks. Existing tasks keep their pinned revisions until you refresh them.
+      - paragraph:
+        - text: Saves a copy to your gateway skill library for new tasks.
+        - button "About saving a copy"
       - alert:
         - paragraph: Name conflict
         - paragraph: A skill named "deploy-checklist" already exists in this library. Choose a different slug; existing skills were preserved.
       - button "Save to library"
-      - button "Choose another file"
       - button "Cancel"
     - paragraph: Library
     - list:
