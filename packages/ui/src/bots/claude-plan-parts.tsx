@@ -273,16 +273,11 @@ export function NotFoundNote({
   link: ReactNode;
 }) {
   const { state } = setUp;
-  const button = (
-    label: string,
-    onClick: () => void,
-    variant: "primary" | "pill",
-    focus: boolean,
-  ) => (
+  const button = (label: string, onClick: () => void, primary: boolean, focus: boolean) => (
     <button
       type="button"
       className="button"
-      data-variant={variant}
+      data-variant={primary ? "primary" : undefined}
       data-size="sm"
       data-plan-focus={focus ? "" : undefined}
       onClick={onClick}
@@ -320,16 +315,16 @@ export function NotFoundNote({
         <div className="b-actions">
           {unfinished ? (
             <>
-              {unfinished.retry && button(W.tryAgain, setUp.start, "primary", true)}
-              {button(W.checkAgain, checkAgain, "pill", !unfinished.retry)}
+              {unfinished.retry && button(W.tryAgain, setUp.start, true, true)}
+              {button(W.checkAgain, checkAgain, false, !unfinished.retry)}
               {link}
             </>
           ) : offered ? (
-            button(W.setUp, setUp.start, "primary", true)
+            button(W.setUp, setUp.start, true, true)
           ) : (
             <>
               {link}
-              {button(W.checkAgain, checkAgain, "pill", true)}
+              {button(W.checkAgain, checkAgain, false, true)}
             </>
           )}
         </div>
@@ -413,7 +408,6 @@ export function SignedOutNote({
           <button
             type="button"
             className="button"
-            data-variant="pill"
             data-size="sm"
             data-plan-focus=""
             onClick={signIn.cancel}
@@ -434,13 +428,7 @@ export function SignedOutNote({
         )}
         {phase === "unfinished" && (
           <>
-            <button
-              type="button"
-              className="button"
-              data-variant="pill"
-              data-size="sm"
-              onClick={checkAgain}
-            >
+            <button type="button" className="button" data-size="sm" onClick={checkAgain}>
               {W.checkAgain}
             </button>
             {link}
