@@ -5,7 +5,7 @@ import {
   type SidebarSection,
 } from "@clawtrate/core";
 import { useRef, useState } from "react";
-import { Modal, ScrollView, TextInput, View } from "react-native";
+import { Modal, ScrollView, TextInput } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { BOT_ACTION_WORDS as W } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
