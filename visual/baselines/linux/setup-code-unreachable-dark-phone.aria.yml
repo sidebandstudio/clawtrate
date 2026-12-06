@@ -1,0 +1,8 @@
+- status
+- main:
+  - button "Back"
+  - heading "Use a setup code" [level=2]
+  - alert: Nothing answered at gateway.example. You can try this code again.
+  - button "Try again"
+  - button "Use another code"
+  - paragraph: Use a setup code

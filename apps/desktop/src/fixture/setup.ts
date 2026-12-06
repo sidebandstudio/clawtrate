@@ -365,6 +365,8 @@ export function setupInfo(info: HostInfo, name: string): HostInfo {
  * one, and a delayed step of an earlier attempt does nothing.
  */
 const attempts = new WeakMap<object, number>();
+/** Each fixture's pasted-code Connects so far: `?code=unreachable` connects on its second. */
+const codeTries = new WeakMap<object, number>();
 
 /**
  * The setup commands, answered as the host would: the look's steps, then
@@ -379,8 +381,11 @@ export function setupCommand(
   later: (ms: number, run: () => void) => void,
   /** How Connect ends. */
   ending: "connected" | "protocol" | "token-refused" = "connected",
-  /** How a pasted code's Connect ends (`?code=refused`): connected otherwise. */
-  codeEnding: "connected" | "refused" = "connected",
+  /**
+   * How a pasted code's Connect ends (`?code=`): refused by the gateway, refused here as sent to
+   * another address, or unreachable the first time and connected the next; connected otherwise.
+   */
+  codeEnding: "connected" | "refused" | "unreachable" | "other-address" = "connected",
 ): boolean {
   const setup = (next: SetupState) => set({ ...get(), setup: next });
   const current = () => get().setup ?? initialSetupState;
@@ -492,10 +497,19 @@ export function setupCommand(
     case "setupConnectCode": {
       const host = "gateway.example";
       setup({ ...current(), code: { phase: "connecting", host, failure: null } });
+      const tries = (codeTries.get(set) ?? 0) + 1;
+      codeTries.set(set, tries);
+      const failure =
+        codeEnding === "refused"
+          ? "code-refused"
+          : codeEnding === "other-address"
+            ? "other-address"
+            : codeEnding === "unreachable" && tries === 1
+              ? "unreachable"
+              : null;
       after(900, () => {
         if (current().code?.phase !== "connecting") return;
-        if (codeEnding === "refused")
-          setup({ ...current(), code: { phase: "failed", host, failure: "code-refused" } });
+        if (failure) setup({ ...current(), code: { phase: "failed", host, failure } });
         else set({ ...connected(), setup: { ...current(), code: null } });
       });
       return true;

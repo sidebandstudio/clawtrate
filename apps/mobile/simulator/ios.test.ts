@@ -2656,6 +2656,85 @@ describe("the iOS app", () => {
     ).toEqual(INTERACTIVE);
   });
 
+  it("F-507: on iPhone, a setup code whose connection dropped before an answer goes again to the same address and waits for approval", async () => {
+    // The first frame that carries the code reaches the front, which drops the phone before the
+    // gateway's answer can come back. The same code sent again to the same address goes ahead.
+    let drops = 0;
+    const front = await protectedFront(Number(new URL(env.gateway).port), undefined, undefined, {
+      fromPhone: (frame) => {
+        const auth = (frame.params as { auth?: { bootstrapToken?: unknown } } | undefined)?.auth;
+        if (drops === 0 && typeof auth?.bootstrapToken === "string") drops += front.dropPhones();
+        return null;
+      },
+    });
+    onTestFinished(() => front.close());
+    const admin = await operator("Clawtrate setup code again check", ["operator.admin"]);
+    onTestFinished(() => admin.close());
+    const issued = await admin.request<{ setupCode: string; access: string }>(
+      "device.pair.setupCode",
+      { bootstrapProfile: "limited", publicUrl: front.url, includeQr: false },
+    );
+    expect(issued.access).toBe("limited");
+    if (typeof issued.setupCode !== "string" || !issued.setupCode)
+      throw new Error("The development gateway returned no setup code");
+    const before = new Set((await devices()).pending.map((entry) => entry.requestId));
+    const address = new URL(front.url).host;
+    const pasteAndReview = [
+      waitFor({ id: "setup-code-field" }),
+      { longPressOn: { id: "setup-code-field" } },
+      waitFor("Paste"),
+      tap("Paste"),
+      waitFor({ id: "review-setup-code", enabled: true }),
+      tap({ id: "review-setup-code" }),
+      waitFor({ id: "setup-code-address", text: lit(SETUP_CODE_WORDS.address(address)) }),
+      tap({ id: "connect-setup-code" }),
+    ];
+    // On iPhone Duo the hosted run stays folded; with a posture tool the open postures too.
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = async (name: string) => {
+      await shoot(`${name}${duo ? "-folded" : ""}`);
+      if (!canUnfold) return;
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await shoot(`${name}-${posture}`);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    };
+    launch({ fresh: true, devGateway: front.url });
+    await withSetupCode("code-again", issued.setupCode, async () => {
+      await steps("code-dropped", [
+        waitFor({ id: "paste-setup-code" }),
+        tap({ id: "paste-setup-code" }),
+        ...pasteAndReview,
+        waitFor(
+          { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
+          90_000,
+        ),
+        see({ id: "try-again", text: lit(CONNECT_WORDS.tryAgain) }),
+      ]);
+      expect(drops).toBe(1);
+      await pictures("setup-code-dropped");
+      await steps("code-again", [
+        tap({ id: "try-again" }),
+        ...pasteAndReview,
+        waitFor({ id: "pairing-device-code" }, 90_000),
+        see(lit(CONNECT_WORDS.waitingStep)),
+        notSee({ id: "connect-error-message" }),
+      ]);
+    });
+    expect(front.setupTraffic().bootstrapFrames).toBeGreaterThanOrEqual(2);
+    await pictures("setup-code-again-waiting");
+    const request = await until("the phone's setup-code pairing request", async () =>
+      (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
+    );
+    expect(request.scopes).toEqual(INTERACTIVE);
+    await openclaw(["devices", "approve", request.requestId!, "--json"]);
+    await steps("code-again-home", [waitFor({ id: "home" }, 120_000)]);
+  });
+
   it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Home and chats shows them in Settings, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async ({
     annotate,
   }) => {

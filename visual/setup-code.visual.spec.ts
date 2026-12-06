@@ -1,8 +1,10 @@
 // F-508: a pasted setup code on the desktop (docs/design/setup.md §13), on the fixture with a
 // plainly made-up code. In dark, at 1440 px and the phone: the field with each line the host can
 // give, a code marked for full access and one whose address has
-// a port included, the connect under way, and a code the gateway refused. Then what a person meets: Connect waits for a code the host can use, Back and Escape
-// return to the question, a refusal offers another code, Another computer offers no code, and what
+// a port included, the connect under way, nothing answering with Try again, a code this computer
+// sent to another address, and a code the gateway refused. Then what a person meets: Connect waits
+// for a code the host can use, Back and Escape return to the question, a refusal offers another
+// code, Try again sends the same code, Another computer offers no code, and what
 // was pasted is kept in no page storage. The pairing that waits for approval is the pairing
 // screen's own picture; the first screen with its link is `setup.visual.spec.ts`'s.
 import { test, type Page } from "@playwright/test";
@@ -61,6 +63,30 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await release(page);
     });
 
+    test("F-508: nothing answered, and the same code can be tried again", async ({ page }) => {
+      await pasteScreen(page, "unreachable");
+      await expect(page.getByTestId("setup-code-line")).toHaveText(LINES.ready!);
+      await page.getByRole("button", { name: "Connect" }).click();
+      await expect(page.getByTestId("setup-code-failure")).toHaveText(
+        "Nothing answered at gateway.example. You can try this code again.",
+      );
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`setup-code-unreachable-dark-${size.name}.png`);
+    });
+
+    test("F-508: a code this computer sent to another address", async ({ page }) => {
+      await pasteScreen(page, "other-address");
+      await expect(page.getByTestId("setup-code-line")).toHaveText(LINES.ready!);
+      await page.getByRole("button", { name: "Connect" }).click();
+      await expect(page.getByTestId("setup-code-failure")).toHaveText(
+        "You already tried this code at another address. Ask for a fresh one.",
+      );
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`setup-code-other-address-dark-${size.name}.png`);
+    });
+
     test("F-508: a code the gateway refused", async ({ page }) => {
       await pasteScreen(page, "refused");
       await expect(page.getByTestId("setup-code-line")).toHaveText(LINES.ready!);
@@ -114,6 +140,17 @@ test.describe("what a person meets", () => {
     expect(await sent(page)).toEqual(
       expect.arrayContaining(["setupReadCode", "setupConnectCode", "setupCancelCode"]),
     );
+  });
+
+  test("F-508: after nothing answered, Try again sends the same code and connects", async ({
+    page,
+  }) => {
+    await pasteScreen(page, "unreachable");
+    await expect(page.getByTestId("setup-code-line")).toHaveText(LINES.ready!);
+    await page.getByRole("button", { name: "Connect" }).click();
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByTestId("setup")).toHaveCount(0, { timeout: 10_000 });
+    expect((await sent(page)).filter((type) => type === "setupConnectCode")).toHaveLength(2);
   });
 
   test("F-508: Another computer offers no setup code", async ({ page }) => {

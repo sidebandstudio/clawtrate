@@ -178,6 +178,70 @@ describe("F-507 setup code entry", () => {
     expect(markInstalled).not.toHaveBeenCalled();
   });
 
+  it.each(["cancelled while it waits", "dropped before the gateway answered"])(
+    "a code whose first connection was %s goes again only to its address, and pairs once approved",
+    async (ending) => {
+      const gateway = new FakeGateway();
+      let approved = false;
+      gateway.connectReply = () => {
+        // The gateway took the code and filed the request, and its answer never arrived.
+        if (ending.startsWith("dropped") && gateway.connects.length === 1)
+          gateway.sockets.at(-1)!.close(1006, "lost");
+        return approved
+          ? { ok: true, payload: helloOk([...INTERACTIVE_SCOPES], "device-token") }
+          : {
+              ok: false,
+              error: {
+                code: "INVALID_REQUEST",
+                message: "Pairing required",
+                details: { code: "PAIRING_REQUIRED", requestId: "request-example" },
+              },
+            };
+      };
+      const client = new ClawtrateClient({
+        ...testHost(gateway),
+        secureCredentials: async () => true,
+      });
+      onTestFinished(() => client.stop());
+      const markInstalled = vi.fn();
+      const codes = createSetupCodes(client, gateway.createWebSocket, markInstalled);
+      const token = randomId();
+      const value = setupInput("limited", { bootstrapToken: token });
+      const redeem = (code = value) => {
+        const inspected = codes.inspect(code);
+        if ("problem" in inspected) throw new Error("Expected a code review");
+        return inspected.review.redeem();
+      };
+      const first = redeem();
+      if (ending.startsWith("cancelled")) {
+        await until(() => client.state.connection.status === "pairing");
+        await codes.cancel();
+        expect(await first).toBeUndefined();
+      } else {
+        expect(await first).toBe("unreachable");
+      }
+      // The same code made to lead elsewhere: refused here, with nothing sent.
+      const opened = gateway.sockets.length;
+      const elsewhere = setupInput("limited", {
+        bootstrapToken: token,
+        url: "wss://other.example",
+      });
+      expect(await redeem(elsewhere)).toBe("code-refused");
+      expect(gateway.sockets).toHaveLength(opened);
+      const second = redeem();
+      await until(() => client.state.connection.status === "pairing");
+      approved = true;
+      await client.retryNow();
+      expect(await second).toBe("paired");
+      expect(markInstalled).toHaveBeenCalledOnce();
+      const sent = gateway.connects.map(
+        (params) => (params as { auth?: { bootstrapToken?: string } }).auth?.bootstrapToken,
+      );
+      expect(sent.length).toBeGreaterThanOrEqual(3);
+      expect(sent.every((token) => token !== undefined && token === sent[0])).toBe(true);
+    },
+  );
+
   it("keeps a second review from sending the same code while pairing and after refusal", async () => {
     const gateway = new FakeGateway();
     let refused = false;
@@ -226,15 +290,15 @@ describe("F-507 setup code entry", () => {
     vi.setSystemTime(100);
     const removed = vi.spyOn(Map.prototype, "delete");
     try {
-      const claim = setupCodeClaims();
-      expect(await claim("digest", 200)).toBe(true);
-      expect(await claim("digest", 200)).toBe(false);
-      expect(await setupCodeClaims()("other-digest", 200)).toBe(true);
+      const { claim } = setupCodeClaims();
+      expect(await claim("digest", 200, null)).toBe(true);
+      expect(await claim("digest", 200, null)).toBe(false);
+      expect(await setupCodeClaims().claim("other-digest", 200, null)).toBe(true);
       await vi.advanceTimersByTimeAsync(99);
       expect(removed).not.toHaveBeenCalledWith("digest");
       await vi.advanceTimersByTimeAsync(1);
       expect(removed).toHaveBeenCalledWith("digest");
-      expect(await claim("digest", 300)).toBe(true);
+      expect(await claim("digest", 300, null)).toBe(true);
     } finally {
       removed.mockRestore();
       vi.useRealTimers();

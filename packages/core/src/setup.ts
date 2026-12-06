@@ -390,6 +390,8 @@ export type SetupCodeFailure =
   | "code-refused"
   /** This code was already used for an attempt in this run of the app. */
   | "used-here"
+  /** This code was sent from this run to another address, and goes to no other until it expires. */
+  | "other-address"
   | "expired"
   | "unreachable"
   | "pairing-ended"

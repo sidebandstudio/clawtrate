@@ -87,10 +87,12 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
       return "This code didn't work. Ask for a fresh one.";
     case "used-here":
       return "This code was already used here. Ask for a fresh one.";
+    case "other-address":
+      return "You already tried this code at another address. Ask for a fresh one.";
     case "expired":
       return "This code has expired. Make a new one on the gateway's computer.";
     case "unreachable":
-      return `Nothing answered at ${host}.`;
+      return `Nothing answered at ${host}. You can try this code again.`;
     case "pairing-ended":
       return "This request is no longer pending.";
     case "too-old":
@@ -100,10 +102,26 @@ export function failureLine(failure: SetupCodeFailure, host: string): string {
   }
 }
 
-/** The field: Back, the title, the code, the line, and Connect. */
-export function PasteCode({ onBack }: { onBack: () => void }) {
+/**
+ * A failure the same code can recover from: the gateway refused nothing, and a retry dials the
+ * same address (§13).
+ */
+export const retryable = (failure: SetupCodeFailure | null) => failure === "unreachable";
+
+/**
+ * The field: Back, the title, the code, the line, and Connect. Its text is kept by the setup
+ * screen, so Try again after a failure can send the same code.
+ */
+export function PasteCode({
+  onBack,
+  text,
+  setText,
+}: {
+  onBack: () => void;
+  text: string;
+  setText: (text: string) => void;
+}) {
   const bridge = useBridge();
-  const [text, setText] = useState("");
   const [reading, setReading] = useState<CodeReading | null>(null);
   const [problem, setProblem] = useState(false);
   // Only the newest read's answer is shown.
@@ -196,16 +214,54 @@ export function PasteCode({ onBack }: { onBack: () => void }) {
   );
 }
 
+/**
+ * Try again with the code the field held: read and connected as Connect does, the failure left in
+ * view until the connect starts. A read that can't connect returns to the field with the code, to
+ * say why. One retry runs at a time: a second press while one is under way does nothing, and a
+ * connect answered `busy` belongs to another attempt, which is left running.
+ */
+export async function retryCode(
+  bridge: ReturnType<typeof useBridge>,
+  text: string,
+  running: { current: boolean },
+) {
+  if (running.current) return;
+  running.current = true;
+  try {
+    const read = await bridge
+      .invoke({ type: "setupReadCode", text: text.trim() })
+      .catch(() => ({ kind: "failed" }) as const);
+    // Only these say nothing was done and nothing holds the code; `busy` is another attempt.
+    const answer =
+      read.kind === "ready"
+        ? await bridge.invoke({ type: "setupConnectCode", readId: read.readId }).then(
+            (answer) => answer?.kind,
+            () => "failed" as const,
+          )
+        : "failed";
+    if (answer === "no-code" || answer === "failed")
+      await bridge.invoke({ type: "setupCancelCode" }).catch(() => {});
+  } finally {
+    running.current = false;
+  }
+}
+
 /** A connect with the code under way, or how it ended without a pairing. */
 export function CodeProgress({
   code,
+  text,
   onBack,
   onAnother,
 }: {
   code: SetupCodeUse;
+  /** The field's text, for Try again. */
+  text: string;
   onBack: () => void;
   onAnother: () => void;
 }) {
+  const bridge = useBridge();
+  const retrying = useRef(false);
+  const again = retryable(code.failure) && text.trim() !== "";
   return (
     <>
       <Top onBack={onBack} />
@@ -218,10 +274,21 @@ export function CodeProgress({
             {failureLine(code.failure, code.host)}
           </p>
           <div className="s-actions">
+            {again && (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="lg"
+                onClick={() => void retryCode(bridge, text, retrying)}
+              >
+                Try again
+              </button>
+            )}
             <button
               type="button"
               className="button"
-              data-variant="primary"
+              data-variant={again ? undefined : "primary"}
               data-size="lg"
               onClick={onAnother}
             >
