@@ -140,5 +140,5 @@
         - button "About what it costs"
       - button "Message Otto"
       - button "Undo"
-  - status: Otto is set to run through Claude Code on the computer that runs your gateway.
+  - status: Pointing Otto at Claude Code…
 - status

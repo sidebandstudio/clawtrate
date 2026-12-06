@@ -116,7 +116,9 @@
     - paragraph: Runs Claude Code on the Mac that runs your gateway.
     - status:
       - paragraph: Claude Code wasn't found on this Mac.
-      - paragraph: Set up installs it from Anthropic, to use your Claude plan.
+      - paragraph:
+        - text: Set up installs it from Anthropic, to use your Claude plan.
+        - button "About Claude Code wasn't found on this Mac."
     - button "Set up"
   - status
 - status

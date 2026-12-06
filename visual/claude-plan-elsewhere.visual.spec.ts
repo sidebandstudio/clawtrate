@@ -130,7 +130,7 @@ for (const size of [WIDE, PHONE])
       await sheet(page).getByTestId("create").focus();
       await page.keyboard.press("Enter");
       await afterUse(done(page), "Juniper");
-      await expect(done(page).getByRole("button").first()).toBeFocused();
+      await expect(done(page).locator(".b-actions button").first()).toBeFocused();
       await claimsNothing(sheet(page));
       // The sheet ends 20 px under its card, as the step before does: no empty foot.
       await expect(sheet(page).locator(".b-foot")).toHaveCount(0);
@@ -217,7 +217,7 @@ for (const size of [WIDE, PHONE])
       // After Use the card after it takes the first card's place, with focus on its first control,
       // and is said once: by its own status line, not again by the page.
       await afterUse(done(page), "Juniper");
-      await expect(done(page).getByRole("button").first()).toBeFocused();
+      await expect(done(page).locator(".b-actions button").first()).toBeFocused();
       await expect(page.getByText(W.elsewhere.setToRun("Juniper"), { exact: true })).toHaveCount(1);
       await expect(plan(page).getByTestId("claude-plan-status")).toHaveCount(0);
       await expect(plan(page)).not.toContainText(W.elsewhere.card);
@@ -247,6 +247,7 @@ test.describe("the Claude plan where the app can't prove the gateway is here, ea
     await settings(page).getByRole("button", { name: "Accounts", exact: true }).click();
     await settings(page).getByTestId("existing-sign-in").click();
     await expect(plan(page)).toHaveText(W.checking);
+    await expect(plan(page)).not.toContainText(/Mac|plan|check/);
     await page.evaluate(() => (window as unknown as Hooks).clawtrateFixture.answerClaudeCheck());
     await expect(plan(page)).toContainText(W.elsewhere.card);
   });

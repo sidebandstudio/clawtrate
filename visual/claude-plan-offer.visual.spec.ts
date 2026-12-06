@@ -947,11 +947,14 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(offer(page)).not.toHaveAttribute("data-placed", "first");
   });
 
-  test("F-644: after Use on a bot's Connect page, focus is on the result", async ({ page }) => {
+  test("F-644: after Use on a bot's Connect page, focus is on the result's first action", async ({
+    page,
+  }) => {
     await PLACES[2]!.open(page, "plan");
     await offer(page).getByRole("button", { name: W.useFound, exact: true }).focus();
     await page.keyboard.press("Enter");
     await expect(done(page).getByRole("status")).toHaveText(W.setToRun("Otto", "max"));
-    await expect(offer(page)).toBeFocused();
+    // Checked here, the pane's card has no Message (the conversation is beside it): Undo.
+    await expect(done(page).getByRole("button", { name: W.undo })).toBeFocused();
   });
 });

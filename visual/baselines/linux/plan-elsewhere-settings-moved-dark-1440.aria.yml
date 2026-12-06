@@ -15,13 +15,13 @@
     - button "Back to accounts"
     - heading "Your Claude plan" [level=3]
     - paragraph: Runs Claude Code on the computer that runs your gateway.
-    - status: Otto is set to run through Claude Code on the computer that runs your gateway.
+    - status: Juniper is set to run through Claude Code on the computer that runs your gateway.
     - paragraph:
       - text: It uses whatever Claude Code is signed in with there.
       - button "About what it costs"
-    - button "Message Otto"
+    - button "Message Juniper"
     - button "Undo"
-  - status: Otto is set to run through Claude Code on the computer that runs your gateway.
+  - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'

@@ -307,7 +307,7 @@ export function NotFoundNote({
   const offered = state?.phase === "none" && state.available;
   const title = installing ? W.installing : unfinished ? W.setUpUnfinished : W.offerNotFound;
   // One grey sentence on every face (rule 20), and its "i": the plan's limits, beside what to do
-  // where the grey line is the cause.
+  // where the grey line is the cause. Installing has nothing to press, so no "i".
   const tip = <InfoTip id={tipId} about={title} />;
   return (
     <Note icon={false} testId="claude-plan-status">
@@ -317,9 +317,8 @@ export function NotFoundNote({
             <p className="b-plan-wait" data-waiting="" tabIndex={-1} data-plan-focus="">
               {W.installing}
             </p>
-            <p className="b-hint">
-              {W.installingHint} {tip}
-            </p>
+            {/* Nothing to press while it installs (rule 10): no "i" either. */}
+            <p className="b-hint">{W.installingHint}</p>
           </>
         ) : unfinished ? (
           <>
@@ -541,7 +540,10 @@ export function MovedNote({
    * checked here and the gateway is still proven on this Mac; Undo only with an answer to carry.
    */
   shown: ClaudeCodeShown | null;
-  /** It follows a press on this card: focus goes to its first control once it is drawn. */
+  /**
+   * It follows a press on this card: focus goes to its first action once it is drawn (Message, or
+   * Undo), not to the "i", which opens its card when it takes focus.
+   */
   takeFocus?: boolean;
   /** What an Undo answered while the host still lists the move (not put back): said above Undo. */
   said: string | null;
@@ -559,7 +561,7 @@ export function MovedNote({
     if (!takeFocus) return;
     status.current
       ?.closest('[data-testid="claude-plan-done"]')
-      ?.querySelector<HTMLElement>("button")
+      ?.querySelector<HTMLElement>(".b-actions button")
       ?.focus();
   }, [takeFocus]);
   return (
