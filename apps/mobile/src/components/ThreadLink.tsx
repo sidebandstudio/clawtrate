@@ -1,11 +1,12 @@
-import { THREAD_LINK_WORDS, threadChip, type ThreadLink } from "@clawtrate/core";
+import { THREAD_LINK_WORDS, UNTITLED_THREAD, threadChip, type ThreadLink } from "@clawtrate/core";
 import { Fragment, useContext, type ReactNode } from "react";
 import { Pressable, useWindowDimensions, View, type ViewProps, type ViewStyle } from "react-native";
 import type { Inline } from "../markdown.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import { Avatar } from "./Avatar.tsx";
+import { CloseIcon } from "./icons.tsx";
 import { lineHeight, Txt } from "./ui.tsx";
 
 type Spoken = Pick<ViewProps, "accessibilityActions" | "onAccessibilityAction">;
@@ -15,22 +16,25 @@ function ThreadLinkChip({
   title,
   mine,
   spoken,
+  onRemove,
 }: {
   link: ThreadLink;
   title: string;
   mine: boolean;
   spoken?: Spoken | null;
+  onRemove?: () => void;
 }) {
-  const links = useContext(ThreadLinksContext)!;
+  const links = useContext(ThreadLinksContext);
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale } = useWindowDimensions();
-  const chip = threadChip(link, title, links.gatewayId, links.tasks);
-  const bot = chip.state === "open" ? links.bots.find((each) => each.id === chip.botId) : undefined;
-  const why = chip.state === "open" ? null : THREAD_LINK_WORDS[chip.state];
-  const stack = why !== null && stacked(fontScale);
+  const chip = threadChip(link, title, links?.gatewayId ?? null, links?.tasks ?? []);
+  const bot =
+    chip.state === "open" ? links?.bots.find((each) => each.id === chip.botId) : undefined;
+  const why = chip.state === "open" ? null : THREAD_LINK_WORDS[onRemove ? "gone" : chip.state];
+  const stack = !onRemove && why !== null && stacked(fontScale);
   const color = mine ? "bubble-user-text" : "text";
-  const label = redact(chip.title);
+  const label = onRemove && why ? why : redact(chip.title);
   const style: ViewStyle = {
     maxWidth: "100%",
     flexDirection: stack ? "column" : "row",
@@ -39,23 +43,23 @@ function ThreadLinkChip({
     // Round one line's ends even when the status needs several lines at accessibility sizes.
     borderRadius: stack ? (lineHeight(S["text-sm"]) * fontScale) / 2 : 999,
     paddingLeft: bot ? 5 : 9,
-    paddingRight: 9,
-    paddingVertical: 2,
+    paddingRight: onRemove ? 0 : 9,
+    paddingVertical: onRemove ? 0 : 2,
     backgroundColor: mine ? `${c["bubble-user-text"]}29` : c["bg-selected"],
   };
   const content = (
     <>
       {bot && <Avatar bot={bot} size={14} animate={false} creatureOnly />}
       <Txt
-        color={color}
+        color={onRemove && why ? "text-muted" : color}
         size={S["text-sm"]}
         weight="medium"
-        numberOfLines={1}
+        numberOfLines={onRemove && why ? undefined : 1}
         style={{ flexShrink: 1 }}
       >
         {label}
       </Txt>
-      {why && (
+      {why && !onRemove && (
         <Txt
           color={mine ? color : "text-muted"}
           size={S["text-sm"]}
@@ -66,6 +70,32 @@ function ThreadLinkChip({
       )}
     </>
   );
+  if (onRemove)
+    return (
+      <View testID="composer-task-chip" style={style}>
+        <View
+          accessibilityElementsHidden
+          style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}
+        >
+          {content}
+        </View>
+        <Pressable
+          testID="composer-task-remove"
+          accessibilityRole="button"
+          accessibilityLabel={`Remove task, ${label}`}
+          onPress={() => onRemove()}
+          style={({ pressed }) => ({
+            width: TOUCH.taskRow,
+            minHeight: TOUCH.taskRow,
+            alignItems: "center",
+            justifyContent: "center",
+            opacity: pressed ? 0.7 : 1,
+          })}
+        >
+          <CloseIcon color={c["text-muted"]} size={14} />
+        </Pressable>
+      </View>
+    );
   if (why)
     return (
       <View
@@ -86,11 +116,31 @@ function ThreadLinkChip({
       accessibilityLabel={label}
       testID="thread-link-open"
       hitSlop={8}
-      onPress={() => links.open(link)}
+      onPress={() => links?.open(link)}
       style={({ pressed }) => [style, pressed && { opacity: 0.8 }]}
     >
       {content}
     </Pressable>
+  );
+}
+
+/** The message pill in the draft, with its remove button as the only action. */
+export function DraftTaskChip({
+  taskKey,
+  gateway,
+  onRemove,
+}: {
+  taskKey: string;
+  gateway: string | null;
+  onRemove: () => void;
+}) {
+  return (
+    <ThreadLinkChip
+      link={{ gateway: gateway ?? "", key: taskKey }}
+      title={UNTITLED_THREAD}
+      mine={false}
+      onRemove={onRemove}
+    />
   );
 }
 

@@ -528,13 +528,19 @@ function Row({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const bot = row.botId === null ? undefined : state.bots.find((each) => each.id === row.botId);
+  const taskTitle = row.kind === "task" || row.kind === "message";
+  const time = row.time ? (
+    <Txt size={S["text-xs"]} color="text-faint">
+      {` · ${row.time}`}
+    </Txt>
+  ) : null;
   const first =
     row.mark === null ? (
       row.first
     ) : (
       <>
         {row.first.slice(0, row.mark[0])}
-        <Txt size={TOUCH.bodyText} weight="medium" color="text">
+        <Txt size={TOUCH.bodyText} weight={taskTitle ? "strong" : "medium"} color="text">
           {row.first.slice(row.mark[0], row.mark[1])}
         </Txt>
         {row.first.slice(row.mark[1])}
@@ -576,11 +582,17 @@ function Row({
       <View style={{ flex: 1, gap: 2 }}>
         <Txt
           size={row.kind === "action" ? S["text-base"] : TOUCH.bodyText}
-          weight={row.kind === "action" ? "medium" : "regular"}
+          weight={taskTitle ? "strong" : row.kind === "action" ? "medium" : "regular"}
           color={row.mark === null ? "text" : "text-muted"}
           numberOfLines={stack ? undefined : 1}
         >
           {first}
+          {row.sender !== undefined && (
+            <Txt size={TOUCH.bodyText} color="text-muted">
+              {` · ${row.sender}`}
+            </Txt>
+          )}
+          {row.kind === "message" && time}
         </Txt>
         {row.address !== null && (
           <Txt
@@ -599,6 +611,7 @@ function Row({
             numberOfLines={stack ? undefined : row.kind === "message" ? 2 : 1}
           >
             {row.second}
+            {row.kind === "task" && time}
           </Txt>
         )}
         {row.note && (

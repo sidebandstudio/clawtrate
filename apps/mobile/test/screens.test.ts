@@ -502,7 +502,6 @@ describe("the iPhone app's screens", () => {
     const row = homeModel(state({ bots: [otto], tasksByBot: { otto: [waiting] } }), {}, NOW)
       .rows[0]!;
     expect(`${row.preview} ${row.spoken}`).not.toMatch(/for you|approve a command|needs you/i);
-    expect(row.waiting).toBe(false);
     expect(taskRows([waiting], {}, NOW)[0]!.spoken).not.toMatch(/needs you/i);
   });
 

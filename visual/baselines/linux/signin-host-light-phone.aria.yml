@@ -68,17 +68,21 @@
   - textbox "Message Otto"
   - button "Send" [disabled]
   - status
-- dialog "Sign in to Sign in with ChatGPT":
+- dialog "Sign in to OpenAI":
   - banner:
     - button "Back to sign-in methods"
-    - heading "Sign in to Sign in with ChatGPT" [level=2]
+    - heading "Sign in to OpenAI" [level=2]
     - button "Close"
+  - text: OpenAI Finishes in a browser on the gateway's machine
   - paragraph: "This sign-in finishes on the gateway's machine: OpenAI sends your browser back to an address there. The gateway says:"
   - paragraph: "On a computer that isn't the gateway, forward its port first: ssh -N -L 8080:127.0.0.1:8080 gateway-host. Then open the sign-in page in that computer's browser."
-  - link "Open OpenAI's page":
-    - /url: https://sign-in.example/authorize?state=host
+  - list:
+    - listitem:
+      - paragraph: Open OpenAI's sign-in page
+      - link "Open browser":
+        - /url: https://sign-in.example/authorize?state=host
+      - button "Copy the sign-in link"
+      - button "Cancel"
   - status: Waiting for OpenAI to send your browser back to the gateway…
-  - contentinfo:
-    - button "Cancel"
   - status
 - status

@@ -29,7 +29,6 @@ import {
   taskState,
   taskTime,
   TASK_WORDS,
-  waitingWords,
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
@@ -43,8 +42,6 @@ export type BotRow = {
   primary: boolean;
   time: string;
   preview: string;
-  /** The preview says what the bot waits for, in the warning colour. */
-  waiting: boolean;
   unread: boolean;
   state: RunState | null;
   /** The row's accessible name, as the rail's: "Otto, working, 4 tasks, unread". */
@@ -131,7 +128,6 @@ export function botRow(
         : unknown
           ? TASK_WORDS.loading
           : botPreview(tasks, summary, state.discovery.status === "loading"),
-    waiting: waitingWords(tasks) !== null,
     unread: summary.unread,
     state: summary.state,
     spoken: unknown
