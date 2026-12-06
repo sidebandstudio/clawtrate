@@ -4,6 +4,7 @@
 
 import {
   STARTER_BOTS,
+  type BotCreationState,
   type ClawtrateBridge,
   type GatewayStamp,
   type StarterBot,
@@ -102,6 +103,46 @@ export async function makeStarter(
     .send({ type: "dismissBotCreation", ...(row.at === "failed" ? { failedOnly: true } : {}) })
     .catch(() => {});
   return row;
+}
+
+/**
+ * The rows, with a failed starter the core holds as made but unfinished given its Finish: a
+ * create cut off after the bot was made rejects, and its record (`creation`) lands after.
+ */
+export function withHeldPartial(
+  rows: Partial<Record<StarterBotId, StarterRow>>,
+  creation: BotCreationState | null,
+): Partial<Record<StarterBotId, StarterRow>> {
+  if (creation?.status !== "partial" || !creation.botId) return rows;
+  const starter = STARTER_BOTS.find((each) => each.name === creation.name);
+  if (!starter || rows[starter.id]?.at !== "failed") return rows;
+  return { ...rows, [starter.id]: { at: "unfinished", botId: creation.botId } };
+}
+
+/**
+ * Try one starter again: Finish one left unfinished, else make it. Its result is reported whatever
+ * became of the sheet's gateway meanwhile, so an unfinished one keeps its id.
+ */
+export async function tryStarterAgain(
+  id: StarterBotId,
+  before: StarterRow | undefined,
+  {
+    make,
+    finish,
+    report,
+  }: {
+    make: (starter: StarterBot) => Promise<StarterRow>;
+    finish: (botId: string) => Promise<StarterRow>;
+    report: (id: StarterBotId, row: StarterRow) => void;
+  },
+): Promise<void> {
+  report(id, { at: "creating" });
+  report(
+    id,
+    before?.at === "unfinished"
+      ? await finish(before.botId)
+      : await make(STARTER_BOTS.find((each) => each.id === id)!),
+  );
 }
 
 /** The rows, with each ticked starter a sequence cut short left unsettled given to try again. */

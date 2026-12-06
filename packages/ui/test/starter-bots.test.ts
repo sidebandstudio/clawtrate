@@ -4,6 +4,7 @@
 // none is sent a first message.
 import {
   STARTER_BOTS,
+  type BotCreationState,
   type BridgeCommand,
   type ClawtrateBridge,
   type StarterBot,
@@ -21,6 +22,8 @@ import {
   settleCutShort,
   StarterGroup,
   startersOffered,
+  tryStarterAgain,
+  withHeldPartial,
   STARTERS_HEADING,
   withStarter,
   type StarterRow,
@@ -292,5 +295,53 @@ describe("F-676: starter bots at first setup", () => {
       sol: { at: "unfinished", botId: "sol" },
       keeper: { at: "failed", reason: NOT_CONFIRMED },
     });
+  });
+
+  it("F-676: Try again keeps an unfinished answer that comes back after the connection changed", async () => {
+    const { bridge } = bridgeFor([], ["Sol"]);
+    const rows: Partial<Record<StarterBotId, StarterRow>> = {};
+    const report = (id: StarterBotId, row: StarterRow) => {
+      rows[id] = row;
+    };
+    const sol = { at: "failed", reason: NOT_CONFIRMED } as const;
+    await tryStarterAgain("sol", sol, {
+      make: (starter) => makeStarter(bridge, starter, use, "data:image/png;base64,AA=="),
+      finish: (botId) => finishStarter(bridge, botId, use.stamp),
+      report,
+    });
+    expect(rows.sol).toEqual({ at: "unfinished", botId: "sol" });
+    // Its next try finishes it by that id rather than making it again.
+    await tryStarterAgain("sol", rows.sol, {
+      make: async () => ({ at: "failed", reason: "made again" }),
+      finish: (botId) => finishStarter(bridge, botId, use.stamp),
+      report,
+    });
+    expect(rows.sol).toEqual({ at: "added" });
+  });
+
+  it("F-676: a failed starter the core holds as made but unfinished is given its Finish", () => {
+    const held: BotCreationState = {
+      name: "Sol",
+      status: "partial",
+      slow: false,
+      botId: "sol",
+      error: null,
+      missing: ["identity"],
+      uncertain: false,
+    };
+    const rows: Partial<Record<StarterBotId, StarterRow>> = {
+      sol: { at: "failed", reason: "The connection to the gateway was lost." },
+      keeper: {
+        at: "failed",
+        reason: "Sol exists already: finish it rather than create it again.",
+      },
+    };
+    expect(withHeldPartial(rows, held)).toEqual({
+      ...rows,
+      sol: { at: "unfinished", botId: "sol" },
+    });
+    expect(withHeldPartial(rows, { ...held, status: "failed" })).toBe(rows);
+    expect(withHeldPartial(rows, { ...held, name: "Juniper" })).toBe(rows);
+    expect(withHeldPartial({ sol: { at: "added" } }, held)).toEqual({ sol: { at: "added" } });
   });
 });

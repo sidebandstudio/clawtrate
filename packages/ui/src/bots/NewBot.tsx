@@ -53,6 +53,8 @@ import {
   settleCutShort,
   StarterGroup,
   startersOffered,
+  tryStarterAgain,
+  withHeldPartial,
   type StarterRow,
   type StarterUse,
   withStarter,
@@ -849,6 +851,7 @@ export function NewBot({
     if (!avatar) return { at: "failed", reason: PICTURE_NOT_DRAWN };
     return makeStarter(bridge, starter, use, avatar);
   };
+  const heldRows = withHeldPartial(starterRows, creation);
   const setRow = (id: StarterBotId, row: StarterRow) => {
     rows$.current = { ...rows$.current, [id]: row };
     setStarterRows(rows$.current);
@@ -866,18 +869,18 @@ export function NewBot({
   };
   const retryStarter = async (id: StarterBotId) => {
     if (!madeFirst || pending.current || !stands()) return;
+    const use = starterUse.current;
+    if (!use) return;
     pending.current = true;
     setStartersBusy(true);
-    const before = rows$.current[id];
+    const before = heldRows[id];
     try {
-      const use = starterUse.current;
-      setRow(id, { at: "creating" });
-      const row =
-        before?.at === "unfinished" && use
-          ? await finishStarter(bridge, before.botId, use.stamp)
-          : await makeOne(STARTER_BOTS.find((each) => each.id === id)!);
+      await tryStarterAgain(id, before, {
+        make: makeOne,
+        finish: (botId) => finishStarter(bridge, botId, use.stamp),
+        report: setRow,
+      });
       if (!stands()) return;
-      setRow(id, row);
       endStarters(
         madeFirst.botId,
         ticked.every((each) => rows$.current[each]?.at === "added"),
@@ -886,7 +889,7 @@ export function NewBot({
       pending.current = false;
       if (open.current) {
         setStartersBusy(false);
-        // Cut short by the connection: an unfinished starter can still be finished.
+        // A try that threw before its answer: an unfinished starter can still be finished.
         if (rows$.current[id]?.at === "creating")
           setRow(
             id,
@@ -1149,7 +1152,7 @@ export function NewBot({
         </p>
         <StarterGroup
           ticked={ticked}
-          rows={starterRows}
+          rows={heldRows}
           disabled
           onTick={() => {}}
           onRetry={(id) => void retryStarter(id)}
