@@ -682,6 +682,135 @@ describe("a bot's account: bound, locked, and the gateway choosing", () => {
     client.stop();
   });
 
+  it("F-042: a model removal saved but not applied keeps the bot's own model until the gateway applies it", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let applied = `r${fake.revision}`;
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as Record<string, unknown>),
+      appliedConfigHash: applied,
+    });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    delete entries.otto!.model;
+    fake.revision += 1;
+    const own = { primary: "acme/dev-1@acme:work", account: "acme:work", mode: "account" };
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject(own);
+    // A bot already on the default model in the applied revision keeps showing default-model.
+    expect(binding(accounts(), "main")).toMatchObject({ primary: null, mode: "default-model" });
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto")).toMatchObject(own);
+    applied = `r${fake.revision}`;
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject({ primary: null, mode: "default-model" });
+    client.stop();
+  });
+
+  it("F-042: an unapplied save after a removal applied says waiting, not the removed model", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    let applied = `r${fake.revision}`;
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as Record<string, unknown>),
+      appliedConfigHash: applied,
+    });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    // Removal r2 applies, then an unrelated r3 is saved but unapplied before the next read.
+    delete entries.otto!.model;
+    fake.revision += 1;
+    applied = `r${fake.revision}`;
+    fake.revision += 1;
+    const waiting = {
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+      fallbacks: null,
+      mode: "waiting",
+    };
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject(waiting);
+    expect(accountWord(binding(accounts(), "otto"))).toBe("waiting");
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto")).toMatchObject(waiting);
+    applied = `r${fake.revision}`;
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject({ primary: null, mode: "default-model" });
+    client.stop();
+  });
+
+  it("F-042: the first read after connecting with an unapplied removal says waiting, never the default model", async () => {
+    const fake = new AccountsGateway();
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    delete entries.otto!.model;
+    fake.revision = 2;
+    let applied = "r1";
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as Record<string, unknown>),
+      appliedConfigHash: applied,
+    });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const waiting = {
+      primary: null,
+      provider: null,
+      model: null,
+      account: null,
+      fallbacks: null,
+      mode: "waiting",
+    };
+    expect(binding(accounts(), "otto")).toMatchObject(waiting);
+    expect(accountWord(binding(accounts(), "otto"))).toBe("waiting");
+    await client.checkLock("otto");
+    expect(binding(accounts(), "otto")).toMatchObject(waiting);
+    applied = `r${fake.revision}`;
+    await client.refreshAccounts();
+    expect(binding(accounts(), "otto")).toMatchObject({ primary: null, mode: "default-model" });
+    client.stop();
+  });
+
+  it("F-042: a retained binding past the 64-provider cap keeps its account during an unapplied removal", async () => {
+    const fake = new AccountsGateway();
+    const status = fake.status.bind(fake);
+    const fillers = Array.from({ length: 69 }, (_, i) => ({
+      provider: `filler${i}`,
+      profiles: [{ profileId: `filler${i}:a`, type: "api_key", source: "inherited" }],
+    }));
+    fake.status = (agentId) => {
+      const answer = status(agentId) as { providers: Array<{ provider: string }> };
+      const acme = answer.providers.filter((each) => each.provider === "acme");
+      return { ...answer, providers: [...fillers, ...acme] };
+    };
+    let applied = `r${fake.revision}`;
+    const getConfig = fake.gateway.handlers["config.get"]!;
+    fake.gateway.handlers["config.get"] = async (params) => ({
+      ...((await getConfig(params)) as Record<string, unknown>),
+      appliedConfigHash: applied,
+    });
+    const { client, accounts } = await accountsClient({ gateway: fake });
+    const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
+      .entries;
+    delete entries.pip!.model;
+    fake.revision += 1;
+    await client.refreshAccounts();
+    for (const read of ["refresh", "checkLock"]) {
+      const pip = binding(accounts(), "pip");
+      expect({ read, missing: pip.accountMissing, word: accountWord(pip) }).toEqual({
+        read,
+        missing: false,
+        word: "bound",
+      });
+      await client.checkLock("pip");
+    }
+    applied = `r${fake.revision}`;
+    await client.refreshAccounts();
+    expect(binding(accounts(), "pip")).toMatchObject({ primary: null, mode: "default-model" });
+    client.stop();
+  });
+
   it("is locked only for a stored one-account order naming the bound account, however it arose", async () => {
     const fake = new AccountsGateway();
     fake.orders.otto = { acme: ["acme:work"] };

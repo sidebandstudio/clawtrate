@@ -9,30 +9,30 @@ The one list every screen is built and checked against, on the desktop and the i
 3. Only the system's clock and connection mark are kept clear of. A row at their height wraps sooner. The screen never shifts to one side.
 4. Decoration runs edge to edge.
 5. No pane is left blank. A pane with nothing to show says what will appear there, centred in the pane.
-6. Inside a card everything is left-aligned. Centred text belongs only to a screen or pane that is centred as a whole.
-7. A name never gives way. In a row, a bot's or a task's name keeps its letters; the tag shrinks or drops first, then the time.
+6. Inside a card text is left-aligned. A row's value or state sits at its right end on one line; a value that wraps goes under its name, left-aligned. Centred text belongs only to a screen or pane that is centred as a whole.
+7. A bot's name never gives way. In a row the tag shrinks and then drops, and then the time, before the name loses a letter. A task's name is cut at its end only when its row is full; its time stays.
 
 ## Buttons
 
-8. A button looks like a button at rest. Its fill shows against the surface it sits on. A button with no fill is allowed in three places: beside a filled or grey button in the same row; in a bar of controls; and on a screen centred as a whole, as a lesser choice under its main buttons. On a card it never stands alone, and never sits under or beside a sentence of its own colour.
+8. A button looks like a button at rest. Its fill shows against the surface it sits on. A button with no fill is allowed in four places: beside a filled or grey button in the same row; in a bar of controls; on a screen centred as a whole, as a lesser choice under its main buttons; and as a small icon beside the value it acts on, such as copy. On a card it never stands alone, and never sits under or beside a sentence of its own colour.
 9. One filled button on a card or a screen: the one thing it asks for. The others are grey pills. A link stays a link.
-10. A row that opens a page ends in a chevron. An action is a word on a button.
+10. A row of settings or of a picker that opens a page ends in a chevron. A tile, and a row in a list of things (bots, tasks, files, results), do not. An action is a word on a button. Words that unfold more in place carry a small chevron that turns, and no fill.
 11. A button's wrapped label is centred.
 
 ## Cards and rows
 
-12. A page of settings is cards. A row is a name, at most one grey line, and its state at the right as a dot and words.
-13. A state that is not a fault is not drawn as a warning: no amber, no triangle.
+12. A page of settings is cards, and so are its sub-pages. A row is a name, at most one grey line, and its value or state at the right. A state that can be well or unwell (connected, signed in, running) is a dot and words. A plain value is words. A switch is its own state. A state that needs a sentence is the row's grey line.
+13. Amber means something needs you: a question, an approval, a sign-in that has run out. A triangle means something went wrong or cannot be undone. A state that is merely so takes neither.
 14. A card with one row that carries the card's name has no label above it.
 
 ## Words
 
-15. The state first, then what to do.
+15. The state first, then what to do. A confirmation is titled by what it asks.
 16. A line never repeats its title.
 17. The app says only what it can know.
-18. No inside words on the first level: no ids, no raw model names, none of the gateway's own labels. They live one level down.
+18. No inside words on the first level: no ids, no model paths, none of the gateway's own labels. They live one level down. A model goes by its short name.
 19. One name for one thing, everywhere it appears.
-20. A card carries one grey line. A longer explanation sits behind an "i".
+20. A card carries one grey sentence, which may wrap on a narrow screen. A second sentence of explanation sits behind an "i".
 
 ## Motion
 

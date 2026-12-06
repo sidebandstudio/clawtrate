@@ -544,6 +544,17 @@ export type TranscriptItem = {
    * cleaned and bounded (`eventText`). Present and true only then.
    */
   gatewayEvent?: true;
+  /**
+   * A system item for the gateway's notice that a task the bot watches changed
+   * (`session-notices.ts`): its event text is the notice. Never a task's preview, and never what
+   * makes it unread. Present and true only then.
+   */
+  sessionNotice?: true;
+  /**
+   * On an item with `sessionNotice`: the latest time of any row stored before it, every row of a
+   * merged turn included. Absent when an earlier row had none.
+   */
+  sessionNoticeAfter?: number;
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
 };

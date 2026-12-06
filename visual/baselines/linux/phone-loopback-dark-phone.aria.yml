@@ -18,11 +18,9 @@
       - heading "Connect a phone" [level=2]
       - status:
         - paragraph: This gateway listens only on its own computer, so a phone can't reach it. No code was made.
-        - paragraph: "To reach it from a phone, turn on Tailscale Serve for OpenClaw on the gateway's computer, then make a code again:"
-        - code: openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
-        - button "Copy command"
-        - status
-        - paragraph: Add --profile <name> after openclaw if the gateway doesn't use the default profile.
+        - paragraph:
+          - text: To reach it from a phone, turn on Tailscale Serve for OpenClaw, then make a code again.
+          - button "About Tailscale Serve"
       - button "Close"
     - heading "Connected services" [level=4]
     - button "T3 Code Not connected": T3 Code Your bots can send work to your T3 Code threads. Not connected

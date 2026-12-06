@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  macOSSetsUp,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
@@ -74,6 +75,19 @@ import {
   ClaudeCodeMoves,
   isClaudeCodeCommand,
 } from "./claude-code-commands.ts";
+import {
+  lookThenClean,
+  answerClaudeCodeSetUp,
+  ClaudeCodeSetUps,
+  isClaudeCodeSetUpCommand,
+} from "./claude-code-set-up.ts";
+import {
+  claudeCodeInstaller,
+  fetchInstaller,
+  installLockFile,
+  lockUsable,
+  sharedStartRecord,
+} from "../setup/claude-code-install.ts";
 import {
   answerClaudeCodeSignIn,
   ClaudeCodeLooks,
@@ -410,15 +424,19 @@ const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.ho
  * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
  * app, through its own runner; every other launch has no check, and answers `unavailable`.
  */
+// Found by any look: Set up's start records listed before it began go (#1657), and a failed
+// cleanup changes nothing of what the look found. No lock is let go by it.
 const claudeFind = LOCAL_CONNECT
   ? () =>
-      findClaudeCode({
-        home: LOCAL_CONNECT.home,
-        folder: CLAUDE_CODE_FOLDER,
-        run: claudePrograms.run,
-        runnable: runnableFile,
-        lang: process.env.LANG,
-      })
+      lookThenClean(claudeSetUps, claudeInstallRecord, () =>
+        findClaudeCode({
+          home: LOCAL_CONNECT.home,
+          folder: CLAUDE_CODE_FOLDER,
+          run: claudePrograms.run,
+          runnable: runnableFile,
+          lang: process.env.LANG,
+        }),
+      )()
   : null;
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
@@ -428,6 +446,22 @@ const claudeCode = claudeFind
 /** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
 const claudeSignIns = new ClaudeCodeSignIns();
 const startClaudeSignIn = claudeCodeSignInStarter(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
+/**
+ * Set up installs Claude Code (#1657): one install for the whole app, its attempts' folders in the
+ * app's own data, under the lock every copy of the app shares, with its start record beside it.
+ */
+const claudeSetUps = new ClaudeCodeSetUps();
+const CLAUDE_CODE_INSTALLS = join(app.getPath("userData"), "claude-code-install");
+const claudeInstallLock = installLockFile(LOCAL_CONNECT?.home ?? "");
+/** The start record beside that lock: one for every copy, whatever its own data folder. */
+const claudeInstallRecord = sharedStartRecord(claudeInstallLock);
+/** Prepares an attempt and starts only that one, with its own command and environment. */
+const claudeInstaller = claudeCodeInstaller({
+  lockFile: claudeInstallLock,
+  root: CLAUDE_CODE_INSTALLS,
+  home: LOCAL_CONNECT?.home ?? "",
+  lang: process.env.LANG ?? "en_US.UTF-8",
+});
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -510,6 +544,7 @@ function setupInstaller(): (() => Installer) | null {
       programsLeft: () => installPrograms.stillRunning(),
       personsApp: true,
       accountHome: home,
+      macOSVersion: process.getSystemVersion(),
       log: (line) => console.log(line),
     });
 }
@@ -814,7 +849,10 @@ async function main(): Promise<void> {
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
-  const installer = setupInstaller();
+  const offered = setupInstaller();
+  // A Mac too old for setup gets no installer, and the card says why (#1156).
+  const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
+  const installer = macOSTooOld ? null : offered;
   const setup = new SetupController({
     client,
     installer,
@@ -843,6 +881,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    ...(macOSTooOld ? { macOSTooOld } : {}),
     code: runtime.takesSetupCodes === true,
     phone: true,
   };
@@ -898,6 +937,22 @@ async function main(): Promise<void> {
           start: startClaudeSignIn,
           client,
           watch: (listener) => client.store.subscribe(listener),
+        },
+        stillAppPage(event),
+      );
+    // Set up (#1657): the same guard; the page sends only its stamp, and the install outlives it.
+    if (isClaudeCodeSetUpCommand(command))
+      return answerClaudeCodeSetUp(
+        command,
+        claudeSetUps,
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          client,
+          lockUsable: () => lockUsable(claudeInstallLock),
+          fetch: () => fetchInstaller(),
+          installer: claudeInstaller,
+          record: claudeInstallRecord,
         },
         stillAppPage(event),
       );

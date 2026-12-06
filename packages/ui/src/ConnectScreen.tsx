@@ -10,7 +10,6 @@ import type {
 import {
   LOCAL_ROUTE_ONLY,
   plainRemoteGatewayUrl,
-  PROFILE_LINE,
   protectedGatewayUrl,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
@@ -36,11 +35,82 @@ import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { BackIcon, CheckIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
+import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
 import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
+/**
+ * What Clawtrate asks for at a plain ws:// address (#1880), as one grey line: connected, what the
+ * connection asked for; in the address form, what a new pairing asks for. Never the gateway's
+ * grant, nor why it granted what it did.
+ */
+export const ASKS_READ_LINE = "Clawtrate asks this gateway for read access only.";
+export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read access only.";
+/** Behind the "i": what read access means. */
+export const READ_MEANS =
+  "With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.";
+/**
+ * On a host that pairs with full control at a secure address: the rule, as Clawtrate applies it to
+ * a new pairing. A saved pairing can ask again for the scopes it holds.
+ */
+export const PLAIN_ASKS_WHY =
+  "For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected. At a secure address (wss://) it can ask for full control.";
+/** From a Tailscale address, on such a host: the way to a secure address. */
+export const TAILSCALE_FULL_LINE =
+  "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
 const TOKEN_INFO = "connect-token-info";
+
+/**
+ * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
+ * means, and on a host that pairs with full control, why, with Tailscale Serve's command from a
+ * Tailscale address.
+ */
+export function AsksReadCard({
+  id,
+  url,
+  fullControl,
+}: {
+  id: string;
+  url: string;
+  fullControl: boolean;
+}) {
+  return (
+    <InfoCard id={id} block>
+      <p>{READ_MEANS}</p>
+      {fullControl && <p>{PLAIN_ASKS_WHY}</p>}
+      {fullControl && tailscaleAddress(url) && (
+        <div className="tailscale-way" data-testid="tailscale-way">
+          <p>{TAILSCALE_FULL_LINE}</p>
+          <CommandLine command={TAILSCALE_COMMAND} label="Copy command" />
+          <p>{PROFILE_LINE}</p>
+        </div>
+      )}
+    </InfoCard>
+  );
+}
+
+/** An asks-read line with its "i", and the card after it. */
+export function AsksReadNote({
+  id,
+  line,
+  url,
+  fullControl,
+}: {
+  id: string;
+  line: string;
+  url: string;
+  fullControl: boolean;
+}) {
+  return (
+    <div className="asks-read" data-testid="asks-read">
+      <p>
+        {line} <InfoTip id={id} about="read access" describes={false} />
+      </p>
+      <AsksReadCard id={id} url={url} fullControl={fullControl} />
+    </div>
+  );
+}
 
 /** A command with a copy button that works over plain http too, or says how to copy by hand. */
 export function CommandLine({ command, label }: { command: string; label: string }) {
@@ -287,7 +357,7 @@ const LOCAL_CODES: ReadonlySet<string> = new Set([LOCAL_ROUTE_ONLY, "LOCAL_UNVER
 /** The form's address and token. `sent` while they are what this form last submitted. */
 type ConnectDraft = { address: string; token: string | null; sent?: true };
 
-function ConnectForm({
+export function ConnectForm({
   connection,
   info,
   initialAddress,
@@ -440,6 +510,16 @@ function ConnectForm({
             </p>
           )}
         </div>
+        {/* Only what a new pairing asks for: one saved on this device asks for what it holds now,
+            which the form can't read, and what the connection last asked for may have changed. */}
+        {plain && (
+          <AsksReadNote
+            id="asks-read-form"
+            line={NEW_ASKS_READ_LINE}
+            url={url}
+            fullControl={info.fullControl === true}
+          />
+        )}
         {full && <FullControlConsent />}
         <div className="actions">
           <button
