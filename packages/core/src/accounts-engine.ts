@@ -9,14 +9,12 @@
 import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
 import {
   CLAUDE_CODE_SOURCE_REFUSED,
-  CLAUDE_CODE_RUNTIME,
   CLAUDE_PROVIDER,
   claudeCodeRoute,
   pickClaudeModel,
   restoredAsBefore,
   routedAsWritten,
   routedThroughProgram,
-  sameSetting,
   undoClaudeCodeRoute,
   type ClaudeCodeUndo,
   type ClaudeCodeChange,
@@ -562,6 +560,8 @@ export class AccountsEngine {
    * millisecond. A number, not a collection.
    */
   private seq = 0;
+  /** The settings in the newest account read published: where that read began (`seq`), and on what. */
+  private settingsRead: { seq: number; on: ReadStamp; answer: RawRecord } | null = null;
   /** The one Unlock or Clear under way: its bot and provider. */
   private clearing: { botId: string; provider: string } | null = null;
   private loadAgain = false;
@@ -693,13 +693,12 @@ export class AccountsEngine {
     if (!model || !this.ctx.offers(SETUP_ACTIVATE))
       throw new Error("The gateway didn't find Claude Code on its computer.");
     const { ctx, check } = this.checked(beforeSend);
-    const read = async () => {
-      const agents = asRecord(
-        asRecord(asRecord(await ctx.request("config.get", {}))?.config)?.agents,
-      );
-      return asRecord(asRecord(agents?.entries)?.[botId]);
-    };
-    const was = readModelConfig((await read())?.model).primary;
+    const read = async () => asRecord(await ctx.request("config.get", {}));
+    const primaryIn = (answer: RawRecord | null) =>
+      readModelConfig(
+        asRecord(asRecord(asRecord(asRecord(answer?.config)?.agents)?.entries)?.[botId])?.model,
+      ).primary;
+    const was = primaryIn(await read());
     let problem: string | null = null;
     let switched: boolean | null = false;
     // What activation sets unless its answer names another: the finder's model, on Anthropic.
@@ -750,24 +749,31 @@ export class AccountsEngine {
         ? { switched, problem, modelChange: change(key) }
         : { switched, problem: errorText(error), modelChange: null };
     }
+    const answered = this.seq;
     await this.load();
-    // Read after the refresh, so an activation that lands while it runs still shows.
-    const after = await read().catch(() => null);
+    // Read after the refresh, so an activation that lands while it runs still shows. Unread, the
+    // refresh's own settings stand, when it began after the answer on this connection.
+    const refreshed = this.settingsRead;
+    const after =
+      (await read().catch(() => null)) ??
+      (refreshed &&
+      refreshed.seq > answered &&
+      refreshed.on.target === stamp.target &&
+      refreshed.on.connectedAt === stamp.connectedAt
+        ? refreshed.answer
+        : null);
     // Unread after, only the gateway's own yes says the bot has the model activation sets.
-    const now = after ? readModelConfig(after.model).primary : switched ? key : null;
-    if (switched === true && now !== key)
+    if (!after) return { switched, problem, modelChange: switched ? change(key) : null };
+    const now = primaryIn(after);
+    // The bot runs on Claude Code's sign-in only while its model is activation's, run by Claude Code.
+    const landed = now === key && routedThroughProgram(after, botId);
+    if (switched === true && !landed)
       return {
         switched,
-        problem: "Claude Code answered the gateway's test, but the bot's model has changed since.",
+        problem:
+          "Claude Code answered the gateway's test, but the bot's settings have changed since.",
         modelChange: change(now),
       };
-    // A lost reply's switch shows as activation leaves it: the model, run by Claude Code.
-    const landed =
-      now === key &&
-      (switched === true ||
-        sameSetting(asRecord(asRecord(after?.models)?.[key])?.agentRuntime, {
-          id: CLAUDE_CODE_RUNTIME,
-        }));
     return { switched, problem, modelChange: landed ? change(key) : null };
   }
 
@@ -876,6 +882,7 @@ export class AccountsEngine {
       // Checked before the preferences are read: another gateway's must never refill the maps
       // the reset cleared.
       if (resets !== this.resets) return;
+      if (config) this.settingsRead = { seq, on: readOn, answer: config };
       this.readPrefs(prefs);
       const at = ctx.now();
       // Read before the gateway named itself on this connection, and named since: the read is its.

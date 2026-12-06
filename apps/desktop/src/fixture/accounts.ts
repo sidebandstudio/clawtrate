@@ -74,7 +74,8 @@
 //                             claudecode=auth: that Claude Code isn't signed in; claudecode=lost:
 //                             no answer, though the settings show the bot moved; since: it moved,
 //                             and another device set GPT-5.5 mini before the read after; dropped:
-//                             the connection closed after the switch was sent
+//                             the connection closed after the switch was sent; hostlost: the
+//                             host's reply to it was lost with the link
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -86,6 +87,7 @@ import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
   CONNECTION_CHANGED_AFTER_SEND,
+  HostReplyLost,
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
@@ -219,7 +221,7 @@ export type AccountParams = {
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
   /** The finder lists Claude Code, and how switching a bot to it ends. */
-  claudeCode: "1" | "auth" | "lost" | "since" | "dropped" | null;
+  claudeCode: "1" | "auth" | "lost" | "since" | "dropped" | "hostlost" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -327,7 +329,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
         ? (params.get("found") as "1" | "slow")
         : null,
     claudeCode:
-      (["1", "auth", "lost", "since", "dropped"] as const).find(
+      (["1", "auth", "lost", "since", "dropped", "hostlost"] as const).find(
         (each) => each === params.get("claudecode"),
       ) ?? null,
   };
@@ -2211,8 +2213,9 @@ export function accountCommand(
         );
       // As activation writes it, then, for `since`, another device's model over it.
       const after = ending === "since" ? "openai/gpt-5.5-mini" : "anthropic/claude-opus-5-5";
-      return new Promise((resolve) =>
+      return new Promise((resolve, reject) =>
         later(800, () => {
+          if (ending === "hostlost") return reject(new HostReplyLost());
           if (ending === "auth")
             return resolve({
               switched: false,
@@ -2241,7 +2244,7 @@ export function accountCommand(
               ending === "lost"
                 ? "The gateway didn't answer."
                 : ending === "since"
-                  ? "Claude Code answered the gateway's test, but the bot's model has changed since."
+                  ? "Claude Code answered the gateway's test, but the bot's settings have changed since."
                   : null,
             modelChange: { before, after },
           });

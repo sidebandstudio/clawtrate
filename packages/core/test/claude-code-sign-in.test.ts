@@ -234,7 +234,56 @@ describe("Claude Code on the gateway's computer", () => {
     };
     expect(await press(client, "pip")).toEqual({
       switched: true,
-      problem: expect.stringMatching(/model has changed since/),
+      problem: expect.stringMatching(/settings have changed since/),
+      modelChange: { before: "acme/dev-1@acme:home", after: "globex/dev-1" },
+    });
+    client.stop();
+  });
+
+  it("F-679: a confirmed switch whose model is no longer run by Claude Code says the settings changed since", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
+    // Another window takes Claude Code's runtime off the model after the test answers.
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      const answer = activation(params);
+      entry(fake, "pip").models = {};
+      fake.revision += 1;
+      return answer;
+    };
+    expect(await press(client, "pip")).toEqual({
+      switched: true,
+      problem: expect.stringMatching(/settings have changed since/),
+      modelChange: { before: "acme/dev-1@acme:home", after: MODEL },
+    });
+    client.stop();
+  });
+
+  it("F-679: a confirmed switch whose last read fails says what the refresh after it read", async () => {
+    const fake = claudeCodeGateway();
+    const { client } = await found(fake);
+    const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
+    const read = fake.gateway.handlers["config.get"]!;
+    const list = fake.gateway.handlers["models.list"]!;
+    // Another admin picks another model after the test answers. The refresh reads it, and the
+    // settings read after the refresh fails.
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      const answer = activation(params);
+      (entry(fake, "pip").model as Json).primary = "globex/dev-1";
+      fake.revision += 1;
+      fake.gateway.handlers["models.list"] = (p) => {
+        fake.gateway.handlers["models.list"] = list;
+        fake.gateway.handlers["config.get"] = () => {
+          fake.gateway.handlers["config.get"] = read;
+          throw new GatewayError({ code: "UNAVAILABLE", message: "config unavailable" });
+        };
+        return list(p);
+      };
+      return answer;
+    };
+    expect(await press(client, "pip")).toEqual({
+      switched: true,
+      problem: expect.stringMatching(/settings have changed since/),
       modelChange: { before: "acme/dev-1@acme:home", after: "globex/dev-1" },
     });
     client.stop();

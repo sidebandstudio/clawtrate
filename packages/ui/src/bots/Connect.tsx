@@ -6,6 +6,8 @@
 
 import {
   claudeCodeOn,
+  CONNECTION_CHANGED_AFTER_SEND,
+  HostReplyLost,
   isSignInActive,
   labelProblem,
   normalizeLabel,
@@ -376,9 +378,10 @@ export function useConnect({
     await begin(id);
   };
   // A new view or stage moves focus on purpose: to its field, or else to its title.
+  const codeStage = codeSwitch === null ? "" : codeSwitch === "working" ? "working" : "ended";
   const shownView = waitingForGateway
     ? "reconnecting"
-    : `${where.view}:${where.view === "flow" ? (stage ?? "") : ""}`;
+    : `${where.view}:${where.view === "flow" ? (stage ?? "") : where.view === "claude-code" ? codeStage : ""}`;
   useEffect(() => {
     requestAnimationFrame(() => {
       const dialogs = document.querySelectorAll<HTMLElement>("dialog[open]");
@@ -461,12 +464,16 @@ export function useConnect({
         connectedAt: shownOn,
       });
     } catch (error) {
-      // Core answers once activation is sent, so a refusal here sent nothing.
-      ended = {
-        switched: false,
-        problem: error instanceof Error ? error.message : String(error),
-        modelChange: null,
-      };
+      // Core answers once activation is sent, so a refusal here sent nothing. A reply lost with
+      // the host link may follow a switch the host sent, so whether it happened isn't known.
+      ended =
+        error instanceof HostReplyLost
+          ? { switched: null, problem: CONNECTION_CHANGED_AFTER_SEND, modelChange: null }
+          : {
+              switched: false,
+              problem: error instanceof Error ? error.message : String(error),
+              modelChange: null,
+            };
     }
     if (!mounted.current) return;
     setCodeSwitch(ended);
@@ -999,8 +1006,8 @@ export function useConnect({
       body = (
         <>
           {ended.switched && ended.problem ? (
-            <Result tone="warn" mark="warning" title={`${bot}'s model changed since`}>
-              Claude Code on {place} answered the gateway's test, but {bot}'s model has changed
+            <Result tone="warn" mark="warning" title={`${bot}'s settings changed since`}>
+              Claude Code on {place} answered the gateway's test, but {bot}'s settings have changed
               since the switch.
             </Result>
           ) : ended.switched ? (

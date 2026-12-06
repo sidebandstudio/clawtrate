@@ -765,7 +765,8 @@ test.describe("1440 dark", () => {
     expect(await sent()).toEqual([]);
     expect(await ottoModel()).toBe("openai/gpt-5.5@openai:work");
     await page.getByRole("button", { name: "Use", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
+    // The pressed Use goes, so the result's title takes the focus when it shows.
+    await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeFocused();
     // Activation doesn't say what it replaced: the earlier model is only the one Clawtrate last saw.
     await expect(page.getByTestId("model-change")).toHaveText(
       "Otto now uses Claude Opus 5.5. Before the switch, Clawtrate last saw Otto on GPT-5.5.",
@@ -803,14 +804,27 @@ test.describe("1440 dark", () => {
     await expect(page.getByText(/before Clawtrate could confirm the change/)).toBeVisible();
     await expect(page.getByTestId("model-change")).toHaveCount(0);
   });
-  test("F-679: a switch whose read after shows another model says the model changed since", async ({
+  test("F-679: a host reply lost after the switch is sent says Switch not confirmed", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=hostlost`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch not confirmed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toHaveCount(0);
+    await expect(page.getByText(/before Clawtrate could confirm the change/)).toBeVisible();
+  });
+  test("F-679: a switch whose read after shows other settings says the settings changed since", async ({
     page,
   }) => {
     await openFixture(page, `${page$("bound")}&claudecode=since`, "dark");
     await claudeCodeWays(page);
     await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
     await page.getByRole("button", { name: "Use", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Otto's model changed since" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Otto's settings changed since" }),
+    ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toHaveCount(0);
     await expect(page.getByText(/now runs on its sign-in/)).toHaveCount(0);
     await expect(page.getByTestId("model-change")).toContainText("Otto now uses");
