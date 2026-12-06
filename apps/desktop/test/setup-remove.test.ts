@@ -690,7 +690,8 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
       expect(readFileSync(join(aside, "keep-me"), "utf8")).toBe("someone's\n");
       expect(json(stand.place.recordFile).stage).toBe("removing");
     }
-  });
+    // Four removals, each starting real shells: about 3 s alone, more on a busy machine.
+  }, 60_000);
 
   it("F-514: a removal on the real computer runs only in a person's app or on a hosted runner", async () => {
     const root = mkdtempSync(join(tmpdir(), "clawtrate-remove-"));
