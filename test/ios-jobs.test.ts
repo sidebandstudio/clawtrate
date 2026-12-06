@@ -111,6 +111,9 @@ describe("the iOS job lists", () => {
       const sample = expect.stringMatching(/^F-675:/);
       const clear = expect.stringMatching(/^F-622 F-507:/);
       const firstRun = expect.stringMatching(/^F-684:/);
+      const nameValue = expect.stringMatching(/^F-685:/);
+      const lists = expect.stringMatching(/^F-686:/);
+      const sentFiles = expect.stringMatching(/^F-687:/);
       const frame = expect.stringMatching(/^F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
         ...open,
@@ -120,6 +123,9 @@ describe("the iOS job lists", () => {
         clear,
         sample,
         firstRun,
+        nameValue,
+        lists,
+        sentFiles,
         frame,
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
@@ -128,6 +134,9 @@ describe("the iOS job lists", () => {
         clear,
         sample,
         firstRun,
+        nameValue,
+        lists,
+        sentFiles,
         frame,
       ]);
       expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
