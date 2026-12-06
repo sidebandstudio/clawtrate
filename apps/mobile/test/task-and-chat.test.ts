@@ -41,6 +41,8 @@ import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
+import { Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -418,9 +420,31 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
       (node) => String(node.type) === "View" && node.props.testID === "no-chat",
     );
     expect(pane.props.style).toMatchObject({ alignItems: "center", justifyContent: "center" });
-    expect(pane.find((node) => String(node.type) === "Text").children).toEqual(["No chat open"]);
+    expect(
+      pane.findAll((node) => String(node.type) === "Text").map((line) => line.children),
+    ).toEqual([["No chat open"], ["Choose a bot or a task and its chat opens here."]]);
   }
 });
+
+it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(TaskTitleRow, {
+        name: createElement(Txt, { testID: "name" }, "A long task title"),
+        time: createElement(Txt, { testID: "time" }, "2:13 PM"),
+        gap: 8,
+      }),
+    );
+  });
+  shown.push(renderer);
+  const text = (id: string) =>
+    renderer.root.find((node) => String(node.type) === "Text" && node.props.testID === id);
+  expect(text("name").props).toMatchObject({ numberOfLines: 1, ellipsizeMode: "tail" });
+  expect(text("time").props.style.flat(Infinity)).toContainEqual({ flexShrink: 0 });
+  expect(text("time").children).toEqual(["2:13 PM"]);
+});
+
 const one = (drawn: Drawn, id: string) => {
   const found = all(drawn, id);
   expect(found, id).toHaveLength(1);

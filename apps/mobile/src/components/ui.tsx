@@ -188,6 +188,7 @@ export function RoundButton({
   testID,
   ref,
   expanded,
+  fill = "bg-raised",
 }: {
   label: string;
   onPress: () => void;
@@ -195,6 +196,7 @@ export function RoundButton({
   testID?: string;
   ref?: Ref<ComponentRef<typeof Pressable>> | undefined;
   expanded?: boolean;
+  fill?: "bg-raised" | "button-fill";
 }) {
   const { c, scheme } = useTheme();
   return (
@@ -212,7 +214,7 @@ export function RoundButton({
         borderRadius: TOUCH.roundButton / 2,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: pressed ? c["bg-selected"] : c["bg-raised"],
+        backgroundColor: pressed ? c["bg-selected"] : c[fill],
         // --shadow-button: a hairline ring and, in light, a soft drop.
         borderWidth: 1,
         borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.06)" : "rgba(17, 18, 19, 0.06)",
@@ -224,6 +226,38 @@ export function RoundButton({
     >
       {children}
     </Pressable>
+  );
+}
+
+export function EmptyPane({
+  title,
+  body,
+  testID,
+}: {
+  title?: string;
+  body: string;
+  testID: string;
+}) {
+  return (
+    <View
+      testID={testID}
+      style={{
+        flex: 1,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: S["space-1"],
+        padding: S["space-3"],
+      }}
+    >
+      {title && (
+        <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {title}
+        </Txt>
+      )}
+      <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+        {body}
+      </Txt>
+    </View>
   );
 }
 
