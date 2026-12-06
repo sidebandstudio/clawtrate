@@ -2179,12 +2179,24 @@ button.b-open > .icon {
   margin-top: 6px;
 }
 
-.b-lockwait {
-  min-height: 32px;
+/* The lock page's first card: its state over when it was checked, Check now at its right. */
+.b-lock-state > div {
+  gap: var(--space-3);
+  padding: 10px 0;
 }
 
-.b-lockwait .b-hint {
+.b-lock-state .b-row-main {
   flex: 1;
+}
+
+.b-lock-state .b-row-main > .b-state {
+  justify-self: start;
+}
+
+.b-lock-state .b-row-main > .b-hint,
+.b-lock-state .b-row-main > .b-wait {
+  margin: 0;
+  font-size: var(--text-sm);
 }
 
 .b-panel-foot {

@@ -983,14 +983,15 @@ test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, a
   await expect(command).toContainText(
     `openclaw --profile clawtrate-dev-${INSTANCE} models auth order set --provider acme --agent second acme:home`,
   );
-  await expect(settings.getByTestId("evidence")).toContainText("Not locked. Checked at");
+  await expect(settings.getByTestId("lock-state-words")).toHaveText("Not locked");
+  await expect(settings.getByTestId("evidence")).toContainText("Checked at");
   await shots("account-page-bound");
   await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
   // Check now is offered once Clawtrate has reconnected.
   const checkNow = settings.getByRole("button", { name: "Check now" });
   await expect(checkNow).toBeEnabled({ timeout: 180_000 });
   await checkNow.click();
-  await expect(settings.getByTestId("locked-note")).toContainText("Locked.", { timeout: 20_000 });
+  await expect(settings.getByTestId("locked-note")).toHaveText("Locked", { timeout: 20_000 });
   await expect(settings.getByTestId("lock-does")).toContainText(
     "Second's ordinary runs use Acme · Home alone",
   );

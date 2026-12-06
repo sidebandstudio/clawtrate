@@ -1345,13 +1345,38 @@ export function BotSettings({
     else
       line = (
         <p className="b-hint" role="status" style={{ margin: 0 }} data-testid="evidence">
-          Not locked. Checked at {e.checkedAt ? clock(e.checkedAt) : "—"}.
+          Checked at {e.checkedAt ? clock(e.checkedAt) : "—"}.
         </p>
       );
+    /** The lock's state in words, on the Account page's row and as the lock page's first row. */
+    const lockState =
+      word === "locked"
+        ? { tone: undefined, icon: <LockIcon />, words: "Locked" }
+        : word === "stale"
+          ? { tone: "warn", icon: <WarnIcon />, words: "Out of date" }
+          : e.status === "failed" || e.status === "unavailable"
+            ? { tone: undefined, icon: null, words: "Couldn't check" }
+            : e.status === "unread" || (e.status === "reading" && e.checkedAt === null)
+              ? { tone: undefined, icon: null, words: "Checking…" }
+              : { tone: undefined, icon: null, words: "Not locked" };
+    // The lock page's first card (rule 12): the state, when it was checked as its grey line, and
+    // Check now at its right.
     const evidenceRow = (
-      <div className="b-actions b-lockwait" key="evidence">
-        {line}
-        {checkNow}
+      <div className="facts b-lock-state" key="evidence" data-testid="lock-state">
+        <div>
+          <div className="b-row-main">
+            <span
+              className="b-state"
+              data-tone={lockState.tone}
+              data-testid={word === "locked" ? "locked-note" : "lock-state-words"}
+            >
+              {lockState.icon}
+              {word === "locked" ? lockText(lock!) : lockState.words}
+            </span>
+            {line}
+          </div>
+          {checkNow}
+        </div>
       </div>
     );
     const warnings: ReactNode[] = [];
@@ -1492,13 +1517,8 @@ export function BotSettings({
         ];
     if (word === "locked")
       lockPage.push(
-        <Note key="s" icon={<LockIcon />} testId="locked-note">
-          <p>
-            <b>{lockText(lock!)}.</b>
-          </p>
-        </Note>,
-        ...warnings,
         evidenceRow,
+        ...warnings,
         <p className="b-hint" key="does" data-testid="lock-does">
           {name}'s ordinary runs use {me} alone: if it fails, the run fails and says why.
         </p>,
@@ -1515,8 +1535,8 @@ export function BotSettings({
             {name} still lists only {oldName}, so when {me} fails the gateway tries {oldName}.
           </p>
         </Note>,
-        ...warnings,
         evidenceRow,
+        ...warnings,
         <p className="b-hint" key="does" data-testid="lock-does">
           A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
         </p>,
@@ -1524,8 +1544,8 @@ export function BotSettings({
       );
     } else
       lockPage.push(
-        ...warnings,
         evidenceRow,
+        ...warnings,
         <p className="b-hint" key="does" data-testid="lock-does">
           A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
         </p>,
@@ -1579,16 +1599,6 @@ export function BotSettings({
       </details>,
     );
     // The Account page: its card's one grey line, then the lock's one row (the desk's design).
-    const lockState =
-      word === "locked"
-        ? { tone: undefined, icon: <LockIcon />, words: "Locked" }
-        : word === "stale"
-          ? { tone: "warn", icon: <WarnIcon />, words: "Out of date" }
-          : e.status === "failed" || e.status === "unavailable"
-            ? { tone: undefined, icon: null, words: "Couldn't check" }
-            : e.status === "unread" || (e.status === "reading" && e.checkedAt === null)
-              ? { tone: undefined, icon: null, words: "Checking…" }
-              : { tone: undefined, icon: null, words: "Not locked" };
     page.push(
       word !== "locked" && (
         <p className="b-hint" key="line" data-testid="account-line">

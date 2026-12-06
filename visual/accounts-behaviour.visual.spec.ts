@@ -838,7 +838,7 @@ test("F-490: what a lock doesn't cover is folded; the read that failed keeps the
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
   await openLock(page);
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-failed")).toContainText(
     "Couldn't read the gateway's order for Otto. Last confirmed locked at 5:28 PM.",
   );
@@ -1358,7 +1358,7 @@ test("F-490: an answer that account status is unavailable is stated as that, wit
     .getByRole("button", { name: /^Account: OpenAI · Work, Locked, as of 5:28 PM\. Open\.$/ })
     .click();
   await openLock(page);
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:28 PM.");
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:28 PM");
   await expect(page.getByTestId("evidence-unavailable")).toContainText(
     "The gateway says its account status is unavailable (PREPARED_MODEL_AUTH_UNAVAILABLE), so Clawtrate can't read Otto's order now. Last confirmed locked at 5:28 PM.",
   );
@@ -1380,7 +1380,7 @@ test("F-490: evidence ages: an open page that goes offline, or reconnects, says 
   await expect(page.getByTestId("evidence")).toHaveText(
     "Last checked at 5:40 PM. Clawtrate checks again when it reconnects.",
   );
-  await expect(page.getByTestId("locked-note")).toContainText("Locked, as of 5:40 PM.");
+  await expect(page.getByTestId("locked-note")).toHaveText("Locked, as of 5:40 PM");
   // Connected again: the page does not keep evidence from before this connection; it reads the order again.
   await change(
     page,

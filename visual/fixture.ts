@@ -68,8 +68,18 @@ async function standardBreaks(page: Page): Promise<string[]> {
       if (box.width === 0 || box.height === 0) continue;
       const name = value.parentElement?.firstElementChild;
       if (!name || name === value) continue;
-      const line = parseFloat(getComputedStyle(value).lineHeight) || 20;
-      const wraps = box.height > line * 1.5;
+      // The lines its words take: text alone, not a field or a button beside it (an Edit).
+      const tops = new Set<number>();
+      const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || node.parentElement?.closest(".button, input, textarea"))
+          continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          if (rect.width > 0) tops.add(Math.round(rect.top));
+      }
+      const wraps = tops.size > 1;
       const beside = box.top < name.getBoundingClientRect().bottom - 1;
       if (wraps && beside)
         found.push(
