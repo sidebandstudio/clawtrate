@@ -8,7 +8,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
-import { ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { SettingsHeader, settingsColumn } from "../components/SettingsRows.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { GatewayNameDialog } from "../components/GatewayNameDialog.tsx";
@@ -133,18 +133,16 @@ export function GatewaysPage({
       onAccessibilityEscape={onBack}
     >
       {ownRail && <VerticalBar actions={[barBack(backLabel, onBack, "gateways-back")]} />}
-      <ScreenScrollHeader bodyID="gateways">
-        <SettingsHeader>
-          {!usesBar && (
-            <RoundButton label={backLabel} onPress={onBack} testID="gateways-back">
-              <BackIcon color={c.text} />
-            </RoundButton>
-          )}
-          <PageTitle testID="gateways-title" style={{ flex: 1 }}>
-            Gateways
-          </PageTitle>
-        </SettingsHeader>
-      </ScreenScrollHeader>
+      <SettingsHeader>
+        {!usesBar && (
+          <RoundButton label={backLabel} onPress={onBack} testID="gateways-back">
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )}
+        <PageTitle testID="gateways-title" style={{ flex: 1 }}>
+          Gateways
+        </PageTitle>
+      </SettingsHeader>
       <ScrollView
         testID="gateways"
         contentContainerStyle={{
