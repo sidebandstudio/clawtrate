@@ -323,6 +323,57 @@ export type SetupInstall = {
   failure: InstallFailure | null;
 };
 
+/**
+ * The OpenClaw Clawtrate set up on this computer, by its records (F-514): what Settings offers
+ * to remove. `unfinished`: an earlier removal of it stopped part way.
+ */
+export type InstalledOpenClaw = { version: string; unfinished: boolean };
+
+/** One thing a removal deals with, in the order the report lists them. */
+export type RemovalItem =
+  /** The profile's service, which starts the gateway at login. */
+  | "service"
+  /** macOS: the service's file, which OpenClaw moves to the Trash rather than deleting. */
+  | "service-file"
+  /** The profile's folder: the gateway's settings, bots and conversations. */
+  | "profile"
+  | "program"
+  | "record"
+  /** macOS: the service's log file, which nothing of the removal owns. */
+  | "log";
+
+/** Every item a removal's report can list, once each. */
+export const MAX_REMOVAL_ITEMS = 6;
+
+/** Where an item stands after a removal: gone, kept by choice, still there, or in the Trash. */
+export type RemovalItemState = "removed" | "kept" | "left" | "trash";
+
+/**
+ * Why a removal refused before it changed anything: Clawtrate's record, the program folder, the
+ * profile's folder or its service doesn't prove the same install; something couldn't be read; or
+ * setting OpenClaw up or another removal is under way.
+ */
+export type RemovalRefusal = "record" | "program" | "profile" | "service" | "unreadable" | "busy";
+
+/**
+ * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log
+ * folder (`logs`); the service was still there after it; or the program folder or Clawtrate's
+ * record couldn't be removed.
+ */
+export type RemovalFailure = "uninstall" | "logs" | "service" | "program" | "record";
+
+/** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
+export type SetupRemoval = {
+  phase: "removing" | "refused" | "failed" | "done";
+  /** The step under way, from 0: checking, the service and profile, the program, the record. */
+  step: number;
+  keepData: boolean;
+  refusal: RemovalRefusal | null;
+  failure: RemovalFailure | null;
+  /** What is left, item by item, once it has stopped or finished. */
+  report: Array<{ item: RemovalItem; state: RemovalItemState }>;
+};
+
 export type SetupState = {
   phase: SetupPhase;
   /** The step under way while looking or connecting, from 0. */
@@ -340,6 +391,8 @@ export type SetupState = {
   install?: SetupInstall | null;
   /** A pasted setup code being used (§13, F-508); absent otherwise. Never the code itself. */
   code?: SetupCodeUse | null;
+  /** Removing the OpenClaw Clawtrate set up (F-514), until its report is closed; absent otherwise. */
+  removal?: SetupRemoval | null;
 };
 
 /**
@@ -430,6 +483,18 @@ export type SetupHost = {
    * once the gateway answers, the host connects to it by itself.
    */
   install(action?: InstallAction): Promise<void>;
+  /**
+   * The OpenClaw Clawtrate set up on this computer, by its records, or null (F-514). Reads files
+   * only. Absent where the host doesn't set OpenClaw up.
+   */
+  installed?(): Promise<InstalledOpenClaw | null>;
+  /**
+   * Remove the OpenClaw Clawtrate set up, after the page's confirmation (F-514): ownership is
+   * proved first, and `SetupState.removal` follows it. With `keepData`, the profile's folder stays.
+   */
+  remove?(keepData: boolean): Promise<void>;
+  /** Close a removal's report or refusal. */
+  closeRemoval?(): void;
   /** Back to the first screen. */
   reset(): void;
   /**
