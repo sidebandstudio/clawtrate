@@ -525,4 +525,23 @@ describe("the iOS host's credential scrubbing", () => {
     expect(secrets.redact(json)).toBe(`{"args":{"password":"${REDACTED}"}}`);
     expect(secrets.redact(`said ${token}`)).toBe(`said ${REDACTED}`);
   });
+
+  it("scrubs a token the gateway's redaction shortened around an ellipsis (#1944)", () => {
+    const secrets = createSecrets();
+    // Made up, and put together here: "AKID" six characters in looks like a vendor key's start.
+    const token = ["Qx7pZm", "AKIDn3", "Rt5uVw8y", "Ab3dEf6g", "pL2e"].join("");
+    secrets.learn("connection", JSON.stringify({ token }));
+    // The stretch from "AKID" kept its first 6 and last 4, so 12 of the token's start show.
+    const cut = `${token.slice(0, 12)}…${token.slice(-4)}`;
+    expect(secrets.redact(`The setup token was ${cut}.`)).toBe(`The setup token was ${REDACTED}.`);
+    // A stretch from the token's start keeps 6; one past its end, or from before it, one side.
+    expect(secrets.redact(`${token.slice(0, 6)}…${token.slice(-4)}`)).toBe(REDACTED);
+    expect(secrets.redact(`was ${token.slice(0, 10)}…9xQ2 then`)).toBe(`was ${REDACTED}…9xQ2 then`);
+    expect(secrets.redact(`was QQ7v…${token.slice(-8)}.`)).toBe(`was QQ7v…${REDACTED}.`);
+    // An ellipsis next to other words, or fewer of the token's characters, is left alone.
+    expect(secrets.redact("Loading… pL2e is a word here")).toBe("Loading… pL2e is a word here");
+    expect(secrets.redact(`${token.slice(0, 5)}… and …${token.slice(-3)}`)).toBe(
+      `${token.slice(0, 5)}… and …${token.slice(-3)}`,
+    );
+  });
 });
