@@ -57,9 +57,9 @@ class SampleClient extends ClawtrateClient {
 let visits = 0;
 
 /** One visit owns its own state and drafts, with no real gateway host or storage. */
-export function createSampleBots(now = Date.now) {
+export function createSampleBots(now = Date.now, rowProof = false) {
   const client = new SampleClient(host, { readOnly: true });
-  client.store.set(sampleState(now(), ++visits));
+  client.store.set(sampleState(now(), ++visits, rowProof));
   const drafts = createDrafts(host.storage, client.store);
   let message = 0;
   let left = false;

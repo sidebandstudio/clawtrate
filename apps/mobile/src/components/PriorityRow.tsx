@@ -1,0 +1,103 @@
+import { cloneElement, useState, type ComponentProps, type ReactElement } from "react";
+import { View, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from "react-native";
+import { graphemeSegments } from "unicode-segmenter/grapheme";
+import { rowWidths } from "../presentation/row-widths.ts";
+import type { Txt } from "./ui.tsx";
+
+type RowText = ReactElement<ComponentProps<typeof Txt>>;
+type Widths = Partial<Record<"name" | "time" | "tag" | "shortTag", number>>;
+
+/** The list button supplies the full accessible label even when this line drops text. */
+export function PriorityRow({
+  name,
+  nameKey,
+  time,
+  tag,
+  gap,
+  alignTimeRight,
+  belowName,
+}: {
+  name: RowText;
+  nameKey: string;
+  time: RowText | null;
+  tag?: { text: string; prefix?: string; node: RowText; padding: number; style?: ViewStyle };
+  gap: number;
+  alignTimeRight?: boolean;
+  belowName?: ReactElement | null;
+}) {
+  const { fontScale, scale } = useWindowDimensions();
+  const [width, setWidth] = useState(0);
+  const [measured, setMeasured] = useState<{ key: string; widths: Widths }>();
+  const key = JSON.stringify([nameKey, time?.props.children, tag?.text, width, fontScale]);
+  const widths: Widths = measured?.key === key ? measured.widths : {};
+  const padding = (tag?.padding ?? 0) * 2;
+  const fit =
+    widths.name !== undefined &&
+    (!time || widths.time !== undefined) &&
+    (!tag || (widths.tag !== undefined && widths.shortTag !== undefined))
+      ? rowWidths(
+          width,
+          widths.name,
+          widths.time ?? 0,
+          (widths.tag ?? 0) + padding,
+          (widths.shortTag ?? 0) + padding,
+          gap,
+        )
+      : null;
+  const record = (part: keyof Widths) => (event: LayoutChangeEvent) => {
+    const actual = Math.round(event.nativeEvent.layout.width * scale) / scale;
+    setMeasured((current) => {
+      const before = current?.key === key ? current.widths : {};
+      return before[part] === actual ? current : { key, widths: { ...before, [part]: actual } };
+    });
+  };
+  const measure = (node: RowText, part: keyof Widths, children = node.props.children) =>
+    cloneElement(node, {
+      children,
+      testID: undefined,
+      style: [node.props.style, { flexShrink: 0, marginLeft: 0 }],
+      onLayout: record(part),
+    });
+  const shortTag =
+    tag && `${tag.prefix ?? ""}${graphemeSegments(tag.text).next().value?.segment ?? ""}…`;
+
+  return (
+    <View
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={{ flexDirection: "row", alignItems: "center", gap }}
+    >
+      {belowName ? (
+        <View style={{ flexShrink: 1, gap: 2 }}>
+          {name}
+          {belowName}
+        </View>
+      ) : (
+        cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })
+      )}
+      {tag && fit && fit.tag > 0 && (
+        <View style={[tag.style, { width: fit.tag, paddingHorizontal: tag.padding }]}>
+          {tag.node}
+        </View>
+      )}
+      {fit?.time &&
+        time &&
+        cloneElement(time, {
+          style: [time.props.style, alignTimeRight ? { marginLeft: "auto" } : null],
+        })}
+      {width > 0 && (tag || time) && (
+        // The native text layout gives us each natural width up to just beyond the row.
+        <View
+          key={key}
+          aria-hidden
+          pointerEvents="none"
+          style={{ position: "absolute", opacity: 0, width: width + 1, alignItems: "flex-start" }}
+        >
+          {measure(name, "name")}
+          {time && measure(time, "time")}
+          {tag && measure(tag.node, "tag")}
+          {tag && measure(tag.node, "shortTag", shortTag)}
+        </View>
+      )}
+    </View>
+  );
+}

@@ -556,9 +556,9 @@ describe("rows while a task waits for an answer (F-292)", () => {
       preview: "Waiting for you: a question",
       state: "waiting",
     });
-    expect(row.spoken).toBe("Otto, waiting for you, 1 task");
+    expect(row.spoken).toBe(`Otto, waiting for you, 1 task, ${row.time}`);
     const [task] = taskRows([asking], {}, 100);
-    expect([task!.state, task!.spoken]).toEqual(["waiting", "Saturday, needs you"]);
+    expect([task!.state, task!.spoken]).toEqual(["waiting", `Saturday, needs you, ${task!.time}`]);
   });
 
   it("not while the connection is down, nor for an approval this phone shows no card for", () => {
