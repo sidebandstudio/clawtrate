@@ -339,6 +339,33 @@ test.describe("the sidebar's width, desktop", () => {
     expect(wide.find((row) => row.name === "Juniper")?.label).toBe("whole");
   });
 
+  test("F-019: at the default width a label gives way first, and drops before its bot's name loses a letter", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    expect(await railWidth(page)).toBe(280);
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("[data-testid='bot-list'] .bot")].map((row) => {
+        const name = row.querySelector<HTMLElement>(".bot-name")!;
+        const label = row.querySelector<HTMLElement>(".bot-label");
+        return {
+          name: name.textContent ?? "",
+          cut: name.scrollWidth > name.clientWidth,
+          label: label !== null && label.getClientRects().length > 0,
+        };
+      }),
+    );
+    // A name too long to fit by itself shows alone, its label still in the row's accessible name.
+    expect(rows.find((row) => row.name.startsWith("Quartermaster"))).toMatchObject({
+      cut: true,
+      label: false,
+    });
+    for (const row of rows) if (row.cut) expect(row.label, row.name).toBe(false);
+    await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
+    // A name that fits keeps its label, cut if it must be.
+    expect(rows.find((row) => row.name === "Otto")).toMatchObject({ cut: false, label: true });
+  });
+
   test("#792: a kept width leaves the conversation its room in a smaller window", async ({
     page,
   }) => {

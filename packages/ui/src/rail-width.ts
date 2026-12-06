@@ -125,9 +125,9 @@ export function writeRailUnfolded(width: number | null): void {
 /**
  * Narrower than its default, the sidebar gives a bot's name the room first: a label shows whole or
  * not at all, and the name is cut only when it doesn't fit by itself. At the default width and
- * wider nothing changes (the label gives way first, down to a few letters). A label out of view
- * stays in its row's accessible name. Measured whenever the sidebar's width or its rows change,
- * a drag included, without a render.
+ * wider the label gives way first, down to a few letters, and is taken out of view once the name
+ * would be cut too (docs/design/standard.md, 7). A label out of view stays in its row's accessible
+ * name. Measured whenever the sidebar's width or its rows change, a drag included, without a render.
  */
 export function useNamesFirst(
   rail: RefObject<HTMLElement | null>,
@@ -143,17 +143,14 @@ export function useNamesFirst(
         defaultWidth !== null &&
         nav.dataset.width !== "pictures" &&
         nav.getBoundingClientRect().width < defaultWidth;
-      if (!narrow) return nav.removeAttribute("data-names-first");
-      nav.setAttribute("data-names-first", "");
-      // Read every row, then hide what doesn't fit whole: one layout, not one a row.
+      if (narrow) nav.setAttribute("data-names-first", "");
+      else nav.removeAttribute("data-names-first");
+      // Read every row, then hide what doesn't fit: one layout, not one a row.
       const out = labels.filter((label) => {
         const line = label.parentElement;
         const name = line?.querySelector<HTMLElement>(".bot-name");
-        return (
-          !line ||
-          line.scrollWidth > line.clientWidth ||
-          (name !== null && name !== undefined && name.scrollWidth > name.clientWidth)
-        );
+        const cut = name !== null && name !== undefined && name.scrollWidth > name.clientWidth;
+        return narrow ? !line || line.scrollWidth > line.clientWidth || cut : cut;
       });
       for (const label of out) label.setAttribute("data-out", "");
     };
