@@ -8,7 +8,7 @@
 //   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
 //                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
-//        |configured|unavailable|elsewhere
+//        |configured|unavailable|elsewhere|waiting
 //                             the open bot's binding and evidence
 //   signin=<stage>            where a sign-in that starts goes: waiting (default),
 //                             failed, expired, cancelled, ended, busy, unconfirmed, saving,
@@ -1234,6 +1234,17 @@ function withLock(state: AccountsState, params: AccountParams, now: number): Acc
           checkedAt: now - 9 * MINUTE,
           lastMatchAt: now - 9 * MINUTE,
         }),
+      });
+    case "waiting":
+      return patch({
+        primary: null,
+        account: null,
+        provider: null,
+        model: null,
+        mode: "waiting",
+        fallbacks: null,
+        order: null,
+        evidence: evidence({ status: "none", checkedAt: at }),
       });
     case "gateway":
       return patch({

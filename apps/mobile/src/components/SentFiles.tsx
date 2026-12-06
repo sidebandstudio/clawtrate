@@ -7,7 +7,7 @@
 import type { SentAttachment } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { useRuntime } from "../runtime.ts";
 import { useHeldPress, useHeldText } from "./MessageActions.tsx";
 import {
@@ -117,27 +117,16 @@ export function PictureViewer({
   onClose: () => void;
 }) {
   const { c } = useTheme();
-  const inset = useSafeAreaInsets();
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View
-        accessibilityViewIsModal
-        testID="picture-viewer"
-        style={{
-          flex: 1,
-          paddingTop: inset.top,
-          paddingBottom: inset.bottom,
-          paddingLeft: inset.left,
-          paddingRight: inset.right,
-        }}
-      >
+      <ScreenFrame accessibilityViewIsModal testID="picture-viewer">
         <Pressable
           accessible={false}
           onPress={() => onClose()}
           style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: 0.96 }]}
         />
         {/* Close at the top, inside the safe area: the system's bar takes taps above it. */}
-        <View
+        <ClockRow
           pointerEvents="box-none"
           style={{ alignItems: "flex-end", paddingTop: 12, paddingHorizontal: 16 }}
         >
@@ -161,7 +150,7 @@ export function PictureViewer({
             <CloseIcon color={c.text} />
             <Txt size={S["text-sm"]}>Close</Txt>
           </Pressable>
-        </View>
+        </ClockRow>
         <View
           pointerEvents="box-none"
           style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
@@ -179,7 +168,7 @@ export function PictureViewer({
             }}
           />
         </View>
-      </View>
+      </ScreenFrame>
     </Modal>
   );
 }

@@ -162,6 +162,11 @@ export const SETUP_STATES: Record<string, SetupState> = {
     ...looked({ ...localLook, outcome: "not-found", access: null, port: null, profile: null }),
     unasked: true,
   },
+  // A Mac older than setting OpenClaw up needs (#1156): the same look, with no setup offered.
+  "local-macos-old": {
+    ...looked({ ...localLook, outcome: "not-found", access: null, port: null, profile: null }),
+    unasked: true,
+  },
   "local-named-profile": {
     ...looked({
       ...localLook,
@@ -349,6 +354,7 @@ export function setupInfo(info: HostInfo, name: string): HostInfo {
       platform: name === "windows" ? "win32" : "darwin",
       ...(local ? { local: true } : {}),
       ...(install ? { install: true } : {}),
+      ...(name === "local-macos-old" ? { macOSTooOld: true } : {}),
       code: true,
     },
   };

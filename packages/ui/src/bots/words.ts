@@ -229,6 +229,8 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
       return "Gateway chooses";
     case "default-model":
       return "Gateway's default model";
+    case "waiting":
+      return "Waiting to apply";
     case "bound":
       return "Bound";
   }

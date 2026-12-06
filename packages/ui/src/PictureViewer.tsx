@@ -457,6 +457,7 @@ export function OpenablePicture({
   onError,
   inPane = false,
   place,
+  withMore = true,
 }: {
   url: string;
   alt: string;
@@ -464,6 +465,8 @@ export function OpenablePicture({
   onError?: (() => void) | undefined;
   inPane?: boolean;
   place?: PicturePlace | undefined;
+  /** Its More button; false for a thumbnail, whose actions are in the view it opens. */
+  withMore?: boolean;
 }) {
   const bridge = useBridgeIfAny();
   const [open, setOpen] = useState(false);
@@ -531,7 +534,7 @@ export function OpenablePicture({
     />
   );
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
-  const more = loaded && (
+  const more = loaded && withMore && (
     <button
       type="button"
       className="picture-more"

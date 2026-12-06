@@ -102,11 +102,22 @@ const unread = (id: HelpCheck["id"]) =>
     "read-again",
   );
 
+const waitingBinding = (id: HelpCheck["id"]) =>
+  check(
+    id,
+    "waiting",
+    "Waiting for the gateway to apply a change.",
+    "OpenClaw's saved settings aren't applied yet, so Clawtrate can't tell which model this bot runs.",
+    ACCOUNTS_SOURCE,
+    "read-again",
+  );
+
 const bindingOf = (facts: BotFacts): BotBinding | null =>
   facts.accounts.bindings.find((each) => each.botId === facts.botId) ?? null;
 
 /** The provider and model the bot runs on: its own, or the gateway's default. */
 function modelOf(facts: BotFacts, binding: BotBinding) {
+  if (binding.mode === "waiting") return null;
   if (binding.provider && binding.model)
     return { provider: binding.provider, model: binding.model };
   const ref = parseModelRef(facts.accounts.defaultModel);
@@ -128,6 +139,7 @@ export function accountCheck(facts: BotFacts): HelpCheck {
   if (facts.accounts.status !== "ready") return unread("account");
   const binding = bindingOf(facts);
   if (!binding) return unread("account");
+  if (binding.mode === "waiting") return waitingBinding("account");
   if (cause === "account-missing" || binding.accountMissing)
     return check(
       "account",
@@ -215,6 +227,7 @@ export function signInCheck(facts: BotFacts): HelpCheck {
   if (facts.accounts.status !== "ready") return unread("sign-in");
   const binding = bindingOf(facts);
   if (!binding) return unread("sign-in");
+  if (binding.mode === "waiting") return waitingBinding("sign-in");
   const model = modelOf(facts, binding);
   const accounts =
     binding.mode === "account" && binding.account !== null
@@ -278,6 +291,7 @@ export function modelCheck(facts: BotFacts): HelpCheck {
   if (facts.accounts.status !== "ready") return unread("model");
   const binding = bindingOf(facts);
   if (!binding) return unread("model");
+  if (binding.mode === "waiting") return waitingBinding("model");
   if (facts.accounts.modelsRefused.some((each) => each.botId === facts.botId))
     return check(
       "model",

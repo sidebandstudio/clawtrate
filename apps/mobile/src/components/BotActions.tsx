@@ -23,7 +23,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AccessibilityInfo, AppState } from "react-native";
+import { AccessibilityInfo, AppState, Modal } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { homeArrangement } from "../lists.ts";
@@ -442,12 +442,14 @@ export function useBotActions({
     arrangement,
     sort: writes && place.editable ? sort : null,
     orderEditor: editing && (
-      <BotOrderEditor
-        groups={editing.groups}
-        local={!editing.offer.synced}
-        onCancel={() => setEditing(null)}
-        onDone={finishOrder}
-      />
+      <Modal visible presentationStyle="overFullScreen" onRequestClose={() => setEditing(null)}>
+        <BotOrderEditor
+          groups={editing.groups}
+          local={!editing.offer.synced}
+          onCancel={() => setEditing(null)}
+          onDone={finishOrder}
+        />
+      </Modal>
     ),
     sectionSheet: moving && (
       <BotSectionSheet

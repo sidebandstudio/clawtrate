@@ -10,7 +10,7 @@ import { actionWords, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
@@ -81,7 +81,7 @@ export function BotTasks({
   const vertical = useVerticalBar();
   const back = redact(backLabel);
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame rail={vertical} bottom={false} style={{ flex: 1, backgroundColor: c.bg }}>
       {vertical && (
         <VerticalBar
           actions={[
@@ -269,6 +269,6 @@ export function BotTasks({
         {actions.archived}
       </ScrollView>
       {actions.sheet}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
