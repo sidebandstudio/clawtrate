@@ -525,6 +525,7 @@ test.describe("the Claude plan where a person is stuck, each place", () => {
     await expect(done(page).locator('button[data-variant="primary"]')).toHaveText([
       W.message("Otto"),
     ]);
+    await picture(page, "plan-moved-local-dark-1440.png");
   });
 
   test("F-644: leaving a bot's Connect page and coming back draws Undo from the host's list alone", async ({
