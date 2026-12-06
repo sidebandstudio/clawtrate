@@ -180,6 +180,17 @@ const RECOVERY_CONFIRMATION: Record<InstallAction, Confirmation> = {
   },
 };
 
+/** The host's dialog after Remove OpenClaw on the page's sheet (§11): what goes, and the data's fate. */
+export function removalConfirmation(keepData: boolean): Confirmation {
+  return {
+    message: "Remove OpenClaw from this Mac?",
+    detail: keepData
+      ? "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup. The gateway's settings, bots and conversations stay in the .openclaw-clawtrate folder in your home folder."
+      : "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup, and deletes the gateway's settings, bots and conversations. They can't be brought back.",
+    confirm: "Remove OpenClaw",
+  };
+}
+
 function recoveryAllows(recovery: InstallRecovery | undefined, action: InstallAction): boolean {
   return action === "continue"
     ? recovery === "continue" || recovery === "replace" || recovery === "staged"
@@ -1013,13 +1024,14 @@ export class SetupController implements SetupHost {
   }
 
   /**
-   * Removes the OpenClaw Clawtrate set up here, after the page's confirmation (F-514), with each
+   * Removes the OpenClaw Clawtrate set up here once the host's dialog says yes (F-514), with each
    * step in `removal`. Refused while OpenClaw is being set up. Once it is removed, the
    * gateway it ran is forgotten when it is the one selected.
    */
   async remove(keepData: boolean): Promise<void> {
     const make = this.options.installer;
-    if (!make) throw new Error("This host doesn't remove OpenClaw from its computer.");
+    const confirm = this.options.confirm;
+    if (!make || !confirm) throw new Error("This host doesn't remove OpenClaw from its computer.");
     const base: SetupRemoval = {
       phase: "removing",
       step: 0,
@@ -1035,6 +1047,12 @@ export class SetupController implements SetupHost {
       return;
     }
     this.busy = true;
+    const yes = await confirm(removalConfirmation(keepData)).catch(() => false);
+    if (!yes || this.closed) {
+      // Nothing was removed: the page's sheet still asks.
+      this.busy = false;
+      return;
+    }
     this.publish({ ...this.state, removal: base });
     const operation = make()
       .remove(keepData, (step) => this.publish({ ...this.state, removal: { ...base, step } }))

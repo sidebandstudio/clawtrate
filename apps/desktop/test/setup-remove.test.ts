@@ -18,7 +18,11 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FakeGateway, memoryStorage, testHost } from "../../../packages/core/test/fake-gateway.ts";
-import { SetupController } from "../src/setup/controller.ts";
+import {
+  removalConfirmation,
+  SetupController,
+  type Confirmation,
+} from "../src/setup/controller.ts";
 import {
   computerPlace,
   InstallRefusedError,
@@ -258,8 +262,8 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
 });
 
 describe("F-514: the host's removal, as the page sees it", () => {
-  /** A controller over a stand-in installer whose removal waits for `finish`. */
-  function controller() {
+  /** A controller over a stand-in installer whose removal waits for `finish`; its dialog says `answer`. */
+  function controller(answer = true) {
     const client = new ClawtrateClient(testHost(new FakeGateway(), memoryStorage()));
     const seen: SetupRemoval[] = [];
     client.store.subscribe((state) => {
@@ -267,10 +271,13 @@ describe("F-514: the host's removal, as the page sees it", () => {
       if (removal && seen.at(-1) !== removal) seen.push(removal);
     });
     let finish: (outcome: RemovalOutcome) => void = () => {};
+    const asked: Confirmation[] = [];
+    const removals: boolean[] = [];
     const fake = {
       installed: async () => ({ version: "2026.11.13", unfinished: false }),
-      remove: (_keepData: boolean, progress: (step: number) => void) =>
+      remove: (keepData: boolean, progress: (step: number) => void) =>
         new Promise<RemovalOutcome>((done) => {
+          removals.push(keepData);
           progress(1);
           progress(2);
           finish = done;
@@ -282,17 +289,32 @@ describe("F-514: the host's removal, as the page sees it", () => {
         throw new Error("no look here");
       },
       stopPrograms: () => {},
-      confirm: null,
+      confirm: async (confirmation) => {
+        asked.push(confirmation);
+        return answer;
+      },
       installer: () => fake,
     });
-    return { setup, seen, finish: (outcome: RemovalOutcome) => finish(outcome) };
+    return { setup, seen, asked, removals, finish: (outcome: RemovalOutcome) => finish(outcome) };
   }
 
+  it("F-514: nothing is removed until the host's own dialog says yes, and it names what goes and the data's fate", async () => {
+    const { setup, seen, asked, removals } = controller(false);
+    await setup.remove(true);
+    expect(asked).toEqual([removalConfirmation(true)]);
+    expect(asked[0]?.detail).toContain("settings, bots and conversations stay");
+    expect(removalConfirmation(false).detail).toContain("can't be brought back");
+    expect(removals).toEqual([]);
+    expect(seen).toEqual([]);
+  });
+
   it("F-514: each step is published, a second press while one runs changes nothing, and the report stays until closed", async () => {
-    const { setup, seen, finish } = controller();
+    const { setup, seen, removals, finish } = controller();
     expect(await setup.installed()).toEqual({ version: "2026.11.13", unfinished: false });
     const removing = setup.remove(true);
+    await new Promise((done) => setTimeout(done, 0));
     await setup.remove(false);
+    expect(removals).toEqual([true]);
     expect(seen.map(({ phase, step, refusal }) => [phase, step, refusal])).toEqual([
       ["removing", 0, null],
       ["removing", 1, null],

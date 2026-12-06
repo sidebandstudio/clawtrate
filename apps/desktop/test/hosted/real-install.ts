@@ -455,6 +455,7 @@ const trashBefore = trashEntries();
 await setup.remove(false);
 const removal = setup.current.removal;
 say(`removal: ${JSON.stringify(removal)}`);
+check(confirmations === 2, "the host's own removal dialog was asked once");
 check(
   removal?.phase === "done",
   `Clawtrate's removal finished (${removal?.phase}: ${removal?.failure ?? removal?.refusal ?? "none"})`,
