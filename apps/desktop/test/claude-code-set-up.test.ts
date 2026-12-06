@@ -5,7 +5,7 @@
 // look of the test's own, and a spawn that starts nothing. `lockf` itself is run only with an inert
 // `sleep` of the test's own, in a temporary folder. No process is ever signalled.
 import { parseBridgeCommand, type ClaudeCodeCheck, type ConnectionState } from "@clawtrate/core";
-import { spawn as nodeSpawn, type ChildProcess, type spawn } from "node:child_process";
+import { spawn as nodeSpawn, spawnSync, type ChildProcess, type spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -23,7 +23,7 @@ import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
-  afterLook,
+  lookThenClean,
   answerClaudeCodeSetUp,
   ClaudeCodeSetUps,
   SET_UP_HOLD_MS,
@@ -111,7 +111,9 @@ function memoryRecord(): StartRecord & { value: { at: number } | "malformed" | n
         holder = null;
       }
     },
-    remove: () => {
+    names: (): readonly string[] => (record.value === null ? [] : ["the-record"]),
+    remove: (before: readonly string[]) => {
+      if (!before.includes("the-record")) return;
       record.value = null;
       holder = null;
     },
@@ -172,7 +174,8 @@ function setUpHost(options: { answers?: ClaudeCodeFound[]; lock?: boolean } = {}
         return record.reserve(time);
       },
       release: (mine) => record.release(mine),
-      remove: () => record.remove(),
+      names: () => record.names(),
+      remove: (before) => record.remove(before),
     },
     now: () => at.time,
   };
@@ -377,7 +380,11 @@ describe("the start of an install", () => {
         lock,
         "/bin/sh",
         "-c",
-        `touch '${held}'; while [ ! -e '${letGo}' ]; do sleep 0.05; done`,
+        // The paths as arguments, never in the command's text.
+        'touch "$1"; while [ ! -e "$2" ]; do sleep 0.05; done',
+        "holder",
+        held,
+        letGo,
       ],
       { stdio: "ignore" },
     );
@@ -524,7 +531,7 @@ describe("the fetch", () => {
     expect(record.read()).toEqual({ at: 1_700_000_000_000 });
     writeFileSync(file, "yesterday-ish");
     expect(record.read()).toBe("malformed");
-    record.remove();
+    record.remove(record.names());
     expect(record.read()).toBeNull();
   });
 });
@@ -723,7 +730,7 @@ describe("Set up on the desktop host", () => {
     const made = setUpHost();
     const setUps = new ClaudeCodeSetUps();
     await setUps.setUp(STAMP, made.host, page);
-    setUps.found(made.host.record);
+    setUps.found(made.host.record, made.host.record.names());
     expect(made.record.value).toBeNull();
     // Still running: the card says so until its end is seen, and no second one starts.
     expect(await setUps.state(made.host, page)).toEqual({ phase: "installing" });
@@ -778,7 +785,7 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     expect(b.reserve(2_000)).toBeNull();
     expect(b.read()).toEqual({ at: 1_000 });
     // An older attempt never clears a newer reservation.
-    a.remove();
+    a.remove(a.names());
     const newer = b.reserve(3_000)!;
     a.release(mine);
     expect(b.read()).toEqual({ at: 3_000 });
@@ -899,18 +906,18 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     }
   });
 
-  it("F-644: a cleanup of the record that fails never changes what the look found", () => {
+  it("F-644: a cleanup of the record that fails never changes what the look found", async () => {
     const setUps = new ClaudeCodeSetUps();
     const record = memoryRecord();
     record.remove = () => {
       throw Object.assign(new Error("is a directory"), { code: "EISDIR" });
     };
     const seen = found("signed-out");
-    expect(afterLook(setUps, record)(seen)).toBe(seen);
+    expect(await lookThenClean(setUps, record, async () => seen)()).toBe(seen);
     // A real record whose folder can't be read: the same.
     const folder = tempDir("set-up-clean-");
     writeFileSync(join(folder, "claude-code-install-starts"), "not a folder");
-    expect(afterLook(setUps, startRecord(folder))(seen)).toBe(seen);
+    expect(await lookThenClean(setUps, startRecord(folder), async () => seen)()).toBe(seen);
   });
 
   it("F-644 term 5: a reservation that couldn't be written whole leaves no record: once there is room, a press starts", async () => {
@@ -995,6 +1002,72 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     expect(await new ClaudeCodeSetUps().setUp(STAMP, made.host, page)).toEqual({ started: true });
   });
 
+  it("F-644 term 5: something under a record's name that isn't a regular file is malformed, and reading it never waits, a pipe with no writer included", () => {
+    const folder = tempDir("set-up-strange-");
+    const records = join(folder, "claude-code-install-starts");
+    mkdirSync(records, { mode: 0o700 });
+    // Under a record's own name: 32 hex digits.
+    const at = (digit: string) => join(records, `${digit.repeat(32)}.start`);
+    /** The record read in a child of the test's own, with a deadline: a read that waited fails. */
+    const readApart = () => {
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          "const { startRecord } = await import(process.argv[1]); console.log(JSON.stringify(startRecord(process.argv[2]).read()));",
+          new URL("../src/setup/claude-code-install.ts", import.meta.url).pathname,
+          folder,
+        ],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      expect(child.error?.message ?? null, "the read waited").toBeNull();
+      return JSON.parse(child.stdout.trim()) as unknown;
+    };
+    // A folder under a record's name, on every platform.
+    mkdirSync(at("d"));
+    expect(readApart()).toBe("malformed");
+    rmSync(at("d"), { recursive: true });
+    if (process.platform === "win32") return;
+    // A named pipe with no writer: never opened to wait on.
+    expect(spawnSync("/usr/bin/mkfifo", [at("a")]).status).toBe(0);
+    expect(readApart()).toBe("malformed");
+    rmSync(at("a"));
+    // A link to a well-formed record, and a record larger than any time.
+    const elsewhere = join(folder, "elsewhere");
+    writeFileSync(elsewhere, new Date(1_000).toISOString());
+    symlinkSync(elsewhere, at("c"));
+    expect(readApart()).toBe("malformed");
+    rmSync(at("c"));
+    writeFileSync(at("b"), `${new Date(1_000).toISOString()}${" ".repeat(100)}`);
+    expect(readApart()).toBe("malformed");
+    rmSync(at("b"));
+    // A regular record of the right size reads as its time.
+    writeFileSync(at("e"), new Date(1_000).toISOString());
+    expect(readApart()).toEqual({ at: 1_000 });
+  });
+
+  it("F-644 term 5: the cleanup after a find removes only the records listed before the look began: one another copy published during it stays", async () => {
+    const folder = tempDir("set-up-snapshot-");
+    const record = startRecord(folder);
+    const other = startRecord(folder);
+    expect(record.reserve(1_000)).not.toBeNull();
+    const setUps = new ClaudeCodeSetUps();
+    const look = lookThenClean(setUps, record, async () => {
+      // While the look runs, the earlier record goes and another copy reserves anew.
+      other.remove(other.names());
+      expect(other.reserve(2_000)).not.toBeNull();
+      return found("signed-out");
+    });
+    await look();
+    expect(other.read()).toEqual({ at: 2_000 });
+    // A record listed before the look, and still there, goes.
+    const listedOnly = startRecord(tempDir("set-up-snapshot-"));
+    expect(listedOnly.reserve(3_000)).not.toBeNull();
+    await lookThenClean(setUps, listedOnly, async () => found("signed-out"))();
+    expect(listedOnly.read()).toBeNull();
+  });
+
   it("F-644 term 5: a release never removes a record another copy put there while the release was under way", () => {
     const folder = tempDir("set-up-race-");
     let during: (() => void) | null = null;
@@ -1009,7 +1082,7 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     const mine = a.reserve(1_000)!;
     // While A releases its record, another copy clears what it found and reserves anew.
     during = () => {
-      b.remove();
+      b.remove(b.names());
       expect(b.reserve(2_000)).not.toBeNull();
     };
     a.release(mine);
@@ -1030,11 +1103,12 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     const c = startRecord(folder);
     expect(c.reserve(1_000)).not.toBeNull();
     // While the finder clears what it listed, another copy clears it too and B reserves anew.
+    const listed = finder.names();
     during = () => {
-      c.remove();
+      c.remove(c.names());
       expect(b.reserve(2_000)).not.toBeNull();
     };
-    finder.remove();
+    finder.remove(listed);
     expect(b.read()).toEqual({ at: 2_000 });
   });
 

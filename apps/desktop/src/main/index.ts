@@ -75,7 +75,7 @@ import {
   isClaudeCodeCommand,
 } from "./claude-code-commands.ts";
 import {
-  afterLook,
+  lookThenClean,
   answerClaudeCodeSetUp,
   ClaudeCodeSetUps,
   isClaudeCodeSetUpCommand,
@@ -423,18 +423,19 @@ const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.ho
  * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
  * app, through its own runner; every other launch has no check, and answers `unavailable`.
  */
+// Found by any look: Set up's start records listed before it began go (#1657), and a failed
+// cleanup changes nothing of what the look found. No lock is let go by it.
 const claudeFind = LOCAL_CONNECT
   ? () =>
-      findClaudeCode({
-        home: LOCAL_CONNECT.home,
-        folder: CLAUDE_CODE_FOLDER,
-        run: claudePrograms.run,
-        runnable: runnableFile,
-        lang: process.env.LANG,
-      })
-        // Found by any look: Set up's start record goes (#1657), and a failed cleanup changes
-        // nothing of what the look found. No lock is let go by it.
-        .then(afterLook(claudeSetUps, claudeInstallRecord))
+      lookThenClean(claudeSetUps, claudeInstallRecord, () =>
+        findClaudeCode({
+          home: LOCAL_CONNECT.home,
+          folder: CLAUDE_CODE_FOLDER,
+          run: claudePrograms.run,
+          runnable: runnableFile,
+          lang: process.env.LANG,
+        }),
+      )()
   : null;
 /** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
 const claudeLooks = new ClaudeCodeLooks();
