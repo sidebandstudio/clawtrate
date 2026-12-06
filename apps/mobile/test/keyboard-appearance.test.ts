@@ -313,6 +313,7 @@ describe("the keyboard and the app's appearance", () => {
       "paste-setup-code",
       "connect-a-gateway",
       "add-gateway-back",
+      "connect-details",
     ]);
     for (const button of buttons) await act(async () => button.props.onPress({ nativeEvent: {} }));
     expect(onCode.mock.calls).toEqual([["scan"], ["paste"]]);
