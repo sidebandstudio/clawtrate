@@ -21,8 +21,8 @@ export type ComputerElectron = {
   appPids(): number[];
   isTrustedAccessibilityClient(prompt: boolean): boolean;
   openExternal(url: string): void;
-  /** `shown` settles once the pill is on the screen, or once it has closed. */
-  makePill(html: string, onStop: () => void): { close(): void; shown: Promise<void> };
+  /** `shown` is true once the pill is on the screen, false if it closed first. */
+  makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> };
 };
 
 /** packaging/config.ts `COMPUTER_HELPER`, built and signed with the app. */
@@ -99,7 +99,7 @@ export function computerHost(
 ): Omit<ThisMacHost, "signer" | "version"> | null {
   if (electron.platform !== "darwin") return null;
   let hands: HelperHands | null = null;
-  let pill: { close(): void; shown: Promise<void> } | null = null;
+  let pill: { close(): void; shown: Promise<boolean> } | null = null;
   let shownFor: string | null | undefined;
   return {
     // A development build has no helper in its bundle, and the helper serves only the signed app.

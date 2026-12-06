@@ -51,9 +51,10 @@ export type ThisMacHost = {
   signer: DeviceSigner & { reset(): Promise<void> };
   /**
    * The pill: shown while a bot uses this computer, its Stop calls `stop`. For a pill it puts up,
-   * it returns what settles once the pill is on the screen; the use's input waits for that.
+   * it returns true once the pill is on the screen, false if it closed first; the use's input
+   * waits for that.
    */
-  onUse(use: { bot: string | null } | null): Promise<void> | void;
+  onUse(use: { bot: string | null } | null): Promise<boolean> | void;
   version: string;
 };
 
@@ -474,7 +475,7 @@ export class ThisMac {
     });
   }
 
-  private used(use: ComputerUse | null): Promise<void> | void {
+  private used(use: ComputerUse | null): Promise<boolean> | void {
     if (use && this.useBegan?.executionId !== use.executionId)
       this.useBegan = { executionId: use.executionId, at: Date.now() };
     if (!use) {

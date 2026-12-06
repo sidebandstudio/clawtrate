@@ -352,10 +352,10 @@ describe("Stop", () => {
     const mac = new ThisMac(w.ctx);
     await mac.refresh();
     w.connect();
-    let up!: () => void;
+    let up!: (shown: boolean) => void;
     w.ctx.host.onUse = (use) => {
       w.pills.push(use);
-      return use ? new Promise<void>((resolve) => (up = resolve)) : undefined;
+      return use ? new Promise<boolean>((resolve) => (up = resolve)) : undefined;
     };
     await w.nodes[0]!.computer.snapshot(JSON.stringify({ executionId: USE }), null);
     const press = w.nodes[0]!.computer.act(
@@ -371,7 +371,45 @@ describe("Stop", () => {
     );
     await new Promise<void>((resolve) => setTimeout(resolve, 20));
     expect(w.posts).toEqual([]);
-    up();
+    up(true);
+    await press;
+    expect(w.posts).toHaveLength(1);
+    await w.nodes[0]!.computer.close();
+  });
+
+  it("F-680: waits for the pill naming the bot, though the generic one it replaced closes before either shows", async () => {
+    const w = world({ setUp: true });
+    const mac = new ThisMac(w.ctx);
+    await mac.refresh();
+    w.connect();
+    const ups: ((shown: boolean) => void)[] = [];
+    w.ctx.host.onUse = (use) => {
+      w.pills.push(use);
+      return use ? new Promise<boolean>((resolve) => void ups.push(resolve)) : undefined;
+    };
+    const shot = JSON.stringify({ executionId: USE });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    const press = w.nodes[0]!.computer.act(
+      JSON.stringify({
+        action: "left_mouse_down",
+        executionId: USE,
+        x: 100,
+        y: 100,
+        refWidth: 1440,
+        displayFrameId: "d1:0,0,1440x900:1440x900:r1440",
+      }),
+      null,
+    );
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    // A later call of the same use is tied to its task, so a pill naming the bot takes the place
+    // of the generic one, and the generic one's window closes while the new one is still loading.
+    w.tasks.push({ key: "agent:marlow:main", bot: "Marlow", node: "node" });
+    await w.nodes[0]!.computer.snapshot(shot, null);
+    expect(w.pills.slice(-2)).toEqual([{ bot: null }, { bot: "Marlow" }]);
+    ups[0]!(false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    expect(w.posts).toEqual([]);
+    ups[1]!(true);
     await press;
     expect(w.posts).toHaveLength(1);
     await w.nodes[0]!.computer.close();

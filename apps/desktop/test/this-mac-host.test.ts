@@ -18,7 +18,8 @@ import {
 const MAIN = 4242;
 
 function electron(over: Partial<ComputerElectron> = {}) {
-  const pills: { html: string; onStop: () => void; closed: boolean; shown: Promise<void> }[] = [];
+  const pills: { html: string; onStop: () => void; closed: boolean; shown: Promise<boolean> }[] =
+    [];
   const opened: string[] = [];
   const double: ComputerElectron = {
     platform: "darwin",
@@ -29,7 +30,7 @@ function electron(over: Partial<ComputerElectron> = {}) {
     isTrustedAccessibilityClient: () => true,
     openExternal: (url) => void opened.push(url),
     makePill: (html, onStop) => {
-      const pill = { html, onStop, closed: false, shown: Promise.resolve() };
+      const pill = { html, onStop, closed: false, shown: Promise.resolve(true) };
       pills.push(pill);
       return { close: () => void (pill.closed = true), shown: pill.shown };
     },

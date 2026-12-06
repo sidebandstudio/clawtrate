@@ -120,6 +120,10 @@ export const REFUSALS = {
     ),
   unchecked: () =>
     unavailable("COMPUTER_REFUSED: this Mac could not check that the input would miss Clawtrate"),
+  noPill: () =>
+    unavailable(
+      "COMPUTER_REFUSED: this Mac could not show the person its Stop, so it sent no input",
+    ),
 };
 
 const EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -611,15 +615,15 @@ export type ThisComputerOptions = {
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
   /**
-   * For a use, what it returns settles once the pill is on the screen: the use's input waits for
-   * it, so the person sees who acts before anything lands.
+   * For a use, what it returns is true once the pill is on the screen, false if the pill closed
+   * first: the use's input waits for it, so the person sees who acts before anything lands.
    */
-  onUse?: (use: ComputerUse | null) => Promise<void> | void;
+  onUse?: (use: ComputerUse | null) => Promise<boolean> | void;
   /**
    * Each call of the current use, after its first: what ties it to a task may be known by now. A
    * pill it puts up in place of the last, the input waits for the same way.
    */
-  onCall?: (use: ComputerUse) => Promise<void> | void;
+  onCall?: (use: ComputerUse) => Promise<boolean> | void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -656,8 +660,8 @@ export class ThisComputer {
   private acting: Promise<unknown> = Promise.resolve();
   /** Wakes a wait between events when the use ends. */
   private wake: (() => void) | null = null;
-  /** The current use's pill is on the screen once this settles (`onUse`). */
-  private pillUp: Promise<void> | null = null;
+  /** The current use's pill: true once it is on the screen, false if it closed first (`onUse`). */
+  private pillUp: Promise<boolean> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly options: ThisComputerOptions;
@@ -790,9 +794,17 @@ export class ThisComputer {
 
   private async perform(params: ActParams, use: string): Promise<void> {
     this.assertCurrent(use);
-    if (this.pillUp) {
-      await this.until(this.pillUp);
+    // The input waits for the current pill: one put up in place of another, before or after the
+    // other closes, is waited for in its turn, and only the current one's showing lets it through.
+    let pill = this.pillUp;
+    while (pill) {
+      const shown = await this.until(pill);
       this.assertCurrent(use);
+      if (pill === this.pillUp) {
+        if (!shown) throw REFUSALS.noPill();
+        break;
+      }
+      pill = this.pillUp;
     }
     const status = await this.ready();
     if (!status.screen) throw REFUSALS.screen();
@@ -833,11 +845,11 @@ export class ThisComputer {
     }
   }
 
-  /** Until `work` settles, or the use's ending cuts the wait short. */
-  private until(work: Promise<void>): Promise<void> {
+  /** What `work` gives, or false once the use's ending cuts the wait short. */
+  private until(work: Promise<boolean>): Promise<boolean> {
     return new Promise((resolve) => {
-      this.wake = resolve;
-      void work.then(resolve, resolve);
+      this.wake = () => resolve(false);
+      void work.then(resolve, () => resolve(false));
     });
   }
 
@@ -1123,6 +1135,7 @@ export const REFUSAL_KINDS = [
   "the point is on Clawtrate's own window",
   "Clawtrate is in front for typing",
   "the point could not be checked against Clawtrate's windows",
+  "the pill with Stop did not show",
   "a point off the captured screen",
   "the pointer off the selected screen",
   "an invalid request",
@@ -1141,6 +1154,7 @@ const KIND_OF: Record<keyof typeof REFUSALS, RefusalKind> = {
   ownWindow: "the point is on Clawtrate's own window",
   ownFocus: "Clawtrate is in front for typing",
   unchecked: "the point could not be checked against Clawtrate's windows",
+  noPill: "the pill with Stop did not show",
 };
 const KIND_BY_MESSAGE = new Map<string, RefusalKind>([
   ...Object.entries(REFUSALS).map(

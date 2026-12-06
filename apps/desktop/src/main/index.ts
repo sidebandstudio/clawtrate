@@ -197,7 +197,7 @@ const thisMacHost = computerHost(
  * The pill: small, on top of everything, on every Space, never taking focus from what the person
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
-function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<void> } {
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> } {
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
     ...PILL_WINDOW,
@@ -212,12 +212,12 @@ function makePill(html: string, onStop: () => void): { close(): void; shown: Pro
     if (url === PILL_STOP) onStop();
   });
   // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
-  const shown = new Promise<void>((resolve) => {
+  const shown = new Promise<boolean>((resolve) => {
     pill.once("ready-to-show", () => {
       pill.showInactive();
-      resolve();
+      resolve(true);
     });
-    pill.once("closed", () => resolve());
+    pill.once("closed", () => resolve(false));
   });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
