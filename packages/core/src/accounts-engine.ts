@@ -4021,13 +4021,14 @@ export class AccountsEngine {
   }
 
   /** Forget a creation that has settled. */
-  dismissCreation(): void {
+  dismissCreation(failedOnly = false): void {
     this.ctx.update((a) =>
       a.creation &&
       ((a.creation.status === "failed" && !a.creation.uncertain) ||
-        a.creation.status === "created" ||
-        // The person chose to open the bot as it is; its Account page still says what is missing.
-        a.creation.status === "partial")
+        (!failedOnly &&
+          (a.creation.status === "created" ||
+            // The person chose to open the bot as it is; its Account page still says what is missing.
+            a.creation.status === "partial")))
         ? { ...a, creation: null }
         : a,
     );

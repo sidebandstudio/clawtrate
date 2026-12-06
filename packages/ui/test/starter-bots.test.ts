@@ -164,6 +164,8 @@ describe("F-676: starter bots at first setup", () => {
     expect(sent.flatMap((command) => (command.type === "createBot" ? [command.name] : []))).toEqual(
       ["Sol", "Keeper"],
     );
+    // A failed create lets go only a plain failure, never a bot the gateway left to finish.
+    expect(sent[1]).toEqual({ type: "dismissBotCreation", failedOnly: true });
 
     const html = renderToStaticMarkup(
       createElement(StarterGroup, {
@@ -264,6 +266,30 @@ describe("F-676: starter bots at first setup", () => {
     ).toEqual({
       scout: { at: "added" },
       sol: { at: "failed", reason: NOT_CONFIRMED },
+      keeper: { at: "failed", reason: NOT_CONFIRMED },
+    });
+  });
+
+  it("F-676: a starter left unfinished as the connection drops keeps its id for Finish", async () => {
+    const { bridge } = bridgeFor([], ["Sol"]);
+    let connected = true;
+    const rows: Partial<Record<StarterBotId, StarterRow>> = {};
+    const made = await createFirstAndStarters({
+      first: async () => "juniper",
+      starters: ["sol", "keeper"],
+      make: async (starter) => {
+        const row = await makeStarter(bridge, starter, use, "data:image/png;base64,AA==");
+        connected = false;
+        return row;
+      },
+      report: (id, row) => {
+        rows[id] = row;
+      },
+      goOn: () => connected,
+    });
+    expect(made).toEqual({ botId: "juniper", allAdded: false });
+    expect(settleCutShort(["sol", "keeper"], rows)).toEqual({
+      sol: { at: "unfinished", botId: "sol" },
       keeper: { at: "failed", reason: NOT_CONFIRMED },
     });
   });

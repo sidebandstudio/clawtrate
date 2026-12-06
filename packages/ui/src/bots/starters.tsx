@@ -97,7 +97,10 @@ export async function makeStarter(
   } catch (error) {
     row = { at: "failed", reason: errorText(error) };
   }
-  await bridge.send({ type: "dismissBotCreation" }).catch(() => {});
+  // A create cut off after the bot was made leaves it to finish: only a plain failure is let go.
+  await bridge
+    .send({ type: "dismissBotCreation", ...(row.at === "failed" ? { failedOnly: true } : {}) })
+    .catch(() => {});
   return row;
 }
 
@@ -132,8 +135,8 @@ export async function finishStarter(
 /**
  * The first bot, then each starter in order, but only once the first is made whole (`first`
  * gives its id, or null). A failed starter leaves the others to be made; an unfinished one is
- * finished before any other is tried, since a refused create would let its creation go. Stops
- * when `goOn` says the sheet has gone. Null when the first bot wasn't made whole.
+ * finished before any other is tried. Stops before the next starter when `goOn` says the sheet
+ * has gone. Null when the first bot wasn't made whole.
  */
 export async function createFirstAndStarters({
   first,
@@ -163,7 +166,8 @@ export async function createFirstAndStarters({
     const row = await make(starter);
     if (row.at !== "added") allAdded = false;
     if (row.at === "unfinished") unfinished = starter.name;
-    if (goOn()) report(id, row);
+    // Reported even once the sheet's gateway has gone: an unfinished one keeps its id for Finish.
+    report(id, row);
   }
   return { botId, allAdded };
 }
@@ -186,7 +190,7 @@ export function StarterGroup({
   groupRef?: Ref<HTMLDivElement>;
 }) {
   const shown = rows ? STARTER_BOTS.filter((starter) => ticked.includes(starter.id)) : STARTER_BOTS;
-  // Another create would be refused, and its row's dismissal would let the unfinished one go.
+  // The gateway makes no other bot while one is unfinished.
   const waiting = shown.some((starter) => rows?.[starter.id]?.at === "unfinished");
   return (
     <div

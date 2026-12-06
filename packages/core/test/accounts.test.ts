@@ -1490,6 +1490,28 @@ describe("a bot left half-made", () => {
     };
   };
 
+  it("F-676: letting go only a failure keeps a bot left to finish", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const viewer = createBridgeSession(client);
+    const dismiss = parseBridgeCommand({ type: "dismissBotCreation", failedOnly: true });
+    expect(dismiss).toEqual({ type: "dismissBotCreation", failedOnly: true });
+    fake.failPatch = "the gateway refused the patch";
+    expect((await client.createBot(input)).missing).toEqual(["fallbacks"]);
+    await viewer.apply(dismiss);
+    expect(accounts().creation).toMatchObject({ status: "partial", botId: "viral" });
+    fake.failPatch = null;
+    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    client.dismissBotCreation();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "name taken" });
+    };
+    await expect(client.createBot({ ...input, name: "Juniper" })).rejects.toThrow("name taken");
+    expect(accounts().creation).toMatchObject({ status: "failed", uncertain: false });
+    await viewer.apply(dismiss);
+    expect(accounts().creation).toBeNull();
+    client.stop();
+  });
+
   it("F-504: Finish writes the effort the account check corrected, not the one it refused", async () => {
     const { client, fake } = await accountsClient();
     taskCatalogue(fake, () => [

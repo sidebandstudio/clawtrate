@@ -10208,8 +10208,8 @@ export class ClawtrateClient {
     return this.accounts.finishBot(botId, await this.requireSameGateway(stamp), account);
   }
 
-  dismissBotCreation(): void {
-    this.accounts.dismissCreation();
+  dismissBotCreation(failedOnly?: boolean): void {
+    this.accounts.dismissCreation(failedOnly);
   }
 
   /**
