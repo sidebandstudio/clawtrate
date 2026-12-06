@@ -442,10 +442,6 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
-.turn-error .button {
-  background: var(--bg-selected);
-}
-
 /* The gateway-wide action can wrap on narrow conversations. */
 .turn-error .turn-error-recovery {
   height: auto;

@@ -1467,15 +1467,18 @@ button.thread-link:hover {
   padding-right: 13px;
 }
 
+/* Ordinary buttons (`.button`, its fill, hover and disabled), at the strip's own size: as a
+   button it would also be a flex box with its own colour, so those stay the strip's. */
 .status-strip button {
   position: relative;
+  display: inline-block;
   flex: none;
   height: 26px;
   padding: 0 11px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bg-bubble);
   font-size: var(--text-sm);
+  color: inherit;
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
