@@ -68,6 +68,10 @@
 //                             Anthropic key in its environment, Codex with a credential saved
 //                             and Ollama running (made up); found=slow: it answers on
 //                             releaseFound() only
+//   claudecode=1              the finder also lists Claude Code on the gateway's computer, and a
+//                             bot's Connect offers its sign-in on Claude's tile (#934); the switch
+//                             answers that the bot moved to it; claudecode=auth: that Claude Code
+//                             isn't signed in
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -204,6 +208,8 @@ export type AccountParams = {
   modelsFail: boolean;
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
+  /** The finder lists Claude Code, and how switching a bot to it ends. */
+  claudeCode: "1" | "auth" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -309,6 +315,10 @@ export function accountParams(params: URLSearchParams): AccountParams {
       params.get("found") === "1" || params.get("found") === "slow"
         ? (params.get("found") as "1" | "slow")
         : null,
+    claudeCode:
+      params.get("claudecode") === "1" || params.get("claudecode") === "auth"
+        ? (params.get("claudecode") as "1" | "auth")
+        : null,
   };
 }
 
@@ -382,6 +392,7 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   modelsHold: false,
   modelsFail: false,
   found: null,
+  claudeCode: null,
   modellist: null,
   undo: null,
 };
@@ -1480,12 +1491,16 @@ export function accountCommand(
     case "refreshModels":
       return refreshCatalog(command, params, accounts, put, later);
     case "findAccounts": {
-      if (!params.found) return Promise.resolve();
+      if (!params.found && !params.claudeCode) return Promise.resolve();
       const { gatewayId, target, connectedAt } = get().connection;
       const answer = () =>
         put((a) => ({
           ...a,
-          found: { on: { gatewayId, target, connectedAt }, rows: FOUND_ROWS },
+          found: {
+            on: { gatewayId, target, connectedAt },
+            rows: params.found ? FOUND_ROWS : [],
+            claudeCode: params.claudeCode ? "claude-cli/claude-opus-5-5" : null,
+          },
         }));
       if (params.found === "slow")
         (globalThis as unknown as { releaseFound: () => void }).releaseFound = answer;
@@ -2123,6 +2138,27 @@ export function accountCommand(
     case "dismissBotCreation":
       put((a) => ({ ...a, creation: null }));
       return Promise.resolve();
+    case "switchToClaudeCode": {
+      const before = accounts().bindings.find((b) => b.botId === command.botId)?.primary ?? null;
+      return new Promise((resolve) =>
+        later(800, () =>
+          resolve(
+            params.claudeCode === "auth"
+              ? {
+                  switched: false,
+                  problem:
+                    "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
+                  modelChange: null,
+                }
+              : {
+                  switched: true,
+                  problem: null,
+                  modelChange: { before, after: "anthropic/claude-opus-5-5" },
+                },
+          ),
+        ),
+      );
+    }
     case "putBackModel": {
       // The model the setup sign-in gave the bot, put back; the line then says so.
       put((a) => ({
