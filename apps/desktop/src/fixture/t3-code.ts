@@ -106,11 +106,10 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
         if (attempt !== mine || !on) return;
         if (asked < 1 || param === "pending") return ask(mine, asked + 1);
         close();
-        if (param === "notcompleted")
-          t3({ waiting: false, started: false, ended: "not-completed" });
+        if (param === "notcompleted") t3({ waiting: false, started: null, ended: "not-completed" });
         else {
           signedInAt = now();
-          t3({ waiting: false, started: false, ended: null });
+          t3({ waiting: false, started: null, ended: null });
         }
       }, CHECK_MS);
     switch (command.type) {
@@ -166,7 +165,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           on = true;
           windowAt = now();
           attempt += 1;
-          t3({ waiting: true, started: false, ended: null, tried: null });
+          t3({ waiting: true, started: null, ended: null, tried: null });
           return null;
         }).then((stopped) => {
           if (stopped) return stopped;
@@ -175,7 +174,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           return later(500, (): T3StartAnswer => {
             if (attempt !== mine || !on) return { status: "ended" };
             ask(mine, 0);
-            t3({ started: true });
+            t3({ started: url });
             return { status: "link", link: FIXTURE_T3_LINK, url: url! };
           });
         });
@@ -189,7 +188,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           if (entry !== "ours")
             return { status: "refused", reason: entry === "theirs" ? "theirs" : "nothing" };
           close();
-          t3({ waiting: false, started: false, ended: null });
+          t3({ waiting: false, started: null, ended: null });
           return { status: "done", view: view() };
         });
       case "disconnectT3Code":
@@ -201,7 +200,7 @@ export function t3CodeCommands(param: string | null, now: () => number = Date.no
           url = null;
           close();
           signedInAt = null;
-          t3({ waiting: false, started: false, ended: null });
+          t3({ waiting: false, started: null, ended: null });
           return { status: "done", view: view() };
         });
       default:

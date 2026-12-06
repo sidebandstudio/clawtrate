@@ -13,6 +13,7 @@ import {
 } from "../tools/dev-gateway/src/state-guard.ts";
 import { callGateway, openInstance, restartGateway } from "../tools/dev-gateway/src/cli.ts";
 import type { BridgeServerMessage } from "../packages/core/src/bridge.ts";
+import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import {
   devGateway,
@@ -534,6 +535,65 @@ test("F-504: first setup reaches its bot when the gateway restarts right after a
       timeout: 45_000,
     });
     await createAndReply(page, dialog, provider, "acme:typed");
+  } catch (error) {
+    keepGatewayLog(record, testInfo);
+    throw error;
+  } finally {
+    expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
+  }
+});
+
+test("F-676: first setup with two starter bots ends with three bots, each starter's job saved and nothing run", async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(420_000);
+  const record = newRecord();
+  try {
+    const run = await openFirstRun(page, record);
+    const { dev, dialog, provider } = run;
+    await chooseAcmeDeviceCode(dialog);
+    await answerCode(dialog, provider, "approve", "first");
+    await expect(dialog.getByRole("heading", { name: "Make your first bot" })).toBeVisible({
+      timeout: 45_000,
+    });
+    const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+    await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+    await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+    await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+    await expect(page.getByTestId("composer-input")).toBeFocused({ timeout: 120_000 });
+    await expect(dialog).toHaveCount(0);
+
+    const roster = await callGateway<{ agents: { id: string; name?: string }[] }>(
+      dev,
+      "agents.list",
+      {},
+    );
+    const idOf = (name: string) => roster.agents.find((agent) => agent.name === name)?.id;
+    expect(roster.agents.map((agent) => agent.name ?? agent.id).sort()).toEqual(
+      expect.arrayContaining(["Juniper", "Keeper", "Sol"]),
+    );
+    expect(roster.agents.filter((agent) => agent.id !== "main")).toHaveLength(3);
+    const requests = (
+      (await (await fetch(`${provider}/scripted/requests`)).json()) as {
+        requests: { session: string | null }[];
+      }
+    ).requests;
+    for (const starter of STARTER_BOTS.filter((each) => ["sol", "keeper"].includes(each.id))) {
+      const id = idOf(starter.name);
+      expect(id).toBeTruthy();
+      const agents = await callGateway<{ file: { content: string } }>(dev, "agents.files.get", {
+        agentId: id,
+        name: "AGENTS.md",
+      });
+      expect(agents.file.content).toContain(`# Agent purpose\n\n${starter.job}\n`);
+      // No first message: the model was never asked anything in the starter's conversation.
+      const history = await callGateway<{ messages: unknown[] }>(dev, "chat.history", {
+        sessionKey: `agent:${id}:main`,
+        limit: 50,
+      });
+      expect(history.messages).toEqual([]);
+      expect(requests.filter((each) => each.session === `agent:${id}:main`)).toEqual([]);
+    }
   } catch (error) {
     keepGatewayLog(record, testInfo);
     throw error;

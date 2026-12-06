@@ -1363,9 +1363,11 @@ describe("a bot left half-made", () => {
     });
     expect(fake.gateway.calls("agents.create")).toEqual([]);
     expect(fake.gateway.calls("sessions.create")).toEqual([]);
+    // The probe's model, not the one asked for, is the one the result names.
     await expect(client.createBot({ ...input, verifyAccountModel: true })).resolves.toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-2", effort: null },
     });
     expect(fake.gateway.calls("agents.create")).toEqual([
       expect.objectContaining({ model: "acme/dev-2@acme:work" }),
@@ -1457,7 +1459,11 @@ describe("a bot left half-made", () => {
         { ...input, verifyAccountModel: true },
         gatewayStamp(client.state.connection),
       ),
-    ).resolves.toEqual({ botId: "viral", missing: [] });
+    ).resolves.toEqual({
+      botId: "viral",
+      missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: "low" },
+    });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     client.stop();
   });
@@ -1479,6 +1485,7 @@ describe("a bot left half-made", () => {
     expect(await client.finishBot("viral", undefined, "acme:work")).toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: null },
     });
     expect(fake.gateway.calls("agents.create")).toHaveLength(1);
     expect(fake.gateway.calls("sessions.create")).toHaveLength(1);
@@ -1512,7 +1519,11 @@ describe("a bot left half-made", () => {
       expect(made.missing).toEqual(["account-model"]);
       expect(accounts().creation?.accountChecked).toBeUndefined();
       complete = true;
-      expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+      expect(await client.finishBot("viral")).toEqual({
+        botId: "viral",
+        missing: [],
+        confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: null },
+      });
       expect(fake.gateway.calls("agents.create")).toHaveLength(1);
       client.stop();
     },
@@ -1543,6 +1554,12 @@ describe("a bot left half-made", () => {
       };
       const made = await client.createBot({ ...input, verifyAccountModel: true });
       expect(made.missing).toEqual(projected ? [] : ["account-model"]);
+      // The result names the model the check moved the bot to, before any list read shows it.
+      expect(made.confirmed).toEqual(
+        projected
+          ? { account: "acme:work", provider: "acme", model: "dev-2", effort: null }
+          : undefined,
+      );
       const created = (fake.config.agents as { entries: Record<string, { model: unknown }> })
         .entries.viral!;
       expect(created.model).toEqual({
@@ -1611,6 +1628,28 @@ describe("a bot left half-made", () => {
     };
   };
 
+  it("F-676: letting go only a failure keeps a bot left to finish", async () => {
+    const { client, fake, accounts } = await accountsClient();
+    const viewer = createBridgeSession(client);
+    const dismiss = parseBridgeCommand({ type: "dismissBotCreation", failedOnly: true });
+    expect(dismiss).toEqual({ type: "dismissBotCreation", failedOnly: true });
+    fake.failPatch = "the gateway refused the patch";
+    expect((await client.createBot(input)).missing).toEqual(["fallbacks"]);
+    await viewer.apply(dismiss);
+    expect(accounts().creation).toMatchObject({ status: "partial", botId: "viral" });
+    fake.failPatch = null;
+    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    client.dismissBotCreation();
+    fake.gateway.handlers["agents.create"] = () => {
+      throw new GatewayError({ code: "INVALID_REQUEST", message: "name taken" });
+    };
+    await expect(client.createBot({ ...input, name: "Juniper" })).rejects.toThrow("name taken");
+    expect(accounts().creation).toMatchObject({ status: "failed", uncertain: false });
+    await viewer.apply(dismiss);
+    expect(accounts().creation).toBeNull();
+    client.stop();
+  });
+
   it("F-504: Finish writes the effort the account check corrected, not the one it refused", async () => {
     const { client, fake } = await accountsClient();
     taskCatalogue(fake, () => [
@@ -1626,7 +1665,11 @@ describe("a bot left half-made", () => {
     fake.failPatch = "the gateway refused the patch";
     const made = await client.createBot({ ...input, effort: "high", verifyAccountModel: true });
     expect(made.missing).toEqual(["fallbacks"]);
-    expect(await client.finishBot("viral")).toEqual({ botId: "viral", missing: [] });
+    expect(await client.finishBot("viral")).toEqual({
+      botId: "viral",
+      missing: [],
+      confirmed: { account: "acme:work", provider: "acme", model: "dev-1", effort: "low" },
+    });
     const entries = (fake.config.agents as { entries: Record<string, Record<string, unknown>> })
       .entries;
     expect(entries.viral).toMatchObject({
@@ -1647,9 +1690,11 @@ describe("a bot left half-made", () => {
     const entries = () =>
       (fake.config.agents as { entries: Record<string, Record<string, unknown>> }).entries;
     expect(entries().viral?.thinkingDefault).toBe("high");
+    // Finish on another account names that account, which the starters made after it use.
     expect(await client.finishBot("viral", undefined, "acme:home")).toEqual({
       botId: "viral",
       missing: [],
+      confirmed: { account: "acme:home", provider: "acme", model: "dev-1", effort: null },
     });
     expect(entries().viral?.model).toEqual({ primary: "acme/dev-1@acme:home", fallbacks: [] });
     expect(entries().viral).not.toHaveProperty("thinkingDefault");
