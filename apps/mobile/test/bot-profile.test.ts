@@ -863,7 +863,7 @@ async function checkProfileEffort(available: boolean) {
     const hosts = (id: string) =>
       view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
     const change = () => hosts("profile-change-effort");
-    const modelName = () => hosts("profile-model")[0]?.props.children;
+    const modelName = () => hosts("profile-model-value")[0]?.props.children;
     const choices = () => hosts("profile-effort-choice");
     const press = async (n: ReactTestInstance) =>
       act(async () => n.props.onPress({ nativeEvent: {} }));

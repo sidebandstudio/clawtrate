@@ -37,6 +37,7 @@ import {
   DESKTOP_WORDS,
   desktopAccountLabel,
 } from "../../../../packages/ui/src/work/desktop-words.ts";
+import { ACCESS_WORDS } from "../presentation/access.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { fileConnection } from "../task-files.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -59,7 +60,7 @@ const words: Record<DesktopPane["status"], string> = {
   connecting: "Connecting",
   live: "Awake",
   unreachable: "Can't reach it",
-  "needs-admin": "Needs full control",
+  "needs-admin": ACCESS_WORDS.adminNeeded,
   "read-only": "Read-only",
   "same-computer": "",
 };

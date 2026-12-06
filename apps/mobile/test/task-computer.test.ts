@@ -168,6 +168,13 @@ it("F-660: the row explains setup before enabling screen viewing", async () => {
   expect(view.item("phone-computer-state").props.children).toBe("Setting up");
 });
 
+it("F-660: the computer card names the admin access it needs", async () => {
+  const view = await mount({ ...connecting, status: "needs-admin" });
+  expect(view.item("phone-computer-state").props.children).toBe("Admin access needed");
+  expect(view.item("phone-computer-access").props).toMatchObject({ need: "admin", compact: true });
+  expect(view.shown("phone-computer-thumbnail")).toBe(false);
+});
+
 it("F-660: the account card explains the login and labels both fields", async () => {
   const view = await mount(accountSignIn);
   expect(view.item("phone-computer-state").props.children).toBe("Needs its login");

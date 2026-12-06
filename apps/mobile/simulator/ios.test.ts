@@ -5879,7 +5879,7 @@ describe("the iOS app", () => {
       see("Model"),
       // The catalogue read can fail on a loaded runner. Both the name and its fallback are
       // pinned by the mounted profile test.
-      waitFor({ id: "profile-model", text: "^(?:Scripted dev model|dev-1)$" }),
+      waitFor({ id: "profile-model-value", text: "^(?:Scripted dev model|dev-1)$" }),
       see({
         id: "bot-job-access",
         text: lit("Admin access needed. Creating a bot changes the gateway's settings."),
@@ -9041,6 +9041,10 @@ describe("the iOS app", () => {
       };
 
       const phone = await pairWritingPhone(front.url);
+      const requestAccess = {
+        id: "phone-computer-access-ask",
+        text: "Request admin access",
+      };
       await steps("computer-access", [
         waitFor({ id: "home" }, 120_000),
         ...openSavedGateways,
@@ -9058,10 +9062,12 @@ describe("the iOS app", () => {
         tap({ id: `task-${lit("agent:otto:disk-space")}` }),
         waitFor({ id: "title-pill" }),
         ...info,
-        waitFor(state("Needs full control")),
+        waitFor(state("Admin access needed")),
         notSee({ id: "phone-computer-thumbnail" }),
-        tap({ id: "phone-computer-access-ask" }),
+        see(requestAccess),
       ]);
+      await shootPostures("task-computer-admin");
+      await steps("computer-ask-access", [tap(requestAccess)]);
       expect(writes).toEqual([]);
       const requestId = await until(
         "the phone waiting for approval of its desktop access",

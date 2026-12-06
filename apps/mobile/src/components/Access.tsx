@@ -61,7 +61,7 @@ export function Access({
     briefReadOnly && described && need === "write" && phoneAccess(connection) === "reads"
       ? { ...described, lead: "Read-only", rest: "" }
       : adminSummary && described && need === "admin" && phoneAccess(connection, need) === "reads"
-        ? { ...described, lead: "Admin access needed.", rest: ` ${adminSummary}` }
+        ? { ...described, lead: `${W.adminNeeded}.`, rest: ` ${adminSummary}` }
         : described;
   if (!words) return null;
   const upgrade = connection.upgrade;
