@@ -13,11 +13,13 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model"
     - paragraph: Couldn't load the gateway's accounts.
     - button "Try again"
-    - button "Connect an account"
-    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+    - text: Connect an account Use a plan or a key you already have.
+    - button "Connect an account": Connect
+    - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
+    - heading "New bots" [level=4]
+    - button "Default model": Default model A new bot starts on this unless you choose another.
   - status
 - navigation "Bots":
   - button "Routines"

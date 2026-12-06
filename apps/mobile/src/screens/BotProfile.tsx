@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
@@ -44,7 +44,6 @@ type Detail =
   | { kind: "memory"; path: string }
   | { kind: "skill"; key: string };
 
-const edges = ["top", "left", "right", "bottom"] as const;
 const gap = S["space-3"];
 
 function Header({
@@ -59,16 +58,16 @@ function Header({
   active?: boolean;
 }) {
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
+    <ClockRow style={{ flexDirection: "row", alignItems: "center", padding: gap, gap }}>
       <BackButton label={back} onPress={onBack} />
       <View style={{ flex: 1 }}>
         <Title text={title} active={active} />
       </View>
-    </View>
+    </ClockRow>
   );
 }
 
-function Title({ text, active }: { text: string; active: boolean }) {
+function Title({ text, active, lines }: { text: string; active: boolean; lines?: number }) {
   const heading = useRef<ComponentRef<typeof View>>(null);
   useEffect(() => {
     if (active && heading.current)
@@ -76,7 +75,7 @@ function Title({ text, active }: { text: string; active: boolean }) {
   }, [active, text]);
   return (
     <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={text}>
-      <Txt size={TOUCH.bodyText} weight="strong">
+      <Txt size={TOUCH.bodyText} weight="strong" numberOfLines={lines}>
         {text}
       </Txt>
     </View>
@@ -189,6 +188,7 @@ type Props = {
   state: ClawtrateState;
   stamp: GatewayStamp;
   left: number;
+  rail?: boolean;
   reader: Readers;
   visible: boolean;
   backLabel?: string;
@@ -205,6 +205,7 @@ export function BotProfile({
   state,
   stamp,
   left,
+  rail,
   reader,
   visible,
   backLabel,
@@ -380,8 +381,8 @@ export function BotProfile({
           preview={preview}
           onPreview={onPreview}
         >
-          <SafeAreaView
-            edges={edges}
+          <ScreenFrame
+            pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
           >
@@ -603,83 +604,101 @@ export function BotProfile({
                 </>
               )}
             </ScrollView>
-          </SafeAreaView>
+          </ScreenFrame>
         </SwipeBack>
       </BackLayer>
       {detail && detailTitle && (
         <SwipeBack page={detail.kind} left={left} onBack={close} onPreview={setReveal}>
-          <SafeAreaView
-            edges={edges}
+          <ScreenFrame
+            rail={rail}
+            pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
           >
-            <View style={{ padding: gap, alignItems: "flex-start" }}>
-              <BackButton label="Back to profile" onPress={close} />
-            </View>
-            <ScrollView key={detailTitle} contentContainerStyle={content}>
-              <Title text={detailTitle} active={visible} />
-              {at === null ? (
-                <Txt color="text-muted">Not connected to the gateway.</Txt>
-              ) : (
-                <>
-                  {detail.kind === "instruction" && (
-                    <Result
-                      result={instruction(detail.name)}
-                      subject={detail.name}
-                      retry={retryInstruction(detail.name)}
+            {(sideIndicators) => (
+              <>
+                <ScreenScrollHeader bodyID="profile-detail-body">
+                  <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
+                    <BackButton label="Back to profile" onPress={close} />
+                  </ClockRow>
+                  {sideIndicators && (
+                    <ClockRow
+                      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
-                      {(value) =>
-                        value ? (
-                          <Document text={cleanValue(value)} />
-                        ) : (
-                          <Txt>This file is missing.</Txt>
-                        )
-                      }
-                    </Result>
+                      <Title text={detailTitle} active={visible} lines={3} />
+                    </ClockRow>
                   )}
-                  {detail.kind === "memory" &&
-                    (isRoot ? (
-                      <Result result={roots} subject="this file" retry={retryRoots}>
-                        {() =>
-                          root && root.file ? (
-                            <Document text={clean(root.file.content)} />
-                          ) : (
-                            <Problem text="Couldn't load this file." retry={retryRoots} />
-                          )
-                        }
-                      </Result>
-                    ) : (
-                      <Result result={note} subject="this note" retry={retryNote}>
-                        {(value) => <Document text={clean(value.content)} />}
-                      </Result>
-                    ))}
-                  {detail.kind === "skill" && !skill && (
-                    <Txt color="text-muted">This skill is unavailable.</Txt>
-                  )}
-                  {skill && (
+                </ScreenScrollHeader>
+                <ScrollView
+                  testID="profile-detail-body"
+                  key={detailTitle}
+                  contentContainerStyle={content}
+                >
+                  {!sideIndicators && <Title text={detailTitle} active={visible} />}
+                  {at === null ? (
+                    <Txt color="text-muted">Not connected to the gateway.</Txt>
+                  ) : (
                     <>
-                      {skill.description.text && (
-                        <Section name="Use when…">
-                          <Txt>{cleanValue(skill.description)}</Txt>
-                        </Section>
+                      {detail.kind === "instruction" && (
+                        <Result
+                          result={instruction(detail.name)}
+                          subject={detail.name}
+                          retry={retryInstruction(detail.name)}
+                        >
+                          {(value) =>
+                            value ? (
+                              <Document text={cleanValue(value)} />
+                            ) : (
+                              <Txt>This file is missing.</Txt>
+                            )
+                          }
+                        </Result>
                       )}
-                      <Section name="Instructions">
-                        {skillKey !== null ? (
-                          <Result result={card} subject="these instructions" retry={retryCard}>
-                            {(value) => <Document text={cleanValue(value)} />}
+                      {detail.kind === "memory" &&
+                        (isRoot ? (
+                          <Result result={roots} subject="this file" retry={retryRoots}>
+                            {() =>
+                              root && root.file ? (
+                                <Document text={clean(root.file.content)} />
+                              ) : (
+                                <Problem text="Couldn't load this file." retry={retryRoots} />
+                              )
+                            }
                           </Result>
                         ) : (
-                          <Txt color="text-muted">
-                            The gateway doesn't include instructions for this skill.
-                          </Txt>
-                        )}
-                      </Section>
+                          <Result result={note} subject="this note" retry={retryNote}>
+                            {(value) => <Document text={clean(value.content)} />}
+                          </Result>
+                        ))}
+                      {detail.kind === "skill" && !skill && (
+                        <Txt color="text-muted">This skill is unavailable.</Txt>
+                      )}
+                      {skill && (
+                        <>
+                          {skill.description.text && (
+                            <Section name="Use when…">
+                              <Txt>{cleanValue(skill.description)}</Txt>
+                            </Section>
+                          )}
+                          <Section name="Instructions">
+                            {skillKey !== null ? (
+                              <Result result={card} subject="these instructions" retry={retryCard}>
+                                {(value) => <Document text={cleanValue(value)} />}
+                              </Result>
+                            ) : (
+                              <Txt color="text-muted">
+                                The gateway doesn't include instructions for this skill.
+                              </Txt>
+                            )}
+                          </Section>
+                        </>
+                      )}
                     </>
                   )}
-                </>
-              )}
-            </ScrollView>
-          </SafeAreaView>
+                </ScrollView>
+              </>
+            )}
+          </ScreenFrame>
         </SwipeBack>
       )}
     </View>
@@ -706,7 +725,10 @@ export function ProfileUsage({
   const [period, setPeriod] = useState<UsagePeriod>("week");
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
-      <SafeAreaView style={{ backgroundColor: c.bg, flex: 1 }} edges={edges}>
+      <ScreenFrame
+        style={{ backgroundColor: c.bg, flex: 1 }}
+        pane={left > 0 ? "detail" : undefined}
+      >
         <Header title="Usage" back="Back to profile" onBack={onBack} />
         <Usage
           state={state}
@@ -720,7 +742,7 @@ export function ProfileUsage({
           onPeriod={setPeriod}
           onBot={() => {}}
         />
-      </SafeAreaView>
+      </ScreenFrame>
     </SwipeBack>
   );
 }

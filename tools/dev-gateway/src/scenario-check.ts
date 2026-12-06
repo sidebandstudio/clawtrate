@@ -46,6 +46,7 @@ import { MESSAGING_PAIR, SHELL_BOT } from "./seed-data.ts";
 import { threadLinkHref } from "../../../packages/core/src/thread-link.ts";
 import {
   IMAGE_PROMPT,
+  LOOKED_AT_TEXT,
   SAME_CALL_REPLY_SECONDS,
   SAME_CALL_RUN_MS,
   SEND_KEYED_KEY,
@@ -64,7 +65,7 @@ import {
 } from "./scenarios.ts";
 import { DRAFT_REPLY } from "./scenarios.ts";
 import { NO_REPLY_WRITTEN, replyArrived, startedTaskReply, UNKNOWN_SENDER } from "./scripts.ts";
-import { FILES_BOT, PICTURE_PATH, trailMap } from "./seed-files.ts";
+import { FILES_BOT, LOOKED_AT_PATHS, MADE_PATH, PICTURE_PATH, trailMap } from "./seed-files.ts";
 import {
   ATTACH_CODE,
   ATTACH_CODE_PATH,
@@ -2434,6 +2435,31 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       );
       late.expectCalls([]);
       late.expectEnd("final", "Got it: Lake loop. Planning that now.");
+    },
+  },
+  {
+    name: "a question with a default takes its first option if nobody answers",
+    covers: ["#ask-default"],
+    run: async (h) => {
+      const key = await h.session("pip", "ask-default");
+      const view = await h.start("questions", key, "#ask-default");
+      const asked = await question(h, key);
+      const item = (asked.questions as JsonRecord[])[0]!;
+      same(item.questionId, "default_cache", "questionId");
+      same((item.options as JsonRecord[])[0]!.label, "A week", "default option");
+      await h.wait(view, 90_000);
+      const details = { status: "no_answer" };
+      view.expectCalls([
+        {
+          name: "ask_user",
+          args: scriptedArgs("#ask-default", "ask_user", "pip"),
+          isError: false,
+          content: [`No answer arrived; proceed with best judgment.\n\n${toolJson(details)}`],
+          details,
+          title: "Ask User How long should I keep the old cache?",
+        },
+      ]);
+      view.expectEnd("final", "I'll keep the old cache for a week.");
     },
   },
   {
@@ -4859,6 +4885,38 @@ export const SCENARIO_CHECKS: ScenarioCheck[] = [
       same(rec(row.__openclaw).runId, view.runId, "the delivered row's run");
       same(row.content, [{ type: "text", text: SEND_KEYED_TEXT }], "the delivered text");
       same(history.messages.at(-1)?.role, "toolResult", "nothing said after the message");
+    },
+  },
+  {
+    name: "pictures saved as OpenClaw's Codex plugin saves them, handed over with MEDIA: lines",
+    covers: ["#looked-at"],
+    run: async (h) => {
+      const key = await h.session(FILES_BOT, "looked-at");
+      const view = await h.run("plain", key, "#looked-at");
+      view.expectCalls([]);
+      view.expectEnd("final", LOOKED_AT_TEXT);
+      // As for #attach: the pictures are written into the row just after the run ends, each an
+      // `image` block the gateway names after its file: the label the app reads (F-682).
+      let content: JsonRecord[] = [];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const history = await h
+          .op("plain")
+          .request<{ messages: JsonRecord[] }>("chat.history", { sessionKey: key });
+        const last = history.messages.at(-1);
+        content = Array.isArray(last?.content) ? (last.content as JsonRecord[]) : [];
+        if (content.filter((part) => part.type === "image").length === 3) break;
+        await sleep(500);
+      }
+      same(content[0], { type: "text", text: LOOKED_AT_TEXT }, "the answer's text");
+      same(
+        content.slice(1).map((block) => [block.type, block.alt, typeof block.artifactId]),
+        [MADE_PATH, ...LOOKED_AT_PATHS].map((path) => [
+          "image",
+          path.slice(path.lastIndexOf("/") + 1),
+          "string",
+        ]),
+        "the answer's pictures, each named after its file",
+      );
     },
   },
   {

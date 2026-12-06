@@ -47,7 +47,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
 import MARK from "../../assets/logo-mark.png";
 import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
@@ -68,6 +68,12 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
+import {
+  ClockRow,
+  ScreenContent,
+  ScreenFrame,
+  useScreenBottomInset,
+} from "../components/ScreenFrame.tsx";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
 const HOST = `iPhone ${APP_VERSION}`;
@@ -84,10 +90,11 @@ function Column({
   const { c } = useTheme();
   const { height } = useWindowDimensions();
   const ensemble = showEnsemble(height);
-  const { bottom } = useSafeAreaInsets();
+  const bottom = useScreenBottomInset();
   return (
-    <SafeAreaView
-      edges={["top", "left", "right"]}
+    <ScreenFrame
+      edgeToEdge
+      bottom={false}
       style={{ flex: 1, backgroundColor: c.bg }}
       onAccessibilityEscape={onAccessibilityEscape}
     >
@@ -98,7 +105,7 @@ function Column({
           // The form is centred in the space above the creatures, which stand on the bottom edge.
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
-          <View
+          <ScreenContent
             style={{
               flexGrow: 1,
               justifyContent: "center",
@@ -116,11 +123,11 @@ function Column({
             >
               {children}
             </View>
-          </View>
+          </ScreenContent>
           {ensemble && <Ensemble />}
         </ScrollView>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </ScreenFrame>
   );
 }
 
@@ -129,7 +136,11 @@ function Column({
  * the screen's bottom edge. Decoration only; below 640 points of height they
  * are not shown, so the form fits by itself.
  */
+/** The creatures side by side at 60%, each overlapping its neighbours by 6 points a side. */
+const ENSEMBLE_WIDTH = ENSEMBLE.reduce((sum, { size }) => sum + Math.round(size * 0.6) - 12, 0);
+
 function Ensemble() {
+  const { width } = useWindowDimensions();
   return (
     <View
       testID="ensemble"
@@ -138,7 +149,9 @@ function Ensemble() {
       pointerEvents="none"
       style={{
         flexDirection: "row",
-        justifyContent: "center",
+        // Edge to edge: spread across a screen wider than they are, centred and cut off on one
+        // narrower.
+        justifyContent: width > ENSEMBLE_WIDTH ? "space-between" : "center",
         alignItems: "flex-end",
         overflow: "hidden",
         height: 90,
@@ -179,7 +192,12 @@ function Mark({ named }: { named: boolean }) {
 
 function Brand() {
   return (
-    <View style={{ alignItems: "center", gap: S["space-2"] }}>
+    <ClockRow
+      style={{
+        alignItems: "center",
+        gap: S["space-2"],
+      }}
+    >
       <Mark named={false} />
       <Txt
         size={S["text-title"]}
@@ -189,10 +207,10 @@ function Brand() {
       >
         {PRODUCT_NAME}
       </Txt>
-      <Txt size={S["text-base"]} color="text-muted">
+      <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {SLOGAN}
       </Txt>
-    </View>
+    </ClockRow>
   );
 }
 
@@ -365,12 +383,14 @@ export function Welcome({
   onConnect,
   onCode,
   onBack,
+  onSample,
   connection,
   gatewayLink,
 }: {
   onConnect: () => void;
   onCode: (source: SetupCodeSource) => void;
   onBack?: (() => void) | undefined;
+  onSample?: (() => void) | undefined;
   gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
@@ -413,6 +433,20 @@ export function Welcome({
         <Button label="Back" variant="quiet" large onPress={onBack} testID="add-gateway-back" />
       )}
       {gatewayLink}
+      {onSample && (
+        <View style={{ gap: S["space-1"] }}>
+          <Button
+            label="Try sample bots"
+            variant="quiet"
+            large
+            onPress={onSample}
+            testID="try-sample-bots"
+          />
+          <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
+            Made-up bots to look around with. No gateway needed.
+          </Txt>
+        </View>
+      )}
       <Foot>{footWords("connect", connection, HOST)}</Foot>
     </Column>
   );
@@ -1085,10 +1119,12 @@ export function Pairing({
   return (
     <Column testID="pairing">
       {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
-      <Mark named />
-      <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {onCodeBack ? W.waitingStep : W.approveTitle}
-      </Txt>
+      <ClockRow style={{ gap: S["space-4"] }}>
+        <Mark named />
+        <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {onCodeBack ? W.waitingStep : W.approveTitle}
+        </Txt>
+      </ClockRow>
       <Txt size={S["text-base"]} color="text-muted" style={{ textAlign: "center" }}>
         {redact(
           onCodeBack
@@ -1213,10 +1249,12 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <Mark named />
-      <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
-        {W.protocolTitle}
-      </Txt>
+      <ClockRow style={{ gap: S["space-4"] }}>
+        <Mark named />
+        <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
+          {W.protocolTitle}
+        </Txt>
+      </ClockRow>
       <Txt
         testID="protocol-lede"
         size={S["text-base"]}

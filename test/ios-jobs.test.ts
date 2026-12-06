@@ -108,14 +108,18 @@ describe("the iOS job lists", () => {
         name.slice(`${SUITE} > `.length),
       );
       const open = [expect.stringMatching(/^F-666:/), expect.stringMatching(/^F-667:/)];
+      const sample = expect.stringMatching(/^F-675:/);
+      const frame = expect.stringMatching(/^F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
         ...open,
         expect.stringMatching(/^F-622 F-668:/),
         expect.stringMatching(/^F-622:/),
         expect.stringMatching(/^F-622 F-665:/),
+        sample,
+        frame,
       ]);
       const phoneTitles = (await listChecks()).map((path) => path[1]!);
-      expect(selected(duoPattern(), phoneTitles)).toEqual(open);
+      expect(selected(duoPattern(), phoneTitles)).toEqual([...open, sample, frame]);
       expect(selected(jobPattern(JOBS.length), phoneTitles)).toEqual(expect.arrayContaining(open));
       expect(
         selected(jobPattern(2), phoneTitles).filter((title) => title.startsWith("F-665:")),

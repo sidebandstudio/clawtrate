@@ -84,11 +84,14 @@ export function howMade(account: GatewayAccount): string {
 }
 
 const DAY = 86_400_000;
+const CONNECTED = "Connected";
 
 /**
  * The state word for an account, as the gateway's status gives it (section
  * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry
- * only for a kind the gateway cannot renew by itself (a `token`).
+ * only for a kind the gateway cannot renew by itself (a `token`). A sign-in
+ * that still works has no tone, its expiry plain words: amber only once it has
+ * run out.
  */
 export function stateWord(
   account: GatewayAccount,
@@ -102,11 +105,11 @@ export function stateWord(
       ? Math.max(1, Math.round((account.expiresAt - now) / DAY))
       : null;
     return {
-      tone: "warn",
+      tone: null,
       word: days ? `Expires in ${days} day${days === 1 ? "" : "s"}` : "Expires soon",
     };
   }
-  return { tone: null, word: "Connected" };
+  return { tone: null, word: CONNECTED };
 }
 
 /** How old a lock's evidence is, against the connection it is shown on. */
@@ -166,7 +169,11 @@ export function accountLine(
   accounts: AccountsState,
   bots: readonly Bot[],
   now: number,
-): { kind: string; state: { tone: "warn" | "danger"; word: string } | null; users: string } {
+): {
+  kind: string;
+  state: { tone: "warn" | "danger" | null; word: string } | null;
+  users: string;
+} {
   const { tone, word } = stateWord(account, now);
   const keeper = account.keptBy ? bots.find((bot) => bot.id === account.keptBy) : null;
   const users = accounts.bindings
@@ -174,7 +181,8 @@ export function accountLine(
     .flatMap((binding) => bots.filter((bot) => bot.id === binding.botId).map((bot) => bot.name));
   return {
     kind: kindWord(account),
-    state: tone ? { tone, word } : null,
+    // A state other than connected: with its tone, or plain words for an expiry still to come.
+    state: tone || word !== CONNECTED ? { tone, word } : null,
     users: account.keptBy
       ? `Only ${keeper?.name ?? account.keptBy} can use it`
       : users.length > 0
@@ -229,6 +237,8 @@ export function bindingWord(binding: BotBinding, age: EvidenceAge): string {
       return "Gateway chooses";
     case "default-model":
       return "Gateway's default model";
+    case "waiting":
+      return "Waiting to apply";
     case "bound":
       return "Bound";
   }

@@ -95,6 +95,7 @@ export function useShelf(chat: {
     const empty =
       drafts.get(key).trim() === "" &&
       drafts.chip(key) === null &&
+      drafts.taskKeys(key).length === 0 &&
       attached.get(key).length === 0 &&
       now.replying === null;
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
@@ -142,7 +143,12 @@ export function useShelf(chat: {
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
-    drafts.set(key, put.text, put.chip);
+    drafts.set(
+      key,
+      put.text,
+      put.chip,
+      pressed?.taskKeys && [...new Set([...pressed.taskKeys, ...drafts.taskKeys(key)])],
+    );
   };
 
   const act = (messageId: string, command: MessageCommand) => {

@@ -14,7 +14,10 @@ import type { ReplyStep } from "./scripts.ts";
 import { MESSAGING_PAIR, messagingPartner, SEED_BOTS } from "./seed-data.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
 import { T3_CODE_SERVER, T3_MISSING_THREAD, T3_THREADS } from "./t3-code-mcp.ts";
-import { PICTURE_PATH } from "./seed-files.ts";
+import { LOOKED_AT_PATHS, MADE_PATH, PICTURE_PATH } from "./seed-files.ts";
+
+/** What the bot says above the pictures `#looked-at` hands over. */
+export const LOOKED_AT_TEXT = "Here is the map I made, from the two sheets I looked at.";
 import {
   ATTACH_CODE,
   ATTACH_CODE_PATH,
@@ -904,6 +907,21 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    name: "looked-at",
+    phrase: "show what you looked at",
+    summary: `Ends its answer with a \`MEDIA:\` line for a picture Codex made (${MADE_PATH}) and two it only looked at (${LOOKED_AT_PATHS.join(", ")}), seeded in Pip's workspace as OpenClaw's Codex plugin saves them: the gateway hands all three over as pictures on the reply, each named after its file.`,
+    bots: "Pip",
+    steps: () => [
+      say(
+        [
+          LOOKED_AT_TEXT,
+          `MEDIA:./${MADE_PATH}`,
+          ...LOOKED_AT_PATHS.map((p) => `MEDIA:./${p}`),
+        ].join("\n"),
+      ),
+    ],
+  },
+  {
     name: "send-picture",
     phrase: "send me the trail map",
     summary: `Sends the trail map from Pip's workspace (${PICTURE_PATH}) with the message tool: the gateway delivers it as a message in the task, with the picture, then the bot says one more line.`,
@@ -1510,6 +1528,28 @@ export const SCENARIOS: Scenario[] = [
         lastResult(ctx, "ask_user")?.status === "answered"
           ? answerText(ctx)
           : [say("I'll wait for your answer before I plan the route.")],
+    ],
+  },
+  {
+    name: "ask-default",
+    phrase: "ask me how long to keep the cache",
+    summary: "One question with a named default, waiting 30 seconds.",
+    steps: () => [
+      tool("ask_user", {
+        questions: [
+          {
+            id: "default_cache",
+            header: "Old cache",
+            question: "How long should I keep the old cache?",
+            options: [{ label: "A week" }, { label: "Two weeks" }],
+          },
+        ],
+        timeoutSeconds: 30,
+      }),
+      (ctx) =>
+        lastResult(ctx, "ask_user")?.status === "answered"
+          ? answerText(ctx)
+          : [say("I'll keep the old cache for a week.")],
     ],
   },
   {

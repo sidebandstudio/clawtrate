@@ -137,6 +137,7 @@ export function BotSettings({
   onDeleteBot = null,
   onDuplicateBot = null,
   onExportBot = null,
+  onMessage = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -157,6 +158,8 @@ export function BotSettings({
   onDuplicateBot?: (() => void) | null;
   /** Opens Export <Bot> for this bot. */
   onExportBot?: (() => void) | null;
+  /** Puts the cursor in the conversation's message field; a pane over the chat closes first. */
+  onMessage?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -189,7 +192,10 @@ export function BotSettings({
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // "View more" for the bot's model, and for Change account's provider: each read when opened
   // and held by this screen only.
-  const mainProvider = binding?.provider ?? defaultRef(accounts)?.provider ?? null;
+  const mainProvider =
+    binding?.mode === "waiting"
+      ? null
+      : (binding?.provider ?? defaultRef(accounts)?.provider ?? null);
   const changeChosen =
     pick ?? (binding?.mode === "gateway" ? GATEWAY_CHOICE : (binding?.account ?? null));
   const changeProvider =
@@ -569,7 +575,10 @@ export function BotSettings({
     );
   }
 
-  const provider = binding.provider ?? defaultRef(accounts)?.provider ?? null;
+  const provider =
+    binding.mode === "waiting"
+      ? null
+      : (binding.provider ?? defaultRef(accounts)?.provider ?? null);
   const who = provider ? providerName(provider) : "the provider";
   const sub = (title: string, back: View, from: string) => (
     <div className="b-subhead">
@@ -613,7 +622,8 @@ export function BotSettings({
           ? who
           : "";
     const wordText = bindingWord(binding, age);
-    const model = binding.model ?? defaultRef(accounts)?.model ?? null;
+    const model =
+      binding.mode === "waiting" ? null : (binding.model ?? defaultRef(accounts)?.model ?? null);
     // Where the page shown was read: a restored copy has the same bot ids.
     const shownOn = accounts.readOn ?? shownStamp(connection);
     const saveModel = async (nextModel: string, nextEffort: string | null) => {
@@ -693,7 +703,7 @@ export function BotSettings({
             </button>
           </div>
         </dl>
-        {provider && model && binding.mode !== "default-model" && (
+        {provider && model && binding.mode !== "default-model" && binding.mode !== "waiting" && (
           <>
             <div style={{ marginTop: 8 }}>
               <ModelPair
@@ -734,6 +744,12 @@ export function BotSettings({
               The gateway's default model. Choose an account to pick another.
             </p>
             {/* With no Model menu, the update line stands here (#590). */}
+            <UpdateOpenClawNote />
+          </>
+        )}
+        {binding.mode === "waiting" && (
+          <>
+            <p className="b-hint">Waiting for the gateway to apply a change.</p>
             <UpdateOpenClawNote />
           </>
         )}
@@ -815,6 +831,7 @@ export function BotSettings({
                   connection={connection}
                   announce={announce}
                   before={page.body}
+                  onMessage={onMessage}
                 />
               ) : (
                 page.body
@@ -1120,7 +1137,18 @@ export function BotSettings({
       </div>
     );
 
-  if (binding.mode === "default-model") {
+  if (binding.mode === "waiting") {
+    page.push(
+      <Note key="s" icon={<ShieldIcon />}>
+        <p>
+          <b>Waiting for the gateway to apply a change.</b> OpenClaw's saved settings don't name a
+          model for {name}, and the running gateway hasn't applied them yet. Until it does,
+          Clawtrate can't tell which model {name} runs.
+        </p>
+      </Note>,
+      changeButton("Choose an account", true),
+    );
+  } else if (binding.mode === "default-model") {
     page.push(
       <Note key="s" icon={<ShieldIcon />}>
         <p>

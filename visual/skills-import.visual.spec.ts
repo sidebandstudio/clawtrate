@@ -40,6 +40,10 @@ async function openSkills(page: Page, query: string, theme: "light" | "dark") {
   await settings.getByRole("button", { name: "Skills", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Skills", level: 3 })).toBeVisible();
   await expect(settings.getByTestId("skills-list")).toBeVisible();
+  // The page has come to rest: a click during its slide would scroll it anywhere.
+  await settings
+    .locator(".b-view")
+    .evaluate((view) => Promise.all(view.getAnimations().map((each) => each.finished)));
   return settings;
 }
 

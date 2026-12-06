@@ -8,7 +8,7 @@
 //   accounts=none|loading|error|partial   no account yet, still loading, a failed read, or
 //                             Marlow's and Pip's reads failed while the others answered
 //   lock=locked|bound|stale|gone|failed|multi|old|gateway|retained|none|watching|differs|lost|unwritten
-//        |configured|unavailable|elsewhere
+//        |configured|unavailable|elsewhere|waiting
 //                             the open bot's binding and evidence
 //   signin=<stage>            where a sign-in that starts goes: waiting (default),
 //                             failed, expired, cancelled, ended, busy, unconfirmed, saving,
@@ -114,9 +114,21 @@ export type AccountParams = {
   accounts: "ready" | "none" | "loading" | "error" | "partial";
   lock: string | null;
   signin: string | null;
+  /** `none`: a code the gateway shows comes with no page address. */
+  signinurl: string | null;
+  /** The label the gateway gives the account a sign-in adds, if any. */
+  newlabel: string | null;
+  /** The gateway also offers a Claude sign-in in the browser, with a code pasted back. */
+  claudepaste: boolean;
   saved: boolean;
   kept: boolean;
   create: string | null;
+  /**
+   * One starter bot's Create (#1879), as `<how>:<name>`: `hold` never answers, `fail` is refused
+   * by the gateway, `partial` makes it without its first task. Every other bot is made as
+   * `create` says.
+   */
+  starter: string | null;
   /** Every bot's job as Settings reads it (#1444); none when absent. */
   job: string | null;
   /** Every bot has no job, as one made before #1444 has none. */
@@ -134,6 +146,8 @@ export type AccountParams = {
   claudelate: boolean;
   /** OpenAI also offers a sign-in the app's list doesn't hold, `openai/openai-passkey`. */
   passkey: boolean;
+  /** `nosignins=1`: the gateway offers no sign-in and takes no key. */
+  nosignins: boolean;
   admin: string | null;
   bot: string | null;
   /** The gateway's default model names an account. */
@@ -219,9 +233,13 @@ export function accountParams(params: URLSearchParams): AccountParams {
         : "ready",
     lock: params.get("lock"),
     signin: params.get("signin"),
+    signinurl: params.get("signinurl"),
+    newlabel: params.get("newlabel"),
+    claudepaste: params.get("claudepaste") === "1",
     saved: params.get("saved") === "1",
     kept: params.get("kept") === "1",
     create: params.get("create"),
+    starter: params.get("starter"),
     job: params.get("job"),
     nojob: params.get("nojob") === "1",
     newbot: params.get("newbot"),
@@ -229,6 +247,7 @@ export function accountParams(params: URLSearchParams): AccountParams {
     claude: params.get("claude"),
     claudelate: params.get("claudelate") === "1",
     passkey: params.get("passkey") === "1",
+    nosignins: params.get("nosignins") === "1",
     admin: params.get("admin"),
     bot: params.get("bot"),
     defacct: params.get("defacct") === "1",
@@ -330,15 +349,20 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   accounts: "ready",
   lock: null,
   signin: null,
+  signinurl: null,
+  newlabel: null,
+  claudepaste: false,
   saved: false,
   kept: false,
   create: null,
+  starter: null,
   job: null,
   nojob: false,
   newbot: null,
   firstmsg: null,
   claude: null,
   claudelate: false,
+  nosignins: false,
   passkey: false,
   admin: null,
   bot: null,
@@ -708,6 +732,21 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
         flow: "paste",
         billing: signInBilling("openrouter", "openrouter/openrouter-oauth"),
       },
+      // claudepaste=1: a Claude sign-in in the browser, under the tile that also takes a key.
+      ...(params.claudepaste
+        ? [
+            {
+              id: "anthropic/claude-browser",
+              provider: "anthropic",
+              providerLabel: null,
+              label: "Claude in the browser",
+              hint: null,
+              kind: "oauth",
+              flow: "paste" as const,
+              billing: null,
+            },
+          ]
+        : []),
       // A Claude plan's setup token, through the gateway's setup sign-in.
       ...(params.plan
         ? [
@@ -854,6 +893,7 @@ export function fixtureAccounts(now: number, params: AccountParams): AccountsSta
   if (params.catalog === "latepicker") return withLock({ ...own, models: [] }, params, now);
   if (params.catalog === "pickercut")
     return withLock({ ...own, modelsCut: [{ provider: "openai", total: 140 }] }, params, now);
+  if (params.nosignins) return withLock({ ...own, methods: [], keyProviders: [] }, params, now);
   return withLock(own, params, now);
 }
 
@@ -1202,6 +1242,17 @@ function withLock(state: AccountsState, params: AccountParams, now: number): Acc
           checkedAt: now - 9 * MINUTE,
           lastMatchAt: now - 9 * MINUTE,
         }),
+      });
+    case "waiting":
+      return patch({
+        primary: null,
+        account: null,
+        provider: null,
+        model: null,
+        mode: "waiting",
+        fallbacks: null,
+        order: null,
+        evidence: evidence({ status: "none", checkedAt: at }),
       });
     case "gateway":
       return patch({
@@ -1691,7 +1742,8 @@ export function accountCommand(
             type: "progress",
             title: null,
             message: null,
-            url: "https://sign-in.example/device",
+            // signinurl=none: the gateway shows the code with no page address.
+            url: params.signinurl === "none" ? null : "https://sign-in.example/device",
             code: "QK4F-7PZD",
             expiresInMinutes: 15,
             placeholder: null,
@@ -1715,6 +1767,13 @@ export function accountCommand(
             sensitive: false,
           },
         });
+        return Promise.resolve();
+      }
+      // Longer than core lets an answer be: refused before anything is sent, as core refuses it.
+      if (command.value.length > 8192) return Promise.reject(new Error("That can't be sent."));
+      // signin=reask: the gateway refuses a pasted code and asks for it again, on a new step.
+      if (params.signin === "reask" && current?.step?.sensitive && current.flow === "paste") {
+        signIn({ stage: "entering", error: "refused", step: { ...current.step } });
         return Promise.resolve();
       }
       // A plan's setup token: one too short is refused on the same step; one taken connects the
@@ -1877,6 +1936,28 @@ export function accountCommand(
           new Error("This change was made for another gateway, so nothing was sent."),
         );
       const name = command.name.trim() || "New bot";
+      const starter = params.starter?.endsWith(`:${name}`)
+        ? params.starter.slice(0, -name.length - 1)
+        : null;
+      if (starter === "hold" || starter === "fail") {
+        put((a) => ({
+          ...a,
+          creation: {
+            name,
+            status: starter === "hold" ? "creating" : "failed",
+            slow: false,
+            botId: null,
+            error: starter === "fail" ? "The gateway didn't answer in time." : null,
+            missing: [],
+            uncertain: false,
+          },
+        }));
+        return starter === "hold"
+          ? new Promise(() => {})
+          : new Promise((_, reject) =>
+              later(500, () => reject(new Error("The gateway didn't answer in time."))),
+            );
+      }
       const check =
         (command.account?.endsWith(":second") || command.account?.endsWith(":unusable")) &&
         (params.create === "account-unusable" || params.create === "account-unchecked")
@@ -1978,16 +2059,20 @@ export function accountCommand(
               .replace(/[^a-z0-9]+/g, "-")
               .replace(/^-|-$/g, "") || "new-bot";
           const ref = `${command.provider}/${command.model}${command.account ? `@${command.account}` : ""}`;
-          const missing: MissingStep[] =
-            params.create === "partial"
-              ? ["task"]
-              : params.create === "partial-identity"
-                ? ["identity"]
-                : // create=account-model: a gateway without the probe, whose catalogue read for
-                  // the new conversation didn't complete; Finish checks it again.
-                  params.create === "account-model"
-                  ? ["account-model"]
-                  : [];
+          // create=partial-first: only first setup's bot, which asks for the account check.
+          const partly =
+            params.create === "partial" ||
+            starter === "partial" ||
+            (params.create === "partial-first" && command.verifyAccountModel === true);
+          const missing: MissingStep[] = partly
+            ? ["task"]
+            : params.create === "partial-identity"
+              ? ["identity"]
+              : // create=account-model: a gateway without the probe, whose catalogue read for
+                // the new conversation didn't complete; Finish checks it again.
+                params.create === "account-model"
+                ? ["account-model"]
+                : [];
           const state = get();
           set({
             ...state,
@@ -2014,12 +2099,11 @@ export function accountCommand(
                 status: missing.length > 0 ? "partial" : "created",
                 slow: false,
                 botId: id,
-                error:
-                  params.create === "partial"
-                    ? `${name} was created, but its first task was not made: the gateway did not answer.`
-                    : params.create === "partial-identity"
-                      ? `${name} was created, but OpenClaw's first-run questions were not turned off: the gateway did not answer.`
-                      : null,
+                error: partly
+                  ? `${name} was created, but its first task was not made: the gateway did not answer.`
+                  : params.create === "partial-identity"
+                    ? `${name} was created, but OpenClaw's first-run questions were not turned off: the gateway did not answer.`
+                    : null,
                 missing,
                 uncertain: false,
               },
@@ -2563,7 +2647,7 @@ export function accountCommand(
             ...a.accounts,
             account(
               id,
-              null,
+              params.newlabel,
               current.flow === "key" ? "api_key" : "oauth",
               "subscription",
               params.kept ? { keptBy: current.forBot } : {},

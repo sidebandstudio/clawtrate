@@ -41,11 +41,21 @@ const planName = (value: unknown): ClaudePlanName | null =>
  * What the host found of Claude Code on the gateway's Mac. `plan`: signed in to a Claude plan;
  * `other`: signed in some other way (an API key, a cloud provider), which isn't the plan;
  * `signed-out`; `not-found`: no program at the places it is installed; `unknown`: it didn't
- * answer in time, or its answer didn't read; `unavailable`: this host can't look (not the
- * packaged Mac app, or the gateway isn't on this Mac).
+ * answer in time, or its answer didn't read. `elsewhere` (F-681): the desktop host, connected to a
+ * gateway it hasn't proved is on this Mac (or with no way to prove it: Windows, a development
+ * build): it can't check Claude Code there, and a bot may still be moved onto it unchecked.
+ * `unavailable`: no desktop host (the phone, the web), or a page or a connection that changed.
  */
 export type ClaudeCodeStatus =
-  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "unavailable";
+  "plan" | "other" | "signed-out" | "not-found" | "unknown" | "elsewhere" | "unavailable";
+
+/**
+ * What a press of the plan's card showed (F-681): the card's mode, checked on this Mac (`local`)
+ * or not (`elsewhere`), and the connection that showed it, by its hello (`ConnectionState.hello`,
+ * which every connect raises, a reconnect to the same gateway included). The host writes only
+ * while both are still so.
+ */
+export type ClaudeCodeShown = { mode: "local" | "elsewhere"; hello: number };
 
 export type ClaudeCodeCheck = {
   status: ClaudeCodeStatus;
@@ -53,6 +63,11 @@ export type ClaudeCodeCheck = {
   version: string | null;
   /** The plan's short name as the program gives it, one of `CLAUDE_PLANS`, with `plan` only. */
   plan: ClaudePlanName | null;
+  /**
+   * The mode and the connection this answer was given on (F-681): what a press of the card it
+   * draws carries back. Absent with `unavailable`.
+   */
+  shown?: ClaudeCodeShown;
 };
 
 /** `claude --version`: its first `x.y.z`, or null. */
@@ -91,11 +106,27 @@ export function checkedClaudeCode(value: unknown): ClaudeCodeCheck {
     "signed-out",
     "not-found",
     "unknown",
+    "elsewhere",
     "unavailable",
   ];
   const status = statuses.find((each) => each === raw?.status) ?? "unknown";
   const version = typeof raw?.version === "string" ? readClaudeVersion(raw.version) : null;
-  return { status, version, plan: status === "plan" ? planName(raw?.plan) : null };
+  const shown = shownOf(raw?.shown);
+  return {
+    status,
+    version,
+    plan: status === "plan" ? planName(raw?.plan) : null,
+    ...(shown && status !== "unavailable" ? { shown } : {}),
+  };
+}
+
+/** A press's `ClaudeCodeShown` as it crosses the bridge, or null when it isn't one. */
+export function shownOf(value: unknown): ClaudeCodeShown | null {
+  const raw = asRecord(value);
+  if (raw?.mode !== "local" && raw?.mode !== "elsewhere") return null;
+  if (typeof raw.hello !== "number" || !Number.isSafeInteger(raw.hello) || raw.hello < 0)
+    return null;
+  return { mode: raw.mode, hello: raw.hello };
 }
 
 /**
@@ -360,6 +391,8 @@ export type ClaudeCodeMove = {
   botId: string;
   applied: "yes" | "no" | "unknown";
   plan: ClaudePlanName | null;
+  /** Made where the host checked Claude Code on this Mac; false where it couldn't check (F-681). */
+  onThisMac: boolean;
 };
 
 /**
@@ -381,6 +414,45 @@ export type ClaudeCodeMade = {
  * own reads, right before the first write, for the host to find the plan again.
  */
 export type ClaudeCodeHooks = { guard?: () => void; ready?: () => Promise<void> };
+
+/**
+ * How Sign in's wait ended, on the desktop host (#1657): `found`, its check found the plan;
+ * `changed`, it found Claude Code signed in another way or gone; `unfinished`, the sign-in ended
+ * with no plan, or the time ran out; `cancelled`, Cancel; `stopped`, the page or the gateway went,
+ * or the app quit; `not-started`, its check right before the start didn't find Claude Code signed
+ * out, so nothing started. The page draws what its own check says after it, never this alone.
+ */
+/**
+ * Set up (#1657): whether the card offers to install Claude Code at all. Off, the card keeps its
+ * words and Claude Code's own setup page, and the host starts nothing.
+ */
+export const CLAUDE_CODE_SET_UP = true;
+
+/**
+ * Why an install the app saw end left no Claude Code, as far as the app can know it, shown in plain
+ * words, only when it says more than "didn't finish installing": its own download of the
+ * installer failed (`network`); there was no room for it on this Mac (`room`); the system refused
+ * to start it (`refused`). An installer that ran and ended with an error has no cause.
+ */
+export type ClaudeCodeSetUpCause = {
+  kind: "network" | "room" | "refused";
+};
+
+/**
+ * What the card shows of Set up, from the desktop host (#1657). `none`: nothing going or left, and
+ * `available` says whether Set up may be offered here at all (where the host can look, with its
+ * lock usable). `installing`: under way, here or in another copy of the app, or started and not
+ * seen to end, for ten minutes from its start. `unfinished`: not seen found at the end; `retry`
+ * only when this run of the app saw the installer end normally, with its `cause` when it said one.
+ */
+export type ClaudeCodeSetUpState =
+  | { phase: "none"; available: boolean }
+  | { phase: "installing" }
+  | { phase: "unfinished"; retry: boolean; cause: ClaudeCodeSetUpCause | null };
+
+export type ClaudeCodeSignInEnd = {
+  ended: "found" | "changed" | "unfinished" | "cancelled" | "stopped" | "not-started";
+};
 
 /** Undo's answer: put back as before (read back so), and which settings were changed since. */
 export type ClaudeCodeUndo = {

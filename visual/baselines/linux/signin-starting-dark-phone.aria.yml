@@ -73,7 +73,7 @@
     - button "Back to sign-in methods"
     - heading "Sign in to xAI" [level=2]
     - button "Close"
-  - paragraph: Open a page and enter a code.
+  - text: xAI Open a page and enter a code
   - status: Asking the gateway to start the sign-in…
   - contentinfo:
     - button "Cancel"

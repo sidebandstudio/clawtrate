@@ -120,6 +120,10 @@ export const REFUSALS = {
     ),
   unchecked: () =>
     unavailable("COMPUTER_REFUSED: this Mac could not check that the input would miss Clawtrate"),
+  noPill: () =>
+    unavailable(
+      "COMPUTER_REFUSED: this Mac could not show the person its Stop, so it sent no input",
+    ),
 };
 
 const EXECUTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -610,9 +614,16 @@ export type ThisComputerOptions = {
   hands: Hands;
   /** This app's processes whose windows are never seen, clicked or typed into. */
   ownPids: () => number[];
-  onUse?: (use: ComputerUse | null) => void;
-  /** Each call of the current use, after its first: what ties it to a task may be known by now. */
-  onCall?: (use: ComputerUse) => void;
+  /**
+   * For a use, what it returns is true once the pill is on the screen, false if the pill closed
+   * first: the use's input waits for it, so the person sees who acts before anything lands.
+   */
+  onUse?: (use: ComputerUse | null) => Promise<boolean> | void;
+  /**
+   * Each call of the current use, after its first: what ties it to a task may be known by now. A
+   * pill it puts up in place of the last, the input waits for the same way.
+   */
+  onCall?: (use: ComputerUse) => Promise<boolean> | void;
   onPermission?: (missing: MissingPermission) => void;
   /** An execution with no request for this long is closed, so a run that ended never holds it. */
   idleMs?: number;
@@ -649,6 +660,8 @@ export class ThisComputer {
   private acting: Promise<unknown> = Promise.resolve();
   /** Wakes a wait between events when the use ends. */
   private wake: (() => void) | null = null;
+  /** The current use's pill: true once it is on the screen, false if it closed first (`onUse`). */
+  private pillUp: Promise<boolean> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly options: ThisComputerOptions;
@@ -760,6 +773,7 @@ export class ThisComputer {
       await this.letGo();
     })().finally(() => {
       this.owner = null;
+      this.pillUp = null;
       this.ending = null;
       this.options.onUse?.(null);
     });
@@ -785,6 +799,19 @@ export class ThisComputer {
     if (!status.accessibility) throw REFUSALS.accessibility();
     if (!status.postEvent) throw REFUSALS.postEvent();
     const events = await this.events(params);
+    // Last before the first post, with no await after the check: the input waits for the current
+    // pill, and a pill put up in place of another, during any wait above or this one, is waited
+    // for in its turn. Only the current one's showing lets the input through.
+    let pill = this.pillUp;
+    while (pill) {
+      const shown = await this.until(pill);
+      this.assertCurrent(use);
+      if (pill === this.pillUp) {
+        if (!shown) throw REFUSALS.noPill();
+        break;
+      }
+      pill = this.pillUp;
+    }
     try {
       for (const event of events) {
         this.assertCurrent(use);
@@ -819,6 +846,14 @@ export class ThisComputer {
     }
   }
 
+  /** What `work` gives, or false once the use's ending cuts the wait short. */
+  private until(work: Promise<boolean>): Promise<boolean> {
+    return new Promise((resolve) => {
+      this.wake = () => resolve(false);
+      void work.then(resolve, () => resolve(false));
+    });
+  }
+
   /** A wait between events that a use's ending cuts short. */
   private pause(ms: number): Promise<void> {
     return new Promise((resolve) => {
@@ -837,8 +872,8 @@ export class ThisComputer {
     if (!executionId) return;
     const fresh = !this.owner;
     this.owner = { executionId, sessionKey: this.owner?.sessionKey ?? sessionKey };
-    if (fresh) this.options.onUse?.(this.use);
-    else this.options.onCall?.(this.use!);
+    const pillUp = fresh ? this.options.onUse?.(this.use) : this.options.onCall?.(this.use!);
+    this.pillUp = pillUp ?? this.pillUp;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => void this.close(executionId), this.options.idleMs ?? IDLE_MS);
   }
@@ -1101,6 +1136,7 @@ export const REFUSAL_KINDS = [
   "the point is on Clawtrate's own window",
   "Clawtrate is in front for typing",
   "the point could not be checked against Clawtrate's windows",
+  "the pill with Stop did not show",
   "a point off the captured screen",
   "the pointer off the selected screen",
   "an invalid request",
@@ -1119,6 +1155,7 @@ const KIND_OF: Record<keyof typeof REFUSALS, RefusalKind> = {
   ownWindow: "the point is on Clawtrate's own window",
   ownFocus: "Clawtrate is in front for typing",
   unchecked: "the point could not be checked against Clawtrate's windows",
+  noPill: "the pill with Stop did not show",
 };
 const KIND_BY_MESSAGE = new Map<string, RefusalKind>([
   ...Object.entries(REFUSALS).map(

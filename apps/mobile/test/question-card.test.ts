@@ -8,10 +8,12 @@
 import {
   AttachmentStore,
   createBridgeSession,
+  lateAnswerId,
   utf8Bytes,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
+  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -23,7 +25,12 @@ import {
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { agentEvent, KEY, openTask } from "../../../packages/core/test/client-harness.ts";
+import {
+  agentEvent,
+  grantingGateway,
+  KEY,
+  openTask,
+} from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   GatewayError,
@@ -47,6 +54,7 @@ import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
+import { conversationRows } from "../src/presentation/conversation-list.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
@@ -401,6 +409,250 @@ async function asked(questions: unknown[], options: Parameters<typeof openTask>[
   await until(() => opened.transcript().questions.length === 1);
   return { ...opened, ...gateway };
 }
+
+describe("F-674: a question after the gateway's wait", () => {
+  const sessionId = "session-question";
+  const callId = "call_ask";
+  const start = 1_700_000_000_000;
+  const about = `About your question "${ROUTE.question}": Lake loop`;
+  const questionText = (kind: string) =>
+    kind === "default" ? "How long should I keep the old cache?" : ROUTE.question;
+
+  async function expired(kind: "needs" | "default" | "plain", followed = false) {
+    const gateway = grantingGateway();
+    const sessions = () => ({
+      sessions: [{ key: KEY, sessionId, label: TASK.title, status: "done", updatedAt: start }],
+    });
+    gateway.handlers["agents.list"] = () => ({
+      agents: [{ id: "otto", identity: { name: "Otto" } }],
+    });
+    gateway.handlers["sessions.list"] = sessions;
+    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: sessions() });
+    gateway.handlers["users.prefs.get"] = () => ({ status: "no-profile" });
+    const id = kind === "plain" ? "route" : `${kind}_route`;
+    const seconds = kind === "plain" ? 40 : 3600;
+    gateway.handlers["chat.history"] = () => ({
+      sessionId,
+      messages: [
+        {
+          role: "user",
+          timestamp: start + 90,
+          content: about,
+          __openclaw: { id: "before", seq: 1, idempotencyKey: `${RUN}:user` },
+        },
+        {
+          role: "assistant",
+          timestamp: start,
+          content: [
+            {
+              type: "toolCall",
+              id: callId,
+              name: "ask_user",
+              arguments: {
+                timeoutSeconds: seconds,
+                questions: [
+                  {
+                    id,
+                    question: questionText(kind),
+                    options: (kind === "default"
+                      ? ["A week", "Two weeks"]
+                      : ["Lake loop", "Ridge trail"]
+                    ).map((label) => ({ label })),
+                  },
+                ],
+              },
+            },
+          ],
+          __openclaw: { id: "call", seq: 2, runId: RUN },
+        },
+        {
+          role: "toolResult",
+          toolCallId: callId,
+          toolName: "ask_user",
+          content: [{ type: "text", text: 'No answer arrived.\n\n{"status":"no_answer"}' }],
+          details: { status: "no_answer" },
+          timestamp: start + seconds * 1000,
+          __openclaw: { id: "result", seq: 3, runId: RUN },
+        },
+        ...(followed
+          ? [
+              {
+                role: "user",
+                timestamp: start - 90,
+                content: "What's the weather?",
+                __openclaw: { id: "after", seq: 4 },
+              },
+            ]
+          : []),
+      ],
+    });
+    const opened = await openTask({ gateway });
+    live.clients.push(opened.client);
+    await until(() => opened.client.state.discovery.tasksRead?.gatewayId === "gateway-test");
+    return opened;
+  }
+
+  it("F-674: a needs card stays open with its field and the task waits until a message follows", async () => {
+    const { client, gateway } = await expired("needs");
+    const row = () =>
+      conversationRows(client.state, [BOT], {}, start, null).find((row) => row.key === KEY);
+    await until(() => client.state.openQuestions?.open.some((entry) => entry.key === KEY) === true);
+    expect(row()).toMatchObject({ state: "waiting", preview: "Waiting for you" });
+    const drawn = await draw(client);
+    const card = one(drawn, "late-question-card");
+    expect(within(card, "question-option-A")).toHaveLength(1);
+    expect(within(card, "question-own")).toHaveLength(1);
+    expect(within(card, "late-question-line")).toHaveLength(0);
+    expect(all(drawn, "question-folded")).toHaveLength(0);
+
+    // Two taps before React redraws still go through the bridge once.
+    const pressOption = option(drawn, "A").props.onPress;
+    await act(async () => {
+      pressOption();
+      pressOption();
+    });
+    await settle(() => gateway.calls("chat.send").length === 1 && row()?.state !== "waiting");
+    expect(drawn.commands.filter((each) => each.type === "answerLateQuestion")).toHaveLength(1);
+    expect(gateway.calls("chat.send")).toEqual([
+      expect.objectContaining({
+        message: about,
+        idempotencyKey: lateAnswerId(sessionId, RUN, callId),
+      }),
+    ]);
+    expect(gateway.calls("question.resolve")).toEqual([]);
+    expect(one(drawn, "late-question-folded").props.accessibilityLabel).toBe(
+      `Otto asked · ${ROUTE.question}`,
+    );
+    expect(all(drawn, "late-question-card")).toHaveLength(0);
+  });
+
+  it("F-674: an unrelated message after the call folds the card even with an earlier timestamp", async () => {
+    const { client } = await expired("needs", true);
+    const drawn = await draw(client);
+    expect(one(drawn, "late-question-folded").props.accessibilityLabel).toBe(
+      `Otto asked · ${ROUTE.question}`,
+    );
+    expect(all(drawn, "question-option-A")).toHaveLength(0);
+    expect(all(drawn, "question-own")).toHaveLength(0);
+  });
+
+  it("F-674: keeps a typed draft through expiry and while another message is on its way", async () => {
+    const { client, gateway } = await expired("needs");
+    const made = runtimeOf(client);
+    const place = made.runtime.drafts.place(client.state.connection, KEY).key;
+    const liveKey = questionKey(place, ASKED);
+    made.runtime.questions.update(liveKey, (entry) => ({
+      ...entry,
+      choices: { needs_route: { picked: [], own: "The coast instead" } },
+    }));
+    const drawn = await draw(client, { runtime: made });
+    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
+    expect(made.runtime.questions.get(liveKey).choices).toEqual({});
+
+    const note: OutgoingMessage = {
+      id: "another-message",
+      text: "What's the weather?",
+      mode: "new",
+      status: "sending",
+      runId: null,
+      messageSeq: null,
+      leftAt: null,
+      createdAt: start,
+      attachments: [],
+      error: null,
+    };
+    const show = (status: OutgoingMessage["status"]) =>
+      act(async () => {
+        client.store.update((state) => ({
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [KEY]: { ...state.transcripts[KEY]!, outbox: [{ ...note, status }] },
+          },
+        }));
+      });
+    await show("sending");
+    expect(all(drawn, "late-question-folded")).toHaveLength(1);
+    await show("cancelled");
+    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
+    expect(gateway.calls("chat.send")).toEqual([]);
+  });
+
+  it("F-674: a default card names the option and still takes a typed answer", async () => {
+    const { client, gateway } = await expired("default");
+    const drawn = await draw(client);
+    const line = one(drawn, "late-question-line");
+    expect(textOf(line)).toBe('No answer in an hour. Otto said it would go with "A week".');
+    expect(colourOf(line)).toBe(LIGHT["text-muted"]);
+    await act(async () => one(drawn, "question-own").props.onChangeText("Three days"));
+    await press(one(drawn, "question-send-own"));
+    await settle(() => gateway.calls("chat.send").length === 1);
+    expect(gateway.calls("chat.send")).toEqual([
+      expect.objectContaining({
+        message: 'About your question "How long should I keep the old cache?": Three days',
+        idempotencyKey: lateAnswerId(sessionId, RUN, callId),
+      }),
+    ]);
+  });
+
+  it("F-674: an unmarked late question says the bot was free to carry on", async () => {
+    const { client } = await expired("plain");
+    const drawn = await draw(client);
+    expect(textOf(one(drawn, "late-question-line"))).toBe(
+      "No answer in 40 seconds, so Otto was free to carry on without one.",
+    );
+  });
+
+  it("F-674: a cancelled answer tells the person to write in the chat", async () => {
+    const { client, gateway } = await expired("needs");
+    client.store.update((state) => ({
+      ...state,
+      transcripts: {
+        ...state.transcripts,
+        [KEY]: {
+          ...state.transcripts[KEY]!,
+          outbox: [
+            {
+              id: lateAnswerId(sessionId, RUN, callId),
+              text: about,
+              status: "cancelled",
+              mode: "new",
+              runId: null,
+              messageSeq: null,
+              leftAt: null,
+              createdAt: start,
+              attachments: [],
+              error: null,
+            },
+          ],
+        },
+      },
+    }));
+    const drawn = await draw(client);
+    await press(option(drawn, "A"));
+    expect(textOf(one(drawn, "question-error"))).toBe(
+      "Your answer was cancelled. Write it in the conversation instead.",
+    );
+    expect(gateway.calls("chat.send")).toEqual([]);
+  });
+
+  it("F-674: the X skips a live needs question through the gateway", async () => {
+    const { client, gateway } = await asked([{ ...ROUTE, questionId: "needs_route" }]);
+    const drawn = await draw(client);
+    const [skip] = buttons(drawn, "Skip Otto's question");
+    await press(skip!);
+    await settle(() => gateway.calls("question.resolve").length === 1);
+    expect(gateway.calls("question.resolve")).toEqual([
+      {
+        id: ASKED,
+        answers: {
+          answers: { needs_route: ["Skipped. Don't do anything that needed my answer."] },
+        },
+      },
+    ]);
+    expect(gateway.calls("chat.send")).toEqual([]);
+  });
+});
 
 describe("a bot's question in a task's chat (F-112)", () => {
   it("F-112: shows the question, Dismiss, the options A to C with their grey second lines, and Type your own answer; VoiceOver reads each option as a button with its letter, words, second line and state", async () => {

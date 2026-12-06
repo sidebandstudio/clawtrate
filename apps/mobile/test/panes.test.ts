@@ -176,7 +176,7 @@ describe("what a route shows", () => {
     expect(panesFor(task, false)).toEqual({ list: null, chat: "task" });
   });
 
-  it("side by side: the list beside the chat, which says when no task is open", () => {
+  it("F-553: Home and a bot's tasks have a chat pane beside them, even without an open task", () => {
     expect(panesFor(HOME, true)).toEqual({ list: "home", chat: "none" });
     expect(panesFor(bot, true)).toEqual({ list: "bot", chat: "none" });
     expect(panesFor(task, true)).toEqual({ list: "bot", chat: "task" });

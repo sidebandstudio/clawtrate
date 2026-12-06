@@ -122,7 +122,7 @@ export const CHECKED_OPENCLAW_VERSIONS: readonly string[] = [
 ];
 
 /** A version as Help may show it: a date version and nothing else. */
-const shownVersion = (value: string | null) =>
+export const shownVersion = (value: string | null) =>
   value !== null && /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(value) ? value : null;
 
 /**
@@ -132,14 +132,21 @@ const shownVersion = (value: string | null) =>
  * an equals sign, a long run of letters and digits), a URL's sign-in part and a home folder taken
  * out, then cut. Null when
  * nothing is left. `secrets`: the credentials the client holds, taken out first.
+ *
+ * `addresses`, for words that leave this device (the AI troubleshooting prompt): also every
+ * address and private name, `known` first (the gateway's address, its name on this device, its
+ * and this device's ids), then IP addresses, emails, a URL's host, and a host name with a private
+ * suffix or a common top-level domain. Loopback stays recognisable as such.
  */
 export function gatewayWords(
   text: string | null | undefined,
   secrets: readonly string[] = [],
+  addresses?: { known: readonly string[] },
 ): string | null {
   if (typeof text !== "string") return null;
   let out = text;
   for (const secret of secrets) if (secret.length >= 8) out = out.split(secret).join("[removed]");
+  if (addresses) out = withoutAddresses(out, addresses.known);
   out = out
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
@@ -164,6 +171,55 @@ export function gatewayWords(
   return chars.length > MAX_HELP_WORDS_CHARS
     ? `${chars.slice(0, MAX_HELP_WORDS_CHARS - 1).join("")}…`
     : out;
+}
+
+const LOOPBACK = "[loopback address]";
+const ADDRESS = "[address]";
+const isLoopback = (host: string) =>
+  /^(?:localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0)$/i.test(host);
+const PRIVATE_SUFFIX = "local|lan|internal|intranet|home|corp|localdomain|home\\.arpa|ts\\.net";
+const COMMON_TLD =
+  "com|net|org|io|dev|ai|co|cloud|me|info|xyz|tech|site|online|us|uk|de|fr|ca|au|nl|eu|jp|in|biz";
+const escaped = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `gatewayWords`'s `addresses` pass: see there. */
+function withoutAddresses(text: string, known: readonly string[]): string {
+  let out = text;
+  for (const name of [...known].sort((a, b) => b.length - a.length)) {
+    // Loopback is no one's: the rules below keep it recognisable.
+    if (name.trim().length < 3 || isLoopback(name)) continue;
+    out = out.replace(new RegExp(`(?<![\\w-])${escaped(name)}(?![\\w-])`, "gi"), ADDRESS);
+  }
+  return (
+    out
+      .replace(/[^\s@<>"'`()[\]]+@[^\s@<>"'`()[\]]+\.[A-Za-z]{2,}/g, "[email]")
+      .replace(
+        /\b([a-z][a-z0-9+.-]*:\/\/)(\[[^\]\s]*\]|[^\s/?#:"'`]+)/gi,
+        (_, scheme: string, host: string) => `${scheme}${isLoopback(host) ? LOOPBACK : ADDRESS}`,
+      )
+      .replace(/\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\]/g, (host) =>
+        isLoopback(host) ? LOOPBACK : ADDRESS,
+      )
+      // An IPv6 address: hex and colons with a "::" or at least three colons, so a time stays.
+      .replace(/(?<![\w:.])[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f]*(?![\w:])/g, (run) =>
+        /[0-9A-Fa-f]/.test(run) && (run.includes("::") || run.split(":").length > 3)
+          ? isLoopback(run)
+            ? LOOPBACK
+            : ADDRESS
+          : run,
+      )
+      .replace(/(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)/g, (host) =>
+        isLoopback(host) ? LOOPBACK : ADDRESS,
+      )
+      .replace(/\blocalhost\b/gi, LOOPBACK)
+      .replace(
+        new RegExp(
+          `\\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9-]+)*\\.(?:${PRIVATE_SUFFIX}|${COMMON_TLD})\\b`,
+          "gi",
+        ),
+        ADDRESS,
+      )
+  );
 }
 
 export type HelpInput = {
@@ -210,16 +266,31 @@ export function connectionCheck(input: HelpInput): HelpCheck {
       "It greeted this device and answered one read just now.",
       GREETING,
     );
+  // A connection can be up with no read sent on it (the target moved, or the socket closed first).
+  if (connection.status === "connected" && read.kind === "not-sent")
+    return check(
+      "connection",
+      "unknown",
+      "The connection is open, but no read was made, so its outcome is unknown.",
+      "The check's read of who the gateway is wasn't sent on this connection.",
+      GREETING,
+    );
+  if (connection.status === "connected" && read.kind === "refused")
+    return check(
+      "connection",
+      "problem",
+      "The connection is open, but the gateway refused the check.",
+      "The gateway greeted this device, then refused one read of who it is.",
+      GREETING,
+      read.words,
+    );
   if (connection.status === "connected")
     return check(
       "connection",
       "problem",
       "The connection is open, but the gateway didn't answer the check.",
-      read.kind === "refused"
-        ? "The gateway greeted this device, then refused one read of who it is."
-        : `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
+      `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
       GREETING,
-      read.kind === "refused" ? read.words : null,
     );
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return check(

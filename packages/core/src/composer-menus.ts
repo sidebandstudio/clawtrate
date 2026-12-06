@@ -43,6 +43,8 @@ export type MenuRow = {
   description: string | null;
   /** The text the row puts in the message when chosen, a space after it. */
   insert: string;
+  /** Other text aliases the gateway declares for this command or skill. */
+  aliases?: readonly string[];
   /** The person's own library skill the task doesn't have yet: choosing it attaches it first. */
   attach?: { skillId: string; revision: string };
 };
@@ -53,6 +55,23 @@ const MAX_DESCRIPTION_CHARS = 160;
 const MAX_NAME_CHARS = 120;
 /** The longest text a row inserts. */
 export const MAX_INSERT_CHARS = 256;
+/** The longest menu filter query: nothing longer can match a row's name or inserted text. */
+export const MAX_MENU_QUERY_CHARS = MAX_INSERT_CHARS;
+
+/** Whether a row matches what the person typed after "/" or "@". */
+export function matchesMenuQuery(row: MenuRow, query: string): boolean {
+  const needle = query.toLowerCase();
+  return (
+    !needle ||
+    row.name.toLowerCase().includes(needle) ||
+    (row.kind !== "thread" && row.insert.toLowerCase().includes(needle))
+  );
+}
+
+function takeMatches(rows: MenuRow[], query: string): MenuRow[] {
+  const matched = query ? rows.filter((row) => matchesMenuQuery(row, query)) : rows;
+  return matched.slice(0, MAX_MENU_ROWS);
+}
 
 const cut = (text: string | null, max: number) =>
   text === null ? null : text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -138,6 +157,7 @@ export function slashRows(
   libraryAnswer: unknown = null,
   canAttach = false,
   scrub: Scrub = none,
+  query = "",
 ): MenuRow[] {
   const commands = (
     Array.isArray(asRecord(metadataAnswer)?.commands) ? asRecord(metadataAnswer)!.commands : []
@@ -148,9 +168,15 @@ export function slashRows(
     const name = str(command?.name);
     if (command && name) commandOf.set(name, command);
   }
-  const alias = (command: RawRecord | undefined) => {
+  const aliasesOf = (command: RawRecord | undefined) => {
     const aliases = Array.isArray(command?.textAliases) ? command.textAliases : [];
-    return aliases.map(str).find((each): each is string => each?.startsWith("/") === true) ?? null;
+    return aliases.map(str).filter((each): each is string => each?.startsWith("/") === true);
+  };
+  const otherAliases = (aliases: string[]) => {
+    const other = aliases
+      .slice(1)
+      .filter((each) => each.length <= MAX_INSERT_CHARS && scrub(each) === each);
+    return other.length > 0 ? { aliases: other } : {};
   };
   const rows = libraryRows(libraryAnswer, canAttach, scrub);
   // A library skill's command, should the gateway list it, is that skill's row, not a Command.
@@ -166,7 +192,8 @@ export function slashRows(
     // The gateway names a skill's command with its dashes as underscores.
     const commandName = name.replace(/-/g, "_");
     skillCommands.add(commandName);
-    const insert = alias(commandOf.get(commandName)) ?? `/skill ${name}`;
+    const aliases = aliasesOf(commandOf.get(commandName));
+    const insert = aliases[0] ?? `/skill ${name}`;
     // A row is chosen by its text: one too long to keep whole is left out, never cut.
     if (insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
@@ -174,20 +201,23 @@ export function slashRows(
       name: cut(scrub(name), MAX_NAME_CHARS)!,
       description: cut(scrubbed(str(skill.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
+      ...otherAliases(aliases),
     });
   }
   for (const [name, command] of commandOf) {
     if (skillCommands.has(name)) continue;
-    const insert = alias(command);
+    const aliases = aliasesOf(command);
+    const insert = aliases[0];
     if (!insert || insert.length > MAX_INSERT_CHARS || scrub(insert) !== insert) continue;
     rows.push({
       kind: "command",
       name: cut(insert.slice(1), MAX_NAME_CHARS)!,
       description: cut(scrubbed(str(command.description), scrub), MAX_DESCRIPTION_CHARS),
       insert,
+      ...otherAliases(aliases),
     });
   }
-  return rows.slice(0, MAX_MENU_ROWS);
+  return takeMatches(rows, query);
 }
 
 /** The "@" menu: the bots the state lists, then the routines a `cron.list` answer names. */
@@ -195,6 +225,7 @@ export function mentionRows(
   bots: Array<{ id: string; name: string }>,
   cronAnswer: unknown,
   scrub: Scrub = none,
+  query = "",
 ): MenuRow[] {
   // A row whose inserted text carries a credential is left out.
   const rows: MenuRow[] = bots
@@ -221,7 +252,7 @@ export function mentionRows(
       insert: `@${name}`,
     });
   }
-  return rows.slice(0, MAX_MENU_ROWS);
+  return takeMatches(rows, query);
 }
 
 /**

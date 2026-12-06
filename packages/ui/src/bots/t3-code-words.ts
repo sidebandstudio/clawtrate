@@ -15,11 +15,20 @@ export const T3_ADDRESS_WORDS: Record<T3AddressProblem, string> = {
   "not-plain": "Use the address alone, with no name, password, ? or #.",
 };
 
+/** The desktop's words for an address, which names it as a person sees it, not by its path. */
+export const T3_DESKTOP_ADDRESS_WORDS: Record<T3AddressProblem, string> = {
+  ...T3_ADDRESS_WORDS,
+  empty: "Enter T3 Code's address.",
+};
+
 /** What a refused write says, in a person's words. */
-export function t3Refusal(outcome: Extract<T3Outcome, { status: "refused" }>): string {
+export function t3Refusal(
+  outcome: Extract<T3Outcome, { status: "refused" }>,
+  words: Record<T3AddressProblem, string> = T3_ADDRESS_WORDS,
+): string {
   switch (outcome.reason) {
     case "address":
-      return outcome.problem ? T3_ADDRESS_WORDS[outcome.problem] : T3_ADDRESS_WORDS.empty;
+      return outcome.problem ? words[outcome.problem] : words.empty;
     case "theirs":
       return "A T3 Code server Clawtrate didn't add is on the gateway. Nothing changed.";
     case "nothing":
@@ -49,8 +58,7 @@ export type T3Shown =
   | "theirs";
 
 /**
- * The part's one state. Whenever the gateway has the server on, the state says it is on for every
- * bot: as this screen's own window while it runs, otherwise as it is, whoever switched it on.
+ * The part's one state. An open sign-in window has its own state while the server is on.
  */
 export function t3Shown(
   view: T3CodeView,
@@ -69,8 +77,8 @@ export function t3Shown(
 
 export const T3_STATE_WORDS: Record<T3Shown, string> = {
   "not-connected": "Not connected",
-  approving: "Open to every bot only while you sign in",
-  on: "On for every bot",
+  approving: "T3 Code is on at this gateway for the sign-in",
+  on: "On",
   connected: "Connected",
   expired: "Sign-in expired",
   "not-completed": "Sign-in wasn't completed",

@@ -98,6 +98,7 @@ export function WorkPanel({
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
+  onMessageBot,
   accounts,
   bots,
   tasks,
@@ -144,6 +145,8 @@ export function WorkPanel({
   onDuplicateBot?: ((bot: Bot) => void) | undefined;
   /** Export…, from the bot's settings. */
   onExportBot?: ((bot: Bot) => void) | undefined;
+  /** Puts the cursor in the conversation's message field, from the bot's settings. */
+  onMessageBot?: (() => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -465,6 +468,7 @@ export function WorkPanel({
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
               onExportBot={onExportBot ? () => onExportBot(bot) : null}
+              onMessage={onMessageBot ?? null}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>

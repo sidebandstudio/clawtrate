@@ -27,6 +27,7 @@ import type {
   ComputerUseChange,
   ConfigSave,
   CopyPlan,
+  CreatedBot,
   DeviceDecision,
   DeviceListRead,
   FileRead,
@@ -43,7 +44,6 @@ import type {
   MemoryList,
   MenuRow,
   MessageSearch,
-  MissingStep,
   ModelList,
   ModelRefresh,
   PhoneCodeAnswer,
@@ -221,10 +221,7 @@ type ChainRest<C extends BridgeCommand> = C extends {
                                                                         type:
                                                                           "createBot" | "finishBot";
                                                                       }
-                                                                    ? {
-                                                                        botId: string;
-                                                                        missing: MissingStep[];
-                                                                      }
+                                                                    ? CreatedBot
                                                                     : C extends {
                                                                           type:
                                                                             | "newTask"

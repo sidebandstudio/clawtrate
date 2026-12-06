@@ -209,10 +209,13 @@ export const SCENES = [
   "disconnected",
   "offline-unreachable",
   "offline-down",
+  "help-refused",
   "connect-full",
   "pairing-full",
   "access-narrowed",
   "access-offer",
+  "access-plain",
+  "access-plain-tailscale",
   "pairing-code",
   "device-request",
   "device-more",
@@ -371,6 +374,18 @@ const deviceRequests = (change: Partial<DeviceRequestsState>): DeviceRequestsSta
 /** The view the fixture's own page is; tests name any other view with `sendFrom`. */
 const PAGE_VIEW = "page";
 
+/**
+ * A remote gateway refusing this device's token (#1756, F-677), its words with an address and an
+ * email in them, as the client keeps a refusal's words: credentials out, addresses as said.
+ * Everything here is made up, on documentation-only addresses.
+ */
+const REFUSED_URL = "wss://openclaw.example.com";
+const REFUSED = {
+  code: "AUTH_DEVICE_TOKEN_MISMATCH",
+  message: `unauthorized: device token mismatch from ${["192", "0", "2", "44"].join(".")} for operator ${["pip", "example.com"].join("@")}`,
+  hint: "Pair this device again from the gateway.",
+};
+
 const UNREACHABLE = {
   code: "UNREACHABLE",
   message: "Nothing answered at 127.0.0.1:18789.",
@@ -495,6 +510,20 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
     case "access-narrowed":
       return {
         initial: withConnection(base, { gatewayUrl: "wss://gateway.example", fullPairing: true }),
+        steps: [],
+      };
+    // Read-only at a plain ws:// address to another computer, where this device asked for read
+    // (#1880): a LAN name, or a Tailscale address, where the way to full control is shown too.
+    case "access-plain":
+    case "access-plain-tailscale":
+      return {
+        initial: withConnection(base, {
+          gatewayUrl:
+            name === "access-plain"
+              ? "ws://openclaw-box.lan:18789"
+              : "ws://openclaw-box.tail1234.ts.net:18789",
+          requestedScopes: ["operator.read"],
+        }),
         steps: [],
       };
     // A device paired read-only before full control, offered it once (§6).
@@ -792,6 +821,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-refused":
+      return {
+        initial: withConnection(reconnecting(base), {
+          gatewayUrl: REFUSED_URL,
+          serverVersion: "2026.11.13",
+          error: REFUSED,
+        }),
+        steps: [],
+      };
     case "task-states":
       return { initial: { ...base, tasksByBot: withTaskStates(base.tasksByBot) }, steps: [] };
     default:
@@ -925,8 +963,21 @@ export function createFixtureBridge(
   } = {},
 ): ClawtrateBridge & {
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
-  /** With `claudelate=1`: the held check of Claude Code answers now. */
+  /** With `claudelate=1`: the held check of Claude Code answers now; and every one held since. */
   answerClaudeCheck(): void;
+  /** From now on, every check of Claude Code waits for `answerClaudeCheck()`. */
+  holdClaudeChecks(): void;
+  /** How many checks of Claude Code are held now. */
+  claudeChecksHeld(): number;
+  /** Claude Code's sign-in waiting ends so; `found` signs it in to the plan first. */
+  endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
+  /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
+  endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
+  setClaudeElsewhere(on: boolean): void;
+  claudeSetUps(): number;
+  /** How many sign-ins of Claude Code the host started, and whether one waits. */
+  claudeSignIns(): { started: number; waiting: boolean };
   /** Every command the interface sent, for tests that check what was asked of the host. */
   sent: BridgeCommand[];
   /** The task of every history read, in order. */
@@ -1013,11 +1064,20 @@ export function createFixtureBridge(
   const accountParams = options.accounts ?? NO_ACCOUNT_PARAMS;
   // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
   const claudeCode = claudeCodeFixture(accountParams.claude);
-  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`.
+  // `claudelate=1`: the first check of Claude Code waits for `answerClaudeCheck()`; with
+  // `holdClaudeChecks()`, every one after that too, until it is called.
   let answerClaudeCheck = () => {};
-  const claudeLate = accountParams.claudelate
-    ? new Promise<void>((done) => (answerClaudeCheck = () => done()))
-    : null;
+  let claudeLate: Promise<void> | null = null;
+  const holdClaudeChecks = () =>
+    void (claudeLate = new Promise<void>(
+      (done) =>
+        (answerClaudeCheck = () => {
+          claudeLate = null;
+          done();
+        }),
+    ));
+  if (accountParams.claudelate) holdClaudeChecks();
+  let claudeHeld = 0;
   const routineParams = options.routines ?? { state: "none" };
   const firstBotScene = name === "first-bot" || name === "first-bot-zero";
   /** A task of Wren's, for `newbot=written`: someone wrote to it. */
@@ -1405,7 +1465,8 @@ export function createFixtureBridge(
     if (command.type === "createClaudeCodeBot") {
       sent.push(command);
       const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
-      if (found.status !== "plan")
+      // Where the host can't check (F-681), nothing is checked first.
+      if (found.status !== "plan" && found.status !== "elsewhere")
         throw new Error(
           "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
         );
@@ -1429,14 +1490,23 @@ export function createFixtureBridge(
         set({ ...state, accounts: { ...state.accounts, creation: { ...creation, onPlan: true } } });
       if (made.missing.length > 0) return { ...made, move: null, notMoved: null };
       const move = claudeCode(
-        { type: "useClaudeCode", botId: made.botId, stamp: gatewayStamp(state.connection) },
+        {
+          type: "useClaudeCode",
+          botId: made.botId,
+          stamp: gatewayStamp(state.connection),
+          shown: command.shown,
+        },
         state,
       ) as ClaudeCodeMove;
       return { ...made, move, notMoved: null } satisfies ClaudeCodeMade;
     }
     // Claude Code on the gateway's Mac, and the host's moves onto it (#1657).
     let claude: unknown;
-    if (command.type === "checkClaudeCode" && claudeLate) await claudeLate;
+    if (command.type === "checkClaudeCode" && claudeLate) {
+      claudeHeld++;
+      await claudeLate;
+      claudeHeld--;
+    }
     try {
       claude = claudeCode(command, state);
     } catch (error) {
@@ -1579,7 +1649,7 @@ export function createFixtureBridge(
     sent.push(command);
     if (live) return live;
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture") return pictureAnswer();
+    if (command.type === "readChatPicture") return pictureAnswer(command.artifactId);
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -2449,6 +2519,8 @@ export function createFixtureBridge(
               name === "pairing-full" ||
               name === "access-narrowed" ||
               name === "access-offer" ||
+              name === "access-plain" ||
+              name === "access-plain-tailscale" ||
               options.fullPairing
             ? { ...FIXTURE_INFO, fullControl: true }
             : FIXTURE_INFO,
@@ -2494,6 +2566,13 @@ export function createFixtureBridge(
     },
     setState: (change) => set(change(state)),
     answerClaudeCheck: () => answerClaudeCheck(),
+    holdClaudeChecks,
+    claudeChecksHeld: () => claudeHeld,
+    endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
+    claudeSignIns: () => claudeCode.signIns(),
+    endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
+    claudeSetUps: () => claudeCode.setUps(),
     sent,
     reads,
     holds: (key) => holds.get(key)?.size ?? 0,

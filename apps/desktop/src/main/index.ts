@@ -7,6 +7,7 @@ import {
   parseBridgeCommand,
   type ClawtrateState,
   type HostInfo,
+  macOSSetsUp,
   PendingSaves,
   T3_USUAL_ADDRESS,
 } from "@clawtrate/core";
@@ -74,7 +75,31 @@ import {
   ClaudeCodeMoves,
   isClaudeCodeCommand,
 } from "./claude-code-commands.ts";
-import { checkClaudeCode, claudeCodeQuestions, runnableFile } from "../setup/claude-code.ts";
+import {
+  lookThenClean,
+  answerClaudeCodeSetUp,
+  ClaudeCodeSetUps,
+  isClaudeCodeSetUpCommand,
+} from "./claude-code-set-up.ts";
+import {
+  claudeCodeInstaller,
+  fetchInstaller,
+  installLockFile,
+  lockUsable,
+  sharedStartRecord,
+} from "../setup/claude-code-install.ts";
+import {
+  answerClaudeCodeSignIn,
+  ClaudeCodeLooks,
+  ClaudeCodeSignIns,
+  isClaudeCodeSignInCommand,
+} from "./claude-code-sign-in.ts";
+import {
+  claudeCodeQuestions,
+  claudeCodeSignInStarter,
+  findClaudeCode,
+  runnableFile,
+} from "../setup/claude-code.ts";
 import { safeFileName, writeExactly, type SaveResult } from "./save.ts";
 import {
   keychainCheckName,
@@ -172,7 +197,7 @@ const thisMacHost = computerHost(
  * The pill: small, on top of everything, on every Space, never taking focus from what the person
  * does. Its page is `pillHtml`; its Stop link is caught here and goes nowhere.
  */
-function makePill(html: string, onStop: () => void): { close(): void } {
+function makePill(html: string, onStop: () => void): { close(): void; shown: Promise<boolean> } {
   const { workArea } = screen.getPrimaryDisplay();
   const pill = new BrowserWindow({
     ...PILL_WINDOW,
@@ -186,9 +211,17 @@ function makePill(html: string, onStop: () => void): { close(): void } {
     event.preventDefault();
     if (url === PILL_STOP) onStop();
   });
-  pill.once("ready-to-show", () => pill.showInactive());
+  // It shows once its page has painted, a moment after it is made: the bot's input waits for it.
+  const shown = new Promise<boolean>((resolve) => {
+    pill.once("ready-to-show", () => {
+      pill.showInactive();
+      resolve(true);
+    });
+    pill.once("closed", () => resolve(false));
+  });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
+    shown,
     close: () => {
       if (pill.isDestroyed()) return;
       // It fades from here, as it came, then goes; under reduced motion it just goes.
@@ -399,16 +432,44 @@ const claudePrograms = claudeCodeQuestions(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.ho
  * Claude Code on this Mac (#1657): asked only where local connect is on, the person's packaged Mac
  * app, through its own runner; every other launch has no check, and answers `unavailable`.
  */
-const claudeCode = LOCAL_CONNECT
+// Found by any look: Set up's start records listed before it began go (#1657), and a failed
+// cleanup changes nothing of what the look found. No lock is let go by it.
+const claudeFind = LOCAL_CONNECT
   ? () =>
-      checkClaudeCode({
-        home: LOCAL_CONNECT.home,
-        folder: CLAUDE_CODE_FOLDER,
-        run: claudePrograms.run,
-        runnable: runnableFile,
-        lang: process.env.LANG,
-      })
+      lookThenClean(claudeSetUps, claudeInstallRecord, () =>
+        findClaudeCode({
+          home: LOCAL_CONNECT.home,
+          folder: CLAUDE_CODE_FOLDER,
+          run: claudePrograms.run,
+          runnable: runnableFile,
+          lang: process.env.LANG,
+        }),
+      )()
   : null;
+/** Every look at Claude Code, one at a time: the page's, a move's, and Sign in's (#1657). */
+const claudeLooks = new ClaudeCodeLooks();
+const claudeCode = claudeFind
+  ? (still: () => boolean) => claudeLooks.run(claudeFind, still).then((found) => found.check)
+  : null;
+/** Sign in to Claude Code: one at a time across every window, started apart from the questions. */
+const claudeSignIns = new ClaudeCodeSignIns();
+const startClaudeSignIn = claudeCodeSignInStarter(CLAUDE_CODE_FOLDER, LOCAL_CONNECT?.home ?? "");
+/**
+ * Set up installs Claude Code (#1657): one install for the whole app, its attempts' folders in the
+ * app's own data, under the lock every copy of the app shares, with its start record beside it.
+ */
+const claudeSetUps = new ClaudeCodeSetUps();
+const CLAUDE_CODE_INSTALLS = join(app.getPath("userData"), "claude-code-install");
+const claudeInstallLock = installLockFile(LOCAL_CONNECT?.home ?? "");
+/** The start record beside that lock: one for every copy, whatever its own data folder. */
+const claudeInstallRecord = sharedStartRecord(claudeInstallLock);
+/** Prepares an attempt and starts only that one, with its own command and environment. */
+const claudeInstaller = claudeCodeInstaller({
+  lockFile: claudeInstallLock,
+  root: CLAUDE_CODE_INSTALLS,
+  home: LOCAL_CONNECT?.home ?? "",
+  lang: process.env.LANG ?? "en_US.UTF-8",
+});
 
 /**
  * The checkout whose run records prove a sandbox's run: this development
@@ -491,6 +552,7 @@ function setupInstaller(): (() => Installer) | null {
       programsLeft: () => installPrograms.stillRunning(),
       personsApp: true,
       accountHome: home,
+      macOSVersion: process.getSystemVersion(),
       log: (line) => console.log(line),
     });
 }
@@ -795,7 +857,10 @@ async function main(): Promise<void> {
   // Setup on this computer. A development build and every automated run look only in a sandbox.
   const opener = setupOpener();
   closeSetup = opener.close;
-  const installer = setupInstaller();
+  const offered = setupInstaller();
+  // A Mac too old for setup gets no installer, and the card says why (#1156).
+  const macOSTooOld = offered !== null && !macOSSetsUp(process.getSystemVersion());
+  const installer = macOSTooOld ? null : offered;
   const setup = new SetupController({
     client,
     installer,
@@ -824,6 +889,7 @@ async function main(): Promise<void> {
     platform: process.platform,
     local: !!LOCAL_CONNECT,
     install: installer !== null,
+    ...(macOSTooOld ? { macOSTooOld } : {}),
     code: runtime.takesSetupCodes === true,
     phone: true,
   };
@@ -866,6 +932,36 @@ async function main(): Promise<void> {
       return answerClaudeCodeCommand(
         command,
         { check: claudeCode, client, moves: claudeCodeMoves },
+        stillAppPage(event),
+      );
+    // Sign in to Claude Code (#1657): the same guard; the page sends only its stamp.
+    if (isClaudeCodeSignInCommand(command))
+      return answerClaudeCodeSignIn(
+        command,
+        claudeSignIns,
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          start: startClaudeSignIn,
+          client,
+          watch: (listener) => client.store.subscribe(listener),
+        },
+        stillAppPage(event),
+      );
+    // Set up (#1657): the same guard; the page sends only its stamp, and the install outlives it.
+    if (isClaudeCodeSetUpCommand(command))
+      return answerClaudeCodeSetUp(
+        command,
+        claudeSetUps,
+        {
+          find: claudeFind,
+          looks: claudeLooks,
+          client,
+          lockUsable: () => lockUsable(claudeInstallLock),
+          fetch: () => fetchInstaller(),
+          installer: claudeInstaller,
+          record: claudeInstallRecord,
+        },
         stillAppPage(event),
       );
     // Only the command's plain-data answer crosses back to the renderer.
@@ -1037,17 +1133,26 @@ let thisMacClosed = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (!mayQuit(event)) return;
-  // Quitting goes ahead: no question of Claude Code's starts from here on (#1657).
+  // Quitting goes ahead: no question of Claude Code's, and no sign-in, starts from here on (#1657).
   claudePrograms.stop();
-  // The programs setup started, and Claude Code's questions (#1657), and the workers in their
-  // groups, end before the app does: quitting waits for them (killed after their grace), then
-  // quits again.
+  void claudeSignIns.stopAndWait();
+  // The programs setup started, Claude Code's questions and its sign-in (#1657), and the workers
+  // in setup's groups, end before the app does: quitting waits for them (killed after their
+  // grace), then quits again.
   if (
     !programsEnded &&
-    programs.running().length + programs.groupsLeft() + claudePrograms.left() > 0
+    programs.running().length +
+      programs.groupsLeft() +
+      claudePrograms.left() +
+      claudeSignIns.left() >
+      0
   ) {
     event.preventDefault();
-    void Promise.all([programs.stopAllAndWait(), claudePrograms.stopAndWait()]).finally(() => {
+    void Promise.all([
+      programs.stopAllAndWait(),
+      claudePrograms.stopAndWait(),
+      claudeSignIns.stopAndWait(),
+    ]).finally(() => {
       programsEnded = true;
       app.quit();
     });

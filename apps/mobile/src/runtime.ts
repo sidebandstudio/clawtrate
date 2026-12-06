@@ -17,6 +17,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
@@ -28,12 +29,15 @@ import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
+import { createGatewayStore } from "./host/gateways.ts";
 import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
-import { createReadsForget, hasRead, type ReadsForget } from "./reads.ts";
+import { createReadsForget, hasRead, type ReadsForget, type ReadsStore } from "./reads.ts";
+import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
+import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
 import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 import { createT3Return, type T3ReturnNavigation } from "./host/t3-return.ts";
@@ -47,6 +51,7 @@ export type ProfilePictureSave = {
 };
 
 export type Runtime = {
+  sample?: { leave: () => void; readsStore: ReadsStore };
   /** Gateway and task keys with a Show all read still in flight, even after its sheet closes. */
   threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
@@ -235,6 +240,68 @@ export function startRuntime(): Runtime {
   };
   void gateways.start();
   return runtime;
+}
+
+/** Give the same screens a runtime that cannot reach the real gateway or keep a draft. */
+export function sampleRuntime(base: Runtime, close: () => void): Runtime {
+  const rowProof = !!base.devGateway && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
+  const { client, send, drafts, storage, leave } = createSampleBots(Date.now, rowProof);
+  const kept = new Map<string, string>();
+  const readsStore: ReadsStore = {
+    get: (key) => kept.get(key) ?? null,
+    set: (key, value) => {
+      kept.set(key, value);
+    },
+  };
+  const unavailable = async (): Promise<never> => {
+    throw new Error(SAMPLE_READ_ONLY);
+  };
+  const pickers: Pickers = {
+    camera: unavailable,
+    files: unavailable,
+    photos: unavailable,
+    read: unavailable,
+    write: unavailable,
+    remove: () => {},
+    sweep: () => {},
+  };
+  const attachments = new AttachmentStore({
+    newId: () => {
+      throw new Error(SAMPLE_READ_ONLY);
+    },
+  });
+  const session = createBridgeSession(client, { attachments });
+  const { setupCodes: _setupCodes, ...shell } = base;
+  return {
+    ...shell,
+    sample: {
+      readsStore,
+      leave: () => {
+        close();
+        leave();
+        kept.clear();
+      },
+    },
+    client,
+    session,
+    send,
+    devGateway: null,
+    t3Return: () => null,
+    gateways: manageGateways(createGatewayStore(storage), client, false, () => {}, unavailable),
+    handOver: () => () => {},
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    drafts,
+    attached: createAttached(attachments, pickers),
+    pickers,
+    prepareScan: unavailable,
+    inlinePictures: createInlinePictures(),
+    threadReads: createStore<readonly string[]>([]),
+    profilePictures: createStore<readonly ProfilePictureSave[]>([]),
+    saves: createSwitchSaves(send, base.redact),
+    questions: createQuestionDrafts(client.store),
+    arrangements: createArrangements(readsStore),
+    reads: createReadsForget(readsStore),
+  };
 }
 
 export const RuntimeContext = createContext<Runtime | null>(null);

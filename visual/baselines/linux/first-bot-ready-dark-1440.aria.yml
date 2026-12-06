@@ -29,6 +29,21 @@
   - paragraph:
     - text: Uses OpenAI.
     - button "About checking this account"
+  - group "Add starter bots too":
+    - heading "Add starter bots too" [level=3]
+    - list:
+      - listitem:
+        - checkbox "Scout Ask it to research a question and cite its sources"
+        - text: Scout Ask it to research a question and cite its sources
+      - listitem:
+        - checkbox "Sol Ask it for a morning brief and regular check-ins"
+        - text: Sol Ask it for a morning brief and regular check-ins
+      - listitem:
+        - checkbox "Patch Ask it to explain code and write or review changes"
+        - text: Patch Ask it to explain code and write or review changes
+      - listitem:
+        - checkbox "Keeper Ask it about its machine’s disks, logs and backups"
+        - text: Keeper Ask it about its machine’s disks, logs and backups
   - contentinfo:
     - button "Create bot"
   - status: Connected to OpenAI

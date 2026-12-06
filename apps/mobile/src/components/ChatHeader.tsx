@@ -191,7 +191,7 @@ export function ChatHeader({
           minHeight: compact ? CONTROL_SIZE : undefined,
           justifyContent: "center",
           borderRadius: 30,
-          backgroundColor: pressed ? c["bg-selected"] : c["bg-raised"],
+          backgroundColor: c[pressed ? "bg-selected" : onProfile ? "button-fill" : "bg-raised"],
           borderWidth: 1,
           borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
         })}

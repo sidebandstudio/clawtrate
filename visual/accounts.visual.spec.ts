@@ -70,6 +70,16 @@ async function accounts(page: Page) {
   await expect(settings.getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
 }
 
+/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
+async function wholeSection(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
+}
+
 /** The open bot's Account page, in the Work pane's Settings tab. */
 async function accountPage(page: Page) {
   await page.getByRole("button", { name: /^Account: / }).click();
@@ -292,10 +302,11 @@ const SCENES: Scene[] = [
     name: "signin-saving",
     query: `${ADMIN}&signin=saving`,
     ready: signIn("OpenAI", "Use a device code", async (page) => {
-      await expect(page.locator(".b-code")).toBeVisible();
-      await expect(
-        page.getByText("Too late to cancel: the gateway is saving the sign-in."),
-      ).toBeVisible();
+      // Saving: the steps are done, and the waiting line says so.
+      await expect(page.locator(".b-card-steps > li[data-done]")).toHaveCount(2);
+      await expect(page.locator(".b-connect-wait")).toHaveText(
+        "The gateway is saving the sign-in. It's too late to cancel.",
+      );
     }),
   },
   {
@@ -601,6 +612,14 @@ for (const size of SIZES) {
           await picture(page, `${scene.name}-${theme}-${size.name}.png`);
         });
       }
+      // At phone width, Settings › Accounts whole: it runs past the phone's height.
+      if (size.phone)
+        test("accounts: settings-accounts, the whole section", async ({ page }) => {
+          await openFixture(page, ADMIN, theme);
+          await accounts(page);
+          await wholeSection(page);
+          await picture(page, `settings-accounts-whole-${theme}-${size.name}.png`);
+        });
     });
   }
 }
@@ -636,3 +655,27 @@ test.describe("1440 dark", () => {
     await picture(page, "settings-accounts-found-dark-1440.png");
   });
 });
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`${size.name} dark waiting binding`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("accounts: bot-settings-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await expect(page.getByTestId("account-word")).toHaveText("Waiting to apply");
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Model" })).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-settings-waiting-dark-${size.name}.png`);
+    });
+
+    test("accounts: bot-account-waiting", async ({ page }) => {
+      await openFixture(page, page$("waiting"), "dark");
+      await accountPage(page);
+      await expect(page.getByText("Waiting for the gateway to apply a change.")).toBeVisible();
+      await expect(page.getByText("The gateway's default model.")).toHaveCount(0);
+      await settle(page);
+      await picture(page, `bot-account-waiting-dark-${size.name}.png`);
+    });
+  });
+}

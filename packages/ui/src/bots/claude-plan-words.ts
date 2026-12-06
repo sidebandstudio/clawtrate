@@ -1,18 +1,22 @@
-// The words of "Use an existing sign-in" (#1657), in one place so a test reads each exactly. They
+// The words of "Your Claude plan" (#1657), in one place so a test reads each exactly. They
 // say plainly what it is: the person's own Claude plan, used through Claude Code on the Mac that
 // runs their gateway. Neither name is the name of a Clawtrate feature, and nothing here suggests
 // that either company stands behind Clawtrate.
 
-import type { ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
+import type { ClaudeCodeSetUpCause, ClaudeCodeUndo, ClaudePlanName } from "@clawtrate/core";
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 export const CLAUDE_PLAN_WORDS = {
-  title: "Use an existing sign-in",
-  entryLine:
-    "Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.",
+  /** Settings' row and its page, and the offer's card: one name, the tile's. */
+  title: "Your Claude plan",
+  /** Under the title of the tile's card, checked on this Mac: one grey sentence (rule 20). */
+  entryLine: "Runs Claude Code on the Mac that runs your gateway.",
+  /** Behind the "i" of every face of a card checked on this Mac (the desk's words). */
+  planLimits: "Uses your Claude plan and its limits.",
   lead: "A bot can answer through Claude Code on the Mac that runs your gateway, on your own Claude plan. Clawtrate asks Claude Code whether it is signed in; it never sees or keeps the sign-in.",
-  checking: "Looking for Claude Code on this Mac…",
+  /** Until the host has answered: nothing of this Mac, a plan or a check (the desk's words). */
+  checking: "Checking…",
   signedIn: (plan: ClaudePlanName | null) =>
     plan
       ? `Claude Code on this Mac is signed in to your Claude ${capitalised(plan)} plan.`
@@ -59,10 +63,45 @@ export const CLAUDE_PLAN_WORDS = {
   offerNotFoundHint:
     "To use your Claude plan, install Claude Code and sign in to it, then press Check again.",
   offerSignedOut: "Claude Code on this Mac isn't signed in.",
-  offerSignedOutHint:
-    "To use your Claude plan, sign in with your Claude account in Claude Code itself, then press Check again.",
   offerOtherHint:
     "To use your plan, sign in with your Claude account in Claude Code itself, then press Check again.",
+  /**
+   * Sign in, where Claude Code is installed and signed out (the product desk's words, rule 10): it
+   * starts Claude Code's own sign-in, which opens its page in the browser; the card says only what
+   * the app can know.
+   */
+  signIn: "Sign in",
+  /** One grey sentence on the card (rule 20); the second behind its "i". */
+  signInHint: "Sign in opens its sign-in page in your browser.",
+  signInPrivate: "Clawtrate never sees your sign-in.",
+  signInWaiting: "Finish the sign-in in your browser. If no page opened, press Cancel.",
+  cancel: "Cancel",
+  signInUnfinished: "Sign-in didn't finish.",
+  signInUnfinishedHint:
+    "Try again, or sign in with your Claude account in Claude Code itself, then press Check again.",
+  /**
+   * Set up, where Claude Code isn't found (the product desk's words, rule 10): it installs Claude
+   * Code from Anthropic, an install that keeps going if the person leaves; the card says only
+   * what the app can know of its end.
+   */
+  setUpHint: "Set up installs it from Anthropic, to use your Claude plan.",
+  setUp: "Set up",
+  installing: "Installing Claude Code…",
+  installingHint: "It keeps going if you leave this page.",
+  setUpUnfinished: "Claude Code didn't finish installing.",
+  setUpRetryHint: "Try again, or install it from Claude Code's setup page, then press Check again.",
+  setUpNoRetryHint: "Install it from Claude Code's setup page, then press Check again.",
+  tryAgain: "Try again",
+  /** The cause, in plain words, when the end the app saw gave one (provisional, rule 10). */
+  setUpCause: (cause: ClaudeCodeSetUpCause): string =>
+    cause.kind === "network"
+      ? "The installer couldn't be downloaded. Check this Mac's internet connection."
+      : cause.kind === "room"
+        ? "This Mac doesn't have enough free space for the install."
+        : "This Mac didn't allow the installer to start.",
+  /** Claude's tile among the plans, where the host can look; it opens the card (rule 11). */
+  tileName: "Your Claude plan",
+  backToProviders: "Back to providers",
   offerSetupLink: "Claude Code's setup page",
   offerSignInLink: "Signing in to Claude Code",
   /** Said beside each link: where it goes, and that it leaves Clawtrate. */
@@ -88,4 +127,32 @@ export const CLAUDE_PLAN_WORDS = {
   useFound: "Use",
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
+  /**
+   * A gateway the desktop app can't prove is on this Mac (F-681, the product desk's words): it
+   * can't check Claude Code there, says so, and moves a bot unchecked. Nothing here says "this
+   * Mac", names a plan, or claims the bot runs free of per-token charges.
+   */
+  elsewhere: {
+    /** Under the title, and the Settings row's grey line. */
+    line: "Runs Claude Code on the computer that runs your gateway.",
+    card: "Clawtrate can't check Claude Code on the gateway's computer.",
+    hint: "If Claude Code is installed and signed in there, a bot can run on it.",
+    use: "Use",
+    setToRun: (name: string) =>
+      `${name} is set to run through Claude Code on the computer that runs your gateway.`,
+    /** The card after Use: one grey sentence (rule 20), and what it costs behind its "i". */
+    signedWith: "It uses whatever Claude Code is signed in with there.",
+    costs: "A Claude plan uses the plan's limits; an API key is billed per token.",
+    /** The "i"'s name, said by a screen reader as "About what it costs". */
+    costsAbout: "what it costs",
+    /** The plan chosen as the account of a bot not made yet: its row's grey line. */
+    chosenLine: "Through Claude Code on the computer that runs your gateway.",
+    /** First-bot setup's and New bot's outcomes where nothing was checked (the desk's words). */
+    undoneMade: (name: string) =>
+      `${name} is no longer set to run through Claude Code, and has no account that can answer yet.`,
+    undoneMadeDefault: (name: string) =>
+      `${name} no longer has its own setting for Claude Code. It is still set to run through Claude Code, because that is this gateway's default.`,
+    madeNotMoved: (name: string) =>
+      `${name} isn't set to run through Claude Code, and has no account that can answer yet.`,
+  },
 } as const;

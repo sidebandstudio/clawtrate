@@ -230,6 +230,243 @@ test.describe("the composer's menus", () => {
     ]);
   });
 
+  test("F-071: a menu read that fails while the person types asks again for what they typed", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        failFirst?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      let reads = 0;
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string; query?: string };
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return invoke(command);
+        reads += 1;
+        // The first read is held, and fails once the person has typed more.
+        if (reads === 1)
+          return new Promise((_, reject) => (w.failFirst = () => reject(new Error("busy"))));
+        const query = (each.query ?? "").toLowerCase();
+        return Promise.resolve(
+          [
+            { kind: "skill", name: "zebra-deploy", description: null, insert: "/zebra-deploy" },
+          ].filter((row) => !query || row.name.includes(query)),
+        );
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/zebra");
+    await page.evaluate(() => (window as unknown as { failFirst: () => void }).failFirst());
+    await expect(
+      page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option"),
+    ).toHaveText([/zebra-deploy/]);
+  });
+
+  test("F-071: Enter and Tab while the menu reads again wait for its rows, and send nothing", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        answerTide?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const full = Array.from({ length: 200 }, (_, n) => ({
+        kind: "skill",
+        name: `alpha-${n}`,
+        description: null,
+        insert: `/alpha-${n}`,
+      }));
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string; query?: string };
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return invoke(command);
+        if (!each.query) return Promise.resolve(full);
+        // The re-read for what was typed past a full first page is held.
+        if (each.query === "tide")
+          return new Promise((done) => (w.answerTide = () => done(invoke(command))));
+        return invoke(command);
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/");
+    const list = page.getByRole("listbox", { name: "Skills and commands" });
+    await expect(list.getByRole("option")).toHaveCount(50);
+    await page.keyboard.insertText("tide");
+    await expect(page.getByText("Loading skills and commands…")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expect(field(page)).toHaveValue("/tide");
+    await expect(field(page)).toBeFocused();
+    await page.evaluate(() => (window as unknown as { answerTide: () => void }).answerTide());
+    await expect(list.getByRole("option")).toHaveText([/tide-table/]);
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveText(/tide-table/);
+    expect(await sends(page)).toEqual([]);
+  });
+
+  test("F-071: a typed /stop during a held re-read still sends at once", async ({ page }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const full = Array.from({ length: 200 }, (_, n) => ({
+        kind: "skill",
+        name: `alpha-${n}`,
+        description: null,
+        insert: `/alpha-${n}`,
+      }));
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string; query?: string };
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return invoke(command);
+        if (!each.query) return Promise.resolve(full);
+        if (each.query === "stop") return new Promise(() => {});
+        return invoke(command);
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/");
+    await expect(
+      page.getByRole("listbox", { name: "Skills and commands" }).getByRole("option"),
+    ).toHaveCount(50);
+    await page.keyboard.insertText("stop");
+    await expect(page.getByText("Loading skills and commands…")).toBeVisible();
+    await page.keyboard.press("Enter");
+    expect(await sends(page)).toMatchObject([{ text: "/stop" }]);
+  });
+
+  test("F-071: Enter on the menu's first read still sends a typed command without waiting", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string };
+        if (each.type === "readComposerMenu" && each.trigger === "/") return new Promise(() => {});
+        return invoke(command);
+      };
+    });
+    await field(page).click();
+    await page.keyboard.insertText("/status");
+    await expect(page.getByText("Loading skills and commands…")).toBeVisible();
+    await page.keyboard.press("Enter");
+    expect(await sends(page)).toMatchObject([{ text: "/status" }]);
+  });
+
+  test("F-071: a menu read that answers after the composer is gone asks nothing more", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+        reads: unknown[];
+        answerFirst?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.reads = [];
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string };
+        if (each.type !== "readComposerMenu") return invoke(command);
+        w.reads.push(each);
+        if (w.reads.length > 1) return invoke(command);
+        // A full first page, which a narrower query would read again, held.
+        const full = Array.from({ length: 200 }, (_, n) => ({
+          kind: "skill",
+          name: `alpha-${n}`,
+          description: null,
+          insert: `/alpha-${n}`,
+        }));
+        return new Promise((done) => (w.answerFirst = () => done(full)));
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/zebra");
+    // The view moves to another gateway: this composer goes, with focus still in its field.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState: (change: (state: { connection: object }) => object) => void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayUrl: "wss://other.example" },
+      })),
+    );
+    await expect(field(page)).toHaveValue("");
+    await page.evaluate(() => (window as unknown as { answerFirst: () => void }).answerFirst());
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+    expect(
+      await page.evaluate(() => (window as unknown as { reads: unknown[] }).reads),
+    ).toHaveLength(1);
+  });
+
+  test("F-071: typing a skill's name finds it when more than 200 entries precede it", async ({
+    page,
+  }) => {
+    await open(page);
+    await record(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const all = [
+        ...Array.from({ length: 249 }, (_, n) => ({
+          kind: "skill",
+          name: `alpha-skill-${String(n).padStart(3, "0")}`,
+          description: null,
+          insert: `/skill alpha-skill-${String(n).padStart(3, "0")}`,
+        })),
+        {
+          kind: "skill",
+          name: "zebra-deploy",
+          description: "Deploy the release.",
+          insert: "/zebra-deploy",
+        },
+      ];
+      w.clawtrateFixture.invoke = (command) => {
+        const each = command as { type: string; trigger?: string; query?: string };
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return invoke(command);
+        const query = (each.query ?? "").toLowerCase();
+        const matched = query
+          ? all.filter(
+              (row) =>
+                row.name.toLowerCase().includes(query) || row.insert.toLowerCase().includes(query),
+            )
+          : all;
+        return Promise.resolve(matched.slice(0, 200));
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/");
+    const list = page.getByRole("listbox", { name: "Skills and commands" });
+    await expect(list.getByRole("option")).toHaveCount(50);
+    await expect(list.getByRole("option", { name: /zebra-deploy/ })).toHaveCount(0);
+    await page.keyboard.type("zebra-deploy");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await expect(list.getByRole("option").first()).toContainText("/zebra-deploy");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveText(/Bot skill\s*\/zebra-deploy/);
+    await page.keyboard.type("now");
+    await page.keyboard.press("Enter");
+    expect(await sends(page)).toMatchObject([{ text: "/zebra-deploy now" }]);
+  });
+
   test("F-071: choosing a skill the task doesn't have yet attaches it before it is sent, says so in one line, and Undo takes it off", async ({
     page,
   }) => {

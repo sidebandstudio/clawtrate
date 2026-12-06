@@ -49,8 +49,12 @@ export type ThisMacHost = {
   openSettings(which: "screen" | "accessibility"): void;
   /** The node's own key, kept apart from the operator's; `reset` makes a new one. */
   signer: DeviceSigner & { reset(): Promise<void> };
-  /** The pill: shown while a bot uses this computer, its Stop calls `stop`. */
-  onUse(use: { bot: string | null } | null): void;
+  /**
+   * The pill: shown while a bot uses this computer, its Stop calls `stop`. For a pill it puts up,
+   * it returns true once the pill is on the screen, false if it closed first; the use's input
+   * waits for that.
+   */
+  onUse(use: { bot: string | null } | null): Promise<boolean> | void;
   version: string;
 };
 
@@ -471,7 +475,7 @@ export class ThisMac {
     });
   }
 
-  private used(use: ComputerUse | null): void {
+  private used(use: ComputerUse | null): Promise<boolean> | void {
     if (use && this.useBegan?.executionId !== use.executionId)
       this.useBegan = { executionId: use.executionId, at: Date.now() };
     if (!use) {
@@ -491,8 +495,9 @@ export class ThisMac {
     const bot = this.tied(use)?.bot ?? null;
     if (this.ctx.get().status === "working" && this.ctx.get().bot === bot) return;
     if (this.ctx.get().status !== "working") this.note("a bot took the computer");
-    this.ctx.host.onUse({ bot });
+    const pillUp = this.ctx.host.onUse({ bot });
     this.patch({ status: "working", bot });
+    return pillUp;
   }
 
   /**

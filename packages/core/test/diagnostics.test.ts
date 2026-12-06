@@ -92,8 +92,16 @@ describe("F-653: each check's sentence", () => {
       reason: `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
     });
     expect(line({ read: { kind: "refused", words: "busy" } }, "connection")).toMatchObject({
-      line: "The connection is open, but the gateway didn't answer the check.",
+      outcome: "problem",
+      line: "The connection is open, but the gateway refused the check.",
+      reason: "The gateway greeted this device, then refused one read of who it is.",
       words: "busy",
+    });
+    // Connected with no read sent: neither an answer nor a silence.
+    expect(line({ read: { kind: "not-sent" } }, "connection")).toMatchObject({
+      outcome: "unknown",
+      line: "The connection is open, but no read was made, so its outcome is unknown.",
+      reason: "The check's read of who the gateway is wasn't sent on this connection.",
     });
     const down = connection({
       status: "reconnecting",
@@ -294,6 +302,28 @@ describe("F-653: what the gateway said is data", () => {
     expect(gatewayWords("a\u0000b\u202ec\n\nd")).toBe("a bc d");
     expect(gatewayWords("   ")).toBeNull();
     expect(Array.from(gatewayWords("x ".repeat(400))!)).toHaveLength(300);
+  });
+
+  it("F-677: for words that leave this device, the scrubber also takes out addresses and known names, and keeps loopback and file names recognisable", () => {
+    const out = (text: string, known: string[] = []) => gatewayWords(text, [], { known });
+    const ip = ["192", "0", "2", "9"].join(".");
+    const email = ["pip", "example.com"].join("@");
+    expect(out(`connect ECONNREFUSED 127.0.0.1:18789 and ${ip}:443`)).toBe(
+      "connect ECONNREFUSED [loopback address]:18789 and [address]:443",
+    );
+    expect(out(`ws://localhost:19001 wss://gw.example.com/x [::1]:80`)).toBe(
+      "ws://[loopback address]:19001 wss://[address]/x [loopback address]:80",
+    );
+    const ula = ["fd00", "0", "0", "0", "0", "0", "0", "9"].join(":");
+    expect(out(`${ula} and 2001:db8::9 at 12:30:45`)).toBe("[address] and [address] at 12:30:45");
+    expect(out(`mail ${email} via box.internal`)).toBe("mail [email] via [address]");
+    expect(out("getaddrinfo ENOTFOUND pipnas", ["pipnas"])).toBe("getaddrinfo ENOTFOUND [address]");
+    // A known name only as a whole word, and the method names, files and versions around it stay.
+    expect(out("models.list read settings.json on 2026.10.6 in domain", ["main"])).toBe(
+      "models.list read settings.json on 2026.10.6 in domain",
+    );
+    // Without the option, Help's own panel keeps what the person typed, as before.
+    expect(gatewayWords(`wss://gw.example.com/x ${ip}`)).toBe(`wss://gw.example.com/x ${ip}`);
   });
 });
 

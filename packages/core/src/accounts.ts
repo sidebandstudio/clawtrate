@@ -194,14 +194,15 @@ export type SignInBilling = "plan" | "per-token" | null;
  * gateway lists it under, and each only where OpenClaw's own text or the provider's own public
  * page says so. `plan`: signing in this way never charges per token unless extra usage is on with
  * the provider, turned on by the person or by the team or organisation that pays for their seat.
- * `per-token`: the sign-in saves a key billed per token. The plans' order here is the order their
- * tiles are drawn in. A typed key is never here; any sign-in not here, one the app doesn't know
- * included, is neither.
+ * `per-token`: the sign-in saves a key billed per token. `team`: a plan whose team or organisation
+ * seat starts with paid usage past its allowance on, which the app can't tell at sign-in: its
+ * sign-in screen says so. The plans' order here is the order their tiles are drawn in. A typed key
+ * is never here; any sign-in not here, one the app doesn't know included, is neither.
  */
 export const SIGN_IN_BILLING: ReadonlyMap<
   string,
-  { providers: readonly string[]; billing: "plan" | "per-token" }
-> = new Map([
+  { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }
+> = new Map<string, { providers: readonly string[]; billing: "plan" | "per-token"; team?: true }>([
   // "Sign in with Codex auth for ChatGPT/Codex subscription use" (OpenClaw, providers/openai.md).
   ["openai/openai", { providers: ["openai"], billing: "plan" }],
   ["openai/openai-device-code", { providers: ["openai"], billing: "plan" }],
@@ -212,8 +213,11 @@ export const SIGN_IN_BILLING: ReadonlyMap<
   // for individuals). For an organisation or enterprise, paid usage past the allowance starts on
   // and the organisation pays (GitHub's billing for organisations and enterprises). The app can't
   // tell a team seat from a personal plan at sign-in, so both stay plans.
-  ["github-copilot/github-copilot", { providers: ["github-copilot"], billing: "plan" }],
-  ["github-copilot/github-copilot-enterprise", { providers: ["github-copilot"], billing: "plan" }],
+  ["github-copilot/github-copilot", { providers: ["github-copilot"], billing: "plan", team: true }],
+  [
+    "github-copilot/github-copilot-enterprise",
+    { providers: ["github-copilot"], billing: "plan", team: true },
+  ],
   // "Grok OAuth with an eligible SuperGrok or X Premium subscription" (providers/xai.md).
   ["xai/xai-oauth", { providers: ["xai"], billing: "plan" }],
   // "MiniMax Coding Plan via OAuth, no API key required" (providers/minimax.md).
@@ -222,7 +226,7 @@ export const SIGN_IN_BILLING: ReadonlyMap<
   // "OpenCode Go is a separate paid subscription" (providers/opencode-go.md). A Teams plan starts
   // with Extra Usage on (opencode.ai, Go's usage beyond limits); a team seat can't be told from a
   // personal plan at sign-in, so it stays a plan.
-  ["opencode-go/opencode-go-console", { providers: ["opencode-go"], billing: "plan" }],
+  ["opencode-go/opencode-go-console", { providers: ["opencode-go"], billing: "plan", team: true }],
   // It "exchanges the code for an OpenRouter API key" (providers/openrouter.md), and OpenRouter
   // bills a key's use per token (openrouter.ai/pricing).
   ["openrouter/openrouter-oauth", { providers: ["openrouter"], billing: "per-token" }],
@@ -232,6 +236,15 @@ export const SIGN_IN_BILLING: ReadonlyMap<
 export function signInBilling(provider: string, id: string): SignInBilling {
   const known = SIGN_IN_BILLING.get(id);
   return known?.providers.includes(provider) ? known.billing : null;
+}
+
+/**
+ * Whether `SIGN_IN_BILLING` says the gateway's sign-in `id` for `provider`, exactly, is a plan whose
+ * team or organisation may be billed past its allowance.
+ */
+export function signInTeamBilled(provider: string, id: string): boolean {
+  const known = SIGN_IN_BILLING.get(id);
+  return known?.team === true && known.providers.includes(provider);
 }
 
 /** A listed sign-in's place in `SIGN_IN_BILLING`: the order the plans' tiles are drawn in. */
@@ -471,9 +484,11 @@ export type BotBinding = {
   account: string | null;
   /**
    * `account`: its model names an account; `gateway`: its own model with no
-   * account ("Gateway chooses"); `default-model`: no model of its own.
+   * account ("Gateway chooses"); `default-model`: no model of its own;
+   * `waiting`: the saved file has no model for the bot and isn't applied yet,
+   * and no binding was read from the applied revision.
    */
-  mode: "account" | "gateway" | "default-model";
+  mode: "account" | "gateway" | "default-model" | "waiting";
   /** The fallback list on the gateway; null when the bot's model sets none. */
   fallbacks: string[] | null;
   /** Clawtrate set an account and the gateway's model no longer names it. */
@@ -1850,9 +1865,11 @@ export function providerNotListed(provider: string): string {
 }
 
 /** The word a bot's account row carries, from what was read. */
-export type AccountWord = "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model";
+export type AccountWord =
+  "bound" | "locked" | "stale" | "no-account" | "gateway" | "default-model" | "waiting";
 
 export function accountWord(binding: BotBinding): AccountWord {
+  if (binding.mode === "waiting") return "waiting";
   if (binding.mode === "default-model") return "default-model";
   if (binding.mode === "gateway") return "gateway";
   if (binding.accountMissing) return "no-account";

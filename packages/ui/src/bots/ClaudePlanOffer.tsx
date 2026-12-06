@@ -1,22 +1,29 @@
 // The person's Claude plan, offered where someone with no account that can answer is stuck
-// (#1657), as the same choice as Settings → Accounts → "Use an existing sign-in" (ClaudePlan.tsx),
+// (#1657), as the same choice as Settings → Accounts → "Your Claude plan" (ClaudePlan.tsx),
 // in its words. In first-bot setup and New bot it is the bot's account: "Use this sign-in" chooses
 // it and makes nothing, and the bot is made by the sheet's own Create, on the plan
 // (`PlanMadeCard` then says what the host did). On the Connect page a message that couldn't run
 // for want of an account leads to, it moves that bot. Undo comes only from what the host says
 // stands. Where the host can't look (not the Mac app, or not a gateway proved on this Mac) nothing
-// is offered. Not installed, signed out or signed in another way, it says in one sentence what the
-// person does, in Claude Code itself, with a link to Claude Code's own page in their browser.
-// Nothing here signs in, and nothing of a sign-in is ever asked for.
+// is offered. Not installed or signed in another way, it says in one sentence what the person
+// does, in Claude Code itself, with a link to Claude Code's own page in their browser. Signed out,
+// Sign in has the host start Claude Code's own sign-in, which opens its page in the browser; the
+// card turns to found only by the check after it. Nothing of a sign-in is ever asked for or seen.
+// Found, the plan is the page's first row. Not found, it is Claude's tile among the plans of the
+// picker the offer wraps (first-bot setup's providers, New bot's Connect an account, a bot's
+// Connect page), which opens this card (`claude-plan-tile.tsx`); nothing of it sits anywhere else.
+// Where the host can't check (F-681: a gateway it can't prove is on this Mac), the tile shows all
+// the same, and its card says what the app can't see and offers Use, unchecked.
 
 import type {
   Bot,
   ClaudeCodeMove,
+  ClaudeCodeShown,
   ClaudeCodeUndo,
   ClaudePlanName,
   ConnectionState,
 } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { WarnIcon } from "../icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
@@ -29,24 +36,32 @@ import {
   PlanLink,
   SETUP_PAGE,
   SIGN_IN_PAGE,
+  SignedOutNote,
   useClaudeCodeCheck,
+  useClaudeCodeSetUp,
+  useClaudeCodeSignIn,
+  NotFoundNote,
+  useFocusStays,
   useStandingMoves,
 } from "./claude-plan-parts.tsx";
+import { ClaudePlanInPicker } from "./claude-plan-tile.tsx";
 import { CLAUDE_PLAN_WORDS as W } from "./claude-plan-words.ts";
 
 export type ClaudePlanTarget =
   /** The account of a bot being made (first-bot setup, New bot): chosen here, made by Create. */
-  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null) => void }
+  /** Told the plan's name, if found, and what the card showed, which Create carries. */
+  | { kind: "choose"; onChoose: (plan: ClaudePlanName | null, shown: ClaudeCodeShown) => void }
   /** A bot that exists, moved onto the plan (the Connect page under a message that couldn't run). */
   | { kind: "bot"; bot: Bot };
 
 /**
  * Where the offer sits on its page. Found (Claude Code signed in to a plan), it comes first: its
- * row, then `whenFound`, then `before`. Otherwise `instead`, then `before`, then the offer at the
- * foot. Before the host has said, and where it can't look, only `instead` and `before`.
+ * row, then `whenFound`, then `before`. Otherwise `instead`, then `before`, with Claude's tile in
+ * it when it is a picker. Before the host has said, and where it can't look, only `instead` and
+ * `before`.
  */
 type Placing = {
-  /** What the page shows before the offer's foot section, found or not (the provider tiles). */
+  /** What the page shows, found or not: the picker, where it is one. */
   before?: ReactNode;
   /** What the found row takes the place of ("No accounts yet"). */
   instead?: ReactNode;
@@ -60,19 +75,47 @@ type OfferProps = {
   target: ClaudePlanTarget;
   connection: ConnectionState;
   announce: (text: string) => void;
+  /**
+   * The bot's conversation's message field, from a bot's Connect page in the pane: Message on a
+   * move made unchecked (F-681, the desk's ruling), where nothing on the card says how to try it.
+   */
+  onMessage?: (() => void) | null;
 } & Placing;
 
-/** The offer, for one gateway and one bot: a gateway or a bot changed, and it starts again. */
+/**
+ * The offer, for one gateway and one bot: another gateway or another bot, and it starts again, the
+ * picker it holds with it. A reconnect, or the host's target moving, keeps both: what the offer
+ * sends carries the stamp it opened with, which the host holds to the gateway it has now.
+ */
 export function ClaudePlanOffer(props: OfferProps) {
   const { connection, target } = props;
-  const key = `${connection.gatewayId}\n${connection.target}\n${target.kind === "bot" ? target.bot.id : ""}`;
+  // Every connect clears the gateway's id until its identity read answers. The offer, and the
+  // picker it holds, stay through that; only another gateway starts them again.
+  const [gateway, setGateway] = useState(connection.gatewayId);
+  if (connection.gatewayId !== null && connection.gatewayId !== gateway)
+    setGateway(connection.gatewayId);
+  const key = `${gateway}\n${target.kind === "bot" ? target.bot.id : ""}`;
   return <Offer key={key} {...props} />;
 }
 
-function Offer({ target, connection, announce, before, instead, whenFound, onFound }: OfferProps) {
+function Offer({
+  target,
+  connection,
+  announce,
+  before,
+  instead,
+  whenFound,
+  onFound,
+  onMessage = null,
+}: OfferProps) {
   const bridge = useBridge();
-  const { check, again: checkAgain } = useClaudeCodeCheck();
+  const checked = useClaudeCodeCheck(connection.hello);
+  const { check, last, again: checkAgain } = checked;
+  /** A press on this card moved the bot: its result takes focus once drawn. */
+  const [pressed, setPressed] = useState(false);
   const [openedOn] = useState(() => shownStamp(connection));
+  const signIn = useClaudeCodeSignIn(openedOn, checked);
+  const setUp = useClaudeCodeSetUp(openedOn, checked);
   const { standing, ask, live } = useStandingMoves(openedOn);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -83,13 +126,18 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   // Undo only while the host says a move of its making stands for this bot.
   const move = bot ? (standing.findLast((each) => each.botId === bot.id) ?? null) : null;
   const found = check?.status === "plan";
-  useEffect(() => onFound?.(found), [onFound, found]);
+  // Told before the page is painted, so what the page draws beside the found row is never seen
+  // in its look from before.
+  useLayoutEffect(() => onFound?.(found), [onFound, found]);
   const tipId = useId();
   // Focus follows a move on a bot's Connect page: to the working line, then to its result while
   // the person is still there.
   const workingRef = useRef<HTMLParagraphElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const focusResult = useRef(false);
+  // Focus on a control of the card that goes (Sign in pressed, the plan found, Check again) comes
+  // back to the card.
+  useFocusStays(sectionRef);
   useEffect(() => {
     if (working) workingRef.current?.focus();
     else if (focusResult.current) {
@@ -98,13 +146,38 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     }
   }, [working]);
 
+  // Asked again by Check again around a picker: the tile's card stays, and says it is looking.
+  if (!check && before !== undefined && last && last.status !== "unavailable")
+    return placed(null, instead, before, {
+      card: (
+        <section
+          className="b-plan-offer"
+          data-plan-box=""
+          data-testid="claude-plan-offer"
+          aria-label={W.title}
+          tabIndex={-1}
+          ref={sectionRef}
+        >
+          {/* The line of the answer before, only while it is for this connection. */}
+          {last.shown?.hello === connection.hello && (
+            <p className="b-hint">{last.status === "elsewhere" ? W.elsewhere.line : W.entryLine}</p>
+          )}
+          <p className="b-lead" role="status" aria-busy="true" tabIndex={-1} data-plan-focus="">
+            {W.checking}
+          </p>
+        </section>
+      ),
+    });
   // Where the host can't look, or before it has said, nothing is offered. The page's own part
   // (`before`) keeps one place whatever the check says, so a late answer never redraws it.
   if (!check || check.status === "unavailable") return placed(null, instead, before, null);
 
   const use = async () => {
+    // The press carries the mode and the connection its card was shown on.
+    const { shown } = check;
+    if (!shown) return;
     if (target.kind === "choose") {
-      target.onChoose(check.plan);
+      target.onChoose(check.plan, shown);
       return;
     }
     setWorking(true);
@@ -113,21 +186,30 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
     announce(W.pointing(target.bot.name));
     try {
       const stamp = await screenStamp(bridge, openedOn);
-      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp });
+      await bridge.invoke({ type: "useClaudeCode", botId: target.bot.id, stamp, shown });
     } catch (error) {
       if (live.current) setFailed(errorText(error));
     }
     const found = await ask();
     if (!live.current) return;
-    focusResult.current = document.activeElement === workingRef.current;
-    setWorking(false);
     const now = found.findLast((each) => each.botId === target.bot.id);
-    if (now?.applied === "yes") announce(W.setToRun(target.bot.name, now.plan));
+    // The result card says it, once, in its own status line, and takes focus; else the card.
+    setPressed(now !== undefined);
+    focusResult.current = !now && document.activeElement === workingRef.current;
+    setWorking(false);
   };
 
   const undo = async (standingMove: ClaudeCodeMove) => {
-    if (!bot) return;
-    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (!bot || !check.shown) return;
+    const done = await undoMove(
+      bridge,
+      openedOn,
+      standingMove,
+      check.shown,
+      setUndoing,
+      setUndoError,
+      live,
+    );
     if (done) {
       setUndone(done);
       announce(W.undone(bot.name, done));
@@ -136,17 +218,12 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
   };
 
   const again = (
-    <button type="button" className="button" data-size="sm" onClick={checkAgain}>
+    <button type="button" className="button" data-size="sm" data-plan-focus="" onClick={checkAgain}>
       {W.checkAgain}
     </button>
   );
   /** A link to Claude Code's own page, said to open in the browser. */
-  const link = (href: string, label: string) => (
-    <>
-      <PlanLink href={href}>{label}</PlanLink>
-      <span className="b-hint">({W.offerWhere})</span>
-    </>
-  );
+  const link = (href: string, label: string) => <PlanLink href={href}>{label}</PlanLink>;
 
   let body: ReactNode;
   if (working && bot)
@@ -160,12 +237,15 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       <MovedNote
         name={bot.name}
         move={move}
+        shown={check.shown ?? null}
+        takeFocus={pressed}
         said={undone ? W.undone(bot.name, undone) : null}
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
-        // The bot's conversation is open beside its Connect page.
-        onMessage={null}
+        // Checked here and still proven, the card says to send a message, and the conversation is
+        // beside it; otherwise Message takes the person there (at phone width the pane covers it).
+        onMessage={move.onThisMac && check.shown?.mode === "local" ? null : onMessage}
       />
     );
   else if (undone && bot)
@@ -206,6 +286,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
                 className="button"
                 data-variant="primary"
                 data-size="sm"
+                data-plan-focus=""
                 disabled={!admin}
                 onClick={() => void use()}
               >
@@ -224,16 +305,50 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         {!admin && <p className="b-hint">{W.needsAdmin}</p>}
       </>
     );
-  } else {
-    // Not found, signed out and another sign-in are states, not warnings: the plain card, no icon.
+  } else if (check.status === "elsewhere")
+    // Not checked: what the app can't see, and Use, the card's one filled button.
+    body = (
+      <>
+        <Note icon={false} testId="claude-plan-status">
+          <p>{W.elsewhere.card}</p>
+          <p className="b-hint">{W.elsewhere.hint}</p>
+          <div className="b-actions">
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              data-size="sm"
+              data-plan-focus=""
+              disabled={!connection.canAdmin}
+              onClick={() => void use()}
+            >
+              {W.elsewhere.use}
+            </button>
+          </div>
+        </Note>
+        {!connection.canAdmin && <p className="b-hint">{W.needsAdmin}</p>}
+      </>
+    );
+  else if (check.status === "signed-out")
+    body = (
+      <SignedOutNote
+        signIn={signIn}
+        checkAgain={checkAgain}
+        link={link(SIGN_IN_PAGE, W.offerSignInLink)}
+      />
+    );
+  else if (check.status === "not-found")
+    body = (
+      <NotFoundNote
+        setUp={setUp}
+        checkAgain={checkAgain}
+        link={link(SETUP_PAGE, W.offerSetupLink)}
+      />
+    );
+  else {
+    // Another sign-in is a state, not a warning: the plain card, no icon.
     const [line, hint] =
-      check.status === "not-found"
-        ? [W.offerNotFound, W.offerNotFoundHint]
-        : check.status === "signed-out"
-          ? [W.offerSignedOut, W.offerSignedOutHint]
-          : check.status === "other"
-            ? [W.otherSignIn, W.offerOtherHint]
-            : [W.unknown, null];
+      check.status === "other" ? [W.otherSignIn, W.offerOtherHint] : [W.unknown, null];
     body = (
       <Note
         tone={check.status === "unknown" ? "warn" : undefined}
@@ -243,11 +358,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
         <p>{line}</p>
         {hint && <p className="b-hint">{hint}</p>}
         <div className="b-actions">
-          {check.status === "not-found"
-            ? link(SETUP_PAGE, W.offerSetupLink)
-            : check.status === "unknown"
-              ? null
-              : link(SIGN_IN_PAGE, W.offerSignInLink)}
+          {check.status === "unknown" ? null : link(SIGN_IN_PAGE, W.offerSignInLink)}
           {again}
         </div>
       </Note>
@@ -259,6 +370,7 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       <section
         className="b-plan-offer"
         data-placed="first"
+        data-plan-box=""
         data-testid="claude-plan-offer"
         aria-label={W.title}
         tabIndex={-1}
@@ -270,36 +382,49 @@ function Offer({ target, connection, announce, before, instead, whenFound, onFou
       before,
       null,
     );
+  // Not found: around a picker, Claude's tile, which opens this card; nowhere else.
   return placed(
     null,
     instead,
     before,
-    <section
-      className="b-plan-offer"
-      data-testid="claude-plan-offer"
-      aria-label={W.title}
-      tabIndex={-1}
-      ref={sectionRef}
-    >
-      <h4 className="b-group">{W.title}</h4>
-      <p className="b-hint">{W.entryLine}</p>
-      {body}
-    </section>,
+    before === undefined
+      ? null
+      : {
+          card: (
+            <section
+              className="b-plan-offer"
+              data-plan-box=""
+              data-testid="claude-plan-offer"
+              aria-label={W.title}
+              tabIndex={-1}
+              ref={sectionRef}
+            >
+              <p className="b-hint">
+                {check.status === "elsewhere" ? W.elsewhere.line : W.entryLine}
+              </p>
+              {body}
+            </section>
+          ),
+        },
   );
 }
 
 /**
- * The offer's page in four fixed places: the found offer, what goes with it or what it takes the
- * place of, the page's own part, and the offer at the foot. The page's own part is always third,
- * so whatever the check answers, and whenever, it is never drawn anew.
+ * The offer's page in three fixed places: the found offer, what goes with it or what it takes the
+ * place of, and the page's own part; around them, what the picker's tile opens. The page's own part
+ * is always third, so whatever the check answers, and whenever, it is never drawn anew.
  */
-const placed = (top: ReactNode, beside: ReactNode, page: ReactNode, foot: ReactNode) => (
-  <>
+const placed = (
+  top: ReactNode,
+  beside: ReactNode,
+  page: ReactNode,
+  tile: { card: ReactNode } | null,
+) => (
+  <ClaudePlanInPicker.Provider value={tile}>
     {top}
     {beside}
     {page}
-    {foot}
-  </>
+  </ClaudePlanInPicker.Provider>
 );
 
 /** Undo of a move the host lists: its answer, or null when it was refused (Undo then stays). */
@@ -307,6 +432,8 @@ async function undoMove(
   bridge: ReturnType<typeof useBridge>,
   openedOn: ShownStamp,
   move: ClaudeCodeMove,
+  /** What the result card's own check shows now (F-681), which the host holds Undo to. */
+  shown: ClaudeCodeShown,
   setUndoing: (undoing: boolean) => void,
   setUndoError: (error: string | null) => void,
   live: { current: boolean },
@@ -315,7 +442,7 @@ async function undoMove(
   setUndoError(null);
   try {
     const stamp = await screenStamp(bridge, openedOn);
-    return await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp });
+    return await bridge.invoke({ type: "undoClaudeCode", id: move.id, stamp, shown });
   } catch (error) {
     // The host keeps the move it couldn't put back, and so Undo stays.
     if (live.current) setUndoError(errorText(error));
@@ -334,6 +461,8 @@ async function undoMove(
 export function PlanMadeCard(props: {
   botId: string;
   name: string;
+  /** The mode the plan was chosen in at Create (F-681): the checked words only for "local". */
+  chosen: ClaudeCodeShown["mode"];
   /** Why the bot made whole wasn't moved, from the host; null when it was. */
   notMoved: string | null;
   connection: ConnectionState;
@@ -350,6 +479,7 @@ export function PlanMadeCard(props: {
 function MadeCard({
   botId,
   name,
+  chosen,
   notMoved,
   connection,
   announce,
@@ -360,16 +490,31 @@ function MadeCard({
   const bridge = useBridge();
   const [openedOn] = useState(() => shownStamp(connection));
   const { standing, ask, live } = useStandingMoves(openedOn);
+  // What the card's own check shows now (F-681): the mode its words are held to, and what Undo
+  // carries. Asked again on a new handshake.
+  const { check } = useClaudeCodeCheck(connection.hello);
+  const shown = check?.shown ?? null;
+  /** Chosen checked here, and the gateway still proven on this Mac: the plan's own words. */
+  const checked = chosen === "local" && shown?.mode === "local";
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
   const [undone, setUndone] = useState<ClaudeCodeUndo | null>(null);
   const move = standing.findLast((each) => each.botId === botId) ?? null;
 
   const undo = async (standingMove: ClaudeCodeMove) => {
-    const done = await undoMove(bridge, openedOn, standingMove, setUndoing, setUndoError, live);
+    if (!shown) return;
+    const done = await undoMove(
+      bridge,
+      openedOn,
+      standingMove,
+      shown,
+      setUndoing,
+      setUndoError,
+      live,
+    );
     if (done) {
       setUndone(done);
-      announce(madeUndoneWords(name, done));
+      announce(madeUndoneWords(name, done, checked));
     }
     await ask();
   };
@@ -405,7 +550,10 @@ function MadeCard({
       <MovedNote
         name={name}
         move={move}
-        said={undone ? madeUndoneWords(name, undone) : null}
+        shown={shown}
+        // It follows Create or Finish, the press of the sheet it replaces.
+        takeFocus
+        said={undone ? madeUndoneWords(name, undone, checked) : null}
         undoError={undoError}
         undoing={undoing}
         onUndo={() => void undo(move)}
@@ -415,7 +563,7 @@ function MadeCard({
   if (undone)
     return (
       <Note testId="claude-plan-done">
-        <p role="status">{madeUndoneWords(name, undone)}</p>
+        <p role="status">{madeUndoneWords(name, undone, checked)}</p>
         {/* Still routed through Claude Code by the gateway's default: no account is missing. */}
         {!undone.throughProgram && undone.kept.length === 0 && nextSteps}
       </Note>
@@ -424,7 +572,7 @@ function MadeCard({
   if (notMoved !== null)
     return (
       <Note testId="claude-plan-done">
-        <p role="status">{W.madeNotMoved(name)}</p>
+        <p role="status">{checked ? W.madeNotMoved(name) : W.elsewhere.madeNotMoved(name)}</p>
         {nextSteps}
       </Note>
     );
@@ -440,9 +588,13 @@ function MadeCard({
  * Code with no account yet; still through it by the gateway's default; or, when it didn't come
  * back whole, as for any bot.
  */
-const madeUndoneWords = (name: string, undo: ClaudeCodeUndo) =>
+const madeUndoneWords = (name: string, undo: ClaudeCodeUndo, checked: boolean) =>
   undo.kept.length > 0 || !undo.restored
     ? W.undone(name, undo)
     : undo.throughProgram
-      ? W.undoneMadeDefault(name)
-      : W.undoneMade(name);
+      ? checked
+        ? W.undoneMadeDefault(name)
+        : W.elsewhere.undoneMadeDefault(name)
+      : checked
+        ? W.undoneMade(name)
+        : W.elsewhere.undoneMade(name);

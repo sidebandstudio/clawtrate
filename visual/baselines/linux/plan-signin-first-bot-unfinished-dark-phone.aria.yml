@@ -1,0 +1,27 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Your Claude plan":
+  - banner:
+    - button "Back to providers"
+    - heading "Your Claude plan" [level=2]
+    - button "Close"
+  - region "Your Claude plan":
+    - paragraph: Runs Claude Code on the Mac that runs your gateway.
+    - status:
+      - paragraph: Sign-in didn't finish.
+      - paragraph:
+        - text: Try again, or sign in with your Claude account in Claude Code itself, then press Check again.
+        - button "About Sign-in didn't finish."
+    - button "Sign in"
+    - button "Check again"
+    - link "Signing in to Claude Code":
+      - /url: https://code.claude.com/docs/en/authentication
+    - text: (code.claude.com, opens in your browser)
+  - status
+- status

@@ -83,7 +83,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
@@ -123,7 +123,12 @@ import {
   type ActionCards,
   type Column,
 } from "../components/ActionCard.tsx";
-import { AskedLine, QuestionCard, type FieldRow } from "../components/QuestionCard.tsx";
+import {
+  AskedLine,
+  LateQuestionCard,
+  QuestionCard,
+  type FieldRow,
+} from "../components/QuestionCard.tsx";
 import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -716,7 +721,16 @@ function RowView({
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
 export function NoChat() {
   const { c } = useTheme();
-  return <View testID="no-chat" style={{ flex: 1, backgroundColor: c.bg }} />;
+  return (
+    <View
+      testID="no-chat"
+      style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: c.bg }}
+    >
+      <Txt weight="medium" accessibilityRole="header" style={{ textAlign: "center" }}>
+        {W.noChat}
+      </Txt>
+    </View>
+  );
 }
 
 /** The transcript starts with its task's name. */
@@ -890,6 +904,7 @@ export function Chat({
   const link = { connected: online, closed: state.connection.status === "disconnected" };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
+  const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   // A task opens at its start. The main conversation starts by following its latest message.
@@ -935,8 +950,6 @@ export function Chat({
   const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(() => new Set());
   // The status line is inside the view: only then does it move.
   const [lineOnScreen, setLineOnScreen] = useState(false);
-  // How tall the reply bar over the composer is: its "/" and "@" menus leave it room.
-  const [replyHeight, setReplyHeight] = useState(0);
 
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
@@ -1125,7 +1138,12 @@ export function Chat({
     (task.status === "waiting" && task.waitingFor === "question") ||
       (transcript !== undefined && cardToShow(transcript) !== null),
   );
-  const shownCard = transcript ? cardToShow(transcript) : null;
+  const pendingCard = transcript ? cardToShow(transcript) : null;
+  const lateCard = shownRows.find(
+    (row) => row.kind === "late-question" && row.card.state === "open",
+  );
+  const shownCard =
+    pendingCard !== null ? `question:${pendingCard}` : lateCard ? rowKey(lateCard) : null;
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // A message opened from Search (search.md §9), or the card a Messaged card opened this chat at,
@@ -1145,7 +1163,10 @@ export function Chat({
     if (typeof node === "number") AccessibilityInfo.setAccessibilityFocus(node);
   }, [ringRow]);
   const hasConversation =
-    items > 0 || rows.some((row) => ["bot", "outgoing", "question", "asked"].includes(row.kind));
+    items > 0 ||
+    rows.some((row) =>
+      ["bot", "outgoing", "question", "late-question", "asked"].includes(row.kind),
+    );
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -1281,7 +1302,7 @@ export function Chat({
   }, [at, arrive]);
   /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
   const bringIntoView = () => {
-    const key = shownCard === null ? null : `question:${shownCard}`;
+    const key = shownCard;
     if (!bringCard.current || key === null || !boxes.current.has(key) || extent.current.view === 0)
       return;
     bringCard.current = false;
@@ -1533,9 +1554,11 @@ export function Chat({
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
             row.kind === "question" ||
+            row.kind === "late-question" ||
             row.kind === "asked" ||
             row.kind === "turn-error" ||
             previous?.kind === "question" ||
+            previous?.kind === "late-question" ||
             previous?.kind === "asked" ||
             previous?.kind === "turn-error";
           return (
@@ -1562,6 +1585,17 @@ export function Chat({
                   opened={opened}
                   wait={wait}
                   run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                  onFieldFocus={fieldFocused}
+                />
+              ) : row.kind === "late-question" ? (
+                <LateQuestionCard
+                  card={row.card}
+                  sessionId={transcript?.sessionId ?? null}
+                  botName={bot.name}
+                  taskKey={task.key}
+                  connection={state.connection}
+                  opened={opened}
+                  wait={wait}
                   onFieldFocus={fieldFocused}
                 />
               ) : row.kind === "asked" ? (
@@ -1755,11 +1789,12 @@ export function Chat({
     </View>
   );
   const conversation = (
-    <SafeAreaView
+    <ScreenFrame
+      rail={vertical}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}
       importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
-      edges={["top", "bottom", "left", "right"]}
+
       style={{ flex: 1, backgroundColor: c.bg }}
     >
       <View
@@ -2012,12 +2047,7 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {actions.replying && (
-          <View onLayout={({ nativeEvent }) => setReplyHeight(nativeEvent.layout.height)}>
-            <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
-          </View>
-        )}
-        {writes && (
+        {hasComposer && (
           <Composer
             bot={bot}
             taskKey={task.key}
@@ -2033,7 +2063,11 @@ export function Chat({
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
-            replyHeight={actions.replying ? replyHeight : 0}
+            replyPreview={
+              actions.replying && (
+                <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+              )
+            }
             fieldLines={tightChat ? 1 : undefined}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
@@ -2044,7 +2078,7 @@ export function Chat({
           />
         )}
       </KeyboardAvoidingView>
-      {!writes && (
+      {!hasComposer && (
         <ScrollView
           testID="read-only-scroll"
           style={{ flexGrow: 0, maxHeight: "35%" }}
@@ -2060,7 +2094,7 @@ export function Chat({
       )}
       {actions.sheet}
       {actions.renderThread(shownRows)}
-    </SafeAreaView>
+    </ScreenFrame>
   );
 
   return (

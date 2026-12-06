@@ -9,13 +9,15 @@
 // across launches. Cleared once the question has settled, and a deleted task's all at once
 // (`drop`), which a late outcome of one of them doesn't bring back.
 
-import type { ConnectionState, QuestionAnswer } from "@clawtrate/core";
+import type { ConnectionState, LateChoice, QuestionAnswer } from "@clawtrate/core";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
 import { draftKey, gatewayOf } from "./drafts.ts";
 
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =
-  { kind: "answer"; answers: Record<string, QuestionAnswer[]> } | { kind: "dismiss" };
+  | { kind: "answer"; answers: Record<string, QuestionAnswer[]> }
+  | { kind: "dismiss" }
+  | { kind: "late"; choice: LateChoice };
 
 export type QuestionEntry = {
   /** What is chosen and typed, for each question of the card. */

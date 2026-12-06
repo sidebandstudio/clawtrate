@@ -13,29 +13,31 @@
   - region "Accounts":
     - button "Close settings"
     - heading "Accounts" [level=3]
-    - button "Default model gpt-5.5, OpenAI"
     - heading "Subscriptions About Accounts" [level=4]:
       - text: Subscriptions
       - button "About Accounts"
     - list:
       - listitem:
-        - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI · work Connected
+        - button "OpenAI · work, Subscription, Marlow, Otto. Open.": OpenAI work · Marlow, Otto Connected
       - listitem:
-        - button "OpenAI · home, Subscription, Pip. Open.": OpenAI · home Connected
+        - button "OpenAI · home, Subscription, Pip. Open.": OpenAI home · Pip Connected
       - listitem:
-        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI · Personal Connected
+        - button "xAI · Personal, Subscription, Not used yet. Open.": xAI Personal · Not used yet Connected
       - listitem:
-        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Expires in 3 days
+        - button "GitHub Copilot, Subscription, Expires in 3 days, Not used yet. Open.": GitHub Copilot Not used yet Expires in 3 days
     - heading "API keys" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic · Lab key Connected
+        - button "Anthropic · Lab key, API key, Not used yet. Open.": Anthropic Lab key · Not used yet Connected
     - heading "Kept by one bot" [level=4]
     - list:
       - listitem:
-        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic · Pip's key Connected
-    - button "Connect an account"
-    - button "Use an existing sign-in. Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits. Open.": Use an existing sign-in Runs Claude Code on the Mac that runs your gateway. Uses your Claude plan and its limits.
+        - button "Anthropic · Pip's key, API key, Only Pip can use it. Open.": Anthropic Pip's key · Only Pip can use it Connected
+    - text: Connect an account Use a plan or a key you already have.
+    - button "Connect an account": Connect
+    - button "Your Claude plan. Runs Claude Code on the computer that runs your gateway. Open.": Your Claude plan Runs Claude Code on the computer that runs your gateway.
+    - heading "New bots" [level=4]
+    - button "Default model gpt-5.5, OpenAI": Default model A new bot starts on this unless you choose another. gpt-5.5, OpenAI
   - status
 - navigation "Bots":
   - button "Routines"

@@ -6,6 +6,8 @@
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useRef, type KeyboardEvent } from "react";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
+import { ProviderLogo } from "./logos/ProviderLogo.tsx";
+import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
 import {
   accountGroups,
   accountLine,
@@ -60,7 +62,7 @@ function AccountText({
         {line.state && (
           <>
             {" · "}
-            <span data-tone={line.state.tone}>{line.state.word}</span>
+            <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
           </>
         )}
         {" · "}
@@ -217,6 +219,7 @@ export function AccountRow({
   // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);
   const spoken = [name, line.kind, line.state?.word, line.users].filter(Boolean).join(", ");
+  const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
   return (
     <li>
       <button
@@ -226,17 +229,21 @@ export function AccountRow({
         aria-label={`${spoken}. Open.`}
         onClick={onOpen}
       >
-        {/* Its provider and label: the id is on its page, not on the list (no machine words). */}
-        <span className="b-choice-text">
-          <span className="b-choice-title" title={name}>
-            <span className="b-choice-name">
-              {providerName(account.provider)}
-              {part && <span> · {part}</span>}
+        <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
+        {/* Its provider, then its label and who uses it: the id is on its page, not on the list
+            (no machine words). */}
+        {/* Its text and state on one line; where they don't fit, the state goes under the text. */}
+        <span className="settings-account-main">
+          <span className="b-choice-text">
+            <span className="b-choice-title" title={name}>
+              <span className="b-choice-name">{providerName(account.provider)}</span>
             </span>
+            <span className="b-choice-sub">{part ? `${part} · ${line.users}` : line.users}</span>
           </span>
-        </span>
-        <span className="b-open-value">
-          <span data-tone={state.tone ?? undefined}>{state.word}</span>
+          <span className="settings-card-state">
+            <span className="settings-card-dot" data-tone={state.tone ?? "ok"} aria-hidden="true" />
+            {state.word}
+          </span>
         </span>
         <ChevronIcon />
       </button>
