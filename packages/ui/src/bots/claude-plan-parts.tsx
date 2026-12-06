@@ -203,11 +203,20 @@ export function useClaudeCodeSignIn(
 /** How often a card with an install under way asks the host and the check again. */
 export const SET_UP_POLL_MS = 5_000;
 
+/** What the host said now; a read that failed keeps what it said last, and a first, nothing to start. */
+const kept =
+  (now: ClaudeCodeSetUpState | null) =>
+  (was: ClaudeCodeSetUpState | null): ClaudeCodeSetUpState =>
+    now ?? was ?? { phase: "none", available: false };
+
 /**
  * Set up, from a card opened on `openedOn` where the check finds no Claude Code: what the host says
  * of an install (`claudeCodeSetUp`), asked as the card opens and after a press, and while one is
- * under way every `SET_UP_POLL_MS`, together with the check, which alone moves the card on when it
- * finds Claude Code. The install outlives the card: leaving it ends nothing.
+ * under way every `SET_UP_POLL_MS`, then the check, which alone moves the card on when it finds
+ * Claude Code. A read after a press or a tick is shown only once the check asked after it has
+ * answered: until then the card says installing, so an end never offers Try again on a look from
+ * before it. A read that fails keeps what the host said last, and the tick goes on. The install
+ * outlives the card: leaving it ends nothing.
  */
 export function useClaudeCodeSetUp(
   openedOn: ShownStamp,
@@ -215,20 +224,26 @@ export function useClaudeCodeSetUp(
 ) {
   const bridge = useBridge();
   const [state, setState] = useState<ClaudeCodeSetUpState | null>(null);
+  /** A read is waiting on the check asked after it. */
+  const [settling, setSettling] = useState(false);
+  if (settling && !pending) setSettling(false);
   const live = useRef(true);
-  const read = useCallback(async () => {
-    let now: ClaudeCodeSetUpState;
+  const read = useCallback(async (): Promise<ClaudeCodeSetUpState | null> => {
     try {
-      now = await bridge.invoke({ type: "claudeCodeSetUp" });
+      return await bridge.invoke({ type: "claudeCodeSetUp" });
     } catch {
-      now = { phase: "none", available: false };
+      return null;
     }
-    if (live.current) setState(now);
-    return now;
   }, [bridge]);
+  /** The read, then the check after it: set together, so no render shows the read before it. */
+  const settle = (now: ClaudeCodeSetUpState | null) => {
+    setState(kept(now));
+    setSettling(true);
+    refresh();
+  };
   useEffect(() => {
     live.current = true;
-    void read();
+    void read().then((now) => live.current && setState(kept(now)));
     return () => void (live.current = false);
   }, [read]);
   const installing = state?.phase === "installing";
@@ -236,12 +251,13 @@ export function useClaudeCodeSetUp(
   // tick is waited for, and its answer is shown, so the card moves on once Claude Code is there.
   useEffect(() => {
     if (!installing || pending) return;
-    const timer = setTimeout(() => {
-      void read();
-      refresh();
-    }, SET_UP_POLL_MS);
+    const timer = setTimeout(
+      () => void read().then((now) => live.current && settle(now)),
+      SET_UP_POLL_MS,
+    );
     return () => clearTimeout(timer);
-    // `refresh` is the check's own and changes with each render; the timer takes the latest.
+    // `settle` asks with `refresh`, the check's own, which changes with each render; the timer
+    // takes the one of the render that set it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [installing, pending, read]);
   const [pressing, setPressing] = useState(false);
@@ -254,12 +270,13 @@ export function useClaudeCodeSetUp(
       // Refused here: what the host says next is what the card shows.
     }
     if (!live.current) return;
-    await read();
-    if (live.current) setPressing(false);
-    refresh();
+    const now = await read();
+    if (!live.current) return;
+    settle(now);
+    setPressing(false);
   };
   return {
-    state: pressing ? ({ phase: "installing" } as const) : state,
+    state: pressing || settling ? ({ phase: "installing" } as const) : state,
     start: () => void start(),
   };
 }

@@ -14,7 +14,8 @@
 // changed. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
 // (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
 // whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a
-// press installs until the test ends it (`endSetUp`: found turns the check to signed out).
+// press installs until the test ends it (`endSetUp`: found turns the check to signed out), and
+// `failSetUpRead` makes the next read of its state fail.
 
 import {
   CONNECTION_CHANGED,
@@ -66,6 +67,7 @@ export function claudeCodeFixture(param: string | null) {
             ? { phase: "unfinished", retry: true, cause: { kind: "network" } }
             : { phase: "none", available: true };
   let setUpsStarted = 0;
+  let setUpReadFails = false;
   /** Ends the install under way: found, Claude Code is there and signed out. */
   const endSetUp = (ended: "found" | "failed") => {
     if (ended === "found") {
@@ -120,6 +122,10 @@ export function claudeCodeFixture(param: string | null) {
         return signIn.ended;
       }
       case "claudeCodeSetUp":
+        if (setUpReadFails) {
+          setUpReadFails = false;
+          throw new Error("The install's state couldn't be read.");
+        }
         return status === "not-found" ? setUp : { phase: "none", available: true };
       case "setUpClaudeCode": {
         here(state, command.stamp);
@@ -197,6 +203,7 @@ export function claudeCodeFixture(param: string | null) {
     endSignIn,
     setElsewhere,
     endSetUp,
+    failSetUpRead: () => void (setUpReadFails = true),
     /** How many installs the host started. */
     setUps: () => setUpsStarted,
     /** How many sign-ins the host started, and whether one waits. */

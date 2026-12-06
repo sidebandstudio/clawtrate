@@ -973,6 +973,8 @@ export function createFixtureBridge(
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
   /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
   endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The next read of the install's state fails, as one the host couldn't answer. */
+  failClaudeSetUpRead(): void;
   /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
   setClaudeElsewhere(on: boolean): void;
   claudeSetUps(): number;
@@ -2571,6 +2573,7 @@ export function createFixtureBridge(
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
     endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    failClaudeSetUpRead: () => claudeCode.failSetUpRead(),
     setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
     claudeSetUps: () => claudeCode.setUps(),
     sent,
