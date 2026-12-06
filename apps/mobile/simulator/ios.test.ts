@@ -10256,28 +10256,6 @@ describe("the iOS app", () => {
     onTestFinished(() =>
       gatewayCall("sessions.delete", { key: waiting.key, deleteTranscript: true }),
     );
-    const picture = await gatewayTask("pip", "Sent picture");
-    onTestFinished(() =>
-      gatewayCall("sessions.delete", { key: picture.key, deleteTranscript: true }),
-    );
-    const pictureWord = "Field map";
-    await gatewayCall("chat.send", {
-      sessionKey: picture.key,
-      message: "Here is the field map.",
-      idempotencyKey: picture.key,
-      attachments: [
-        {
-          type: "image",
-          mimeType: "image/png",
-          fileName: "field-map.png",
-          content: scriptedPicture(360).toString("base64"),
-        },
-      ],
-    });
-    await until("the sent picture in history", async () => {
-      const history = await gatewayCall("chat.history", { sessionKey: picture.key, limit: 10 });
-      return JSON.stringify(history).includes("media://inbound/field-map");
-    });
 
     if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
     try {
@@ -10372,36 +10350,18 @@ describe("the iOS app", () => {
       ]);
       await take("task-info", model, {
         reveal: async () => {
-          // At this size the computer access notice can leave only the bottom of the screen
-          // scrollable. Start the swipe inside the details pane and bring the whole model row in.
-          await steps("value-task-info-ax5-settle", [still]);
-          await until(
-            "the model row inside Task Details at the largest text size",
-            async () => {
-              const at = await layout();
-              const pane = at.get("task-info-details")?.[0];
-              const row = at.get(model.id)?.[0];
-              if (!pane) return false;
-              if (row && row.y1 >= pane.y1 - 1 && row.y2 <= pane.y2 + 1) return true;
-              const center = (pane.y1 + pane.y2) / 2;
-              const x = Math.round((pane.x1 + pane.x2) / 2);
-              const limit = (pane.y2 - pane.y1) * 0.7;
-              const shift = row ? center - (row.y1 + row.y2) / 2 : -limit;
-              const travel = Math.max(-limit, Math.min(limit, shift));
-              await steps("value-task-info-ax5-scroll", [
-                {
-                  swipe: {
-                    start: `${x},${Math.round(center - travel / 2)}`,
-                    end: `${x},${Math.round(center + travel / 2)}`,
-                    duration: 600,
-                  },
-                },
-                still,
-              ]);
-              return false;
+          await steps("value-task-info-ax5", [
+            still,
+            {
+              scrollUntilVisible: {
+                element: model,
+                direction: "DOWN",
+                timeout: LARGEST_TEXT_SCROLL_MS,
+                centerElement: true,
+              },
             },
-            LARGEST_TEXT_SCROLL_MS,
-          );
+            still,
+          ]);
         },
       });
       const effort = { id: "profile-effort-value" };
@@ -10422,13 +10382,149 @@ describe("the iOS app", () => {
       ]);
       await take("bot-profile", effort);
       const usage = { id: "usage-input" };
+      const profileUsage = { id: "profile-usage" };
       await steps("value-bot-usage", [
-        scrollTo({ id: "profile-usage" }, "UP", SETTINGS_SCROLL_MS),
-        tap({ id: "profile-usage" }),
+        {
+          scrollUntilVisible: {
+            element: profileUsage,
+            direction: "UP",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+        ...tapUntilShown(profileUsage, { id: "usage-screen" }, "Open usage for Pip"),
         waitFor(usage, 120_000),
       ]);
       await take("usage-bot", usage);
+    } finally {
+      textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+    }
+  });
 
+  it("F-686: iPhone bot actions center and the Duo lists fill their pane", async () => {
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const canReadInner = canUnfold && duoTouchTool;
+    if (canReadInner) onTestFinished(stopDuoTouch);
+    const home = { id: "home" };
+    const tasks = { id: "bot-tasks-pip" };
+    const newTask = { id: "new-task-button" };
+    const routines = { id: "bot-routines" };
+    const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
+    const { key, title } = await gatewayTask(
+      "pip",
+      "Check the spare batteries and label every cable before packing the field notebook",
+    );
+    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
+    await inject(key, "The spare batteries are ready.");
+
+    const checkWide = async (row: RegExp) => {
+      const { screen, entries } = await waitForDuoLabels(row, /^No chat open$/);
+      const listRow = entries[0]!.frame;
+      const idle = entries[1]!.frame;
+      // The chat title is centered in the pane from the divider to the right edge.
+      const divider = 2 * idle.x + idle.width - screen.width;
+      const gutter = divider - (listRow.x + listRow.width);
+      expect(gutter).toBeGreaterThanOrEqual(0);
+      expect(gutter).toBeLessThanOrEqual(12);
+    };
+    const take = async (name: string, row: RegExp, checkUpright?: () => Promise<void>) => {
+      if (pictures) await shoot(`${name}-${duo ? "folded" : "iphone"}`, "dark");
+      if (!canUnfold || (!pictures && !canReadInner)) return;
+      try {
+        for (const posture of ["upright", "wide"] as const) {
+          await duoPosture(posture);
+          await pause(1200);
+          if (pictures) await shoot(`${name}-${posture}`, "dark");
+          if (canReadInner && posture === "upright") await checkUpright?.();
+          if (canReadInner && posture === "wide") await checkWide(row);
+        }
+      } finally {
+        await duoPosture("folded");
+      }
+    };
+
+    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+    try {
+      await pairWritingPhone(front.url);
+      await steps("lists-home", [waitFor(home, 120_000), waitFor({ id: "bot-pip" }), still]);
+      await take("home-idle", /^Pip(?:,|$)/);
+      await steps("lists-bot-tasks", [
+        ...openBotTasks("pip"),
+        waitFor(tasks),
+        waitFor({ id: `task-${lit(key)}` }),
+        still,
+      ]);
+      await take("bot-tasks", new RegExp(`^${lit(title)}`), async () => {
+        const { entries } = await waitForDuoLabels(/^New task$/, /^Routines$/, /^Pip$/);
+        const first = entries[0]!.frame;
+        const second = entries[1]!.frame;
+        const header = entries[2]!.frame;
+        expect(first.x + first.width).toBeLessThan(second.x);
+        expect(Math.abs(first.y - second.y)).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(first.x + second.x + second.width - 2 * header.x - header.width),
+        ).toBeLessThanOrEqual(2);
+      });
+      if (!duo) {
+        const checkButtons = async (stacked: boolean) => {
+          const boxes = await layout();
+          const page = boxes.get(tasks.id)![0]!;
+          const first = boxes.get(newTask.id)![0]!;
+          const second = boxes.get(routines.id)![0]!;
+          const center = page.x1 + page.x2;
+          if (stacked) {
+            expect(first.y2).toBeLessThan(second.y1);
+            expect(Math.abs(first.x1 + first.x2 - center)).toBeLessThanOrEqual(2);
+            expect(Math.abs(second.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
+          } else {
+            expect(first.x2).toBeLessThan(second.x1);
+            expect(Math.abs(first.y1 - second.y1)).toBeLessThanOrEqual(2);
+            expect(Math.abs(first.x1 + second.x2 - center)).toBeLessThanOrEqual(2);
+          }
+        };
+        await checkButtons(false);
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("lists-bot-tasks-ax5", [waitFor(newTask), waitFor(routines), still]);
+        await checkButtons(true);
+        if (pictures) await shoot("bot-tasks-iphone-ax5", "dark");
+      }
+    } finally {
+      if (!duo) textSize("large");
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+    }
+  });
+
+  it("F-687: iPhone sent files keep the file name and size together", async () => {
+    const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+    const pictures = await shoot();
+    const picture = await gatewayTask("pip", "Sent picture");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key: picture.key, deleteTranscript: true }),
+    );
+    await gatewayCall("chat.send", {
+      sessionKey: picture.key,
+      message: "Here is the field map.",
+      idempotencyKey: picture.key,
+      attachments: [
+        {
+          type: "image",
+          mimeType: "image/png",
+          fileName: "field-map.png",
+          content: scriptedPicture(360).toString("base64"),
+        },
+      ],
+    });
+    await until("the sent picture in history", async () => {
+      const history = await gatewayCall("chat.history", { sessionKey: picture.key, limit: 10 });
+      return JSON.stringify(history).includes("media://inbound/field-map");
+    });
+
+    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+    try {
       launch({ fresh: true, devGateway: gateway });
       await steps("value-picture-pair", [
         waitFor({ id: "welcome" }),
@@ -10439,7 +10535,7 @@ describe("the iOS app", () => {
       devGateway("approve");
       const pictureRow = {
         id: "sent-picture",
-        text: `.*${lit("field-map.png")}.*${lit(SENT_PICTURE_LINES["cannot-load"])}`,
+        text: `${lit("field-map.png")}, [\\d.]+ (?:B|KB|MB)\\. ${lit(SENT_PICTURE_LINES["cannot-load"])}`,
       };
       await steps("value-blocked-picture", [
         waitFor({ id: "home" }, 120_000),
@@ -10447,13 +10543,33 @@ describe("the iOS app", () => {
         ...tapUntilShown(
           { id: `task-${lit(picture.key)}` },
           { id: "transcript" },
-          `Open ${pictureWord}`,
+          "Open the sent picture task",
         ),
         ...scrollToChat(pictureRow, "DOWN", TRANSCRIPT_SCROLL_MS),
       ]);
-      await take("chat-picture-blocked", pictureRow);
+      if (!pictures) return;
+      await shoot(`chat-picture-blocked-${duo ? "folded" : "iphone"}`, "dark");
+      if (canUnfold) {
+        try {
+          for (const posture of ["upright", "wide"] as const) {
+            await duoPosture(posture);
+            await pause(900);
+            await shoot(`chat-picture-blocked-${posture}`, "dark");
+          }
+        } finally {
+          await duoPosture("folded");
+        }
+      }
+      if (!duo) {
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("value-picture-ax5", [
+          still,
+          ...scrollToChat(pictureRow, "DOWN", TRANSCRIPT_SCROLL_MS),
+        ]);
+        await shoot("chat-picture-blocked-iphone-ax5", "dark");
+      }
     } finally {
-      textSize("large");
+      if (pictures && !duo) textSize("large");
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }
   });

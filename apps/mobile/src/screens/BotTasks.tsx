@@ -28,6 +28,7 @@ import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 export function BotTasks({
   state,
   showStatus = true,
+  besideChat = false,
   bot,
   seen,
   now,
@@ -43,6 +44,7 @@ export function BotTasks({
 }: {
   state: ClawtrateState;
   showStatus?: boolean;
+  besideChat?: boolean;
   bot: Bot;
   seen: SeenMap;
   now: number;
@@ -82,7 +84,12 @@ export function BotTasks({
   const vertical = useVerticalBar();
   const back = redact(backLabel);
   return (
-    <ScreenFrame rail={vertical} bottom={false} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={besideChat ? "list" : undefined}
+      bottom={false}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
       {vertical && (
         <VerticalBar
           actions={[
@@ -144,22 +151,33 @@ export function BotTasks({
               </Txt>
             )}
           </Pressable>
-          {!vertical && onNewTask && (
-            <Button
-              testID="new-task-button"
-              label={COMPOSER_WORDS.newTask}
-              variant="primary"
-              style={{ alignSelf: "center", minHeight: TOUCH.taskRow }}
-              onPress={onNewTask}
-            />
-          )}
-          {!vertical && onRoutines && (
-            <Button
-              testID="bot-routines"
-              label="Routines"
-              style={{ minHeight: TOUCH.taskRow }}
-              onPress={onRoutines}
-            />
+          {!vertical && (onNewTask || onRoutines) && (
+            <View
+              style={{
+                alignSelf: "stretch",
+                flexDirection: stack ? "column" : "row",
+                justifyContent: "center",
+                gap: S["space-2"],
+              }}
+            >
+              {onNewTask && (
+                <Button
+                  testID="new-task-button"
+                  label={COMPOSER_WORDS.newTask}
+                  variant="primary"
+                  style={{ alignSelf: "center", minHeight: TOUCH.taskRow, flexShrink: 1 }}
+                  onPress={onNewTask}
+                />
+              )}
+              {onRoutines && (
+                <Button
+                  testID="bot-routines"
+                  label="Routines"
+                  style={{ alignSelf: "center", minHeight: TOUCH.taskRow, flexShrink: 1 }}
+                  onPress={onRoutines}
+                />
+              )}
+            </View>
           )}
         </View>
         {rows.map((row) => {

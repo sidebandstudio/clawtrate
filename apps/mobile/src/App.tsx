@@ -520,6 +520,7 @@ function Screens({
       seen={seen}
       now={now}
       openKey={openKey}
+      besideChat={split}
       showStatus={statusInList}
       onBack={backFromList}
       backLabel={
@@ -577,6 +578,7 @@ function Screens({
       seen={seen}
       now={now}
       kept={keptBot}
+      besideChat={split}
       showStatus={statusInList}
       active={show.list === "home" && !newBotOpen && !settingsOpen}
       onOpenBot={openBot}
