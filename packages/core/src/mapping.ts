@@ -12,11 +12,13 @@ import {
 } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
 import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
+import { isSessionNoticeText, SESSION_NOTICE_SOURCE } from "./session-notices.ts";
 import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
 import { taskFastOf } from "./fast-mode.ts";
 import {
   gatewayPreviewOf,
   LIST_PREVIEW_MAX_CHARS,
+  listPreviewCut,
   rowIdempotencyKey,
   UPDATE_NOTICE_KEY_PREFIX,
   updateNoticeLine,
@@ -950,6 +952,8 @@ export const GATEWAY_EVENT_WORDS = {
   label: "Text that came with it",
   attribution:
     "Written by whatever started this turn (a command, a bot or another app), not by the gateway or Clawtrate.",
+  /** The note over the text of the gateway's own notice that a task changed (`sessionNotice`). */
+  notice: "OpenClaw's own notice to the bot that another task changed.",
 } as const;
 
 /**
@@ -966,16 +970,44 @@ export const GATEWAY_EVENT_WORDS = {
 function gatewayTurn(
   message: RawRecord,
   events: boolean,
-): { line: string; event: string | null } | null {
+): { line: string; event: string | null; notice: boolean } | null {
   const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
   if (provenance?.kind !== "internal_system") return null;
   const source = str(provenance.sourceTool)?.toLowerCase();
   if (source === "main_session_restart_recovery" || (events && source === "restart"))
-    return { line: GATEWAY_EVENT_WORDS.resumed, event: null };
+    return { line: GATEWAY_EVENT_WORDS.resumed, event: null, notice: false };
+  const notice = events ? null : sessionNoticeOf(message, provenance);
   return {
     line: GATEWAY_EVENT_WORDS.started,
-    event: events && isSessionEventRow(message) ? eventText(textOf(message.content)) : null,
+    event:
+      notice ?? (events && isSessionEventRow(message) ? eventText(textOf(message.content)) : null),
+    notice: notice !== null,
   };
+}
+
+/**
+ * On OpenClaw 2026.10.6, the gateway's notice that a task the bot watches changed
+ * (`session-notices.ts`), when the row is that notice: its text. Every one of these holds: the
+ * gateway ran it from a session event of the source only that notice uses
+ * (`provenance.sourceTool: "session"`, the `InputProvenance` its session event handoff gives the
+ * turn), it names the event's occurrence as its delivery (`__openclaw.transport.messageId`) and no
+ * person as its sender (no `__openclaw.senderId`), and its text is the notice's exact form,
+ * unchanged by the clean-up an event's text gets (`eventText`). A person's message in the same
+ * words has none of the fields, and a row a client marks through `agent` has a sender and no
+ * delivery. 2026.11.10 also gives a client's `wake` that source, so a client with write access can
+ * write the same row there: on a gateway that writes its events (`gatewayEvents`) it stays the
+ * event line it is.
+ */
+function sessionNoticeOf(message: RawRecord, provenance: RawRecord): string | null {
+  const info = meta(message);
+  if (
+    provenance.sourceTool !== SESSION_NOTICE_SOURCE ||
+    !str(asRecord(info.transport)?.messageId) ||
+    (info.senderId !== undefined && info.senderId !== null)
+  )
+    return null;
+  const text = textOf(message.content);
+  return isSessionNoticeText(text) && eventText(text) === text ? text : null;
 }
 
 /**
@@ -1142,6 +1174,8 @@ export function mapHistory(
             ],
             model: null,
             ...(turn.event ? { gatewayEvent: true as const } : {}),
+            ...(turn.notice ? { sessionNotice: true as const } : {}),
+            ...(turn.notice && before !== null ? { sessionNoticeAfter: before } : {}),
           });
           return;
         }
@@ -1480,7 +1514,8 @@ function quietLinesReadFrom(
   // Nothing loaded before the lines: the conversation had nothing else only if it is all loaded.
   if (first === 0) return history.hasMore ? null : 0;
   const head = items[first]!;
-  return (head.skillNote ? head.skillNote.after : head.updateNoticeAfter) ?? null;
+  if (head.skillNote) return head.skillNote.after ?? null;
+  return (head.sessionNotice ? head.sessionNoticeAfter : head.updateNoticeAfter) ?? null;
 }
 
 /**
@@ -1497,8 +1532,22 @@ function quietLine(
   return (
     item?.truncated !== true &&
     ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
+      item?.sessionNotice === true ||
       updateNoticeLine(item, taskKey, scope) !== null)
   );
+}
+
+/**
+ * The `lastMessagePreview` the gateway lists for a quiet line when it is the task's last message
+ * (`gatewayPreviewOf`), or null when that can't be told. The gateway's notice that a task changed
+ * is listed as its text, flattened to one line: the gateway's Markdown flattening leaves its plain
+ * words as they are, the `_` of `session_status` included (OpenClaw 2026.10.6,
+ * `projectSessionDisplayMessage`).
+ */
+function listedPreviewOf(item: TranscriptItem): string | null {
+  if (!item.sessionNotice) return gatewayPreviewOf(updateNoticeText(item));
+  const text = item.blocks[1];
+  return text?.kind === "text" ? listPreviewCut(text.text.replace(/\s+/g, " ").trim()) : null;
 }
 
 /** The most of a message's words kept for a preview in place of the gateway's: more than two lines show. */
@@ -1534,7 +1583,7 @@ export function quietEnd(
   const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
   const last = items.at(-1);
   if (task.preview === null || !last || !quiet(last)) return null;
-  const listed = gatewayPreviewOf(updateNoticeText(last));
+  const listed = listedPreviewOf(last);
   if (listed === null || plainPreview(listed) !== task.preview) return null;
   let shown: string | null = null;
   for (let index = items.length - 2; index >= 0 && shown === null; index -= 1) {
@@ -1639,5 +1688,26 @@ export function seenThroughSkillNote(
 ): number | undefined {
   if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
   if (trailingSkillNotes(task, transcript) === undefined) return seenAt;
+  return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
+}
+
+/**
+ * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
+ * task through, past the gateway's notice that a task changed: when the task's listed preview is
+ * the notice its loaded history ends with, and the viewer read the task at or after the latest row
+ * before the first of the quiet lines there (`readThroughQuietLines`), the task's own time.
+ * Otherwise `seenAt`.
+ */
+export function seenThroughSessionNotice(
+  task: Task,
+  seenAt: number | undefined,
+  transcript: Transcript | undefined,
+  scope: UpdateNoticeScope,
+): number | undefined {
+  if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
+  const last = transcript?.items.at(-1);
+  if (!last?.sessionNotice || task.preview === null) return seenAt;
+  const listed = listedPreviewOf(last);
+  if (listed === null || plainPreview(listed) !== task.preview) return seenAt;
   return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
 }
