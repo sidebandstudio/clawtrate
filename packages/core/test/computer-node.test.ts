@@ -344,7 +344,7 @@ describe("the pill", () => {
     expect(h.posts).toHaveLength(2);
   });
 
-  it("not up yet, lets a Stop end the use, with nothing posted", async () => {
+  it("is not waited for past a Stop: the use ends with nothing posted", async () => {
     const h = hands();
     const { computer: c } = withPill(h);
     const press = c.act(click(), null);
