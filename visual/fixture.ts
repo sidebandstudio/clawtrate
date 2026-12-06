@@ -52,6 +52,30 @@ export const expect = baseExpect.extend({
 });
 
 /**
+ * `expect` for a picture whose words are not compared (a scene whose text moves between runs):
+ * the picture and rule 8's check, as `expect`'s `toHaveScreenshot` without its `.aria.yml`.
+ */
+export const pictureOnly = baseExpect.extend({
+  async toHaveScreenshot(
+    target: Page | Locator,
+    name: string,
+    options?: PageAssertionsToHaveScreenshotOptions,
+  ) {
+    const failures = await bareButtons(target, name);
+    try {
+      await baseExpect(target).toHaveScreenshot(name, options);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+    return {
+      pass: failures.length === 0,
+      name: "toHaveScreenshot",
+      message: () => failures.join("\n\n"),
+    };
+  },
+});
+
+/**
  * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
  * surface (rule 8 of docs/design/standard.md), each with what is broken. A prefix of the
  * picture's name.

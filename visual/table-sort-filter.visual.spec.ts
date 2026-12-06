@@ -2,9 +2,17 @@
 // F-631): sorted by a number column, filtered with its count, No rows match, and a table shown
 // only in part with its line, dark at 1440 and phone width and sorted in light; and what each rule
 // keeps. The scenes are apps/desktop/src/fixture/bot-tables.ts and bot-kinds.ts, all made up.
-import { expect as pictureOnly, test, type Page } from "@playwright/test";
+import { test, type Page } from "@playwright/test";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
