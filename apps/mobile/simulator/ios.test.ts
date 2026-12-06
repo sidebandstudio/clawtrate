@@ -10217,6 +10217,7 @@ describe("the iOS app", () => {
   it("F-685: iPhone values share a line when they fit and wrap under their names", async () => {
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
+    if (canUnfold && pictures && duoTouchTool) onTestFinished(stopDuoTouch);
     const largest = "accessibility-extra-extra-extra-large";
     const take = async (
       name: string,
@@ -10228,6 +10229,7 @@ describe("the iOS app", () => {
         try {
           for (const posture of ["upright", "wide"] as const) {
             await duoPosture(posture);
+            if (name === "bot-profile" && duoTouchTool) scrollDuoUntilVisible("Effort", "DOWN");
             await pause(900);
             await shoot(`${name}-${posture}`, "dark");
           }
@@ -10408,7 +10410,14 @@ describe("the iOS app", () => {
         waitFor({ id: "title-pill", text: "Pip" }),
         tap({ id: "title-pill", text: "Pip" }),
         waitFor({ id: "bot-profile" }),
-        scrollTo(effort, "DOWN", SETTINGS_SCROLL_MS),
+        {
+          scrollUntilVisible: {
+            element: effort,
+            direction: "DOWN",
+            timeout: SETTINGS_SCROLL_MS,
+            centerElement: true,
+          },
+        },
         still,
       ]);
       await take("bot-profile", effort);
