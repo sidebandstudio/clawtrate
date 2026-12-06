@@ -197,7 +197,14 @@ function makePill(html: string, onStop: () => void): { close(): void } {
     event.preventDefault();
     if (url === PILL_STOP) onStop();
   });
-  pill.once("ready-to-show", () => pill.showInactive());
+  // DIAGNOSTIC (#1895, to be removed).
+  console.log("[pill] made");
+  pill.webContents.once("did-finish-load", () => console.log("[pill] loaded"));
+  pill.once("show", () => console.log("[pill] shown"));
+  pill.once("ready-to-show", () => {
+    console.log("[pill] ready");
+    pill.showInactive();
+  });
   void pill.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
   return {
     close: () => {
