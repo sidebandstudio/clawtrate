@@ -24,6 +24,12 @@ const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
 
 test.use(contextFor(WIDE, "light"));
 
+/** How many reads of one bot's check-ins the page sent: its dialog asks for one as it opens. */
+const botReads = async (page: Page, botId: string) =>
+  (await sent(page)).filter(
+    (each) => each.type === "refreshCheckIns" && (each as { botId?: string }).botId === botId,
+  ).length;
+
 const sent = (page: Page) =>
   page.evaluate(() =>
     (
@@ -497,12 +503,14 @@ test("F-201: when the bots to keep are more than one change can write, the dialo
 }) => {
   await openFixture(page, ADMIN, "light");
   await checkIns(page);
+  // The dialog reads Marlow again as it opens; what the gateway holds is set once that read is in.
+  await page.getByRole("button", { name: "Change Marlow's check-ins" }).click();
+  const marlow = dialog(page, "Marlow");
+  await expect.poll(() => botReads(page, "marlow")).toBe(1);
   await change(
     page,
     "return { ...state, checkIns: { ...state.checkIns, defaults: { ...state.checkIns.defaults, inherited: Array.from({ length: 33 }, (_, i) => 'b' + i), inheritedCut: true } } };",
   );
-  await page.getByRole("button", { name: "Change Marlow's check-ins" }).click();
-  const marlow = dialog(page, "Marlow");
   await expect(marlow.getByTestId("catch-blocked")).toContainText("at most 32");
   await expect(marlow.getByTestId("save-conflict")).toHaveCount(0);
   await expect(marlow.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
@@ -630,13 +638,15 @@ test("F-201: with the gateway's config unread, the prompt field names no prompt 
 }) => {
   await openFixture(page, ADMIN, "light");
   await checkIns(page);
-  // What a failed config read leaves: no settings and no defaults, the jobs still read.
+  await page.getByRole("button", { name: "Change Pip's check-ins" }).click();
+  const pip = dialog(page, "Pip");
+  // What a failed config read leaves: no settings and no defaults, the jobs still read; set once
+  // the dialog's own read of Pip is in.
+  await expect.poll(() => botReads(page, "pip")).toBe(1);
   await change(
     page,
     "return { ...state, checkIns: { ...state.checkIns, settings: null, defaults: null } };",
   );
-  await page.getByRole("button", { name: "Change Pip's check-ins" }).click();
-  const pip = dialog(page, "Pip");
   await expect(pip.getByRole("radio", { name: /^As needed/ })).toContainText(
     "Clawtrate can't read its prompt.",
   );
