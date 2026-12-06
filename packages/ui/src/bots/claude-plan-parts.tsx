@@ -532,7 +532,7 @@ export function MovedNote({
             ? W.notApplied(name)
             : W.unknownApplied(name)}
       </p>
-      {/* Made unchecked (F-677): no plan is claimed. One grey sentence, what it costs behind its
+      {/* Made unchecked (F-681): no plan is claimed. One grey sentence, what it costs behind its
           "i"; Message says how to try it. */}
       {confirmed && !move.onThisMac && (
         <>

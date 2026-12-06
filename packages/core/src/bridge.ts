@@ -524,8 +524,11 @@ export type BridgeCommand =
    * every other host refuses it.
    */
   | { type: "useClaudeCode"; botId: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
-  /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
-  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
+  /**
+   * Undo of that move, by the id the host gave it: the host keeps what the move changed. With the
+   * mode and the connection its result card showed (F-681): the host refuses it when either changed.
+   */
+  | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp; shown: ClaudeCodeShown }
   /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
@@ -1879,7 +1882,7 @@ function readStampOf(value: unknown): ReadStamp {
   };
 }
 
-/** What a press of the plan's card showed (F-677): its mode and its connection, else a throw. */
+/** What a press of the plan's card showed (F-681): its mode and its connection, else a throw. */
 function claudeCodeShownOf(value: unknown): ClaudeCodeShown {
   const shown = shownOf(value);
   if (!shown) throw new Error("invalid shown");
@@ -2142,6 +2145,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoClaudeCode",
         id: id(command.id, "move"),
         stamp: gatewayStampOf(command.stamp),
+        shown: claudeCodeShownOf(command.shown),
       };
     case "claudeCodeMoves":
       return { type: "claudeCodeMoves", stamp: gatewayStampOf(command.stamp) };

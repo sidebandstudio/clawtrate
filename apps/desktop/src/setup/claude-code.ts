@@ -160,7 +160,7 @@ const RANK: Record<ClaudeCodeStatus, number> = {
   "signed-out": 3,
   unknown: 2,
   "not-found": 1,
-  // Never a look's own answer: the host's, where it doesn't look (F-677).
+  // Never a look's own answer: the host's, where it doesn't look (F-681).
   elsewhere: 0,
   unavailable: 0,
 };

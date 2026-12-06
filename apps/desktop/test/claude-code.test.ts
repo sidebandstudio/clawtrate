@@ -30,6 +30,7 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ClaudeCodeLooks } from "../src/main/claude-code-sign-in.ts";
 import {
   answerClaudeCodeCommand,
   ClaudeCodeMoves,
@@ -380,8 +381,10 @@ function host(
     connection?: ConnectionState;
     /** Local connect's proof that the gateway's socket is on this Mac. */
     proved?: boolean;
-    check?: (() => Promise<ClaudeCodeCheck>) | null;
+    check?: ((still: () => boolean) => Promise<ClaudeCodeCheck>) | null;
     undo?: "refused";
+    /** Holds the client's config read before Undo's write, as the real one waits for it. */
+    undoRead?: Promise<void>;
     /** What of a bot made on the plan didn't land. */
     missing?: Array<"task" | "identity">;
     /** Holds the client's own catalog read, before its write, as the real one waits for it. */
@@ -408,6 +411,8 @@ function host(
       return { change: { ...CHANGE, botId }, applied: options.applied ?? "yes" };
     },
     undoClaudeCode: async (change, _stamp, { guard }) => {
+      guard?.();
+      await options.undoRead;
       guard?.();
       calls.push(`undo ${change.botId}`);
       if (options.undo === "refused") throw new Error("The gateway refused the change.");
@@ -447,7 +452,12 @@ const use = (botId = "otto", shown: ClaudeCodeShown = LOCAL) => ({
   stamp: STAMP,
   shown,
 });
-const undo = (id: string, stamp = STAMP) => ({ type: "undoClaudeCode" as const, id, stamp });
+const undo = (id: string, stamp = STAMP, shown: ClaudeCodeShown = LOCAL) => ({
+  type: "undoClaudeCode" as const,
+  id,
+  stamp,
+  shown,
+});
 const standing = (stamp = STAMP) => ({ type: "claudeCodeMoves" as const, stamp });
 const make = (name = "Juniper", shown: ClaudeCodeShown = LOCAL) => ({
   type: "createClaudeCodeBot" as const,
@@ -463,7 +473,7 @@ const ELSEWHERE_SHOWN = { mode: "elsewhere", hello: 1 } as const;
 const ELSEWHERE_CHECK = { status: "elsewhere", version: null, plan: null, shown: ELSEWHERE_SHOWN };
 
 describe("the commands on the desktop host", () => {
-  it("F-644, F-677: the check is a look only for a gateway proved on this Mac where the host can look; elsewhere it says it can't check; for another page or no connection, unavailable", async () => {
+  it("F-644, F-681: the check is a look only for a gateway proved on this Mac where the host can look; elsewhere it says it can't check; for another page or no connection, unavailable", async () => {
     expect(isClaudeCodeCommand(check)).toBe(true);
     expect(isClaudeCodeCommand(use())).toBe(true);
     expect(isClaudeCodeCommand(standing())).toBe(true);
@@ -831,18 +841,18 @@ describe("the commands on the desktop host", () => {
   });
 });
 
-describe("F-677: the plan on a gateway the host can't prove is on this Mac", () => {
+describe("F-681: the plan on a gateway the host can't prove is on this Mac", () => {
   /** A host that can't check here: the check, if asked, is counted. */
   const elsewhereHost = (options: Parameters<typeof host>[0] = {}) => {
     const made = host({ proved: false, ...options });
     let looks = 0;
     const counted = made.parts.check;
-    if (counted) made.parts.check = () => (looks++, counted());
+    if (counted) made.parts.check = (still) => (looks++, counted(still));
     return Object.assign(made, { looks: () => looks });
   };
   const useElsewhere = (botId = "otto") => use(botId, ELSEWHERE_SHOWN);
 
-  it("F-677: the host tells three cases apart: checked here, can't check here, and no answer for another page or no connection", async () => {
+  it("F-681: the host tells three cases apart: checked here, can't check here, and no answer for another page or no connection", async () => {
     expect((await answerClaudeCodeCommand(check, host().parts, page)) as ClaudeCodeCheck).toEqual({
       ...PLAN_FOUND,
       shown: LOCAL,
@@ -858,7 +868,7 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
     expect(at.looks()).toBe(0);
   });
 
-  it("F-677: one press makes one write, with no check before it, and says no plan; Undo puts it back as merged", async () => {
+  it("F-681: one press makes one write, with no check before it, and says no plan; Undo puts it back as merged", async () => {
     for (const parts of ["proved false", "no look"] as const) {
       const at =
         parts === "no look" ? elsewhereHost({ check: null, proved: true }) : elsewhereHost();
@@ -873,7 +883,9 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
       expect(at.calls).toEqual(["use otto"]);
       expect(at.looks()).toBe(0);
       expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toEqual([move]);
-      expect(await answerClaudeCodeCommand(undo("move-1"), at.parts, page)).toEqual({
+      expect(
+        await answerClaudeCodeCommand(undo("move-1", STAMP, ELSEWHERE_SHOWN), at.parts, page),
+      ).toEqual({
         kept: [],
         restored: true,
         throughProgram: false,
@@ -884,7 +896,7 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
     }
   });
 
-  it("F-677: a bot made on the plan elsewhere is made and moved with no check", async () => {
+  it("F-681: a bot made on the plan elsewhere is made and moved with no check", async () => {
     const at = elsewhereHost();
     const made = (await answerClaudeCodeCommand(
       make("Juniper", ELSEWHERE_SHOWN),
@@ -902,7 +914,7 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
     expect(at.looks()).toBe(0);
   });
 
-  it("F-677: a press is written only in the mode its card showed: shown checked, the proof gone, or shown unchecked, the proof come, and nothing is sent", async () => {
+  it("F-681: a press is written only in the mode its card showed: shown checked, the proof gone, or shown unchecked, the proof come, and nothing is sent", async () => {
     const proofGone = host();
     proofGone.at.proved = false;
     await expect(answerClaudeCodeCommand(use(), proofGone.parts, page)).rejects.toThrow(ELSEWHERE);
@@ -915,7 +927,7 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
     expect(proofCame.looks()).toBe(0);
   });
 
-  it("F-677: across a wait before the write, the proof coming or going, or a reconnect to the same gateway, sends nothing; a fresh press does", async () => {
+  it("F-681: across a wait before the write, the proof coming or going, or a reconnect to the same gateway, sends nothing; a fresh press does", async () => {
     for (const change of ["proof came", "proof went", "reconnect"] as const) {
       let release!: () => void;
       const catalog = new Promise<void>((done) => (release = done));
@@ -940,7 +952,7 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
     expect(at.calls).toEqual(["use otto"]);
   });
 
-  it("F-677: a write that went keeps its result and its Undo, whatever changes after it", async () => {
+  it("F-681: a write that went keeps its result and its Undo, whatever changes after it; that Undo is put back from a card shown on the connection there now", async () => {
     const at = elsewhereHost();
     const write = at.parts.client.useClaudeCode;
     at.parts.client.useClaudeCode = async (...args) => {
@@ -953,13 +965,68 @@ describe("F-677: the plan on a gateway the host can't prove is on this Mac", () 
       CONNECTION_CHANGED,
     );
     expect(at.calls).toEqual(["use otto"]);
-    // Kept: listed, and put back by Undo, which isn't held to the press's connection.
+    // Kept: listed, whatever changed after the write.
     const standingNow = await answerClaudeCodeCommand(standing(), at.parts, page);
     expect(standingNow).toEqual([
       { id: "move-1", botId: "otto", applied: "yes", plan: null, onThisMac: false },
     ]);
-    await answerClaudeCodeCommand(undo("move-1"), at.parts, page);
+    // Its Undo from the card of the press's connection is refused; from one shown now, put back.
+    await expect(
+      answerClaudeCodeCommand(undo("move-1", STAMP, ELSEWHERE_SHOWN), at.parts, page),
+    ).rejects.toThrow(CONNECTION_CHANGED);
+    expect(at.calls).toEqual(["use otto"]);
+    await answerClaudeCodeCommand(
+      undo("move-1", STAMP, { mode: "elsewhere", hello: 2 }),
+      at.parts,
+      page,
+    );
     expect(at.calls).toEqual(["use otto", "undo otto"]);
+  });
+
+  it("F-681: Undo is written only on the mode and the connection its result card showed: a reconnect to the same gateway, or the proof come or gone, at entry or across its wait, sends nothing", async () => {
+    for (const when of ["entry", "wait"] as const)
+      for (const change of ["reconnect", "proof came", "proof went"] as const) {
+        const local = change === "proof went";
+        let release!: () => void;
+        const undoRead = new Promise<void>((done) => (release = done));
+        const at = local ? host({ undoRead }) : elsewhereHost({ undoRead });
+        const shown = local ? LOCAL : ELSEWHERE_SHOWN;
+        await answerClaudeCodeCommand(local ? use() : useElsewhere(), at.parts, page);
+        const alter = () => {
+          if (change === "reconnect") at.state.connection = connection({ hello: 2 });
+          if (change === "proof came") at.at.proved = true;
+          if (change === "proof went") at.at.proved = false;
+        };
+        if (when === "entry") alter();
+        const asked = answerClaudeCodeCommand(undo("move-1", STAMP, shown), at.parts, page);
+        if (when === "wait") alter();
+        release();
+        await expect(asked, `${change} at ${when}`).rejects.toThrow(
+          local ? ELSEWHERE : CONNECTION_CHANGED,
+        );
+        expect(at.calls, `${change} at ${when}`).toEqual(["use otto"]);
+        // Still standing: a fresh card can put it back.
+        expect(await answerClaudeCodeCommand(standing(), at.parts, page)).toHaveLength(1);
+      }
+  });
+
+  it("F-681: a look queued behind another starts nothing once the proof is gone when its turn comes", async () => {
+    const looks = new ClaudeCodeLooks();
+    let release!: () => void;
+    const first = new Promise<void>((done) => (release = done));
+    let probes = 0;
+    const find = async () => (probes++, PLAN_FOUND);
+    // A look under way holds the queue.
+    const holding = looks.run(() => first.then(find));
+    const at = host({ check: (still) => looks.run(find, still) });
+    const asked = answerClaudeCodeCommand(check, at.parts, page);
+    // The proof goes while the page's look waits for its turn.
+    at.at.proved = false;
+    release();
+    await holding;
+    expect(await asked).toEqual(UNAVAILABLE);
+    // Only the look that held the queue probed.
+    expect(probes).toBe(1);
   });
 });
 

@@ -12,7 +12,7 @@
 // Found, the plan is the page's first row. Not found, it is Claude's tile among the plans of the
 // picker the offer wraps (first-bot setup's providers, New bot's Connect an account, a bot's
 // Connect page), which opens this card (`claude-plan-tile.tsx`); nothing of it sits anywhere else.
-// Where the host can't check (F-677: a gateway it can't prove is on this Mac), the tile shows all
+// Where the host can't check (F-681: a gateway it can't prove is on this Mac), the tile shows all
 // the same, and its card says what the app can't see and offers Use, unchecked.
 
 import type {
@@ -77,7 +77,7 @@ type OfferProps = {
   announce: (text: string) => void;
   /**
    * The bot's conversation's message field, from a bot's Connect page in the pane: Message on a
-   * move made unchecked (F-677, the desk's ruling), where nothing on the card says how to try it.
+   * move made unchecked (F-681, the desk's ruling), where nothing on the card says how to try it.
    */
   onMessage?: (() => void) | null;
 } & Placing;

@@ -235,7 +235,7 @@ export function NewBot({
   };
   // The person's Claude plan, chosen as the bot's account (#1657): nothing is made until Create.
   /** The person's Claude plan chosen as the account (#1657), with its name when recognised. */
-  /** With what its card showed (F-677), which Create carries to the host. */
+  /** With what its card showed (F-681), which Create carries to the host. */
   const [onPlan, setOnPlan] = useState<{
     plan: ClaudePlanName | null;
     shown: ClaudeCodeShown;

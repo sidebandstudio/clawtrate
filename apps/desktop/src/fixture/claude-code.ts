@@ -8,7 +8,7 @@
 // its Undo answer as the desktop host does: the moves are kept here, and `claudeCodeMoves` says
 // which stand, the latest for each bot. Sign in waits, as the host's does, until the test ends it
 // (`endSignIn`: found turns the check to the plan) or the page cancels it; a press while one waits
-// joins it. `elsewhere` (F-677): a gateway the host can't prove is on this Mac; nothing is checked,
+// joins it. `elsewhere` (F-681): a gateway the host can't prove is on this Mac; nothing is checked,
 // and a move is made unchecked. Set up, where the check finds no Claude Code: `not-found` offers it, `nolock` doesn't
 // (no lock, today's words), `installing` finds one under way (another copy's), `unseen` an attempt
 // whose end no run saw (no Try again), `setupfailed` an end this run saw (Try again, its cause); a

@@ -7,7 +7,7 @@
 // (`claudeCodeMoves`) and draws Undo from that alone, so leaving mid-move or a refused Undo loses
 // nothing. Where Claude Code is signed out, Sign in has the host start Claude Code's own sign-in,
 // which opens its page in the browser; the page turns to found only by the check after it. Where
-// the host can't check (F-677: a gateway it can't prove is on this Mac), the page says so and Use
+// the host can't check (F-681: a gateway it can't prove is on this Mac), the page says so and Use
 // moves the chosen bot all the same, with words that claim no plan.
 
 import {

@@ -5,7 +5,7 @@
 // answered only for the app's own page, while connected now. Where this host can look (the
 // packaged Mac app's local connect) and the gateway is proven to be on this Mac
 // (`gatewayOnThisMac`, local connect's proof of the socket), it checks, and moves only on a plan it
-// finds (`local`). Anywhere else on the desktop host it can't check (F-677: `elsewhere`, a gateway
+// finds (`local`). Anywhere else on the desktop host it can't check (F-681: `elsewhere`, a gateway
 // on another computer, or one it can't prove is here): it says so, and moves a bot unchecked, with
 // the same one write. A press carries the mode and the connection (its hello) its card was shown
 // on, and is written only while both are still so: checked at entry and again after every wait;
@@ -147,8 +147,11 @@ export class ClaudeCodeMoves {
 }
 
 export type ClaudeCodeHost = {
-  /** The check on this Mac: null where this host can't look (not the packaged Mac app). */
-  check: (() => Promise<ClaudeCodeCheck>) | null;
+  /**
+   * The check on this Mac: null where this host can't look (not the packaged Mac app). `still` is
+   * asked when its turn in the queue of looks comes: false, and nothing is looked at (F-681).
+   */
+  check: ((still: () => boolean) => Promise<ClaudeCodeCheck>) | null;
   client: ClaudeCodeClient;
   moves: ClaudeCodeMoves;
 };
@@ -198,7 +201,7 @@ export async function answerClaudeCodeCommand(
     if (shown.mode === "elsewhere")
       return { status: "elsewhere", version: null, plan: null, shown };
     try {
-      const answer = await host.check!();
+      const answer = await host.check!(same);
       return same() ? { ...answer, shown } : UNAVAILABLE;
     } catch {
       return same() ? { status: "unknown", version: null, plan: null, shown } : UNAVAILABLE;
@@ -213,18 +216,28 @@ export async function answerClaudeCodeCommand(
     await host.moves.settled();
     return onStamp() ? host.moves.standing(gatewayId) : [];
   }
+  /**
+   * Held to what a card showed (F-681): its gateway, and its mode and connection, at entry and
+   * again right before each request; with `proof`, only while the gateway is proven on this Mac.
+   */
+  const heldTo = (shown: ClaudeCodeShown, proof: boolean) => () => {
+    const needsProof = proof || shown.mode === "local";
+    if (!onStamp() || (needsProof && !local()))
+      throw new Error(needsProof ? ELSEWHERE : CONNECTION_CHANGED);
+    if (modeNow() !== shown.mode || host.client.state.connection.hello !== shown.hello)
+      throw new Error(CONNECTION_CHANGED);
+  };
   if (command.type === "undoClaudeCode") {
+    // Put back only on the mode and the connection its result card showed, as a move is made; a
+    // move made checked here only while the proof holds, as it was made.
+    const { shown } = command;
     const kept = gatewayId === null ? undefined : host.moves.get(command.id);
-    if (gatewayId === null || !onStamp())
-      throw new Error(kept && !kept.local ? CONNECTION_CHANGED : ELSEWHERE);
+    const guard = heldTo(shown, kept?.local === true);
+    if (gatewayId === null)
+      throw new Error(shown.mode === "local" ? ELSEWHERE : CONNECTION_CHANGED);
+    guard();
     if (!kept || kept.gatewayId !== gatewayId)
       throw new Error("This change wasn't made here, so there's nothing of it to put back.");
-    // A move made checked here is put back only while the proof holds, as it was made.
-    const holds = () => onStamp() && (!kept.local || local());
-    const guard = () => {
-      if (!holds()) throw new Error(kept.local ? ELSEWHERE : CONNECTION_CHANGED);
-    };
-    guard();
     return host.moves.during(async () => {
       const undone = await host.client.undoClaudeCode(kept.change, command.stamp, { guard });
       if (undone.restored) host.moves.forget(command.id);
@@ -232,23 +245,26 @@ export async function answerClaudeCodeCommand(
       return undone;
     });
   }
-  // A move, or a bot made on the plan: held to what its card showed.
+  // A move, or a bot made on the plan: held to what its card showed. Asked by the client right
+  // before each request goes out, after every wait of its own: the context gone, the proof come or
+  // gone, or another connection since, and nothing further is sent.
   const { shown } = command;
-  if (gatewayId === null || !onStamp() || (shown.mode === "local" && !local()))
-    throw new Error(shown.mode === "local" ? ELSEWHERE : CONNECTION_CHANGED);
-  // Asked by the client right before each request goes out, after every wait of its own: the
-  // context gone, the proof come or gone, or another connection since, and nothing further is sent.
-  const guard = () => {
-    if (!onStamp() || (shown.mode === "local" && !local()))
-      throw new Error(shown.mode === "local" ? ELSEWHERE : CONNECTION_CHANGED);
-    if (modeNow() !== shown.mode || host.client.state.connection.hello !== shown.hello)
-      throw new Error(CONNECTION_CHANGED);
-  };
+  const guard = heldTo(shown, false);
+  if (gatewayId === null) throw new Error(shown.mode === "local" ? ELSEWHERE : CONNECTION_CHANGED);
   guard();
+  /** Whether a look whose turn has come is still for this press. */
+  const stillHeld = () => {
+    try {
+      guard();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   /** The plan found by this host's own check now, in this context before and after; else why. */
   const planNow = async (refused: string) => {
     guard();
-    const found = await host.check!().catch(() => null);
+    const found = await host.check!(stillHeld).catch(() => null);
     guard();
     if (found?.status !== "plan") throw new Error(refused);
     return found.plan;

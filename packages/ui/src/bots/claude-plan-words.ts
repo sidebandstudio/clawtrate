@@ -125,7 +125,7 @@ export const CLAUDE_PLAN_WORDS = {
   connectAccount: "Connect an account",
   deleteBot: "Delete bot…",
   /**
-   * A gateway the desktop app can't prove is on this Mac (F-677, the product desk's words): it
+   * A gateway the desktop app can't prove is on this Mac (F-681, the product desk's words): it
    * can't check Claude Code there, says so, and moves a bot unchecked. Nothing here says "this
    * Mac", names a plan, or claims the bot runs free of per-token charges.
    */

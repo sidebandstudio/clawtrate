@@ -1438,7 +1438,7 @@ export function createFixtureBridge(
     if (command.type === "createClaudeCodeBot") {
       sent.push(command);
       const found = claudeCode({ type: "checkClaudeCode" }, state) as ClaudeCodeCheck;
-      // Where the host can't check (F-677), nothing is checked first.
+      // Where the host can't check (F-681), nothing is checked first.
       if (found.status !== "plan" && found.status !== "elsewhere")
         throw new Error(
           "Claude Code on this Mac isn't signed in to a Claude plan now, so no bot was made. Check again.",
