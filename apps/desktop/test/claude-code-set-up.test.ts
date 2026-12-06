@@ -726,13 +726,14 @@ describe("Set up on the desktop host", () => {
     });
   });
 
-  it("F-644 term 6: the lock is asked again right before the start: one that stopped being usable during the download starts nothing", async () => {
+  it("F-644 term 6: the lock is asked again right before the start: one that stopped being usable since the press starts nothing", async () => {
     const made = setUpHost();
-    made.host.fetch = async () => {
-      made.at.fetches++;
-      // The lock's folder made writable by others while the installer downloads.
+    const find = made.host.find!;
+    made.host.find = () => {
+      // The lock's folder made writable by others after the download, as late as the look: only a
+      // check after the look, right before the start, sees it.
       made.at.lock = false;
-      return new TextEncoder().encode("#!/bin/bash\necho a stand-in\n");
+      return find();
     };
     const setUps = new ClaudeCodeSetUps();
     expect(await setUps.setUp(STAMP, made.host, page)).toEqual({ started: false });
