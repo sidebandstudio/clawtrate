@@ -8,6 +8,7 @@
     - textbox "Gateway address": wss://gateway.example
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
+    - button "About the gateway token"
     - paragraph:
       - text: Full control lets Clawtrate change gateway settings, approve devices and, when the gateway allows it, open a terminal on the computer running OpenClaw.
       - button "What this means"

@@ -59,6 +59,7 @@ export const PLAIN_ASKS_WHY =
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your OpenClaw agents, orchestrated.";
+const TOKEN_INFO = "connect-token-info";
 
 /**
  * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
@@ -460,18 +461,28 @@ export function ConnectForm({
             aria-describedby={plain ? warningId : undefined}
           />
         </label>
-        <label className="field">
-          <span className="visually-hidden">Gateway token, for pairing</span>
-          <input
-            className="input"
-            name="token"
-            type="password"
-            value={token ?? ""}
-            onChange={(event) => setDraft({ address: url, token: event.target.value || null })}
-            placeholder="Gateway token, for pairing"
-            autoComplete="off"
-          />
-        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="visually-hidden">Gateway token, for pairing</span>
+            <input
+              className="input"
+              name="token"
+              type="password"
+              value={token ?? ""}
+              onChange={(event) => setDraft({ address: url, token: event.target.value || null })}
+              placeholder="Gateway token, for pairing"
+              autoComplete="off"
+              aria-describedby={TOKEN_INFO}
+            />
+          </label>
+          <InfoTip id={TOKEN_INFO} about="the gateway token" />
+        </div>
+        <InfoCard id={TOKEN_INFO}>
+          If you configured a shared token, OpenClaw keeps it on the gateway's computer, in the{" "}
+          <code>gateway.auth.token</code> setting of its config file or in the{" "}
+          <code>OPENCLAW_GATEWAY_TOKEN</code> environment variable. To see it, run{" "}
+          <code>openclaw gateway auth-token --show</code> in a terminal there. {PROFILE_LINE}
+        </InfoCard>
         {error && (
           <div className="form-error" role="alert">
             <strong>{error.title}</strong>

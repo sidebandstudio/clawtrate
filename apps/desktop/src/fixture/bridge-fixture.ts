@@ -487,18 +487,18 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(idle(), { gatewayUrl: "wss://gateway.example" }),
         steps: [],
       };
-    // A first pairing at a secure address, waiting for the owner's one approval of all six.
+    // A first pairing at a secure address on another computer, with a port of its own, waiting
+    // for the owner's one approval of all six. The words name no port from it (#1881).
     case "pairing-full": {
       const waiting = pairing();
+      const url = "wss://gateway.example:8443";
       return {
         initial: withConnection(waiting, {
-          gatewayUrl: "wss://gateway.example",
+          gatewayUrl: url,
           pairing: {
             ...waiting.connection.pairing!,
-            approveNote: defaultApprovalInstructions(
-              "wss://gateway.example",
-              waiting.connection.pairing!.requestId,
-            ).note,
+            approveNote: defaultApprovalInstructions(url, waiting.connection.pairing!.requestId)
+              .note,
             requestedScopes: [...FULL_SCOPES],
           },
         }),

@@ -37,7 +37,7 @@ test("F-491: the first screen asks where OpenClaw runs, with two answers and Adv
   await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
   await expect(rows(page)).toHaveText([
     "This computerClawtrate looks for OpenClaw here.",
-    "Another computerA computer you reach with SSH, such as a server or a desktop at home.",
+    "Another computerConnect with the gateway's address and token.",
   ]);
   await expect(page.getByRole("button", { name: "Advanced" })).toBeVisible();
   await expect(page.getByPlaceholder("Gateway address")).toHaveCount(0);
@@ -230,12 +230,15 @@ test("F-493: Advanced is the address-and-token form as it was, and Back returns 
   await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
 });
 
-test("Another computer leads to Advanced until reaching it over SSH is built", async ({ page }) => {
+test("F-493: until reaching it over SSH is built, Another computer opens the address form, and Back returns to the question", async ({
+  page,
+}) => {
   await openFixture(page, "setup=first", "light");
   await rows(page).nth(1).click();
-  await expect(page.getByRole("heading", { name: "Another computer" })).toBeFocused();
-  await page.getByRole("button", { name: "Use Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
+  await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
+  await expect(page.getByPlaceholder("Gateway token, for pairing")).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeFocused();
 });
 
 // No trace for F-517: a failing run's trace keeps the full address of each refused request.
@@ -259,11 +262,7 @@ untraced(
     await openFixture(page, "setup=windows", "light");
     const panel = page.getByTestId("setup");
     await expect(panel.getByRole("heading", { name: "Use Advanced on Windows" })).toBeVisible();
-    await expect(panel.getByRole("button")).toHaveText([
-      "Back",
-      "Use Advanced",
-      "Use another computer",
-    ]);
+    await expect(panel.getByRole("button")).toHaveText(["Back", "Use Advanced"]);
     const why = panel.getByText(/doesn't set OpenClaw up on Windows/);
     await expect(why).toBeVisible();
     await expect(why).toContainText("Node.js");
@@ -517,9 +516,6 @@ test("F-602: a startup look without settings opens the local setup card", async 
   await expect(page.getByRole("heading", { name: "On this computer" })).toBeFocused();
   expect(await sent(page)).toEqual([]);
   await page.getByRole("button", { name: "It runs on another computer" }).click();
-  await expect(page.getByRole("heading", { name: "Another computer" })).toBeFocused();
-  await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Advanced", exact: true }).click();
   await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
 });
 

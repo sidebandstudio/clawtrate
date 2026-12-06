@@ -47,6 +47,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           "Change the gateway's settings and accounts, install plugins, and run commands on its computer",
           "Approve and remove other devices",
         ]);
+        // The address has a port of its own, which may be forwarded or proxied: the words
+        // send the person to the dashboard OpenClaw configures and name no port (#1881).
+        const where = page.getByText(/^On the computer running OpenClaw, run openclaw dashboard/);
+        await expect(where).toBeVisible();
+        await expect(where).not.toContainText("8443");
         await settle(page);
         await expect(page).toHaveScreenshot(`pairing-full-${theme}-${size.name}.png`);
       });
@@ -231,8 +236,10 @@ test("F-522: What this means opens and closes from the keyboard, and says whethe
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(points).toBeHidden();
   await expect(more).toHaveAttribute("aria-controls", (await points.getAttribute("id"))!);
-  // From the token field, the next stop is the link, then Connect.
+  // From the token field, the next stops are the token's info tip, the link, then Connect.
   await page.getByPlaceholder("Gateway token, for pairing").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "About the gateway token" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(more).toBeFocused();
   await page.keyboard.press("Enter");

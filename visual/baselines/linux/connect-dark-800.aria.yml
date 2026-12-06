@@ -8,6 +8,7 @@
     - textbox "Gateway address": ws://127.0.0.1:19001
     - text: Gateway token, for pairing
     - textbox "Gateway token, for pairing"
+    - button "About the gateway token"
     - button "Connect a gateway"
     - button "Use the development gateway"
     - paragraph: Clawtrate works with an OpenClaw gateway you already run. This build of Clawtrate doesn't keep its credentials in the system's secure storage, so it asks for read access only.

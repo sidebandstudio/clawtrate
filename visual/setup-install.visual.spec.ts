@@ -142,7 +142,8 @@ test.describe("behaviour", () => {
     await expect(page.getByRole("button", { name: /Advanced/ })).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
     await page.getByRole("button", { name: "Use another computer" }).click();
-    await expect(page.getByRole("heading", { name: "Another computer" })).toBeVisible();
+    await expect(page.getByPlaceholder("Gateway address")).toBeFocused();
+    await expect(page.getByPlaceholder("Gateway token, for pairing")).toBeVisible();
     expect(await sent(page)).not.toContain("setupInstall");
   });
 

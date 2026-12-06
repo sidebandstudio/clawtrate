@@ -49,6 +49,7 @@ import {
   SIDEBAR_PREF_KEY,
   setupMessage,
   connectT3Code,
+  defaultApprovalInstructions,
   loadT3Code,
   openClawAtLeast,
   T3_SERVER,
@@ -113,6 +114,7 @@ import {
   stopDuoTouch,
   tapDuo,
   waitForDuoLabels,
+  type DuoPosture,
 } from "./duo-posture.ts";
 import { issuedPath } from "../../../packages/core/src/pictures.ts";
 import { accountProviders, credentialFor } from "../../../tools/dev-gateway/src/accounts.ts";
@@ -1918,6 +1920,11 @@ describe("the iOS app", () => {
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
     it("F-622 F-665: folded iPhone Duo keeps chat and Task info notices in view", () =>
       chatStatus(true));
+    it("F-622 F-002: on iPhone Duo, a pairing at an address the development gateway's hint doesn't name shows OpenClaw's approval words folded, and upright and wide where the posture tool opens it", () =>
+      otherGatewayApproval(
+        "duo-pairing-approve-note",
+        canUnfold ? (["upright", "wide"] as const) : [],
+      ));
   }
 
   it("F-673: a bot's whole draft can be copied, discarded and brought back on iPhone", async () => {
@@ -6583,6 +6590,9 @@ describe("the iOS app", () => {
     }
   });
 
+  it("F-002 APPROVE: on iPhone, a pairing at an address the development gateway's hint doesn't name shows OpenClaw's approval words: approve from its dashboard, or run its own approve command, with the --profile line", () =>
+    otherGatewayApproval("pairing-approve-note"));
+
   it("F-068 F-073 F-097 F-106: on iPhone, paired with write, a message typed in a task's chat is sent, shows once and gets the bot's reply, a draft stays with its task, and Stop stops a run going on and says that it stopped", async ({
     annotate,
   }) => {
@@ -10577,6 +10587,61 @@ function anotherGateway(): Step[] {
       },
     },
   ];
+}
+
+/**
+ * Pair at an address the development-gateway hint doesn't name, so the pending screen shows the
+ * words any other gateway gets (core's defaultApprovalInstructions), not the dev tool's command.
+ * The hint names the gateway itself and the app connects through the check's proxy. On an iPhone
+ * Duo with a posture tool, the screen is also checked unfolded, upright and wide.
+ */
+async function otherGatewayApproval(shot: string, postures: readonly DuoPosture[] = []) {
+  // A request an earlier, cut-short launch left pending would name another request id.
+  const before = new Set((await devices()).pending.map((entry) => entry.requestId));
+  launch({ fresh: true, devGateway: env.gateway });
+  try {
+    await steps(`${shot}-connect`, [
+      waitFor({ id: "welcome" }),
+      tap({ id: "connect-a-gateway" }),
+      ...typeAddress(gateway, env.token),
+      waitFor({ id: "pairing" }, 90_000),
+    ]);
+    const request = await until("the app's pairing request", async () =>
+      (await devices()).pending.find(
+        (r) => r.displayName === "Clawtrate iPhone" && r.requestId && !before.has(r.requestId),
+      ),
+    );
+    const words = defaultApprovalInstructions(gateway, request.requestId!);
+    const shown = [
+      scrollTo({ id: "approve-note", text: lit(words.note!) }, "DOWN"),
+      scrollTo({ id: "approve-command", text: lit(words.command) }, "DOWN"),
+      notSee(".*pnpm dev-gateway.*"),
+      scrollTo({ id: "mark" }, "UP"),
+    ];
+    await steps(`${shot}-words`, shown);
+    await shoot(shot);
+    try {
+      for (const posture of postures) {
+        await duoPosture(posture);
+        await steps(`${shot}-${posture}`, [
+          waitFor({ id: "pairing" }),
+          waitFor({ id: "approve-note", text: lit(words.note!) }),
+          waitFor({ id: "approve-command", text: lit(words.command) }),
+        ]);
+        await shoot(`${shot}-${posture}`);
+      }
+    } finally {
+      if (postures.length > 0) await duoPosture("folded");
+    }
+    devGateway("approve");
+    await steps(`${shot}-home`, [
+      waitFor({ id: "home" }, 120_000),
+      waitFor({ id: "bot-pip" }, 60_000),
+    ]);
+  } finally {
+    // The app is paired again under a new identity: the next check pairs as it needs.
+    deviceId = "";
+  }
 }
 
 /**

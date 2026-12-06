@@ -1,5 +1,5 @@
 // F-508: a pasted setup code on the desktop (docs/design/setup.md §13): "Have a setup code?" on
-// the first screen, its only change, and nothing on Another computer; the field, the line for what
+// the first screen, its only change; the field, the line for what
 // the host found, and how a connect ended, each a fixed sentence. While the gateway's owner
 // approves, the pairing screen shows; nothing here ever says a device was approved.
 import {
@@ -75,14 +75,12 @@ describe("F-508: where a setup code is offered", () => {
     ).not.toContain("Have a setup code?");
   });
 
-  it("the link is the first screen's only change, and Another computer doesn't change at all", () => {
+  it("the link is the first screen's only change", () => {
     const without = { ...info, setup: { ...info.setup!, code: false } };
     const link = /<button[^>]*>Have a setup code\?<\/button>/;
     const first = flow("first");
     expect(link.test(first)).toBe(true);
     expect(first.replace(link, "")).toBe(flow("first", initialSetupState, without));
-    expect(flow("another")).toBe(flow("another", initialSetupState, without));
-    expect(flow("another")).not.toContain("setup code");
   });
 });
 

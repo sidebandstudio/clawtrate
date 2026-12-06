@@ -7,7 +7,7 @@
     - listitem:
       - button "This computer Clawtrate looks for OpenClaw here."
     - listitem:
-      - button "Another computer A computer you reach with SSH, such as a server or a desktop at home."
+      - button "Another computer Connect with the gateway's address and token."
   - paragraph:
     - button "Have a setup code?"
     - button "Advanced"

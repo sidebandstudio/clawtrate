@@ -46,6 +46,7 @@ export const JOBS: readonly (readonly string[])[] = [
     "F-063 F-065:", // 26 (17 to 42), waits ten minutes after its first message for a stamp
     "F-020 F-323:", // 16 (9 to 20)
     "F-002:", // new, not timed yet
+    "F-002 APPROVE:", // new, not timed yet
     "F-044 F-045:", // pairs with write and runs one turn
     "F-045:", // pairs with write to change a task's fast mode
     "F-058:", // two tasks running on one bot
@@ -116,6 +117,7 @@ export const DUO_CHECKS = [
   "F-622:",
   "F-622 F-665:",
   "F-622 F-668:",
+  "F-622 F-002:",
   "F-666:",
   "F-667:",
   "F-675:",
@@ -160,6 +162,7 @@ export const OWN_START: readonly string[] = [
   "F-115: on iPhone, a file a bot attaches", // pairs at a protected address of its own
   "F-115: on iPhone, tapping a PDF", // pairs at a protected address of its own
   "F-002:", // pairs with write at a protected address of its own
+  "F-002 APPROVE:", // pairs at an address the development-gateway hint doesn't name
   "F-027:", // pairs with write to hide and restore bots
   "F-014:", // pairs with write to pin and unpin
   "F-016:", // pairs with write to change sections
