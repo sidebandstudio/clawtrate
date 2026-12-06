@@ -7652,10 +7652,7 @@ describe("the iOS app", () => {
         scrollTo({ id: "running-text", text: "Waiting for you" }, "DOWN"),
       ]);
       if (await shoot()) {
-        await steps("questions-pending-picture", [
-          ...scrollToChat({ id: "question-dismiss" }, "UP"),
-          still,
-        ]);
+        await steps("questions-pending-picture", [see({ id: "question-dismiss" }), still]);
         await shootPostures("question-pending");
       }
 
