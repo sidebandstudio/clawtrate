@@ -95,12 +95,7 @@ export * from "./worst-case.ts";
 export * from "./owners.ts";
 export * from "./remote-bridge.ts";
 export * from "./scopes.ts";
-export {
-  loopbackHost,
-  plainRemoteGatewayUrl,
-  protectedGatewayUrl,
-  scopesAskedAt,
-} from "./gateway-url.ts";
+export { loopbackHost, plainRemoteGatewayUrl, protectedGatewayUrl } from "./gateway-url.ts";
 export * from "./setup.ts";
 export * from "./setup-code.ts";
 export * from "./bridge.ts";

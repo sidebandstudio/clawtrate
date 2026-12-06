@@ -130,13 +130,28 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await page.waitForTimeout(500);
         await expect(way).toBeVisible();
         await expect(copy).toBeFocused();
-        // A press on the button under the card: the card stays until the press ends.
-        const box = (await page.getByRole("button", { name: "Connect a gateway" }).boundingBox())!;
+        // A press on the button under the card: the card, and so the button, stay until it ends.
+        const connect = page.getByRole("button", { name: "Connect a gateway" });
+        const box = (await connect.boundingBox())!;
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
         await page.waitForTimeout(500);
         await expect(way).toBeVisible();
+        expect((await connect.boundingBox())!.y).toBe(box.y);
         await page.mouse.up();
+        await expect(way).toBeHidden();
+      });
+
+      test("F-002: Tab out of the card behind the i puts it away", async ({ page }) => {
+        await openFixture(page, "scene=connect-full", theme);
+        await page
+          .getByPlaceholder("Gateway address")
+          .fill("ws://openclaw-box.tail1234.ts.net:18789");
+        await page.getByRole("button", { name: "About read access" }).focus();
+        const way = page.getByTestId("tailscale-way");
+        await page.keyboard.press("Tab");
+        await expect(way.getByRole("button", { name: "Copy command" })).toBeFocused();
+        await page.keyboard.press("Tab");
         await expect(way).toBeHidden();
       });
 

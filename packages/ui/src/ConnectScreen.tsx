@@ -11,8 +11,6 @@ import {
   LOCAL_ROUTE_ONLY,
   plainRemoteGatewayUrl,
   protectedGatewayUrl,
-  READ_SCOPE,
-  scopesAskedAt,
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   spokenCode,
@@ -42,9 +40,9 @@ import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 /**
- * What Clawtrate will ask for at a plain ws:// address (#1880), as one grey line: the client's own
- * scopes for the address where it can tell (`scopesAskedAt`), else what a new pairing asks for.
- * Never the gateway's grant, nor why it granted what it did.
+ * What Clawtrate asks for at a plain ws:// address (#1880), as one grey line: connected, what the
+ * connection asked for; in the address form, what a new pairing asks for. Never the gateway's
+ * grant, nor why it granted what it did.
  */
 export const ASKS_READ_LINE = "Clawtrate asks this gateway for read access only.";
 export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read access only.";
@@ -388,17 +386,6 @@ export function ConnectForm({
   const full = info.fullControl === true && protectedGatewayUrl(url);
   // Plain ws:// to another computer: said before Connect, so before any token goes.
   const plain = plainRemoteGatewayUrl(url);
-  // The client's own scopes for this address when it is the connection's, in any spelling Connect
-  // saves the same; elsewhere a pairing saved on this device may hold more than a new one asks.
-  const asked = plain ? scopesAskedAt(url, connection) : null;
-  const asksRead = asked !== null && asked.every((scope) => scope === READ_SCOPE);
-  const asksLine = !plain
-    ? null
-    : asked === null
-      ? NEW_ASKS_READ_LINE
-      : asksRead
-        ? ASKS_READ_LINE
-        : null;
   const warningId = useId();
 
   const submit = (event: FormEvent) => {
@@ -512,10 +499,12 @@ export function ConnectForm({
             </p>
           )}
         </div>
-        {asksLine && (
+        {/* Only what a new pairing asks for: one saved on this device asks for what it holds now,
+            which the form can't read, and what the connection last asked for may have changed. */}
+        {plain && (
           <AsksReadNote
             id="asks-read-form"
-            line={asksLine}
+            line={NEW_ASKS_READ_LINE}
             url={url}
             fullControl={info.fullControl === true}
           />
@@ -530,7 +519,7 @@ export function ConnectForm({
             disabled={busy}
             aria-describedby={plain ? warningId : undefined}
           >
-            {busy ? "Connecting…" : asksRead ? "Connect read-only" : "Connect a gateway"}
+            {busy ? "Connecting…" : "Connect a gateway"}
           </button>
           {info.devGateway && (
             <button

@@ -1,11 +1,11 @@
 // At a plain ws:// address to another computer, the amber warning is the transport risk alone.
-// A grey line says what Clawtrate will ask for there, from the client's own scopes for the
-// address where it can tell, and the rest sits behind its "i": what read access means, and from a
-// Tailscale address how to get full control. After connecting, the read-only bar and Settings say
-// what Clawtrate asks for, never why the gateway granted what it did (#1880).
+// A grey line says what a new pairing there asks for, and the rest sits behind its "i": what read
+// access means, and from a Tailscale address how to get full control. After connecting, the
+// read-only bar and Settings say what Clawtrate asked for, never why the gateway granted what it
+// did (#1880).
 import {
+  ClawtrateClient,
   initialState,
-  scopesAskedAt,
   type ClawtrateBridge,
   type ConnectionState,
   type HostInfo,
@@ -13,6 +13,14 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import {
+  FakeGateway,
+  helloOk,
+  memoryStorage,
+  testHost,
+  tokenKey,
+  until,
+} from "../../core/test/fake-gateway.ts";
 import { asksReadAtPlain } from "../src/access.ts";
 import { AccessBar } from "../src/AccessBar.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -85,36 +93,64 @@ describe("F-002: the address form at a plain ws:// address", () => {
     }
   });
 
-  it("says what a new pairing asks for where it can't tell what this device saved", () => {
-    // Another address than the connection's: a pairing saved there may hold more.
-    for (const html of [form(LAN), form(LAN, { at: "wss://gateway.example", asked: WRITE })]) {
-      expect(line(html)).toBe(NEW_ASKS_READ_LINE);
-      expect(button(html)).toBe("Connect a gateway");
-    }
+  it("says only what a new pairing asks for, whatever this device's connection there asked", () => {
+    // A pairing saved here asks for what it holds when Connect runs, which the form can't read,
+    // so nothing says read-only even where the connection last asked for read, in any spelling.
+    for (const [typed, at] of [
+      [LAN, "wss://gateway.example"],
+      [LAN, LAN],
+      ["ws://OpenClaw-Box.LAN:18789/", LAN],
+      ["ws://openclaw-box.lan:80/", "ws://openclaw-box.lan"],
+    ] as const)
+      for (const asked of [[], READ, WRITE]) {
+        const html = form(typed, { at, asked });
+        expect(line(html), typed).toBe(NEW_ASKS_READ_LINE);
+        expect(button(html), typed).toBe("Connect a gateway");
+        expect(html, typed).not.toContain(escaped(ASKS_READ_LINE));
+        expect(html, typed).not.toContain("Connect read-only");
+      }
     expect(NEW_ASKS_READ_LINE).toBe("A new pairing at this address asks for read access only.");
   });
 
-  it("says Connect read-only where the client asks for read at this address, in any spelling", () => {
-    for (const typed of [LAN, "ws://OpenClaw-Box.LAN:18789/", ` ${LAN} `]) {
-      const html = form(typed, { at: LAN, asked: READ });
-      expect(button(html), typed).toBe("Connect read-only");
-      expect(line(html), typed).toBe(escaped(ASKS_READ_LINE));
-    }
-  });
-
-  it("says nothing of read-only where a saved write grant is reached by an equivalent address", () => {
-    for (const [typed, at] of [
-      [LAN, LAN],
-      ["ws://OpenClaw-Box.LAN:18789/", LAN],
-      [`  ${LAN}/  `, LAN],
-      ["ws://openclaw-box.lan:80/", "ws://openclaw-box.lan"],
-    ] as const) {
-      const html = form(typed, { at, asked: WRITE });
-      expect(button(html), typed).toBe("Connect a gateway");
-      expect(html, typed).not.toContain('data-testid="asks-read"');
-      // The connection isn't protected all the same.
-      expect(warning(html), typed).toBeTruthy();
-    }
+  it("promises no more than the real client then asks for: read for a new pairing, and nothing of a saved grant", async () => {
+    const gateway = new FakeGateway();
+    gateway.connectReply = (params) => {
+      const { scopes } = params as { scopes: string[] };
+      return { ok: true, payload: helloOk([...scopes], "issued-device-token") };
+    };
+    const storage = memoryStorage();
+    const host = { ...testHost(gateway, storage), secureCredentials: async () => true };
+    const client = new ClawtrateClient(host, { reconnect: { initialMs: 20, maxMs: 40 } });
+    await client.start();
+    // A new pairing: the form's line is the promise, and the client asks for read alone.
+    expect(line(form(LAN))).toBe(NEW_ASKS_READ_LINE);
+    await client.connect({ url: LAN, token: "shared-token" });
+    await until(() => client.state.connection.status === "connected");
+    expect((gateway.connects.at(-1) as { scopes: string[] }).scopes).toEqual(READ);
+    // The saved grant comes to hold write. The form, read from the live connection, still makes
+    // no read-only promise, and the next Connect asks for write.
+    const saved = JSON.parse(storage.data.get(tokenKey(LAN))!) as Record<string, unknown>;
+    storage.data.set(
+      tokenKey(LAN),
+      JSON.stringify({ ...saved, grantedScopes: WRITE, heldScopes: WRITE }),
+    );
+    const html = provide(
+      full,
+      createElement(ConnectForm, {
+        info: full,
+        connection: client.state.connection,
+        draft: { address: LAN, token: null },
+        setDraft: () => {},
+      }),
+    );
+    expect(button(html)).toBe("Connect a gateway");
+    expect(line(html)).toBe(NEW_ASKS_READ_LINE);
+    await client.connect({ url: LAN, token: null });
+    await until(
+      () => gateway.connects.length > 1 && client.state.connection.status === "connected",
+    );
+    expect((gateway.connects.at(-1) as { scopes: string[] }).scopes).toEqual(WRITE);
+    client.stop();
   });
 
   it("puts what read access means, and from a Tailscale address the way to full control, behind the i", () => {
@@ -173,28 +209,6 @@ describe("F-002: the address form at a plain ws:// address", () => {
       "gateway.example",
     ])
       expect(tailscaleHost(host), host).toBe(false);
-  });
-});
-
-describe("F-002: what Connect asks for, as the client decides it", () => {
-  it("is the connection's own scopes at its address in any spelling Connect saves the same", () => {
-    const connection = { gatewayUrl: LAN, requestedScopes: WRITE };
-    for (const typed of [LAN, `${LAN}/`, "WS://OPENCLAW-BOX.LAN:18789", ` ${LAN}`])
-      expect(scopesAskedAt(typed, connection), typed).toEqual(WRITE);
-    expect(
-      scopesAskedAt("ws://box.example:80/", {
-        gatewayUrl: "ws://box.example",
-        requestedScopes: READ,
-      }),
-    ).toEqual(READ);
-  });
-
-  it("is unknown at another address, before the client has chosen, and for an address it refuses", () => {
-    const connection = { gatewayUrl: LAN, requestedScopes: WRITE };
-    for (const typed of ["ws://openclaw-box.lan:18790", "wss://openclaw-box.lan:18789", "", "nope"])
-      expect(scopesAskedAt(typed, connection), typed).toBeNull();
-    expect(scopesAskedAt(LAN, { gatewayUrl: LAN, requestedScopes: [] })).toBeNull();
-    expect(scopesAskedAt(LAN, { gatewayUrl: null, requestedScopes: WRITE })).toBeNull();
   });
 });
 
