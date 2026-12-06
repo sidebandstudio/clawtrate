@@ -27,6 +27,7 @@
 //   saved=1                   a sign-in that ended uncleanly left an account behind
 //   kept=1                    the gateway has no main bot with a shared store
 //   create=failed|slow|checking|partial|account-model   how New bot's Create goes
+//   create=failed-once   the first Create is refused as create=failed is, and the next makes it
 //   create=pending   the gateway refuses the bot: one of the same id is still being removed
 //                    (#1648); Finish removing ends it, and Create then makes the bot
 //   finish=release|release-failed   New bot's Finish answers, or is refused, on releaseFinish()
@@ -1420,6 +1421,8 @@ let signIns = 0;
  */
 /** New bot's `create=pending`: whether Finish removing has ended the earlier bot's removal. */
 let pendingFinished = false;
+/** New bot's `create=failed-once`: whether a Create has been refused yet. */
+let refusedOnce = false;
 
 export function accountCommand(
   command: BridgeCommand,
@@ -2032,8 +2035,10 @@ export function accountCommand(
             check ||
             params.create === "failed" ||
             params.create === "release-failed" ||
-            params.create === "uncertain"
+            params.create === "uncertain" ||
+            (params.create === "failed-once" && !refusedOnce)
           ) {
+            refusedOnce = true;
             put((a) =>
               a.creation
                 ? {
