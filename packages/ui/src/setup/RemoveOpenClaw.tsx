@@ -41,6 +41,8 @@ const REFUSED: Record<Exclude<RemovalRefusal, "busy">, string> = {
   profile: "The gateway's folder isn't the one Clawtrate set up.",
   service: "The gateway's service doesn't run the program Clawtrate set up.",
   unreadable: "Clawtrate couldn't read everything it checks.",
+  lock: "Clawtrate couldn't lock its setup of OpenClaw, so nothing was removed.",
+  replaced: "OpenClaw was set up here again after you confirmed, so nothing was removed.",
 };
 
 const FAILED: Record<RemovalFailure, string> = {
@@ -49,12 +51,14 @@ const FAILED: Record<RemovalFailure, string> = {
   service: "The gateway's service is still there after OpenClaw's uninstall.",
   program: "Clawtrate couldn't remove the program folder.",
   record: "Clawtrate couldn't update its record of the setup.",
+  aside:
+    "Something Clawtrate didn't put there is where it moves the program before deleting it. Clawtrate left it alone.",
 };
 
 const ITEM: Record<RemovalItem, string> = {
   service: "The gateway's service",
   "service-file": "The service's file",
-  profile: "Settings, bots and conversations",
+  profile: "The .openclaw-clawtrate folder",
   program: "The program",
   record: "Clawtrate's record",
   log: "The service's log file",
@@ -126,7 +130,7 @@ export function RemoveOpenClaw({ info, onRemoved }: { info: HostInfo; onRemoved:
       {(asking || removal) && (
         <RemovalSheet
           removal={removal}
-          unfinished={installed?.unfinished === true}
+          installed={installed}
           onCancel={() => setAsking(false)}
           onClosed={(done) => {
             setAsking(false);
@@ -140,12 +144,12 @@ export function RemoveOpenClaw({ info, onRemoved }: { info: HostInfo; onRemoved:
 
 function RemovalSheet({
   removal,
-  unfinished,
+  installed,
   onCancel,
   onClosed,
 }: {
   removal: SetupRemoval | null;
-  unfinished: boolean;
+  installed: InstalledOpenClaw | null;
   onCancel: () => void;
   onClosed: (done: boolean) => void;
 }) {
@@ -171,9 +175,13 @@ function RemovalSheet({
         <p className="b-delete-lead" id="remove-openclaw-lead">
           Bots on this gateway stop working until OpenClaw is set up again.
         </p>
-        {unfinished && (
+        {installed?.unfinished && (
           <Note tone="warn" testId="remove-openclaw-unfinished">
-            <p>An earlier removal stopped part way. Removing again finishes it.</p>
+            <p>
+              An earlier removal stopped part way.
+              {installed.profileLeft &&
+                " The .openclaw-clawtrate folder is still in your home folder."}
+            </p>
           </Note>
         )}
         <h3 className="b-group">Clawtrate removes</h3>
@@ -192,15 +200,19 @@ function RemovalSheet({
           />
           <span>{KEEP}</span>
         </label>
-        <p
-          className="b-hint b-delete-folder"
-          id="remove-openclaw-keep"
-          data-testid="remove-openclaw-keep"
-        >
-          {keepData
-            ? "They stay in the .openclaw-clawtrate folder in your home folder."
-            : "They're deleted and can't be brought back."}
-        </p>
+        {keepData ? (
+          <p
+            className="b-hint b-delete-folder"
+            id="remove-openclaw-keep"
+            data-testid="remove-openclaw-keep"
+          >
+            They stay in the .openclaw-clawtrate folder in your home folder.
+          </p>
+        ) : (
+          <Note tone="danger" testId="remove-openclaw-keep">
+            <p id="remove-openclaw-keep">They&apos;re deleted and can&apos;t be brought back.</p>
+          </Note>
+        )}
       </>
     );
     actions = (
@@ -244,22 +256,31 @@ function RemovalSheet({
       </ol>
     );
   } else if (removal.phase === "refused") {
-    const busyRefusal = removal.refusal === "busy" || removal.refusal === null;
-    title = busyRefusal ? "OpenClaw is being set up" : "Clawtrate won't remove this OpenClaw";
-    body = busyRefusal ? (
-      <p className="b-delete-lead" data-testid="remove-openclaw-refused">
-        Wait until it finishes, then try again. Nothing was removed.
-      </p>
-    ) : (
-      <Note tone="danger" testId="remove-openclaw-refused">
-        <p>
-          Clawtrate can&apos;t prove it set up this OpenClaw, so it won&apos;t remove it. Nothing
-          was removed.
+    const refusal = removal.refusal ?? "busy";
+    const unproved = refusal !== "busy" && refusal !== "lock" && refusal !== "replaced";
+    title =
+      refusal === "busy"
+        ? "OpenClaw is being set up"
+        : unproved
+          ? "Clawtrate won't remove this OpenClaw"
+          : "OpenClaw wasn't removed";
+    body =
+      refusal === "busy" ? (
+        <p className="b-delete-lead" data-testid="remove-openclaw-refused">
+          Wait until it finishes, then try again. Nothing was removed.
         </p>
-        <p>{REFUSED[removal.refusal as Exclude<RemovalRefusal, "busy">]}</p>
-      </Note>
-    );
-    const retry = busyRefusal || removal.refusal === "unreadable";
+      ) : (
+        <Note tone="danger" testId="remove-openclaw-refused">
+          {unproved && (
+            <p>
+              Clawtrate can&apos;t prove it set up this OpenClaw, so it won&apos;t remove it.
+              Nothing was removed.
+            </p>
+          )}
+          <p>{REFUSED[refusal]}</p>
+        </Note>
+      );
+    const retry = refusal === "busy" || refusal === "unreadable" || refusal === "lock";
     actions = (
       <>
         <button
@@ -290,7 +311,7 @@ function RemovalSheet({
       <>
         {failed ? (
           <Note tone="danger">
-            <p>{FAILED[removal.failure ?? "uninstall"]} Try again finishes the removal.</p>
+            <p>{FAILED[removal.failure ?? "uninstall"]}</p>
           </Note>
         ) : (
           <p className="b-delete-lead">What is left on this Mac:</p>

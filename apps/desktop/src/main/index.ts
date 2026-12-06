@@ -120,7 +120,7 @@ import {
   type HostRuntime,
 } from "../host/runtime.ts";
 import { computerHost, PILL_FADE, PILL_STOP, PILL_WINDOW } from "./computer.ts";
-import { SetupController } from "../setup/controller.ts";
+import { messageBoxOptions, SetupController, type Confirmation } from "../setup/controller.ts";
 import { catchT3Return } from "./t3-return.ts";
 import { codeSocket } from "../setup/code-socket.ts";
 import { computerPlace, Installer, installSupported } from "../setup/install.ts";
@@ -550,20 +550,8 @@ function setupInstaller(): (() => Installer) | null {
 }
 
 /** The host's own confirmation (docs/design/setup.md §2): a native dialog, never the page. */
-async function confirmNatively(confirmation: {
-  message: string;
-  detail: string;
-  confirm: string;
-}): Promise<boolean> {
-  const options = {
-    type: "question" as const,
-    message: confirmation.message,
-    detail: confirmation.detail,
-    buttons: [confirmation.confirm, "Cancel"],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  };
+async function confirmNatively(confirmation: Confirmation): Promise<boolean> {
+  const options = messageBoxOptions(confirmation);
   const owner = window && !window.isDestroyed() ? window : null;
   const answer = owner
     ? await dialog.showMessageBox(owner, options)

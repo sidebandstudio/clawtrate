@@ -36,7 +36,13 @@ export function removalFixture(
   };
   return {
     installed: (): InstalledOpenClaw | null =>
-      gone ? null : { version: INSTALL_OPENCLAW_VERSION, unfinished: param === "unfinished" },
+      gone
+        ? null
+        : {
+            version: INSTALL_OPENCLAW_VERSION,
+            unfinished: param === "unfinished",
+            profileLeft: param === "unfinished",
+          },
     /** Answers the removal's commands; false for any other. */
     command(command: BridgeCommand): boolean {
       if (command.type === "setupCloseRemoval") {

@@ -1165,6 +1165,8 @@ export type InstallRecord = {
   port: number | null;
   profileIdentity?: string;
   ownerIdentity?: string;
+  /** From a removal's start: the program folder's identity, which only it may delete (F-514). */
+  programIdentity?: string;
   /** A later attempt can clear only an early leftover. The active attempt can prove its own profile. */
   stage: Stage;
   /** Written by a build whose commands hold the attempt's lock: a record without it is older. */
@@ -1240,6 +1242,8 @@ type OwnedInstall = {
   removing: boolean;
   /** The program folder, or null once a removal took it. */
   dir: Stats | null;
+  /** The program folder's identity as the record has it, or will once the removal starts. */
+  program: string | null;
   /** The profile's folder and, before a removal, its owner file; null once gone. */
   profile: Stats | null;
   owner: Stats | null;
@@ -1356,6 +1360,7 @@ export class Installer {
     stage: Stage;
     port: number | null;
     profile?: ProfileProof;
+    program?: Stats;
   } | null = null;
   /** While a look reads (`recovery`): its commands take no lock, so a look makes no file. */
   private reading = false;
@@ -1365,6 +1370,8 @@ export class Installer {
   private attemptVersion: string | null = null;
   /** While this run holds the attempt's lock whole: how deep (`withLock`). */
   private holding = 0;
+  /** Whether that lock was taken, not passed over where it can't be had: a removal needs it. */
+  private locked = false;
   /** Whether Clawtrate's app data is on this computer's own disk, once asked. */
   private local: Promise<boolean> | null = null;
   /** The id whose staging folder this run created itself: the only staging folder it may remove as its own. */
@@ -1787,15 +1794,17 @@ export class Installer {
     await this.ownKeepersLetGo();
     const lock: HeldLock | string = (await this.onLocalDisk())
       ? await takeLock(this.lockFile, this.lockPlatform)
-      : { release: async () => {} };
+      : "unknown";
     if (lock === "held") return "held";
     this.holding = 1;
+    this.locked = typeof lock !== "string";
     try {
       return await moves();
     } finally {
       this.holding = 0;
-      // A lock that couldn't be taken at all ("unknown") holds nothing: past the check above,
-      // the moves went on as on `main`.
+      this.locked = false;
+      // A lock that couldn't be taken at all ("unknown"), or off this computer's own disk, holds
+      // nothing: past the check above, the moves went on as on `main`.
       if (typeof lock !== "string") {
         // Nothing of the attempt is left: its lock file goes too, while it is held whole, so
         // nothing of the install stays in Clawtrate's app data.
@@ -2196,6 +2205,7 @@ export class Installer {
     stage: Stage,
     port: number | null,
     profile?: ProfileProof,
+    program?: Stats,
   ): InstallRecord {
     const { place, pins } = this.options;
     return {
@@ -2210,6 +2220,7 @@ export class Installer {
       ...(profile
         ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
         : {}),
+      ...(program ? { programIdentity: identity(program) } : {}),
       // Only a run whose commands are kept under keepers says so (`watched`).
       ...(this.options.watched !== false && !this.unwatched ? { lock: 1 as const } : {}),
     };
@@ -2221,23 +2232,27 @@ export class Installer {
     stage: Stage,
     port: number | null,
     profile?: ProfileProof,
+    program?: Stats,
   ): Promise<void> {
     const next = this.scratch(id, stage);
-    const made = await this.writeNew(next, JSON.stringify(this.record(id, stage, port, profile)));
+    const made = await this.writeNew(
+      next,
+      JSON.stringify(this.record(id, stage, port, profile, program)),
+    );
     try {
       await rename(next, this.options.place.recordFile);
     } catch (error) {
       await unlinkIfSame(next, made);
       throw error;
     }
-    this.stageAt = { id, stage, port, ...(profile ? { profile } : {}) };
+    this.stageAt = { id, stage, port, ...(profile ? { profile } : {}), ...(program ? { program } : {}) };
   }
 
   /** The record written again as it stands, its flags brought up to date; a failure leaves it. */
   private rewriteStage(): Promise<void> {
     const at = this.stageAt;
     if (!at) return Promise.resolve();
-    this.rewriting = this.writeStage(at.id, at.stage, at.port, at.profile).catch(() =>
+    this.rewriting = this.writeStage(at.id, at.stage, at.port, at.profile, at.program).catch(() =>
       this.log("the record couldn't be written again"),
     );
     return this.rewriting;
@@ -2976,16 +2991,29 @@ export class Installer {
       port: own.port,
       removing: own.stage === "removing",
       profileIdentity: own.profileIdentity,
+      programIdentity: typeof own.programIdentity === "string" ? own.programIdentity : null,
     };
   }
 
   /**
    * The OpenClaw this install finished here, by Clawtrate's record alone (F-514), or null: what
-   * Settings offers to remove. Reads one file. `remove` proves the rest before it changes anything.
+   * Settings offers to remove. Reads the record and, after a removal that stopped, whether the
+   * profile's folder is there. `remove` proves the rest before it changes anything.
    */
   async installed(): Promise<InstalledOpenClaw | null> {
-    const own = this.finished(await readOwn(this.options.place.recordFile));
-    return own && { version: own.version, unfinished: own.removing };
+    const { place } = this.options;
+    const own = this.finished(await readOwn(place.recordFile));
+    if (!own) return null;
+    return {
+      version: own.version,
+      unfinished: own.removing,
+      profileLeft: own.removing && (await presence(place.stateDir)) === "there",
+    };
+  }
+
+  /** The id of the install `installed` names: the one a removal is confirmed for. */
+  async installedId(): Promise<string | null> {
+    return this.finished(await readOwn(this.options.place.recordFile))?.id ?? null;
   }
 
   /**
@@ -2993,14 +3021,16 @@ export class Installer {
    * asking the service manager only: its record says `installed`; the program folder's record and
    * the profile's owner file carry the record's id; and the profile's service file runs this
    * install's program on the recorded port. After a removal that stopped part way (`removing`),
-   * each item may be gone: the profile is proved by the identity the record wrote before anything
-   * went, and the program folder may be gone only once the service is.
+   * each item may be gone: the profile and the program folder are proved by the identities the
+   * record wrote before anything went, and the program folder may be gone only once the service
+   * is. Another install than `id`, the one the person confirmed, is `replaced`.
    */
-  private async owned(): Promise<OwnedInstall | RemovalRefusal> {
+  private async owned(id: string): Promise<OwnedInstall | RemovalRefusal> {
     const { place } = this.options;
     const record = await readOwn(place.recordFile);
     const own = this.finished(record);
     if (!own) return (await presence(place.recordFile)) === "unreadable" ? "unreadable" : "record";
+    if (own.id !== id) return "replaced";
     const { removing } = own;
     const folder = (path: string) =>
       lstat(path).then(
@@ -3018,7 +3048,8 @@ export class Installer {
         Object.keys(marker).sort().join(",") !== "id,profile,version" ||
         marker.id !== own.id ||
         marker.version !== own.version ||
-        marker.profile !== INSTALL_PROFILE
+        marker.profile !== INSTALL_PROFILE ||
+        (removing && identity(dir) !== own.programIdentity)
       )
         return "program";
     }
@@ -3049,6 +3080,7 @@ export class Installer {
       port: own.port,
       removing,
       dir,
+      program: removing ? own.programIdentity : identity(dir!),
       profile,
       owner,
       service: written === "ours",
@@ -3061,13 +3093,17 @@ export class Installer {
   }
 
   /**
-   * Removes the OpenClaw this install finished (§11, F-514), holding the attempt's lock: proves it
-   * is still Clawtrate's own, records that a removal began, runs OpenClaw's uninstall for the
-   * profile (its one logs-folder failure retried once), removes the program folder, then
-   * Clawtrate's record. A removal that stopped part way is finished by the next. Resolves what is
-   * left, item by item.
+   * Removes the OpenClaw install `id` (§11, F-514), the one the person confirmed, holding the
+   * attempt's lock, or nothing when the lock can't be taken: proves it is still Clawtrate's own,
+   * records that a removal began, runs OpenClaw's uninstall for the profile (its one logs-folder
+   * failure retried once), removes the program folder, then Clawtrate's record. A removal that
+   * stopped part way is taken up by the next. Resolves what is left, item by item.
    */
-  async remove(keepData: boolean, progress: (step: number) => void): Promise<RemovalOutcome> {
+  async remove(
+    id: string,
+    keepData: boolean,
+    progress: (step: number) => void,
+  ): Promise<RemovalOutcome> {
     const { place, pins } = this.options;
     await assertMayInstall(place, pins, {
       personsApp: this.options.personsApp,
@@ -3075,9 +3111,9 @@ export class Installer {
       env: this.options.env ?? process.env,
     });
     // Proved first without the lock, whose taking makes its file: a refusal changes nothing.
-    const owned = await this.owned();
+    const owned = await this.owned(id);
     if (typeof owned === "string") return this.refusedRemoval(owned);
-    const outcome = await this.withLock(() => this.removeHeld(keepData, progress));
+    const outcome = await this.withLock(() => this.removeHeld(id, keepData, progress));
     return outcome === "held" ? this.refusedRemoval("busy") : outcome;
   }
 
@@ -3087,22 +3123,30 @@ export class Installer {
   }
 
   private async removeHeld(
+    id: string,
     keepData: boolean,
     progress: (step: number) => void,
   ): Promise<RemovalOutcome> {
     const { place } = this.options;
+    if (!this.locked) return this.refusedRemoval("lock");
     // Proved again under the lock: nothing may have changed since.
-    const owned = await this.owned();
+    const owned = await this.owned(id);
     if (typeof owned === "string") return this.refusedRemoval(owned);
-    const { id, port } = owned;
+    const { port } = owned;
     // Written again under the version its records name, not this build's pin.
     this.attemptVersion = owned.version;
     let failure: RemovalFailure | null = null;
     let trashed = false;
     if (!owned.removing) {
       try {
-        // Before anything goes: the next removal proves the profile by this identity.
-        await this.writeStage(id, "removing", port, { dir: owned.profile!, owner: owned.owner! });
+        // Before anything goes: the next removal proves the profile and the program by these.
+        await this.writeStage(
+          id,
+          "removing",
+          port,
+          { dir: owned.profile!, owner: owned.owner! },
+          owned.dir!,
+        );
       } catch {
         failure = "record";
       }
@@ -3156,7 +3200,7 @@ export class Installer {
     }
     if (!failure) {
       progress(2);
-      if (!(await this.removeProgram(id, owned.dir))) failure = "program";
+      failure = await this.removeProgram(id, owned.dir, owned.program);
     }
     if (!failure) {
       progress(3);
@@ -3178,27 +3222,38 @@ export class Installer {
     };
   }
 
-  /** The program folder, set aside by name and proved by identity, then deleted. */
-  private async removeProgram(id: string, dir: Stats | null): Promise<boolean> {
+  /**
+   * The program folder, set aside by name, then deleted only while it is the folder the record
+   * names by identity. Anything else at the set-aside place is left alone (`aside`).
+   */
+  private async removeProgram(
+    id: string,
+    dir: Stats | null,
+    program: string | null,
+  ): Promise<RemovalFailure | null> {
     const { place } = this.options;
     const aside = this.programAside(id);
+    const held = await lstat(aside).catch((error: unknown) =>
+      errorCode(error) === "ENOENT" ? null : undefined,
+    );
+    if (held !== null && (!held?.isDirectory() || identity(held) !== program)) return "aside";
     if (dir) {
-      // What an earlier removal set aside and didn't finish deleting goes first.
-      await rm(aside, { recursive: true, force: true }).catch(() => {});
       try {
         await rename(place.programDir, aside);
       } catch {
-        return false;
+        return "program";
       }
       const moved = await lstat(aside).catch(() => null);
       if (!moved || !same(moved, dir)) {
         // Not the folder that was proved: put back, nothing of it deleted.
         await rename(aside, place.programDir).catch(() => {});
-        return false;
+        return "program";
       }
     }
     await rm(aside, { recursive: true, force: true }).catch(() => {});
-    return (await presence(place.programDir)) === "absent" && (await presence(aside)) === "absent";
+    return (await presence(place.programDir)) === "absent" && (await presence(aside)) === "absent"
+      ? null
+      : "program";
   }
 
   /**

@@ -341,9 +341,10 @@ export type SetupInstall = {
 
 /**
  * The OpenClaw Clawtrate set up on this computer, by its records (F-514): what Settings offers
- * to remove. `unfinished`: an earlier removal of it stopped part way.
+ * to remove. `unfinished`: an earlier removal of it stopped part way. `profileLeft`: after that
+ * removal, the profile's folder is still there, the one the record names by its identity.
  */
-export type InstalledOpenClaw = { version: string; unfinished: boolean };
+export type InstalledOpenClaw = { version: string; unfinished: boolean; profileLeft: boolean };
 
 /** One thing a removal deals with, in the order the report lists them. */
 export type RemovalItem =
@@ -366,17 +367,27 @@ export type RemovalItemState = "removed" | "kept" | "left" | "trash";
 
 /**
  * Why a removal refused before it changed anything: Clawtrate's record, the program folder, the
- * profile's folder or its service doesn't prove the same install; something couldn't be read; or
- * setting OpenClaw up or another removal is under way.
+ * profile's folder or its service doesn't prove the same install; something couldn't be read;
+ * setting OpenClaw up or another removal is under way; the install's lock couldn't be taken
+ * (`lock`); or the install is another one than the person confirmed (`replaced`).
  */
-export type RemovalRefusal = "record" | "program" | "profile" | "service" | "unreadable" | "busy";
+export type RemovalRefusal =
+  | "record"
+  | "program"
+  | "profile"
+  | "service"
+  | "unreadable"
+  | "busy"
+  | "lock"
+  | "replaced";
 
 /**
  * Why a removal stopped part way: OpenClaw's uninstall failed; it failed twice on its own log
- * folder (`logs`); the service was still there after it; or the program folder or Clawtrate's
- * record couldn't be removed.
+ * folder (`logs`); the service was still there after it; the program folder or Clawtrate's
+ * record couldn't be removed; or a folder that isn't the program is where the program is set
+ * aside (`aside`), and is left alone.
  */
-export type RemovalFailure = "uninstall" | "logs" | "service" | "program" | "record";
+export type RemovalFailure = "uninstall" | "logs" | "service" | "program" | "record" | "aside";
 
 /** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
 export type SetupRemoval = {

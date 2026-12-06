@@ -114,7 +114,22 @@ type PendingStart = {
 };
 
 /** What the host's own dialog shows: its words, nothing the page wrote. */
-export type Confirmation = { message: string; detail: string; confirm: string };
+/** `destructive`: the dialog's default button is Cancel, so Return removes nothing. */
+export type Confirmation = { message: string; detail: string; confirm: string; destructive?: true };
+
+/** The host's dialog for a confirmation, as Electron's `dialog.showMessageBox` takes it. */
+export function messageBoxOptions(confirmation: Confirmation) {
+  const cancel = 1;
+  return {
+    type: "question" as const,
+    message: confirmation.message,
+    detail: confirmation.detail,
+    buttons: [confirmation.confirm, "Cancel"],
+    defaultId: confirmation.destructive ? cancel : 0,
+    cancelId: cancel,
+    noLink: true,
+  };
+}
 
 export type SetupControllerOptions = {
   client: ClawtrateClient;
@@ -188,6 +203,7 @@ export function removalConfirmation(keepData: boolean): Confirmation {
       ? "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup. The gateway's settings, bots and conversations stay in the .openclaw-clawtrate folder in your home folder."
       : "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup, and deletes the gateway's settings, bots and conversations. They can't be brought back.",
     confirm: "Remove OpenClaw",
+    destructive: true,
   };
 }
 
@@ -1025,8 +1041,9 @@ export class SetupController implements SetupHost {
 
   /**
    * Removes the OpenClaw Clawtrate set up here once the host's dialog says yes (F-514), with each
-   * step in `removal`. Refused while OpenClaw is being set up. Once it is removed, the
-   * gateway it ran is forgotten when it is the one selected.
+   * step in `removal`: the install whose id the record named as the dialog was asked, and no
+   * other. Refused while OpenClaw is being set up. Once it is removed, the gateway it ran is
+   * forgotten when it is the one selected.
    */
   async remove(keepData: boolean): Promise<void> {
     const make = this.options.installer;
@@ -1047,6 +1064,13 @@ export class SetupController implements SetupHost {
       return;
     }
     this.busy = true;
+    const installer = make();
+    const id = await installer.installedId().catch(() => null);
+    if (id === null) {
+      this.busy = false;
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "record" } });
+      return;
+    }
     const yes = await confirm(removalConfirmation(keepData)).catch(() => false);
     if (!yes || this.closed) {
       // Nothing was removed: the page's sheet still asks.
@@ -1054,8 +1078,8 @@ export class SetupController implements SetupHost {
       return;
     }
     this.publish({ ...this.state, removal: base });
-    const operation = make()
-      .remove(keepData, (step) => this.publish({ ...this.state, removal: { ...base, step } }))
+    const operation = installer
+      .remove(id, keepData, (step) => this.publish({ ...this.state, removal: { ...base, step } }))
       .catch((error: unknown): RemovalOutcome => {
         const refused = error instanceof Error && error.name === "InstallRefusedError";
         this.log(refused ? (error as Error).message : "removing OpenClaw stopped");
