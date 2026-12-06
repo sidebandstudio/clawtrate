@@ -15,7 +15,9 @@
     - button "Back to Gateway"
     - heading "T3 Code" [level=3]
     - region "T3 Code":
-      - text: T3 Code code.example.net Connected Signed in yesterday.
+      - text: T3 Code
+      - button "About T3 Code"
+      - text: code.example.net Connected Signed in yesterday.
       - button "Disconnect"
   - status
 - navigation "Bots":
