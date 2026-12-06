@@ -383,6 +383,7 @@ export function BotProfile({
           onPreview={onPreview}
         >
           <ScreenFrame
+            rail={rail}
             pane={left > 0 ? "detail" : undefined}
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="bot-profile"
@@ -723,6 +724,7 @@ export function ProfileUsage({
   now,
   onBack,
   left,
+  rail,
   onPreview,
 }: {
   bot: Bot;
@@ -730,6 +732,7 @@ export function ProfileUsage({
   now: number;
   onBack: () => void;
   left: number;
+  rail: boolean;
   onPreview: (reveal: BackReveal | null) => void;
 }) {
   const runtime = useRuntime();
@@ -738,6 +741,7 @@ export function ProfileUsage({
   return (
     <SwipeBack page="profile-usage" left={left} onBack={onBack} onPreview={onPreview}>
       <ScreenFrame
+        rail={rail}
         style={{ backgroundColor: c.bg, flex: 1 }}
         pane={left > 0 ? "detail" : undefined}
       >

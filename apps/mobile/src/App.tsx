@@ -828,6 +828,7 @@ function Screens({
       ? { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.c.border }
       : {}),
   };
+  const profileUsesRail = verticalBar && listBarActive && list !== null;
   return (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
       {[
@@ -877,7 +878,7 @@ function Screens({
               state={state}
               stamp={profile}
               left={chatLeft}
-              rail={verticalBar && listBarActive && list !== null}
+              rail={profileUsesRail}
               reader={readProfile}
               visible={profileVisible && !settingsOpen && !newBotOpen}
               preview={
@@ -915,6 +916,7 @@ function Screens({
               state={state}
               now={now}
               left={chatLeft}
+              rail={profileUsesRail}
               onBack={() => setRoute(back(shown))}
               onPreview={showPreview(profileKey)}
             />
