@@ -171,7 +171,10 @@ export function askGoing(ask: SetupAsk): SetupAsk | null {
     return null;
   }
   const id = offer.id ?? randomId();
-  if (!offer.id) write(scope, offers.map((each) => (each === offer ? { ...each, id } : each)));
+  write(
+    scope,
+    offers.map((each) => (each === offer ? { ...each, id } : each)),
+  );
   asking.set(askingKey(scope, ask.botId), "sending");
   changed();
   return { ...ask, id };

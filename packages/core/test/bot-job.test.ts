@@ -19,14 +19,7 @@ import { createBridgeSession } from "../src/bridge.ts";
 import { GUIDES_SECTION, withSection } from "../src/guides.ts";
 import { AccountsGateway, accountsClient } from "./accounts-fake.ts";
 import { GatewayError, sleep, until } from "./fake-gateway.ts";
-import {
-  agentEvent,
-  KEY,
-  openTask,
-  questionRecord,
-  sentTexts,
-  stampOn,
-} from "./client-harness.ts";
+import { agentEvent, KEY, openTask, questionRecord, sentTexts, stampOn } from "./client-harness.ts";
 
 const input = {
   name: "Viral",
@@ -245,7 +238,9 @@ describe("F-627: the ask of an offer a job set in Settings makes, under its own 
     return { ...opened, viewer, ask, setup };
   }
   const keys = (gateway: Awaited<ReturnType<typeof asking>>["gateway"]) =>
-    gateway.calls("chat.send").map((params) => (params as { idempotencyKey: string }).idempotencyKey);
+    gateway
+      .calls("chat.send")
+      .map((params) => (params as { idempotencyKey: string }).idempotencyKey);
 
   it("F-627: held behind a question, it answers once the gateway took it, and a press meanwhile or after is the same message", async () => {
     const { client, gateway, viewer, ask, setup } = await asking();
