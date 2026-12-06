@@ -154,7 +154,9 @@ function Limits() {
               aria-label={limitsNone(limits.updatedAt)}
               data-testid="limits-none"
             >
-              <span className="c-limit-which settings-card-title">No limits reported</span>
+              <span className="c-limit-which settings-card-title c-limit-none">
+                No limits reported
+              </span>
               {limits.updatedAt !== null && (
                 <span className="c-limit-figures">{asOf(limits.updatedAt)}</span>
               )}

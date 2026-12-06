@@ -4,9 +4,10 @@
 // cadence in the list across bots; Settings shows every bot's blocks as a
 // section of its own.
 //
-// The dialog is mounted only while the connection holds admin, whatever
-// opened it: below admin there is nothing that changes anything, and admin
-// is asked for only by the access bar's button. Its draft (draft.ts) lives in
+// The dialog that changes check-ins is mounted only while the connection holds
+// admin, whatever opened it; below admin a row opens the same words with no
+// control that writes (`CheckInsView`), and admin is asked for only by the
+// access bar's button. Its draft (draft.ts) lives in
 // the section, not the dialog, so admin that drops and returns finds it again,
 // for the same gateway, by its identity, and bot only. A save's outcome is
 // shown only in the dialog whose draft made it (`checkIns.save.id`).
@@ -50,6 +51,11 @@ import {
 } from "./words.ts";
 import "./check-ins.css";
 
+/** The gateway's scheduler off: said once on the page, and first in every bot's dialog. */
+const SCHEDULER_OFF = "The gateway's scheduler is off, so scheduled check-ins don't run.";
+/** Kept as routines, where each row opens a bot's routines. */
+const CHOOSE_A_BOT = "Choose a bot to open its routines.";
+
 const CHOICES: Array<[Choice, string]> = [
   ["off", "Off"],
   ["daily", "Daily"],
@@ -91,6 +97,19 @@ export function useCheckInsSection({
   useEffect(() => {
     if (active && connected) void bridge.send({ type: "refreshCheckIns" }).catch(() => {});
   }, [bridge, active, connected, roster]);
+  // The window comes back to the front: read again, quietly; the rows change only if the answer does.
+  useEffect(() => {
+    if (!active || !connected) return;
+    const back = () => {
+      if (document.visibilityState === "visible")
+        void bridge.send({ type: "refreshCheckIns" }).catch(() => {});
+    };
+    window.addEventListener("focus", back);
+    return () => window.removeEventListener("focus", back);
+  }, [bridge, active, connected]);
+  // The bot whose check-ins are shown to a connection that can only read them.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const viewingBot = bots.find((bot) => bot.id === viewing);
 
   const jobOf = (botId: string) => checkIns?.jobs.find((job) => job.botId === botId);
   const editingBot = bots.find((bot) => bot.id === draft?.botId);
@@ -105,6 +124,12 @@ export function useCheckInsSection({
   const edit = (bot: Bot) => {
     const next = checkIns && openDraft(checkIns, bot.id);
     if (next) setDraft(next);
+  };
+  // A bot's dialog opens on what is shown and reads that bot again, so its next attempt is now's.
+  const openBot = (bot: Bot) => {
+    void bridge.send({ type: "refreshCheckIns", botId: bot.id }).catch(() => {});
+    if (admin) edit(bot);
+    else setViewing(bot.id);
   };
 
   let body: ReactNode;
@@ -144,60 +169,71 @@ export function useCheckInsSection({
             </p>
           </Note>
         )}
-        {asRoutines && <p className="ci-intro">{AS_ROUTINES}</p>}
+        {asRoutines && (
+          <p className="ci-intro" data-testid="check-ins-routines">
+            {openRoutines ? `${AS_ROUTINES} ${CHOOSE_A_BOT}` : AS_ROUTINES}
+          </p>
+        )}
         {/* One card, a row a bot: its creature, its name whole, how often it checks in, and a
-            chevron where the row opens its schedule (or, kept as routines, its routines). */}
-        <ul className="settings-card ci-list" data-testid="check-ins">
-          <Deferred
-            render={() =>
-              bots.map((bot) => {
-                if (!checkIns.readBotIds?.includes(bot.id)) return null;
-                const state = asRoutines
-                  ? null
-                  : stateWords(jobOf(bot.id), checkIns.scheduler === false);
-                const open = asRoutines
-                  ? openRoutines && (() => openRoutines(bot.id))
-                  : admin && checkIns.stamp?.gatewayId != null
-                    ? () => edit(bot)
-                    : null;
-                const inner = (
-                  <>
-                    <Avatar bot={bot} className="ci-avatar" />
-                    <span className="ci-name" id={`ci-${bot.id}`}>
-                      {bot.name}
-                    </span>
-                    {state && (
-                      <span className="ci-state" id={`ci-state-${bot.id}`}>
-                        {state}
+            chevron: the row opens its schedule (or, kept as routines, its routines). Inside a
+            bot's routines, kept as routines, the sentence stands alone. */}
+        {!(asRoutines && !openRoutines) && (
+          <ul className="settings-card ci-list" data-testid="check-ins">
+            <Deferred
+              render={() =>
+                bots.map((bot) => {
+                  if (!checkIns.readBotIds?.includes(bot.id)) return null;
+                  const state = asRoutines
+                    ? null
+                    : stateWords(jobOf(bot.id), checkIns.scheduler === false);
+                  const open = asRoutines
+                    ? openRoutines && (() => openRoutines(bot.id))
+                    : checkIns.stamp?.gatewayId != null
+                      ? () => openBot(bot)
+                      : null;
+                  const inner = (
+                    <>
+                      <Avatar bot={bot} className="ci-avatar" />
+                      <span className="ci-name" id={`ci-${bot.id}`}>
+                        {bot.name}
                       </span>
-                    )}
-                    {open && <ChevronIcon className="ci-chevron" />}
-                  </>
-                );
-                return (
-                  <li key={bot.id} data-testid="check-in" data-bot={bot.id}>
-                    {open ? (
-                      <button
-                        type="button"
-                        className="ci-row"
-                        aria-label={
-                          asRoutines ? `${bot.name}'s routines` : `Change ${bot.name}'s check-ins`
-                        }
-                        aria-describedby={state ? `ci-state-${bot.id}` : undefined}
-                        data-testid={asRoutines ? "check-in-routines" : undefined}
-                        onClick={open}
-                      >
-                        {inner}
-                      </button>
-                    ) : (
-                      <div className="ci-row">{inner}</div>
-                    )}
-                  </li>
-                );
-              })
-            }
-          />
-        </ul>
+                      {state && (
+                        <span className="ci-state" id={`ci-state-${bot.id}`}>
+                          {state}
+                        </span>
+                      )}
+                      {open && <ChevronIcon className="ci-chevron" />}
+                    </>
+                  );
+                  return (
+                    <li key={bot.id} data-testid="check-in" data-bot={bot.id}>
+                      {open ? (
+                        <button
+                          type="button"
+                          className="ci-row"
+                          aria-label={
+                            asRoutines
+                              ? `${bot.name}'s routines`
+                              : admin
+                                ? `Change ${bot.name}'s check-ins`
+                                : `${bot.name}'s check-ins`
+                          }
+                          aria-describedby={state ? `ci-state-${bot.id}` : undefined}
+                          data-testid={asRoutines ? "check-in-routines" : undefined}
+                          onClick={open}
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div className="ci-row">{inner}</div>
+                      )}
+                    </li>
+                  );
+                })
+              }
+            />
+          </ul>
+        )}
       </>
     );
   }
@@ -223,6 +259,9 @@ export function useCheckInsSection({
             announce={announce}
             onClose={() => setDraft(null)}
           />
+        )}
+        {!admin && checkIns && viewingBot && !asRoutines && connected && (
+          <CheckInsView bot={viewingBot} checkIns={checkIns} onClose={() => setViewing(null)} />
         )}
       </>
     ),
@@ -370,17 +409,20 @@ function CheckInsDialog({
   const typed = kind === "own";
   const checkedHere = save?.status === "unknown" && draft.rebased === save.id;
   const title = `${bot.name}'s check-ins`;
-  // What the list's row leaves out: why this bot doesn't check in, or when it next does. A bot
-  // switched off is said by the Off choice and its note already.
+  // What the list's row leaves out: the scheduler off, which every dialog says first; else why
+  // this bot doesn't check in, or when it next does. A bot switched off is said by the Off choice
+  // and its note already.
   const job = checkIns.jobs.find((each) => each.botId === bot.id);
   const now =
-    job && !job.enabled
-      ? null
-      : stateWords(job, false) === "Off"
-        ? sentence(bot.name, job, checkIns.settings, checkIns.defaults)
-        : job?.enabled && checkIns.scheduler !== false && job.nextRunAtMs !== null
-          ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
-          : null;
+    checkIns.scheduler === false
+      ? SCHEDULER_OFF
+      : job && !job.enabled
+        ? null
+        : stateWords(job, false) === "Off"
+          ? sentence(bot.name, job, checkIns.settings, checkIns.defaults)
+          : job?.enabled && job.nextRunAtMs !== null
+            ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+            : null;
 
   return (
     <Dialog kind="create" labelledBy="ci-title" onClose={close} testId="check-ins-dialog">
@@ -577,6 +619,64 @@ function CheckInsDialog({
               onClick={submit}
             >
               {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </footer>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * A bot's check-ins to a connection that can only read them: what the admin dialog says, with no
+ * control that writes, and one button to close it.
+ */
+function CheckInsView({
+  bot,
+  checkIns,
+  onClose,
+}: {
+  bot: Bot;
+  checkIns: CheckInsState;
+  onClose: () => void;
+}) {
+  const job = checkIns.jobs.find((each) => each.botId === bot.id);
+  const top =
+    checkIns.scheduler === false
+      ? SCHEDULER_OFF
+      : job?.enabled && job.nextRunAtMs !== null
+        ? `Next scheduled attempt ${clock(job.nextRunAtMs)}`
+        : null;
+  return (
+    <Dialog kind="create" labelledBy="ci-title" onClose={onClose} testId="check-ins-view">
+      <div className="b-sheet">
+        <header className="b-head">
+          <h2 id="ci-title" tabIndex={-1} data-b-focus="">
+            {bot.name}&apos;s check-ins
+          </h2>
+          <button
+            type="button"
+            className="icon-button b-close"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </header>
+        <div className="b-body ci-body">
+          {top && (
+            <p className="ci-hint" data-testid="check-in-top">
+              {top}
+            </p>
+          )}
+          <p className="ci-view-text" data-testid="check-in-text">
+            {sentence(bot.name, job, checkIns.settings, checkIns.defaults)}
+          </p>
+        </div>
+        <footer className="b-foot">
+          <div className="b-actions">
+            <button type="button" className="button" onClick={onClose}>
+              Close
             </button>
           </div>
         </footer>

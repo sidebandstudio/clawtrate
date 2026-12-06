@@ -462,6 +462,10 @@ test("F-237: usage by bot and source agrees with the gateway for the selected pe
   await expect(settings.getByTestId("limits-none")).toHaveAccessibleName(
     /^No limits reported, as of /,
   );
+  // And the time is drawn in the row, not only said.
+  await expect(settings.getByTestId("limits-none").locator(".c-limit-figures")).toHaveText(
+    /^as of /,
+  );
   await shot(page, "settings-usage");
   await page.keyboard.press("Escape");
 });

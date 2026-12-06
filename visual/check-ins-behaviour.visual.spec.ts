@@ -766,10 +766,18 @@ test("F-201: below admin, one bot's check-ins in Routines are read-only, with no
     label: "Marlow",
   });
   const section = routinesView(page).getByTestId("routines-check-ins");
-  await expect(
-    section.getByTestId("check-in").filter({ hasText: "Marlow" }).locator(".ci-state"),
-  ).toHaveText("Daily");
+  const row = section.getByTestId("check-in").filter({ hasText: "Marlow" });
+  await expect(row.locator(".ci-state")).toHaveText("Daily");
   await expect(section.getByRole("button", { name: "Change Marlow's check-ins" })).toHaveCount(0);
+  // The row opens the same words, with nothing that writes and one button to close them.
+  await expect(row.locator(".ci-chevron")).toHaveCount(1);
+  await section.getByRole("button", { name: "Marlow's check-ins" }).click();
+  const view = page.getByRole("dialog", { name: "Marlow's check-ins" });
+  await expect(view.getByTestId("check-in-text")).toContainText("Once a day, Marlow");
+  await expect(view.locator("input, textarea, select, [role='radio']")).toHaveCount(0);
+  await expect(view.getByRole("button", { name: /^(Save|Cancel)$/ })).toHaveCount(0);
+  await view.locator(".b-foot").getByRole("button", { name: "Close" }).click();
+  await expect(view).toHaveCount(0);
 });
 
 test("F-201: on an OpenClaw that keeps check-ins as routines, Check-ins say so, change nothing, and lead to the bot's routines", async ({
@@ -902,4 +910,41 @@ test("F-201: with the gateway's scheduler off, it is said once and every bot rea
   const states = page.locator(".ci-state");
   await expect(states.first()).toBeVisible();
   for (const each of await states.allTextContents()) expect(each).toBe("Off");
+});
+
+test("F-201: opening a bot's check-ins reads that bot again", async ({ page }) => {
+  await openFixture(page, ADMIN, "light");
+  await checkIns(page);
+  const reads = async () =>
+    (await sent(page)).filter(
+      (each) => each.type === "refreshCheckIns" && (each as { botId?: string }).botId === "marlow",
+    ).length;
+  expect(await reads()).toBe(0);
+  await page.getByRole("button", { name: "Change Marlow's check-ins" }).click();
+  await expect.poll(reads).toBe(1);
+});
+
+test("F-201: with the scheduler off, every bot's dialog says so first", async ({ page }) => {
+  await openFixture(page, `${ADMIN}&scheduler=off`, "light");
+  await checkIns(page);
+  await page.getByRole("button", { name: "Change Marlow's check-ins" }).click();
+  await expect(dialog(page, "Marlow").getByTestId("check-in-text")).toHaveText(
+    "The gateway's scheduler is off, so scheduled check-ins don't run.",
+  );
+});
+
+test("F-201: kept as routines, Check-ins says to choose a bot; inside a bot's routines the sentence stands alone", async ({
+  page,
+}) => {
+  await openFixture(page, `${ADMIN}&routines=on&checkins=routines`, "light");
+  await checkIns(page);
+  await expect(page.getByTestId("check-ins-routines")).toHaveText(
+    "This OpenClaw keeps check-ins as routines. Choose a bot to open its routines.",
+  );
+  await block(page, "marlow").getByRole("button", { name: "Marlow's routines" }).click();
+  const section = routinesView(page).getByTestId("routines-check-ins");
+  await expect(section.getByTestId("check-ins-routines")).toHaveText(
+    "This OpenClaw keeps check-ins as routines.",
+  );
+  await expect(section.getByTestId("check-ins")).toHaveCount(0);
 });

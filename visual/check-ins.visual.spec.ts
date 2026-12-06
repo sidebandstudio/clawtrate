@@ -28,6 +28,16 @@ const save = async (page: Page) => {
 const SCENES: Scene[] = [
   { name: "checkins-list", query: ADMIN, ready: checkIns },
   { name: "checkins-read", query: `scene=main&${OTTO_DISK}&access=read`, ready: checkIns },
+  // Below admin, a bot's row opens what is known, with no control that writes.
+  {
+    name: "checkins-read-view",
+    query: `scene=main&${OTTO_DISK}&access=read&checkins=daily`,
+    ready: async (page) => {
+      await checkIns(page);
+      await page.getByRole("button", { name: "Marlow's check-ins" }).click();
+      await expect(page.getByTestId("check-ins-view")).toBeVisible();
+    },
+  },
   { name: "checkins-scheduler-off", query: `${ADMIN}&scheduler=off`, ready: checkIns },
   { name: "checkins-mixed", query: `${ADMIN}&checkins=every`, ready: checkIns },
   { name: "checkins-routines", query: `${ADMIN}&checkins=routines`, ready: checkIns },
