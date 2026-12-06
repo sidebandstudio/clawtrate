@@ -200,6 +200,32 @@ describe("#1632: emphasis nested past the bound", () => {
     }
   });
 
+  it("a flat table keeps its Preview: the parser reads each cell on its own", () => {
+    const rows = Array.from({ length: 35 }, (_, n) => `| Check ${n + 1} | **Passed** |`).join("\n");
+    const checklist = `| Check <!-- status --> | Result |\n| --- | --- |\n${rows}`;
+    expect(parsedDepth(checklist)).toBe(1);
+    expect(phaseOf(checklist).sourceOnly).toBe(false);
+    // Whatever a cell leaves open, the next cell and row never see.
+    for (const opener of ["`", '<b title="x', '<a title="a\\|b">', "](x"]) {
+      const flat = `| a | b |\n| - | - |\n| ${opener} | y |\n${rows}`;
+      expect(parsedDepth(flat)).toBe(1);
+      expect(phaseOf(flat).sourceOnly).toBe(false);
+    }
+    // A cell's `|` ends code, and where the parser reads no table, no `|` ends anything.
+    const deep = "/*a".repeat(40) + "a*/".repeat(40);
+    const lines = "| *a\n".repeat(40) + "| a* |\n".repeat(40);
+    for (const text of [
+      `| a | b | c |\n| - | - | - |\n| \` | ${deep} | \` |`,
+      `- item\n  | a | b | c |\n  | - | - | - |\n  | \` | ${deep} | \` |`,
+      `> quote\n| a | b |\n| - | - |\n${lines}`,
+      `[^1]: A note.\n| a | b |\n| - | - |\n${lines}`,
+      `<!--\n| a | b |\n| - | - |\n| --> |\n${lines}`,
+    ]) {
+      expect(parsedDepth(text)).toBe(40);
+      expect(nestingOf(text)).toBe(MAX_MARKDOWN_NESTING + 1);
+    }
+  });
+
   it("a code span the parser may end elsewhere hides no emphasis", () => {
     const deep = "/*a".repeat(40) + "a*/".repeat(40);
     for (const text of [

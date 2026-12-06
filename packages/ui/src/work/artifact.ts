@@ -446,14 +446,41 @@ const ANGLE = new RegExp(
   String.raw`<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20\x7f<>|]*|${TAG})>`,
   "y",
 );
+// A table's delimiter row, read only where it starts with `|` right after its header's prefix.
+const DELIMITER_ROW = /\|(?:[ \t]*:?-+:?[ \t]*\|)*[ \t]*:?-+:?[ \t]*\|?[ \t]*(?=[\r\n]|$)/y;
+// CommonMark's first five kinds of HTML block, as a line that opens one and doesn't close it, and
+// what closes it on a later line. A blank line doesn't, so the parser can read a table's lines as
+// HTML and those after its end as text.
+const HTML_BLOCKS = (
+  [
+    [String.raw`<(?:script|pre|style|textarea)(?:[\s>]|$)`, "</(?:script|pre|style|textarea)>"],
+    ["<!--", "-->"],
+    [String.raw`<\?`, String.raw`\?>`],
+    ["<![A-Za-z]", ">"],
+    [String.raw`<!\[CDATA\[`, "]]>"],
+  ] as const
+).map(([start, end]) => [new RegExp(`^${start}(?!.*${end})`, "i"), new RegExp(end, "i")] as const);
+
+/**
+ * Whether `header`, a line after `prefix` that starts with `|`, heads a table: the line at `next`
+ * has the same prefix and then a delimiter row of as many cells.
+ */
+function headsTable(text: string, header: string, prefix: string, next: number): boolean {
+  DELIMITER_ROW.lastIndex = next + prefix.length;
+  const delimiter = text.startsWith(prefix, next) && DELIMITER_ROW.exec(text);
+  if (!delimiter) return false;
+  // The parser ends a cell at each `|` not escaped, and a last one only where text follows it.
+  const cells = header.replace(/\\[^]/g, "").split("|");
+  return cells.length - 2 + (cells.at(-1)!.trim() ? 1 : 0) === delimiter[0].match(/-+/g)!.length;
+}
 
 /**
  * How deep a Markdown text nests at its deepest point: the quotation and list markers at a line's
  * start, one level each, and its indent before the first of them, a level for every two columns;
  * and on top of them, the emphasis and strikethrough delimiters (`*`, `_`, `~`) open in the
- * paragraph so far, one level each, read with CommonMark's flanking rules, outside code, link
- * destinations, autolinks and HTML tags. Counted only up to just past `MAX_MARKDOWN_NESTING`, so a
- * line of thousands of markers or delimiters costs no more.
+ * paragraph so far, or the table cell, one level each, read with CommonMark's flanking rules,
+ * outside code, link destinations, autolinks and HTML tags. Counted only up to just past
+ * `MAX_MARKDOWN_NESTING`, so a line of thousands of markers or delimiters costs no more.
  */
 export function nestingOf(text: string): number {
   let deepest = 0;
@@ -463,15 +490,27 @@ export function nestingOf(text: string): number {
   // Whether the paragraph has a line of text yet, after which no definition starts.
   let paragraph = false;
   // Whether code, a destination, an autolink or a tag may still be skipped. Past a `](` not read as
-  // a link, a code span not closed on its line, or a `<` that may start HTML but is no tag on its
-  // line, the parser can read on as one of them where this doesn't: so the rest of the paragraph
-  // is read as text that only opens, and each paragraph looks along a line for a closing run that
-  // isn't there at most once.
+  // a link, a code span not closed in its cell's part of the line, or a `<` that may start HTML but
+  // is no tag on its line, the parser can read on as one of them where this doesn't: so the rest of
+  // the paragraph, or of the table cell, is read as text that only opens, and each looks along a
+  // line for a closing run that isn't there at most once.
   let skips = true;
-  const endParagraph = () => {
+  // The prefix of the table the line is in, or null. The parser reads each of a table's cells as a
+  // text of its own, so nothing open in one is open in the next.
+  let table: string | null = null;
+  // The prefix of the paragraph's first line, or null past a footnote's start. A line with another
+  // prefix, or after a footnote's start, may be a lazy line, which never heads a table.
+  let container: string | null = null;
+  // What closes the HTML block a line may have opened, inside which no table starts.
+  let html: RegExp | null = null;
+  const newCell = () => {
     open["*"] = open._ = open["~"] = 0;
-    paragraph = false;
     skips = true;
+  };
+  const endParagraph = () => {
+    newCell();
+    paragraph = false;
+    table = null;
   };
   // The run that opened the fenced block the line is in, or "".
   let fence = "";
@@ -508,8 +547,10 @@ export function nestingOf(text: string): number {
     deepest = Math.max(deepest, block);
     ends.lastIndex = at;
     const end = ends.exec(text);
+    const prefix = text.slice(at, index);
     const line = text.slice(index, end ? end.index : text.length);
     const run = /^(`{3,}|~{3,})/.exec(line)?.[0] ?? "";
+    const fenced = fence !== "";
     if (fence) {
       if (run.startsWith(fence) && line.slice(run.length).trim() === "") fence = "";
     } else if (line === "" || (run && !(run[0] === "`" && line.includes("`", run.length)))) {
@@ -519,8 +560,25 @@ export function nestingOf(text: string): number {
       endParagraph();
     } else {
       const heading = /^#{1,6}([ \t]|$)/.test(line);
-      if (heading || listed) endParagraph();
+      // A table's rows have its prefix and start with `|`; any other line ends it.
+      const row = table !== null && prefix === table && line[0] === "|";
+      if (heading || listed || (table !== null && !row)) endParagraph();
+      if (
+        table === null &&
+        !listed &&
+        line[0] === "|" &&
+        html === null &&
+        (!paragraph || container === prefix) &&
+        end !== null &&
+        headsTable(text, line, prefix, end.index + end[0].length)
+      ) {
+        endParagraph();
+        table = prefix;
+      }
+      if (line.startsWith("[^")) container = null;
+      else if (!paragraph) container = prefix;
       paragraph = true;
+      if (table !== null) newCell();
       // A `[` since the line's last `]`, `<`, `>` or `|`, so a `](` after it closes a link.
       let bracket = false;
       for (let i = 0; i < line.length;) {
@@ -530,6 +588,7 @@ export function nestingOf(text: string): number {
           continue;
         }
         if (char === "[" || char === "]" || char === "<" || char === ">" || char === "|") {
+          if (char === "|" && table !== null) newCell();
           const skip = skips && (char === "<" ? ANGLE : char === "]" && bracket && LINK_END);
           // A footnote call is no link.
           bracket = char === "[" && line[i + 1] !== "^";
@@ -552,10 +611,15 @@ export function nestingOf(text: string): number {
         const length = after - i;
         if (char === "`") {
           if (skips) {
-            const closing = new RegExp(`(?<!\`)\`{${length}}(?!\`)`, "g");
+            // A run as long closes it, unless a `|` not escaped comes first, where a table's cell
+            // ends; outside a table that only counts more.
+            const closing = new RegExp(
+              String.raw`(?<!\`)\`{${length}}(?!\`)|(?<!\\)(?:\\\\)*\|`,
+              "g",
+            );
             closing.lastIndex = after;
             const found = closing.exec(line);
-            if (found) {
+            if (found?.[0][0] === "`") {
               i = found.index + length;
               continue;
             }
@@ -585,6 +649,11 @@ export function nestingOf(text: string): number {
         i = after;
       }
       if (heading) endParagraph();
+    }
+    if (!fenced) {
+      if (html?.test(line)) html = null;
+      else if (line[0] === "<")
+        html ??= HTML_BLOCKS.find(([opens]) => opens.test(line))?.[1] ?? null;
     }
     if (end === null) break;
     at = end.index + end[0].length;
