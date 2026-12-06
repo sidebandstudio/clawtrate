@@ -92,8 +92,16 @@ describe("F-653: each check's sentence", () => {
       reason: `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
     });
     expect(line({ read: { kind: "refused", words: "busy" } }, "connection")).toMatchObject({
-      line: "The connection is open, but the gateway didn't answer the check.",
+      outcome: "problem",
+      line: "The connection is open, but the gateway refused the check.",
+      reason: "The gateway greeted this device, then refused one read of who it is.",
       words: "busy",
+    });
+    // Connected with no read sent: neither an answer nor a silence.
+    expect(line({ read: { kind: "not-sent" } }, "connection")).toMatchObject({
+      outcome: "unknown",
+      line: "The connection is open, but no read was made, so its outcome is unknown.",
+      reason: "The check's read of who the gateway is wasn't sent on this connection.",
     });
     const down = connection({
       status: "reconnecting",

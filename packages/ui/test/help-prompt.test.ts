@@ -179,7 +179,7 @@ describe("F-677: the AI troubleshooting prompt", () => {
     expect(prompt).toContain("- Problem: This device needs approval again.");
   });
 
-  it("F-677: a connected gateway's stage is what Help's read on this connection recorded: an answer, a refusal, no answer in time, or nothing known", () => {
+  it("F-677: a connected gateway's read is said as Help recorded it across the whole prompt: an answer, a refusal, no answer in time, a read not sent, or nothing known", () => {
     const up: ConnectionState = {
       ...down,
       status: "connected",
@@ -187,24 +187,48 @@ describe("F-677: the AI troubleshooting prompt", () => {
       connectedAt: Date.UTC(2026, 11, 5, 11, 59),
     };
     const answered: HelpRead = { kind: "answered", gatewayId: null };
-    const stage = (read: HelpRead, over: Partial<HelpState> = {}) =>
-      helpPrompt(facts({ connection: up, help: { ...helpFor(up, undefined, read), ...over } }))
-        .split("\n")
-        .find((line) => line.startsWith("- Failing stage: "));
-    expect(stage(answered)).toBe(
+    const prompt = (read: HelpRead, over: Partial<HelpState> = {}) =>
+      helpPrompt(facts({ connection: up, help: { ...helpFor(up, undefined, read), ...over } }));
+    const lines = (text: string) =>
+      text.split("\n").filter((line) => /^- (Failing stage|Fine|Problem|Not known):/.test(line));
+
+    expect(lines(prompt(answered))).toContain(
       "- Failing stage: None in the connection: the gateway greeted this device and answered a read.",
     );
-    expect(stage({ kind: "refused", words: null })).toBe(
+    expect(lines(prompt(answered))).toContain("- Fine: Your gateway answered.");
+
+    const refused = prompt({ kind: "refused", words: null });
+    expect(lines(refused)).toContain(
       "- Failing stage: After the greeting. The gateway greeted this device, then refused one read of who it is.",
     );
-    expect(stage({ kind: "no-answer" })).toBe(
+    expect(lines(refused)).toContain(
+      "- Problem: The connection is open, but the gateway refused the check.",
+    );
+    // A refusal is a reply: nothing in the prompt says the gateway was silent.
+    expect(refused).not.toMatch(/didn't answer|within 10 seconds/);
+
+    const silent = prompt({ kind: "no-answer" });
+    expect(lines(silent)).toContain(
       "- Failing stage: After the greeting. The gateway greeted this device, then didn't answer one read within 10 seconds.",
     );
-    // Still checking, or a read made before this connection came up: neither says how it went.
+    expect(lines(silent)).toContain(
+      "- Problem: The connection is open, but the gateway didn't answer the check.",
+    );
+    expect(silent).not.toMatch(/refused/);
+
+    // No read sent, still checking, or a read from before this connection: the outcome is unknown.
     const unknown =
       "- Failing stage: Not known: the gateway greeted this device, and Help has no read of it on this connection.";
-    expect(stage(answered, { status: "checking", checks: [], checkedAt: null })).toBe(unknown);
-    expect(stage(answered, { checkedAt: Date.UTC(2026, 11, 5, 11, 0) })).toBe(unknown);
+    const unsent = prompt({ kind: "not-sent" });
+    expect(lines(unsent)).toContain(unknown);
+    expect(lines(unsent)).toContain(
+      "- Not known: The connection is open, but no read was made, so its outcome is unknown.",
+    );
+    expect(unsent).not.toMatch(/didn't answer|within 10 seconds|refused|answered a read/);
+    expect(lines(prompt(answered, { status: "checking", checks: [], checkedAt: null }))).toContain(
+      unknown,
+    );
+    expect(lines(prompt(answered, { checkedAt: Date.UTC(2026, 11, 5, 11, 0) }))).toContain(unknown);
   });
 
   it("F-677: works with no gateway chosen, no bot and no account", () => {

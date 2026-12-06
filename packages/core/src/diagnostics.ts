@@ -266,16 +266,31 @@ export function connectionCheck(input: HelpInput): HelpCheck {
       "It greeted this device and answered one read just now.",
       GREETING,
     );
+  // A connection can be up with no read sent on it (the target moved, or the socket closed first).
+  if (connection.status === "connected" && read.kind === "not-sent")
+    return check(
+      "connection",
+      "unknown",
+      "The connection is open, but no read was made, so its outcome is unknown.",
+      "The check's read of who the gateway is wasn't sent on this connection.",
+      GREETING,
+    );
+  if (connection.status === "connected" && read.kind === "refused")
+    return check(
+      "connection",
+      "problem",
+      "The connection is open, but the gateway refused the check.",
+      "The gateway greeted this device, then refused one read of who it is.",
+      GREETING,
+      read.words,
+    );
   if (connection.status === "connected")
     return check(
       "connection",
       "problem",
       "The connection is open, but the gateway didn't answer the check.",
-      read.kind === "refused"
-        ? "The gateway greeted this device, then refused one read of who it is."
-        : `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
+      `The gateway greeted this device, then didn't answer one read within ${HELP_READ_MS / 1000} seconds.`,
       GREETING,
-      read.kind === "refused" ? read.words : null,
     );
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return check(
