@@ -10568,6 +10568,38 @@ describe("the iOS app", () => {
           { runFlow: { when: { visible: latest }, commands: [tap(latest), still] } },
           ...scrollToChat(pictureRow, "UP", LARGEST_TEXT_SCROLL_MS),
         ]);
+        // The name and size sit at the top of the attachment, above its explanation.
+        // Bring that top below the pinned chat header before taking the picture.
+        await until(
+          "the sent file row below the chat header",
+          async () => {
+            const boxes = await layout();
+            const card = boxes.get(pictureRow.id)?.[0];
+            const chat = boxes.get("transcript")?.[0];
+            const header =
+              boxes.get("chat-header-overlay")?.[0] ?? boxes.get("chat-header-compact")?.[0];
+            if (!card || !chat || !header) return false;
+            const top = Math.max(chat.y1, header.y2 + CHAT_HEADER_FADE);
+            const shift = top + 12 - card.y1;
+            if (Math.abs(shift) <= 16) return true;
+            const x = Math.round((chat.x1 + chat.x2) / 2);
+            const room = chat.y2 - top;
+            const travel = Math.sign(shift) * Math.min(Math.abs(shift) * 0.75, room / 2);
+            const center = (top + chat.y2) / 2;
+            await steps("value-picture-ax5-row", [
+              {
+                swipe: {
+                  start: `${x},${Math.round(center - travel / 2)}`,
+                  end: `${x},${Math.round(center + travel / 2)}`,
+                  duration: 1000,
+                },
+              },
+              still,
+            ]);
+            return false;
+          },
+          LARGEST_TEXT_SCROLL_MS,
+        );
         await shoot("chat-picture-blocked-iphone-ax5", "dark");
       }
     } finally {
