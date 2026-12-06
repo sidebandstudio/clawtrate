@@ -42,6 +42,7 @@ import {
   installLockFile,
   installRequest,
   LOCKF,
+  lockFolderUsable,
   lockUsable,
   prepareAttempt,
   sharedStartRecord,
@@ -353,6 +354,11 @@ describe("the start of an install", () => {
   it("F-644 term 2: with the real lockf and an inert sleep of the test's own, a second start that can't take the lock runs nothing and exits 75", async () => {
     const folder = tempDir("set-up-lock-");
     const lock = join(folder, "the.lock");
+    // Where the system has no `lockf` (CI's Linux), there is no lock, and so no install.
+    if (!existsSync(LOCKF)) {
+      expect(await lockUsable(join(folder, "kept", "claude-code-install.lock"))).toBe(false);
+      return;
+    }
     const marker = join(folder, "ran");
     const first = nodeSpawn(LOCKF, ["-k", "-s", "-t", "0", lock, "/bin/sleep", "2"], {
       stdio: "ignore",
@@ -821,27 +827,29 @@ describe("the shared record, the lock's folder and the installer's file", () => 
     const root = tempDir("set-up-lockdir-");
     // Absent: made 0700 and 0600, and usable.
     const fresh = join(root, "fresh", "claude-code-install.lock");
-    expect(await lockUsable(fresh)).toBe(true);
+    expect(await lockFolderUsable(fresh)).toBe(true);
+    // Usable for an install only where the lock tool is there too (not on CI's Linux).
+    expect(await lockUsable(fresh)).toBe(existsSync(LOCKF) && existsSync(BASH));
     expect(statSync(join(root, "fresh")).mode & 0o777).toBe(0o700);
     expect(statSync(fresh).mode & 0o777).toBe(0o600);
     // A folder others may write to.
     const open = join(root, "open");
     mkdirSync(open);
     chmodSync(open, 0o777);
-    expect(await lockUsable(join(open, "claude-code-install.lock"))).toBe(false);
+    expect(await lockFolderUsable(join(open, "claude-code-install.lock"))).toBe(false);
     // A folder that is a link.
     symlinkSync(join(root, "fresh"), join(root, "linked"));
-    expect(await lockUsable(join(root, "linked", "claude-code-install.lock"))).toBe(false);
+    expect(await lockFolderUsable(join(root, "linked", "claude-code-install.lock"))).toBe(false);
     // A lock file that is a link, or writable by others.
     const folder = join(root, "kept");
     mkdirSync(folder, { mode: 0o700 });
     symlinkSync(fresh, join(folder, "claude-code-install.lock"));
-    expect(await lockUsable(join(folder, "claude-code-install.lock"))).toBe(false);
+    expect(await lockFolderUsable(join(folder, "claude-code-install.lock"))).toBe(false);
     const other = join(root, "other");
     mkdirSync(other, { mode: 0o700 });
     writeFileSync(join(other, "claude-code-install.lock"), "");
     chmodSync(join(other, "claude-code-install.lock"), 0o666);
-    expect(await lockUsable(join(other, "claude-code-install.lock"))).toBe(false);
+    expect(await lockFolderUsable(join(other, "claude-code-install.lock"))).toBe(false);
   });
 
   it("F-644 term 6: lockf that can't be started (ENOENT, EACCES) shows today's words, never Try again", async () => {

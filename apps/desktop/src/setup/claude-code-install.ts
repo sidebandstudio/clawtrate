@@ -339,6 +339,18 @@ export async function lockUsable(lockFile: string): Promise<boolean> {
   try {
     await access(LOCKF, constants.X_OK);
     await access(BASH, constants.X_OK);
+  } catch {
+    return false;
+  }
+  return lockFolderUsable(lockFile);
+}
+
+/**
+ * The shared lock's folder and file: this person's own, not links, writable by no one else; the
+ * folder made 0700 and the file 0600 when absent. Anything else, false.
+ */
+export async function lockFolderUsable(lockFile: string): Promise<boolean> {
+  try {
     const folder = dirname(lockFile);
     await mkdir(folder, { recursive: true, mode: 0o700 });
     if (!ownedPrivately(folder, "directory")) return false;
