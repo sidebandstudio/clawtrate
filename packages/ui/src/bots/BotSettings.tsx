@@ -1541,6 +1541,8 @@ export function BotSettings({
           A lock keeps {name} on {me} alone: if it fails, the run fails and says why.
         </p>,
         ...lockCommandSteps,
+        // The old order can be cleared too, as before: Unlock.
+        unlock,
       );
     } else
       lockPage.push(

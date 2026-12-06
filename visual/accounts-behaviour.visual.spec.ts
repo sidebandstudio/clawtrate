@@ -882,6 +882,8 @@ test("F-473: changing a locked bot's account: the note before saving, then the l
   await expect(page.getByTestId("command").first()).toHaveText(
     "openclaw models auth order set --provider openai --agent otto openai:home",
   );
+  // Unlock stays, to clear the old order (it was on this page before the lock had its own).
+  await expect(page.getByRole("button", { name: "Unlock…" })).toBeVisible();
 });
 
 test("F-478: changing to another provider's account asks for one of its models before saving, and the effort follows it", async ({
