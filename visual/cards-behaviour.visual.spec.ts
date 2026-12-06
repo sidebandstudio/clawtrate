@@ -1613,10 +1613,11 @@ test.describe("Messaged T3 Code cards", () => {
     await expect(card.locator(".exchange-item").nth(1).locator(".exchange-meta")).toHaveText(
       /^T3 Code· the call returned\d+:\d\d [AP]M$/,
     );
-    // One grey sentence on the card; the second sits behind its "i" (docs/design/standard.md, 20).
+    // The heading says Call made once; what the return can't show sits behind its "i"
+    // (docs/design/standard.md, 16 and 20).
     const reply = card.locator(".exchange-item").nth(1);
-    await expect(reply.locator(".exchange-note")).toHaveText(["This shows the call was made."]);
-    const behind = reply.getByText("It does not show that the work is finished.");
+    await expect(reply.locator(".exchange-note")).toHaveCount(0);
+    const behind = reply.getByText("Its return doesn't show that the work is finished.");
     await expect(behind).toBeHidden();
     await reply.getByRole("button", { name: "About the call" }).click();
     await expect(behind).toBeVisible();
@@ -1660,9 +1661,32 @@ test.describe("Messaged T3 Code cards", () => {
     const card = page.getByTestId("t3-card");
     await expect(card.locator("summary .state")).toHaveText("Call made");
     await card.locator("summary").click();
-    await expect(
-      card.getByText("The call was made. Work handed to T3 Code may continue there."),
-    ).toHaveCSS("font-weight", "500");
+    // The outcome is the heading's alone (docs/design/standard.md, 16).
+    await expect(card.locator(".exchange-continue")).toHaveText([
+      "Work handed to T3 Code may continue there.",
+    ]);
+    await expect(card.locator(".exchange-continue")).toHaveCSS("font-weight", "500");
+    await expect(card.locator(".exchange-note")).toHaveCount(0);
+  });
+
+  test("F-133: with no text sent and none returned, the card carries one grey sentence", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=t3-empty", "light");
+    const card = page.getByTestId("t3-card");
+    await card.locator("summary").click();
+    await expect(card.locator(".exchange-note")).toHaveText([
+      "The gateway's record of this call has no message text.",
+    ]);
+    const reply = card.locator(".exchange-item").nth(1);
+    await expect(reply.locator(".exchange-meta")).toHaveText(
+      /^T3 Code· the call returned no text\d+:\d\d [AP]M$/,
+    );
+    await expect(reply.locator(".exchange-text")).toHaveCount(0);
+    const behind = reply.getByText("Its return doesn't show that the work is finished.");
+    await expect(behind).toBeHidden();
+    await reply.getByRole("button", { name: "About the call" }).click();
+    await expect(behind).toBeVisible();
   });
 
   test("F-138: nothing goes to T3 Code: not on first render, updates, opening, Raw, a stop or a reconnect; the link opens only when chosen; no address is kept", async ({

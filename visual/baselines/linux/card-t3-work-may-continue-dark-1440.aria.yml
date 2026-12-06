@@ -8,11 +8,9 @@
     - listitem:
       - text: T3 Code · the call returned
       - time: 5:39 PM
+      - button "About the call"
       - text: Started thread 18 in backup-scripts on main. Working on the change now.
-      - paragraph:
-        - text: This shows the call was made.
-        - button "About the call"
-      - paragraph: The call was made. Work handed to T3 Code may continue there.
+      - paragraph: Work handed to T3 Code may continue there.
   - text: plan.md
   - link "Open the T3 Code thread in your browser":
     - /url: https://t3.example.test/projects/backup-scripts/threads/18

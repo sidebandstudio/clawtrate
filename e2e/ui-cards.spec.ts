@@ -941,9 +941,8 @@ test.describe("tool-server calls on a real gateway", () => {
       const result = cameBack.locator(".exchange-text");
       for (const field of ['"delivery": "queued"', '"runId": "run-1"', '"messageId": "message-1"'])
         await expect(result).toContainText(field);
-      await expect(cameBack.locator(".exchange-note")).toHaveText([
-        "This shows the call was made.",
-      ]);
+      await expect(cameBack.locator(".exchange-note")).toHaveCount(0);
+      await expect(cameBack.getByRole("button", { name: "About the call" })).toBeVisible();
       const link = messaged.getByRole("link", { name: "Open the T3 Code thread in your browser" });
       await expect(link).toHaveAttribute("href", t3Link(T3_THREADS[0]));
       await shot(messaged, "t3-call-made");
