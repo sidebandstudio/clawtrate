@@ -10,10 +10,15 @@ export type BarProps = ViewProps & {
   onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
 };
 
+export type ScrollHeaderGuideProps = ViewProps & {
+  onClearanceChange: (event: { nativeEvent: { height: number } }) => void;
+};
+
 export const VerticalBarHost = createContext<{
   shape: WindowShape | null;
   insets?: WindowShape["safeArea"];
   BarView: ComponentType<BarProps>;
+  ScrollHeaderGuide?: ComponentType<ScrollHeaderGuideProps>;
 } | null>(null);
 
 const BarScope = createContext(true);

@@ -9,7 +9,7 @@ import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { CloseIcon } from "../components/icons.tsx";
 import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
@@ -102,22 +102,28 @@ export function SelectText({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ClockRow
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            padding: S["space-4"],
-            gap: S["space-3"],
-          }}
-        >
-          <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
-            {W.select}
-          </Txt>
-          <RoundButton label={W.done} onPress={onClose} testID="select-text-done">
-            <CloseIcon color={c.text} />
-          </RoundButton>
-        </ClockRow>
+      <ScreenFrame
+        testID="select-text-frame"
+        top={false}
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        <ScreenScrollHeader>
+          <ClockRow
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              padding: S["space-4"],
+              gap: S["space-3"],
+            }}
+          >
+            <Txt size={22} weight="strong" accessibilityRole="header" style={{ flex: 1 }}>
+              {W.select}
+            </Txt>
+            <RoundButton label={W.done} onPress={onClose} testID="select-text-done">
+              <CloseIcon color={c.text} />
+            </RoundButton>
+          </ClockRow>
+        </ScreenScrollHeader>
         {result === null ? (
           <Txt
             testID="select-reading"
@@ -149,18 +155,16 @@ export function SelectText({
               </View>
             )}
             {whole ? (
-              <ClockRow testID="select-text" style={{ flex: 1, paddingHorizontal: S["space-4"] }}>
+              <View testID="select-text" style={{ flex: 1, paddingHorizontal: S["space-4"] }}>
                 {field}
-              </ClockRow>
+              </View>
             ) : (
-              <ClockRow style={{ flex: 1 }}>
-                <ScrollView
-                  testID="select-text"
-                  contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
-                >
-                  {field}
-                </ScrollView>
-              </ClockRow>
+              <ScrollView
+                testID="select-text"
+                contentContainerStyle={{ paddingHorizontal: S["space-4"] }}
+              >
+                {field}
+              </ScrollView>
             )}
           </>
         )}

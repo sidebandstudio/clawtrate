@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
-import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { levelWord } from "../../../../packages/ui/src/bots/words.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
@@ -612,72 +612,89 @@ export function BotProfile({
             style={{ flex: 1, backgroundColor: c.bg }}
             testID="profile-detail"
           >
-            <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
-              <BackButton label="Back to profile" onPress={close} />
-            </ClockRow>
-            <ScrollView key={detailTitle} contentContainerStyle={content}>
-              <Title text={detailTitle} active={visible} />
-              {at === null ? (
-                <Txt color="text-muted">Not connected to the gateway.</Txt>
-              ) : (
-                <>
-                  {detail.kind === "instruction" && (
-                    <Result
-                      result={instruction(detail.name)}
-                      subject={detail.name}
-                      retry={retryInstruction(detail.name)}
+            {(sideIndicators) => (
+              <>
+                <ScreenScrollHeader>
+                  <ClockRow style={{ padding: gap, alignItems: "flex-start" }}>
+                    <BackButton label="Back to profile" onPress={close} />
+                  </ClockRow>
+                  {sideIndicators && (
+                    <ClockRow
+                      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
                     >
-                      {(value) =>
-                        value ? (
-                          <Document text={cleanValue(value)} />
-                        ) : (
-                          <Txt>This file is missing.</Txt>
-                        )
-                      }
-                    </Result>
+                      <Title text={detailTitle} active={visible} />
+                    </ClockRow>
                   )}
-                  {detail.kind === "memory" &&
-                    (isRoot ? (
-                      <Result result={roots} subject="this file" retry={retryRoots}>
-                        {() =>
-                          root && root.file ? (
-                            <Document text={clean(root.file.content)} />
-                          ) : (
-                            <Problem text="Couldn't load this file." retry={retryRoots} />
-                          )
-                        }
-                      </Result>
-                    ) : (
-                      <Result result={note} subject="this note" retry={retryNote}>
-                        {(value) => <Document text={clean(value.content)} />}
-                      </Result>
-                    ))}
-                  {detail.kind === "skill" && !skill && (
-                    <Txt color="text-muted">This skill is unavailable.</Txt>
-                  )}
-                  {skill && (
+                </ScreenScrollHeader>
+                <ScrollView
+                  testID="profile-detail-body"
+                  key={detailTitle}
+                  contentContainerStyle={content}
+                >
+                  {!sideIndicators && <Title text={detailTitle} active={visible} />}
+                  {at === null ? (
+                    <Txt color="text-muted">Not connected to the gateway.</Txt>
+                  ) : (
                     <>
-                      {skill.description.text && (
-                        <Section name="Use when…">
-                          <Txt>{cleanValue(skill.description)}</Txt>
-                        </Section>
+                      {detail.kind === "instruction" && (
+                        <Result
+                          result={instruction(detail.name)}
+                          subject={detail.name}
+                          retry={retryInstruction(detail.name)}
+                        >
+                          {(value) =>
+                            value ? (
+                              <Document text={cleanValue(value)} />
+                            ) : (
+                              <Txt>This file is missing.</Txt>
+                            )
+                          }
+                        </Result>
                       )}
-                      <Section name="Instructions">
-                        {skillKey !== null ? (
-                          <Result result={card} subject="these instructions" retry={retryCard}>
-                            {(value) => <Document text={cleanValue(value)} />}
+                      {detail.kind === "memory" &&
+                        (isRoot ? (
+                          <Result result={roots} subject="this file" retry={retryRoots}>
+                            {() =>
+                              root && root.file ? (
+                                <Document text={clean(root.file.content)} />
+                              ) : (
+                                <Problem text="Couldn't load this file." retry={retryRoots} />
+                              )
+                            }
                           </Result>
                         ) : (
-                          <Txt color="text-muted">
-                            The gateway doesn't include instructions for this skill.
-                          </Txt>
-                        )}
-                      </Section>
+                          <Result result={note} subject="this note" retry={retryNote}>
+                            {(value) => <Document text={clean(value.content)} />}
+                          </Result>
+                        ))}
+                      {detail.kind === "skill" && !skill && (
+                        <Txt color="text-muted">This skill is unavailable.</Txt>
+                      )}
+                      {skill && (
+                        <>
+                          {skill.description.text && (
+                            <Section name="Use when…">
+                              <Txt>{cleanValue(skill.description)}</Txt>
+                            </Section>
+                          )}
+                          <Section name="Instructions">
+                            {skillKey !== null ? (
+                              <Result result={card} subject="these instructions" retry={retryCard}>
+                                {(value) => <Document text={cleanValue(value)} />}
+                              </Result>
+                            ) : (
+                              <Txt color="text-muted">
+                                The gateway doesn't include instructions for this skill.
+                              </Txt>
+                            )}
+                          </Section>
+                        </>
+                      )}
                     </>
                   )}
-                </>
-              )}
-            </ScrollView>
+                </ScrollView>
+              </>
+            )}
           </ScreenFrame>
         </SwipeBack>
       )}

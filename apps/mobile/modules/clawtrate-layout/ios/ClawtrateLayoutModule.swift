@@ -8,5 +8,8 @@ public final class ClawtrateLayoutModule: Module {
     View(ClawtrateLayoutView.self) {
       Events("onLayoutChange")
     }
+    View(ClawtrateScrollHeaderGuide.self) {
+      Events("onClearanceChange")
+    }
   }
 }

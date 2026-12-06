@@ -1,4 +1,12 @@
-import { createContext, useContext, useMemo, useState, type ComponentProps } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { StyleSheet, View, type ViewProps } from "react-native";
 import {
   SafeAreaListener,
@@ -7,7 +15,7 @@ import {
   type Edge,
 } from "react-native-safe-area-context";
 import { panes } from "../presentation/panes.ts";
-import { VerticalBarHost } from "./VerticalBar.tsx";
+import { VerticalBarHost, type ScrollHeaderGuideProps } from "./VerticalBar.tsx";
 
 export type ScreenPane = "list" | "detail";
 
@@ -24,7 +32,7 @@ export function useScreenBottomInset() {
 
 type FrameProps = Omit<
   ComponentProps<typeof SafeAreaView>,
-  "edges" | "mode" | "cornerAdaptation"
+  "edges" | "mode" | "cornerAdaptation" | "children"
 > & {
   /** The screen or the split it belongs to supplies controls to the system rail. */
   rail?: boolean | undefined;
@@ -33,6 +41,7 @@ type FrameProps = Omit<
   bottom?: boolean | undefined;
   /** Use ScreenContent around the content when decoration and content share a scroll view. */
   edgeToEdge?: boolean | undefined;
+  children?: ReactNode | ((sideIndicators: boolean) => ReactNode);
 };
 
 export function ScreenFrame({
@@ -114,8 +123,40 @@ export function ScreenFrame({
           }}
         />
       )}
-      <Frame.Provider value={frame}>{children}</Frame.Provider>
+      <Frame.Provider value={frame}>
+        {typeof children === "function" ? children(clockWidth !== undefined) : children}
+      </Frame.Provider>
     </SafeAreaView>
+  );
+}
+
+/** Keep a fixed header above the scroll viewport, extending it to the foot of the status items. */
+export function ScreenScrollHeader({ children }: { children: ReactNode }) {
+  const { clockWidth } = useContext(Frame);
+  const Guide = useContext(VerticalBarHost)?.ScrollHeaderGuide;
+  if (clockWidth === undefined || !Guide) return children;
+  return <MeasuredScrollHeader Guide={Guide}>{children}</MeasuredScrollHeader>;
+}
+
+function MeasuredScrollHeader({
+  Guide,
+  children,
+}: {
+  Guide: ComponentType<ScrollHeaderGuideProps>;
+  children: ReactNode;
+}) {
+  const [height, setHeight] = useState(0);
+  return (
+    <View style={{ minHeight: height }}>
+      {children}
+      <Guide
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        onClearanceChange={({ nativeEvent }) => setHeight(nativeEvent.height)}
+      />
+    </View>
   );
 }
 

@@ -6,7 +6,14 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9726,7 +9733,7 @@ describe("the iOS app", () => {
     }
   });
 
-  it("F-678: the iPhone screen frame centers Search and gives its body the whole display", async () => {
+  it("F-678: iPhone frames center search and keep scroll bodies clear of the status items", async () => {
     const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
     const pictures = await shoot();
     const take = async (name: string) => {
@@ -9747,6 +9754,75 @@ describe("the iOS app", () => {
       await steps(`frame-${name}`, flow);
       await take(name);
     };
+    const viewport = async (id: string, frameId: string, contentId?: string, gutter = 0) => {
+      const boxes = await layout();
+      const body = boxes.get(id)?.[0];
+      expect(body, id).toBeDefined();
+      const frame = boxes.get(frameId)?.[0];
+      expect(frame, frameId).toBeDefined();
+      expect(Math.abs(body!.x1 + body!.x2 - frame!.x1 - frame!.x2)).toBeLessThanOrEqual(2);
+      expect(body!.x1 - frame!.x1).toBeLessThanOrEqual(18);
+      if (duo) {
+        const recent = appLog(Math.ceil((Date.now() - started) / 1000) + 30, APP_LOG_TOTAL_MS);
+        const bottom = [...recent.matchAll(/scroll header top=[\d.]+ bottom=([\d.]+)/g)].at(-1);
+        expect(bottom, `${id} reports the status boundary`).toBeDefined();
+        expect(Number(bottom![1])).toBeGreaterThan(0);
+        expect(body!.y1).toBeGreaterThanOrEqual(Number(bottom![1]) - 2);
+      }
+      if (contentId) {
+        const content = boxes.get(contentId)?.[0];
+        expect(content, contentId).toBeDefined();
+        expect(Math.abs(content!.x1 - body!.x1 - gutter)).toBeLessThanOrEqual(2);
+        expect(Math.abs(content!.x2 - body!.x2 + gutter)).toBeLessThanOrEqual(2);
+      }
+      return body!;
+    };
+    const orderNames = [
+      "Aster",
+      "Birch",
+      "Clover",
+      "Dahlia",
+      "Elm",
+      "Fern",
+      "Gorse",
+      "Hazel",
+      "Ivy",
+      "Linden",
+      "Maple",
+      "Nettle",
+      "Oak",
+      "Rowan",
+    ];
+    const extraBots = Object.fromEntries(
+      orderNames.map((name) => {
+        const id = `frame-${name.toLowerCase()}`;
+        return [id, { name, workspace: workspaceFor(id), model: "scripted/dev-1" }];
+      }),
+    );
+    const note = "memory/field-notes-for-the-december-equipment-check.md";
+    const noteFile = join(workspaceFor("pip"), note);
+    const passage =
+      "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
+    const { hash } = await gatewayCall<{ hash: string }>("config.get", {});
+    await gatewayCall("config.patch", {
+      baseHash: hash,
+      raw: JSON.stringify({ agents: { entries: extraBots } }),
+    });
+    onTestFinished(async () => {
+      const { hash } = await gatewayCall<{ hash: string }>("config.get", {});
+      await gatewayCall("config.patch", {
+        baseHash: hash,
+        raw: JSON.stringify({
+          agents: { entries: Object.fromEntries(Object.keys(extraBots).map((id) => [id, null])) },
+        }),
+      });
+    });
+    mkdirSync(join(workspaceFor("pip"), "memory"), { recursive: true });
+    writeFileSync(
+      noteFile,
+      Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n"),
+    );
+    onTestFinished(() => rmSync(noteFile, { force: true }));
     if (canUnfold) await duoPosture("folded");
     if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
     try {
@@ -9795,64 +9871,80 @@ describe("the iOS app", () => {
       }
       await take("search");
 
-      // With screenshots enabled, visit the other pages and sheets that use the frame.
-      if (!pictures) return;
       const { key } = await gatewayTask("pip", "Screen frame check");
       const answer = "The backup finished at noon.";
-      await inject(key, answer);
+      await inject(key, `${Array(5).fill(passage).join("\n\n")}\n\n${answer}`);
       const task = { id: `task-${lit(key)}` };
       onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-      await open("t3-code", [
-        tap({ id: "search-cancel" }),
-        ...openSettings,
-        scrollTo({ id: "t3-code-row" }, "DOWN", SETTINGS_SCROLL_MS),
-        waitFor({ id: "t3-code-status", text: lit("T3 Code, Update needed") }),
-        tap({ id: "t3-code-status" }),
-        waitFor({ id: "t3-code-setup-close" }),
-      ]);
-      await open("gateways", [
-        // Switching between the rail and native Settings modal can dismiss its child sheet.
-        {
-          runFlow: {
-            when: { visible: { id: "t3-code-setup-close" } },
-            commands: [tap({ id: "t3-code-setup-close" })],
+      // Also capture the other screens that use the frame when pictures were requested.
+      if (pictures) {
+        await open("t3-code", [
+          tap({ id: "search-cancel" }),
+          ...openSettings,
+          scrollTo({ id: "t3-code-row" }, "DOWN", SETTINGS_SCROLL_MS),
+          waitFor({ id: "t3-code-status", text: lit("T3 Code, Update needed") }),
+          tap({ id: "t3-code-status" }),
+          waitFor({ id: "t3-code-setup-close" }),
+        ]);
+        await open("gateways", [
+          // Switching between the rail and native Settings modal can dismiss its child sheet.
+          {
+            runFlow: {
+              when: { visible: { id: "t3-code-setup-close" } },
+              commands: [tap({ id: "t3-code-setup-close" })],
+            },
           },
-        },
-        scrollTo({ id: "gateway-details-open" }, "UP", SETTINGS_SCROLL_MS),
-        ...gatewayDetails,
-        tap({ id: "gateways-open" }),
-        waitFor({ id: "gateways" }),
-      ]);
-      await open("gateway-name", [
-        tap({ id: "saved-gateway-0" }),
-        tap(lit("Rename gateway…")),
-        waitFor({ id: "gateway-name-field" }),
-      ]);
-      await open("add-gateway", [
-        // Changing the Settings presentation can already have dismissed the name editor.
-        {
-          runFlow: {
-            when: { visible: { id: "gateway-name-field" } },
-            commands: [tap("Cancel")],
+          scrollTo({ id: "gateway-details-open" }, "UP", SETTINGS_SCROLL_MS),
+          ...gatewayDetails,
+          tap({ id: "gateways-open" }),
+          waitFor({ id: "gateways" }),
+        ]);
+        await open("gateway-name", [
+          tap({ id: "saved-gateway-0" }),
+          tap(lit("Rename gateway…")),
+          waitFor({ id: "gateway-name-field" }),
+        ]);
+        await open("add-gateway", [
+          // Changing the Settings presentation can already have dismissed the name editor.
+          {
+            runFlow: {
+              when: { visible: { id: "gateway-name-field" } },
+              commands: [tap("Cancel")],
+            },
           },
-        },
-        waitFor({ id: "gateways" }),
-        tap({ id: "add-gateway" }),
-        waitFor({ id: "add-gateway-choices" }),
-      ]);
-      await steps("frame-return-home", [
-        tap({ id: "add-gateway-back" }),
-        waitFor({ id: "gateways" }),
-        tap({ id: "gateways-back" }),
-        waitFor({ id: "home" }, 120_000),
-      ]);
-      await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
-      await open("bot-order", [
-        tap({ id: "new-bot-close" }),
+          waitFor({ id: "gateways" }),
+          tap({ id: "add-gateway" }),
+          waitFor({ id: "add-gateway-choices" }),
+        ]);
+        await steps("frame-return-home", [
+          tap({ id: "add-gateway-back" }),
+          waitFor({ id: "gateways" }),
+          tap({ id: "gateways-back" }),
+          waitFor({ id: "home" }, 120_000),
+        ]);
+        await open("new-bot", [tap({ id: "new-bot-open" }), waitFor({ id: "new-bot" })]);
+        await steps("frame-close-new-bot", [tap({ id: "new-bot-close" })]);
+      } else {
+        await steps("frame-close-search", [tap({ id: "search-cancel" }), waitFor({ id: "home" })]);
+      }
+      await steps("frame-bot-order", [
         tap({ id: "home-sort" }),
         tap("Edit order"),
         waitFor({ id: "order-editor" }),
       ]);
+      const orderTop = await viewport("order-body", "order-editor");
+      const before = (await layout()).get("order-handle-pip")?.[0];
+      expect(before).toBeDefined();
+      expect(orderTop.x2 - before!.x2).toBeLessThanOrEqual(22);
+      await take("bot-order");
+      await steps("frame-scroll-order", [
+        { swipe: { start: "50%,81%", end: "50%,34%", duration: 450 } },
+        still,
+      ]);
+      const after = (await layout()).get("order-handle-pip")?.[0];
+      expect(after === undefined || after.y1 < before!.y1).toBe(true);
+      expect(await viewport("order-body", "order-editor")).toMatchObject({ y1: orderTop.y1 });
+      await take("bot-order-scrolled");
       await open("bot-section", [
         tap("Cancel"),
         waitFor({ id: "bot-pip" }),
@@ -9872,11 +9964,13 @@ describe("the iOS app", () => {
         tap({ id: "bot-name" }),
         waitFor({ id: "bot-profile" }),
       ]);
-      await open("profile-detail", [
-        scrollTo({ id: "profile-AGENTS.md" }, "DOWN"),
-        tap({ id: "profile-AGENTS.md" }),
-        waitFor({ id: "profile-detail" }),
+      await steps("frame-profile-detail", [
+        scrollTo({ text: lit(note) }, "DOWN"),
+        tap(lit(note)),
+        waitFor({ id: "profile-document" }),
       ]);
+      await viewport("profile-detail-body", "profile-detail", "profile-document", 16);
+      await take("profile-detail");
       await open("routines", [
         tap({ id: "back", text: "Back to profile" }),
         tap({ id: "back", text: lit("Back to Pip's tasks") }),
@@ -9892,7 +9986,7 @@ describe("the iOS app", () => {
         tap("Rename"),
         waitFor({ id: "rename-field" }),
       ]);
-      await open("select-text", [
+      await steps("frame-select-text", [
         tap({ id: "rename-cancel" }),
         tap(task),
         waitFor(lit(answer)),
@@ -9900,32 +9994,56 @@ describe("the iOS app", () => {
         tap("Select Text"),
         waitFor({ id: "select-text-field" }),
       ]);
+      await viewport("select-text", "select-text-frame", "select-text-field", 16);
+      await take("select-text");
       await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
-      const parentId = await until("the message to show in the thread", async () => {
-        const history = await gatewayCall<{
-          messages?: Array<{ role?: string; content?: unknown; __openclaw?: { id?: string } }>;
-        }>("chat.history", { sessionKey: key, limit: 20 });
-        return history.messages?.find(
-          (row) => row.role === "assistant" && JSON.stringify(row.content)?.includes(answer),
-        )?.__openclaw?.id;
-      });
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: "Which backup?",
-        replyToId: parentId,
-        idempotencyKey: `${key}-reply`,
-      });
-      await open("reply-thread", [
-        waitFor({ id: "thread-count-link" }, 120_000),
-        tap({ id: "thread-count-link" }),
-        waitFor({ id: "thread-close" }),
+      if (pictures) {
+        const parentId = await until("the message to show in the thread", async () => {
+          const history = await gatewayCall<{
+            messages?: Array<{ role?: string; content?: unknown; __openclaw?: { id?: string } }>;
+          }>("chat.history", { sessionKey: key, limit: 20 });
+          return history.messages?.find(
+            (row) => row.role === "assistant" && JSON.stringify(row.content)?.includes(answer),
+          )?.__openclaw?.id;
+        });
+        await gatewayCall("chat.send", {
+          sessionKey: key,
+          message: "Which backup?",
+          replyToId: parentId,
+          idempotencyKey: `${key}-reply`,
+        });
+        await open("reply-thread", [
+          waitFor({ id: "thread-count-link" }, 120_000),
+          tap({ id: "thread-count-link" }),
+          waitFor({ id: "thread-close" }),
+        ]);
+        await open("task-info", [
+          tap({ id: "thread-close" }),
+          waitFor({ id: "chat-more" }),
+          ...chatAction("Task details"),
+          waitFor({ id: "task-info" }),
+        ]);
+        await steps("frame-close-task-info", [
+          tap({ id: "back", text: "Back to chat" }),
+          waitFor({ id: "chat-more" }),
+        ]);
+      }
+      await inject(key, [passage, LONG_MESSAGE, "The long report ends here."].join("\n\n"));
+      await steps("frame-select-whole-text", [
+        {
+          runFlow: {
+            when: { visible: { id: "jump-to-latest" } },
+            commands: [tap({ id: "jump-to-latest" })],
+          },
+        },
+        scrollTo({ id: "reply-show-all" }, "DOWN"),
+        waitFor({ id: "reply-show-all" }),
+        tap({ id: "reply-show-all" }),
+        waitFor({ id: "select-text-field" }),
       ]);
-      await open("task-info", [
-        tap({ id: "thread-close" }),
-        waitFor({ id: "chat-more" }),
-        ...chatAction("Task details"),
-        waitFor({ id: "task-info" }),
-      ]);
+      await viewport("select-text", "select-text-frame", "select-text-field", 16);
+      await take("select-whole-text");
+      await steps("frame-close-whole-selection", [tap({ id: "select-text-done" })]);
     } finally {
       if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
     }

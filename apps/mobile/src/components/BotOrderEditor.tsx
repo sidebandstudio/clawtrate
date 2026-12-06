@@ -1,7 +1,7 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { botActionWords, BOT_ACTION_WORDS, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -29,7 +29,6 @@ export function BotOrderEditor({
   const centers = useRef(new Map<string, number>());
   const start = useRef<{ id: string; pageY: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; dy: number; target: string } | null>(null);
-  const firstRows = draft.flatMap(({ bots }) => bots).slice(0, 2);
   const endDrag = () => {
     start.current = null;
     setDrag(null);
@@ -64,22 +63,25 @@ export function BotOrderEditor({
       onAccessibilityEscape={onCancel}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <ClockRow
-        style={{
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          padding: S["space-2"],
-        }}
-      >
-        <Button label="Cancel" variant="quiet" onPress={onCancel} />
-        <Txt accessibilityRole="header" weight="strong" size={TOUCH.bodyText}>
-          Edit order
-        </Txt>
-        <Button testID="order-done" label="Done" variant="primary" onPress={done} />
-      </ClockRow>
+      <ScreenScrollHeader>
+        <ClockRow
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            padding: S["space-2"],
+          }}
+        >
+          <Button label="Cancel" variant="quiet" onPress={onCancel} />
+          <Txt accessibilityRole="header" weight="strong" size={TOUCH.bodyText}>
+            Edit order
+          </Txt>
+          <Button testID="order-done" label="Done" variant="primary" onPress={done} />
+        </ClockRow>
+      </ScreenScrollHeader>
       <ScrollView
+        testID="order-body"
         scrollEnabled={drag === null}
         contentContainerStyle={{ padding: S["space-3"], gap: S["space-4"] }}
       >
@@ -114,9 +116,8 @@ export function BotOrderEditor({
               const lifted = drag?.id === id;
               const target = drag?.target === id && !lifted;
               return (
-                <ClockRow
+                <View
                   key={id}
-                  clear={firstRows.includes(bot)}
                   onLayout={({ nativeEvent: { layout } }) =>
                     centers.current.set(id, layout.y + layout.height / 2)
                   }
@@ -197,7 +198,7 @@ export function BotOrderEditor({
                       <HandleIcon color={c["text-muted"]} size={22} />
                     </View>
                   )}
-                </ClockRow>
+                </View>
               );
             })}
           </View>
