@@ -73,7 +73,8 @@
 //                             answers that the bot moved to it, and the catalog names both models;
 //                             claudecode=auth: that Claude Code isn't signed in; claudecode=lost:
 //                             no answer, though the settings show the bot moved; since: it moved,
-//                             and another device set GPT-5.5 mini before the read after
+//                             and another device set GPT-5.5 mini before the read after; dropped:
+//                             the connection closed after the switch was sent
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
 //   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
@@ -84,6 +85,7 @@ import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
 import {
   ADMIN_SCOPES,
+  CONNECTION_CHANGED_AFTER_SEND,
   INTERACTIVE_SCOPES,
   gatewayStamp,
   initialAccountsState,
@@ -211,7 +213,7 @@ export type AccountParams = {
   /** What the gateway's finder answers, and when. */
   found: "1" | "slow" | null;
   /** The finder lists Claude Code, and how switching a bot to it ends. */
-  claudeCode: "1" | "auth" | "lost" | "since" | null;
+  claudeCode: "1" | "auth" | "lost" | "since" | "dropped" | null;
   /**
    * The open bot's model and its model list (#799): `refused`, the list doesn't allow the bot's
    * own model; `added`, Clawtrate has just added it, with Undo.
@@ -318,8 +320,9 @@ export function accountParams(params: URLSearchParams): AccountParams {
         ? (params.get("found") as "1" | "slow")
         : null,
     claudeCode:
-      (["1", "auth", "lost", "since"] as const).find((each) => each === params.get("claudecode")) ??
-      null,
+      (["1", "auth", "lost", "since", "dropped"] as const).find(
+        (each) => each === params.get("claudecode"),
+      ) ?? null,
   };
 }
 
@@ -2182,6 +2185,12 @@ export function accountCommand(
               switched: false,
               problem:
                 "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.",
+              modelChange: null,
+            });
+          if (ending === "dropped")
+            return resolve({
+              switched: null,
+              problem: CONNECTION_CHANGED_AFTER_SEND,
               modelChange: null,
             });
           const [provider, model] = after.split("/") as [string, string];

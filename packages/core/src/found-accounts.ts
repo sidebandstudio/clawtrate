@@ -41,7 +41,11 @@ export type ClaudeCodeSwitch = {
    * model read after it is another, set since; otherwise null.
    */
   problem: string | null;
-  /** The bot's own model before and after, as the config read them, when it changed. */
+  /**
+   * The bot's own model as Clawtrate last read it before the switch, and as the latest settings
+   * show it; null when they don't show the switch. Activation doesn't say what it replaced, so
+   * `before` may not be.
+   */
   modelChange: { before: string | null; after: string | null } | null;
 };
 

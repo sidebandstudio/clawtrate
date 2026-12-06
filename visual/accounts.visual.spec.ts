@@ -766,8 +766,9 @@ test.describe("1440 dark", () => {
     expect(await ottoModel()).toBe("openai/gpt-5.5@openai:work");
     await page.getByRole("button", { name: "Use", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Switched to Claude Code" })).toBeVisible();
+    // Activation doesn't say what it replaced: the earlier model is only the one Clawtrate last saw.
     await expect(page.getByTestId("model-change")).toHaveText(
-      "Otto now uses Claude Opus 5.5 instead of GPT-5.5.",
+      "Otto now uses Claude Opus 5.5. Before the switch, Clawtrate last saw Otto on GPT-5.5.",
     );
     expect(await ottoModel()).toBe("anthropic/claude-opus-5-5");
     // Activation doesn't say what it replaced, so nothing offers to write it back.
@@ -789,6 +790,18 @@ test.describe("1440 dark", () => {
     await expect(page.getByText(/its settings show Otto on Claude Opus 5\.5/)).toBeVisible();
     await expect(page.getByRole("button", { name: "Done" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  });
+  test("F-679: a connection lost after the switch is sent says Switch not confirmed", async ({
+    page,
+  }) => {
+    await openFixture(page, `${page$("bound")}&claudecode=dropped`, "dark");
+    await claudeCodeWays(page);
+    await page.getByRole("button", { name: /^Use Claude Code's sign-in/ }).click();
+    await page.getByRole("button", { name: "Use", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Switch not confirmed" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Otto wasn't switched" })).toHaveCount(0);
+    await expect(page.getByText(/before Clawtrate could confirm the change/)).toBeVisible();
+    await expect(page.getByTestId("model-change")).toHaveCount(0);
   });
   test("F-679: a switch whose read after shows another model says the model changed since", async ({
     page,

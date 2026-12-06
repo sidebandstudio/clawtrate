@@ -11,12 +11,12 @@ import {
   SETUP_ACTIVATE,
   SETUP_DETECT,
 } from "../src/found-accounts.ts";
-import { parseBridgeCommand } from "../src/bridge.ts";
+import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import type { ClawtrateClient } from "../src/client.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
-import { gatewayStamp } from "../src/types.ts";
+import { CONNECTION_CHANGED_AFTER_SEND, gatewayStamp } from "../src/types.ts";
 import { accountsClient, AccountsGateway } from "./accounts-fake.ts";
-import { type Frame, GatewayError } from "./fake-gateway.ts";
+import { type Frame, GatewayError, until } from "./fake-gateway.ts";
 
 type Json = Record<string, unknown>;
 
@@ -250,6 +250,74 @@ describe("Claude Code on the gateway's computer", () => {
     });
     client.stop();
   }, 15_000);
+
+  it("F-679: an unanswered switch that lands during the refresh shows as the latest settings do", async () => {
+    const fake = claudeCodeGateway({ ending: "lost-unwritten" });
+    const { client } = await found(fake);
+    const read = fake.gateway.handlers["config.get"]!;
+    // The first settings read after the press still shows the old model; activation lands after it.
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      fake.gateway.handlers["config.get"] = (p) => {
+        fake.gateway.handlers["config.get"] = read;
+        const answer = read(p);
+        activate(fake, (params as { agentId: string }).agentId);
+        return answer;
+      };
+      return new Promise(() => {});
+    };
+    expect(await unanswered(client, "pip")).toEqual({
+      switched: null,
+      problem: "The gateway didn't answer.",
+      modelChange: { before: "acme/dev-1@acme:home", after: MODEL },
+    });
+    // A route already set before the press is still one the page can be done with.
+    expect((await unanswered(client, "pip")).modelChange).toEqual({ before: MODEL, after: MODEL });
+    client.stop();
+  }, 15_000);
+
+  it("F-679: through the bridge, a connection lost after the switch is sent is unconfirmed, and one lost before sends nothing", async () => {
+    const fake = claudeCodeGateway({ ending: "lost-unwritten" });
+    const { client } = await found(fake);
+    const viewer = createBridgeSession(client);
+    const command = () =>
+      ({
+        type: "switchToClaudeCode",
+        botId: "pip",
+        stamp: gatewayStamp(client.state.connection),
+        connectedAt: client.state.connection.connectedAt,
+      }) as const;
+    const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
+    fake.gateway.handlers[SETUP_ACTIVATE] = (params) => {
+      fake.gateway.dropAll();
+      return activation(params);
+    };
+    await expect(viewer.apply(command())).resolves.toEqual({
+      switched: null,
+      problem: CONNECTION_CHANGED_AFTER_SEND,
+      modelChange: null,
+    });
+    expect(fake.gateway.calls(SETUP_ACTIVATE)).toHaveLength(1);
+    // Back on a new connection, its find shows the offer again; this time the connection goes
+    // just after the settings read, before activation is sent.
+    await until(() => client.state.connection.status === "connected");
+    await client.findAccounts();
+    const socket = fake.gateway.sockets.at(-1)!;
+    const push = socket.push.bind(socket);
+    socket.push = (frame) => {
+      push(frame);
+      if ((frame as Frame).type !== "res") return;
+      socket.push = push;
+      fake.gateway.dropAll();
+    };
+    await expect(viewer.apply(command())).resolves.toEqual({
+      switched: false,
+      problem: "Nothing reached the gateway, so nothing changed.",
+      modelChange: null,
+    });
+    expect(fake.gateway.calls(SETUP_ACTIVATE)).toHaveLength(1);
+    viewer.dispose();
+    client.stop();
+  });
 
   it("F-679: an unanswered switch the settings don't show made says no model change", async () => {
     const fake = claudeCodeGateway({ ending: "lost-unwritten" });

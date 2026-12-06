@@ -39,7 +39,7 @@ There is no method that undoes an activation, and nothing ties one to the config
 - Its check for changes made during the test turn compares the config at commit with its own read, not with any client's (`revalidate` and `setupConfigPatchConflicts`, same file). A model another admin saves after Clawtrate's read and before the request arrives is the one activation replaces.
 - Its answer has `ok`, `modelRef`, `modelTarget`, `latencyMs`, `lines`, `gatewayRestartRequired`, `status`, `error` and `disposition`, and nothing of what it replaced (`SystemAgentSetupActivateResultSchema`). The hashes before and after that it records for its audit (`appendSystemAgentAuditEntry`) never reach a client: `openclaw.changes.list` returns only an entry's id, time, kind, source, summary, changed paths and two flags for edits made outside OpenClaw (`dist/system-changes-*.mjs`), and `audit.list` lists run events, not setup.
 
-So a model Clawtrate read before the switch can't be told from one saved just before it, and an Undo that wrote it back could overwrite another person's choice. The page names the model the bot had before, read just before the switch, and the bot's model can be changed in its settings like any other.
+So a model Clawtrate read before the switch can't be told from one saved just before it, and an Undo that wrote it back could overwrite another person's choice. The page names that model only as the one Clawtrate last saw before the switch, and the bot's model can be changed in its settings like any other.
 
 ## When it doesn't switch
 

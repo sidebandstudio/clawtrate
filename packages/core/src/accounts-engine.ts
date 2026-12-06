@@ -714,6 +714,16 @@ export class AccountsEngine {
       if (switched && typeof answer?.modelRef === "string") key = answer.modelRef;
       if (!switched) problem = activationProblem(answer?.status);
     } catch (error) {
+      // Stopped before it went: a result, not a rejection, so no host's wording of it matters.
+      if (
+        error instanceof Error &&
+        (error.name === "NotSentError" || Object.hasOwn(error, NOT_SENT))
+      )
+        return {
+          switched: false,
+          problem: "Nothing reached the gateway, so nothing changed.",
+          modelChange: null,
+        };
       if (isRefusal(error))
         problem = isBusy(errorText(error))
           ? "The gateway is busy with another setup. Try again when it finishes."
@@ -727,18 +737,20 @@ export class AccountsEngine {
     if (switched === false) return { switched, problem, modelChange: null };
     // Said only within the bound a model change on the screen has.
     const change = (after: string | null) =>
-      after !== was && [was, after].every((each) => (each?.length ?? 0) <= MAX_PUT_BACK_MODEL_CHARS)
+      [was, after].every((each) => (each?.length ?? 0) <= MAX_PUT_BACK_MODEL_CHARS)
         ? { before: was, after }
         : null;
     try {
       check();
     } catch (error) {
-      // The gateway's own yes stands without the read after.
-      if (switched === true) return { switched, problem, modelChange: change(key) };
-      throw error;
+      // The gateway's own yes stands without the read after; without it, the switch is unknown.
+      return switched
+        ? { switched, problem, modelChange: change(key) }
+        : { switched, problem: errorText(error), modelChange: null };
     }
-    const after = await read().catch(() => null);
     await this.load();
+    // Read after the refresh, so an activation that lands while it runs still shows.
+    const after = await read().catch(() => null);
     // Unread after, only the gateway's own yes says the bot has the model activation sets.
     const now = after ? readModelConfig(after.model).primary : switched ? key : null;
     if (switched === true && now !== key)

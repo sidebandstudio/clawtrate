@@ -6,7 +6,6 @@
 
 import {
   claudeCodeOn,
-  CONNECTION_CHANGED_AFTER_SEND,
   isSignInActive,
   labelProblem,
   normalizeLabel,
@@ -462,11 +461,10 @@ export function useConnect({
         connectedAt: shownOn,
       });
     } catch (error) {
-      const said = error instanceof Error ? error.message : String(error);
-      // Stopped after the activation went: whether it switched the bot isn't known.
+      // Core answers once activation is sent, so a refusal here sent nothing.
       ended = {
-        switched: said === CONNECTION_CHANGED_AFTER_SEND ? null : false,
-        problem: said,
+        switched: false,
+        problem: error instanceof Error ? error.message : String(error),
         modelChange: null,
       };
     }
@@ -1027,7 +1025,9 @@ export function useConnect({
               style={{ textAlign: "center" }}
               data-testid="model-change"
             >
-              {bot} now uses {named(change.after)} instead of {named(change.before)}.
+              {bot} now uses {named(change.after)}.
+              {change.before !== change.after &&
+                ` Before the switch, Clawtrate last saw ${bot} on ${named(change.before)}.`}
             </p>
           )}
         </>
