@@ -13,6 +13,7 @@ import type {
 } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { CardThoughtContext, controlName, useCardEnv, useStepHandover } from "./context.tsx";
 import {
   botFor,
@@ -398,27 +399,25 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
   );
   let cameBack: ReactNode;
   if (key === "call-made") {
+    const replied = !!card.result && card.result.text.trim() !== "";
+    // The heading already says Call made, and the sent side may carry the card's one grey
+    // sentence (docs/design/standard.md, 16 and 20): what the return can't show sits behind an "i".
     cameBack = (
       <li className="exchange-item">
         {agent}
         <div>
           <div className="exchange-meta">
             <b>T3 Code</b>
-            <span>· the call returned</span>
+            <span>{replied ? "· the call returned" : "· the call returned no text"}</span>
             {card.resultAt !== null && <time>{clock(card.resultAt)}</time>}
+            <InfoTip id={`${domId}-done`} about="the call" describes={false} />
           </div>
-          {card.result && card.result.text.trim() !== "" ? (
-            <div className="exchange-text">{card.result.text}</div>
-          ) : (
-            <p className="exchange-note">The call returned no text.</p>
-          )}
-          <p className="exchange-note">
-            This shows the call was made. It does not show that the work is finished.
-          </p>
+          <InfoCard id={`${domId}-done`}>
+            Its return doesn't show that the work is finished.
+          </InfoCard>
+          {replied && <div className="exchange-text">{card.result!.text}</div>}
           {card.workMayContinue && (
-            <p className="exchange-continue">
-              The call was made. Work handed to T3 Code may continue there.
-            </p>
+            <p className="exchange-continue">Work handed to T3 Code may continue there.</p>
           )}
         </div>
       </li>

@@ -137,6 +137,7 @@ export function BotSettings({
   onDeleteBot = null,
   onDuplicateBot = null,
   onExportBot = null,
+  onMessage = null,
 }: {
   bot: Bot;
   accounts: AccountsState;
@@ -157,6 +158,8 @@ export function BotSettings({
   onDuplicateBot?: (() => void) | null;
   /** Opens Export <Bot> for this bot. */
   onExportBot?: (() => void) | null;
+  /** Puts the cursor in the conversation's message field; a pane over the chat closes first. */
+  onMessage?: (() => void) | null;
 }) {
   const bridge = useBridge();
   const [view, setView] = useState<View>("main");
@@ -828,6 +831,7 @@ export function BotSettings({
                   connection={connection}
                   announce={announce}
                   before={page.body}
+                  onMessage={onMessage}
                 />
               ) : (
                 page.body
