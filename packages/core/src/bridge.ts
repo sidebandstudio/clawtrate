@@ -29,6 +29,7 @@ import {
 import { hostLimit, MAX_MESSAGE_CHARS, type ClawtrateClient } from "./client.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
 import type { HandedFileList } from "./handed-files.ts";
+import type { ClaudeCodeSwitch } from "./found-accounts.ts";
 import type { ChatPictureRead, SentPictureRead } from "./pictures.ts";
 import { PictureSaveRefused } from "./accounts-engine.ts";
 import type { ChatFileRead } from "./chat-files.ts";
@@ -524,6 +525,11 @@ export type BridgeCommand =
   /** Undo of that move, by the id the host gave it: the host keeps what the move changed. */
   | { type: "undoClaudeCode"; id: string; stamp: GatewayStamp }
   /**
+   * Switch one bot to Claude Code's sign-in on the gateway's computer, through the gateway's own
+   * activation (#934), on the gateway `stamp` names. Any host; Put back is `putBackModel`.
+   */
+  | { type: "switchToClaudeCode"; botId: string; stamp: GatewayStamp }
+  /**
    * The moves of this host's making that stand on the gateway `stamp` names, the latest for each
    * bot: the page draws Undo from this answer alone. None from every other host.
    */
@@ -671,8 +677,8 @@ export type BridgeCommand =
       stamp: SettingsStamp;
     }
   /**
-   * Put back the model a setup sign-in gave a bot (#932): `before` again, only while the bot still
-   * has `after`.
+   * Put back the model a setup sign-in (#932) or a switch to Claude Code (#934) gave a bot:
+   * `before` again, only while the bot still has `after`.
    */
   | {
       type: "putBackModel";
@@ -1127,6 +1133,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
   undoClaudeCode: ClaudeCodeUndo;
+  switchToClaudeCode: ClaudeCodeSwitch;
   claudeCodeMoves: ClaudeCodeMove[];
   createClaudeCodeBot: ClaudeCodeMade;
   signInClaudeCode: ClaudeCodeSignInEnd;
@@ -2112,6 +2119,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "useClaudeCode":
       return {
         type: "useClaudeCode",
+        botId: botId(command.botId),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "switchToClaudeCode":
+      return {
+        type: "switchToClaudeCode",
         botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
@@ -3810,6 +3823,8 @@ class ViewerSession implements BridgeSession {
           command.value,
           command.stamp,
         );
+      case "switchToClaudeCode":
+        return client.switchToClaudeCode(command.botId, command.stamp);
       case "putBackModel":
         return client.putBackModel(command.botId, command.before, command.after, command.stamp);
       case "setBotEffort":

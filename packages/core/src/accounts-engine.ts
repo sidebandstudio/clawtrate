@@ -9,6 +9,7 @@
 import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
 import {
   CLAUDE_CODE_SOURCE_REFUSED,
+  CLAUDE_CODE_RUNTIME,
   CLAUDE_PROVIDER,
   claudeCodeRoute,
   pickClaudeModel,
@@ -125,7 +126,16 @@ import {
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
-import { FIND_MS, readFound, SETUP_DETECT } from "./found-accounts.ts";
+import {
+  ACTIVATE_MS,
+  claudeCodeOn,
+  type ClaudeCodeSwitch,
+  FIND_MS,
+  readClaudeCode,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+} from "./found-accounts.ts";
 import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
@@ -407,6 +417,24 @@ export const mayExistAlready = (name: string) =>
 const MODELS_GATEWAY_CHANGED = "The gateway changed while its models were looked for.";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Why the gateway's activation of Claude Code didn't switch the bot, from its `status`
+ * (`SetupInferenceFailureStatus`), never its own words, which tell the person to run a command.
+ */
+function activationProblem(status: unknown): string {
+  switch (status) {
+    case "auth":
+      return "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.";
+    case "rate_limit":
+    case "billing":
+      return "Claude Code's plan is at its limit for now.";
+    case "timeout":
+      return "Claude Code on the gateway's computer didn't answer in time.";
+    default:
+      return "Claude Code on the gateway's computer didn't answer the gateway's test.";
+  }
+}
 const entryOf = (config: RawRecord | null, botId: string) =>
   asRecord(asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId]);
 const providerOf = (entry: RawRecord | null) =>
@@ -553,6 +581,24 @@ export class AccountsEngine {
    * gateway it was started on: only that gateway's session is ended and its saved token removed.
    */
   private modelBefore: { id: string; model: string | null; gateway: string | null } | null = null;
+  /**
+   * A bot switched to Claude Code here (#934), for its Put back: the gateway it was switched on,
+   * its model after, the model the gateway pinned to the `claude-cli` runtime (`key`), whether the
+   * bot had a `models` map, whether it had an entry for that model and its runtime then, and
+   * whether the gateway's list of
+   * models (`agents.defaults.models`) named it; null when there was no list, which the gateway
+   * then leaves alone.
+   */
+  private claudeCodeSwitch: {
+    botId: string;
+    gateway: string | null;
+    after: string | null;
+    key: string;
+    models: boolean;
+    entry: boolean;
+    runtime: unknown;
+    listed: boolean | null;
+  } | null = null;
   /** A cancel during setup admission waits for this request, then cancels that session. */
   private setupStarting: { id: string; reply: Promise<unknown> } | null = null;
   /**
@@ -624,10 +670,84 @@ export class AccountsEngine {
       )
         return;
       const rows = readFound(answer);
-      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows } }));
+      const claudeCode = ctx.offers(SETUP_ACTIVATE) ? readClaudeCode(answer) : null;
+      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows, claudeCode } }));
     } catch {
       // Slow, refused or failed: nothing found, nothing said.
     }
+  }
+
+  /**
+   * Switch `botId` to Claude Code's sign-in on the gateway's computer (#934), through the gateway's
+   * own activation: it runs one test turn through Claude Code and sets the bot's model only when
+   * that answers. The bot's model is read before and after, so the screen says what changed and
+   * Put back can restore it, the `claude-cli` runtime the gateway pinned with it included.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    beforeSend: (sent: boolean) => void,
+  ): Promise<ClaudeCodeSwitch> {
+    this.requireAdmin("Connecting an account");
+    const model = claudeCodeOn(this.ctx.get().found, this.ctx.readStamp());
+    if (!model || !this.ctx.offers(SETUP_ACTIVATE))
+      throw new Error("The gateway didn't find Claude Code on its computer.");
+    const { ctx, check } = this.checked(beforeSend);
+    const gateway = this.ctx.gatewayNow();
+    const read = async () => {
+      const agents = asRecord(
+        asRecord(asRecord(await ctx.request("config.get", {}))?.config)?.agents,
+      );
+      const entry = asRecord(asRecord(agents?.entries)?.[botId]);
+      return { entry, listed: asRecord(asRecord(agents?.defaults)?.models) };
+    };
+    const before = await read();
+    let problem: string | null = null;
+    let switched = false;
+    let key: string | null = null;
+    try {
+      const answer = asRecord(
+        await ctx.request(
+          SETUP_ACTIVATE,
+          { kind: "claude-cli", agentId: botId, modelRef: model },
+          { timeoutMs: ACTIVATE_MS },
+        ),
+      );
+      switched = answer?.ok === true;
+      key = typeof answer?.modelRef === "string" ? answer.modelRef : null;
+      if (!switched) problem = activationProblem(answer?.status);
+    } catch (error) {
+      problem = isRefusal(error)
+        ? isBusy(errorText(error))
+          ? "The gateway is busy with another setup. Try again when it finishes."
+          : "The gateway didn't finish switching the bot over."
+        : "The gateway didn't say whether it switched the bot over.";
+    }
+    check();
+    const after = await read().catch(() => null);
+    await this.load();
+    const was = readModelConfig(before.entry?.model).primary;
+    const now = after ? readModelConfig(after.entry?.model).primary : was;
+    const fits = (each: string | null) =>
+      each === null || JSON.stringify(each).length <= MAX_PUT_BACK_MODEL_CHARS;
+    const changed = now !== was && fits(was) && fits(now);
+    // A lost reply names no model: the pin is the one on the model the bot has now.
+    const ref = parseModelRef(now);
+    key ??= ref ? `${ref.provider}/${ref.model}` : null;
+    if (changed && key) {
+      const runtime = asRecord(asRecord(before.entry?.models)?.[key]);
+      this.claudeCodeSwitch = {
+        botId,
+        gateway,
+        key,
+        after: now,
+        models: asRecord(before.entry?.models) !== null,
+        entry: runtime !== null,
+        runtime: runtime?.agentRuntime,
+        listed:
+          before.listed && Object.keys(before.listed).length > 0 ? key in before.listed : null,
+      };
+    }
+    return { switched, problem, modelChange: changed ? { before: was, after: now } : null };
   }
 
   private async readAll(): Promise<void> {
@@ -2686,8 +2806,11 @@ export class AccountsEngine {
   }
 
   /**
-   * Put back the bot's model a setup sign-in changed: only while the bot still has the model the
-   * sign-in gave it (docs/design/gateway-settings.md); a later change is left as it is.
+   * Put back the bot's model a setup sign-in or a switch to Claude Code changed: only while the bot
+   * still has the model it gave it (docs/design/gateway-settings.md); a later change is left as it
+   * is. After a switch to Claude Code, the `claude-cli` runtime the gateway pinned on that model,
+   * and the model it added to the gateway's list, go too, each while it is still as the switch
+   * left it.
    */
   async putBackModel(
     botId: string,
@@ -2695,7 +2818,15 @@ export class AccountsEngine {
     after: string | null,
     beforeSend: (sent: boolean) => void,
   ): Promise<void> {
-    if (!this.setupTokenEnabled()) return;
+    const switched = this.claudeCodeSwitch;
+    const pin =
+      switched?.botId === botId &&
+      switched.after === after &&
+      switched.gateway !== null &&
+      switched.gateway === this.ctx.gatewayNow()
+        ? switched
+        : null;
+    if (!pin && !this.setupTokenEnabled()) return;
     this.requireAdmin("Changing a bot's settings");
     const { ctx, check } = this.checked(beforeSend);
     const signInId = ctx.get().signIn?.id;
@@ -2703,25 +2834,39 @@ export class AccountsEngine {
       (config) => {
         if (!config?.hash || typeof config.hash !== "string")
           throw new Error("The gateway didn't confirm the config revision.");
-        const entries = asRecord(asRecord(asRecord(config.config)?.agents)?.entries);
-        const entry = asRecord(entries?.[botId]);
+        const agents = asRecord(asRecord(config.config)?.agents);
+        const entry = asRecord(asRecord(agents?.entries)?.[botId]);
         if (!entry || readModelConfig(entry.model).primary !== after)
           throw new Error("The bot's model has changed since, so it was left as it is.");
         // Keep the bot's own fallbacks when restoring its primary.
         const onlyPrimary = Object.keys(asRecord(entry.model) ?? {}).every(
           (key) => key === "primary",
         );
-        return {
-          agents: {
-            entries: {
-              [botId]: { model: before === null && onlyPrimary ? null : { primary: before } },
-            },
-          },
+        const bot: RawRecord = {
+          model: before === null && onlyPrimary ? null : { primary: before },
         };
+        const pinned = pin ? asRecord(asRecord(entry.models)?.[pin.key]) : null;
+        const listed = pin
+          ? asRecord(asRecord(asRecord(agents?.defaults)?.models)?.[pin.key])
+          : null;
+        const patch: RawRecord = { agents: { entries: { [botId]: bot } } };
+        if (pin && asRecord(pinned?.agentRuntime)?.id === CLAUDE_CODE_RUNTIME) {
+          const added = !pin.entry && Object.keys(pinned!).length === 1;
+          // A map the switch made for that entry alone goes with it.
+          const alone = added && !pin.models && Object.keys(asRecord(entry.models)!).length === 1;
+          bot.models = alone
+            ? null
+            : { [pin.key]: added ? null : { agentRuntime: pin.runtime ?? null } };
+        }
+        // The gateway adds the model to its list as an empty entry: one with settings since stays.
+        if (pin?.listed === false && listed && Object.keys(listed).length === 0)
+          (patch.agents as RawRecord).defaults = { models: { [pin.key]: null } };
+        return patch;
       },
       [],
       ctx,
     );
+    if (pin) this.claudeCodeSwitch = null;
     await this.load();
     check();
     const signIn = this.ctx.get().signIn;
@@ -5319,6 +5464,7 @@ export class AccountsEngine {
   /** Another gateway: nothing read from this one is kept. */
   reset(): void {
     this.modelBefore = null;
+    this.claudeCodeSwitch = null;
     this.setupStarting = null;
     this.signInCancel = null;
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.
