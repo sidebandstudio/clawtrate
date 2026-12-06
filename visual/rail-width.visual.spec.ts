@@ -296,13 +296,12 @@ test.describe("the sidebar's width, desktop", () => {
     expect(await kept(page)).toBeNull();
   });
 
-  test("#792: narrower than its default, a bot's name has the room first: a label shows whole or not at all", async ({
+  test("#792 F-019: at every width a label shortens, then drops, before its bot's name loses a letter", async ({
     page,
   }) => {
-    await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "208"));
     await openFixture(page, `scene=main&${OTTO_DISK}`);
-    expect(await railWidth(page)).toBe(208);
-    // What each row shows: its name whole or cut, and its label whole, cut or not shown.
+    expect(await railWidth(page)).toBe(280);
+    // What each row shows: its name whole or cut, and its label whole, shortened or not shown.
     const rows = () =>
       page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("[data-testid='bot-list'] .bot")].map((row) => {
@@ -310,7 +309,7 @@ test.describe("the sidebar's width, desktop", () => {
           const label = row.querySelector<HTMLElement>(".bot-label");
           const shown = label !== null && label.getClientRects().length > 0;
           return {
-            name: name.textContent,
+            name: name.textContent ?? "",
             nameWhole: name.scrollWidth <= name.clientWidth,
             label:
               label === null
@@ -320,23 +319,44 @@ test.describe("the sidebar's width, desktop", () => {
                   : label.scrollWidth <= label.clientWidth
                     ? "whole"
                     : "cut",
-            dot: row.querySelector(".bot-line .unread-dot") !== null,
           };
         }),
       );
-    const narrow = await rows();
-    for (const name of ["Otto", "Juniper", "Marlow", "Pip"]) {
-      expect(narrow.find((row) => row.name === name)?.nameWhole, name).toBe(true);
+    // From the default down to the narrowest width with names, 8 px at a time.
+    const seen = new Map<string, { width: number; label: string; nameWhole: boolean }[]>();
+    await edge(page).focus();
+    for (let width = 280; ; width -= 8) {
+      await expect.poll(() => railWidth(page)).toBe(width);
+      for (const row of await rows()) {
+        // A name loses a letter only once its label is out of view.
+        if (!row.nameWhole) expect(row.label, `${row.name} at ${width}`).toMatch(/hidden|none/);
+        seen.set(row.name, [
+          ...(seen.get(row.name) ?? []),
+          { width, label: row.label, nameWhole: row.nameWhole },
+        ]);
+      }
+      if (width === 208) break;
+      await page.keyboard.press("ArrowLeft");
     }
-    for (const row of narrow) expect(row.label, row.name ?? "").not.toBe("cut");
+    // Narrowing, a label goes whole, then shortened, then out of view, and never back.
+    const order = ["whole", "cut", "hidden"];
+    for (const [name, steps] of seen) {
+      const ranks = steps
+        .filter((step) => step.label !== "none")
+        .map((step) => order.indexOf(step.label));
+      expect(ranks, name).toEqual([...ranks].sort((a, b) => a - b));
+    }
+    // Narrower than the default, a label still has its middle step: shortened beside its bot's
+    // whole name, then, the next size down, out of view with the name still whole.
+    for (const name of ["Otto", "Juniper", "Marlow"]) {
+      const steps = seen.get(name)!;
+      const last = steps.findLastIndex((step) => step.label === "cut");
+      expect(steps[last]!.width, name).toBeLessThan(280);
+      expect(steps[last]!.nameWhole, name).toBe(true);
+      expect(steps[last + 1], name).toMatchObject({ label: "hidden", nameWhole: true });
+    }
     // Out of view, a label is still in its row's accessible name.
-    await expect(bot(page, "Otto")).toHaveAccessibleName(/home server operations/);
-    // At the default width the label gives way first, down to a few letters, as before.
-    await edge(page).dblclick();
-    await expect.poll(() => railWidth(page)).toBe(280);
-    const wide = await rows();
-    expect(wide.find((row) => row.name === "Otto")?.label).toBe("cut");
-    expect(wide.find((row) => row.name === "Juniper")?.label).toBe("whole");
+    await expect(bot(page, "Quartermaster")).toHaveAccessibleName(/household logistics/);
   });
 
   test("F-019: at the default width a label gives way first, and drops before its bot's name loses a letter", async ({
@@ -523,6 +543,9 @@ test.describe("the sidebar's width, phone", () => {
 // a kept width changes nothing.
 const MAIN = `scene=main&${OTTO_DISK}&panel=closed`;
 const KEPT_WIDTHS = [
+  // Juniper's label shortened beside its whole name, then, 8 px narrower, out of view (rule 7).
+  { name: "label-shortened", width: "240" },
+  { name: "label-dropped", width: "232" },
   { name: "narrowest", width: "208" },
   { name: "dragged", width: "320" },
   { name: "widest", width: "400" },

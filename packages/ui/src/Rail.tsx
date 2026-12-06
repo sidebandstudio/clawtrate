@@ -576,7 +576,6 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
 export function Rail({
   id,
   pictures = false,
-  defaultWidth = null,
   bots,
   knownBotIds,
   tasksByBot,
@@ -620,8 +619,6 @@ export function Rail({
    * accessible name; no task is listed under a bot, and the buttons stack at the bottom.
    */
   pictures?: boolean;
-  /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
-  defaultWidth?: number | null;
   bots: Bot[];
   /**
    * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
@@ -721,7 +718,7 @@ export function Rail({
   const [announcement, setAnnouncement] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  useNamesFirst(navRef, defaultWidth);
+  useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
   // before the observer exists (their effects run first), so the set is observed when it starts.
   const watched = useRef(new Set<Element>());
