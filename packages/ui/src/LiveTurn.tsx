@@ -692,14 +692,16 @@ export function RunEnding({
             </button>
           )}
           {helpable && (
-            <GetHelpButton subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }} />
+            <GetHelpButton
+              subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+              quiet={false}
+            />
           )}
           {(requestId || raw || details) && (
             <button
               type="button"
               className="button"
               data-size="sm"
-              data-variant="quiet"
               aria-expanded={rawOpen}
               onClick={() => showRaw(!rawOpen)}
             >
