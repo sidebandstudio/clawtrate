@@ -161,7 +161,8 @@ const makeInstaller = () =>
   new Installer({
     place,
     pins: PINS,
-    run: (request, ask) => runner.run(request, ask),
+    run: (request, ask, lock, unwatched, keeperFirst) =>
+      runner.run(request, ask, lock, unwatched, keeperFirst),
     personsApp: false,
     env: hostedEnv,
     accountHome: home,

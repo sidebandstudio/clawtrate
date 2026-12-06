@@ -10,11 +10,13 @@ import {
   closeSync,
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -53,7 +55,8 @@ import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
 
 // A seam at the removal's own file moves: what another process does between two of them.
 const between = vi.hoisted(() => ({
-  rename: null as ((from: string) => void) | null,
+  rename: null as ((from: string, to: string) => void) | null,
+  mkdir: null as ((path: string) => void) | null,
   lstat: null as ((path: string, stat: Stats) => void) | null,
   beforeLstat: null as ((path: string) => void) | null,
 }));
@@ -63,8 +66,12 @@ vi.mock("node:fs/promises", async (original) => {
     ...real,
     // A failed move rejects, as the real one does.
     rename: async (...args: Parameters<typeof real.rename>) => {
-      between.rename?.(String(args[0]));
+      between.rename?.(String(args[0]), String(args[1]));
       return real.rename(...args);
+    },
+    mkdir: async (...args: Parameters<typeof real.mkdir>) => {
+      between.mkdir?.(String(args[0]));
+      return real.mkdir(...args);
     },
     lstat: async (...args: Parameters<typeof real.lstat>) => {
       between.beforeLstat?.(String(args[0]));
@@ -78,6 +85,7 @@ vi.mock("node:fs/promises", async (original) => {
 let open: StandIn[] = [];
 afterEach(async () => {
   between.rename = null;
+  between.mkdir = null;
   between.lstat = null;
   between.beforeLstat = null;
   await Promise.all(open.map((stand) => stand.close()));
@@ -90,9 +98,9 @@ function installer(stand: StandIn, extra: Partial<InstallOptions> = {}): Install
   return new Installer({
     place: stand.place,
     pins: stand.pins,
-    run: (request, check) => {
+    run: (request, check, lock, unwatched, keeperFirst) => {
       check(request);
-      return runner.run(request, check);
+      return runner.run(request, check, lock, unwatched, keeperFirst);
     },
     personsApp: false,
     accountHome: homedir(),
@@ -194,6 +202,20 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "AGENTS.md"), "a bot's notes");
     }
+    // Named as OpenClaw names an agent's workspace, which its `uninstall --workspace` deletes.
+    const config = join(stand.place.stateDir, "openclaw.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        ...json(config),
+        agents: {
+          list: [
+            { id: "main", workspace: inside },
+            { id: "notes", workspace: shared },
+          ],
+        },
+      }),
+    );
     const before = inventory(shared);
     const { outcome } = await remove(stand);
     expect(outcome).toMatchObject({ phase: "done", failure: null });
@@ -514,6 +536,83 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect((await remove(stand, true)).outcome).toMatchObject({ phase: "done" });
   });
 
+  /** Puts an empty folder at `place` once, after the removal's check, as it moves a folder there. */
+  const emptyAtMove = (place: string) => {
+    let made: Stats | null = null;
+    const put = (path: string) => {
+      if (path !== place || made) return;
+      mkdirSync(place);
+      made = lstatSync(place);
+    };
+    between.mkdir = put;
+    between.rename = (_from, to) => put(to);
+    return () => made;
+  };
+
+  it("F-514: an empty folder put where the profile is set aside, after the check and before the move, is never replaced, and the record stays", async () => {
+    const stand = await installed();
+    const aside = join(
+      dirname(stand.place.stateDir),
+      `.openclaw-clawtrate-removing-${recordId(stand)}`,
+    );
+    const made = emptyAtMove(aside);
+    const { outcome } = await remove(stand);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "profile" });
+    expect(lstatSync(aside).ino).toBe(made()?.ino);
+    expect(readdirSync(aside)).toEqual([]);
+    expect(existsSync(join(stand.place.stateDir, ".clawtrate-owner.json"))).toBe(true);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+  });
+
+  it("F-514: an empty folder put in the profile's place, after Keep's check and before the profile goes back, is never replaced, and the record stays", async () => {
+    const stand = await installed();
+    const notes = workspace(stand);
+    await stopSetAside(stand);
+    const made = emptyAtMove(stand.place.stateDir);
+    const { outcome } = await remove(stand, true);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "restore" });
+    expect(lstatSync(stand.place.stateDir).ino).toBe(made()?.ino);
+    expect(readdirSync(stand.place.stateDir)).toEqual([]);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    between.mkdir = null;
+    between.rename = null;
+    rmdirSync(stand.place.stateDir);
+    expect((await remove(stand, true)).outcome).toMatchObject({ phase: "done" });
+    expect(readFileSync(notes, "utf8")).toBe("a bot's notes");
+  });
+
+  it("F-514: a program folder moved between the delete's two looks, so that both miss it, keeps the record", async () => {
+    const stand = await installed();
+    const { programDir } = stand.place;
+    const aside = join(dirname(programDir), `.openclaw-uninstalling-${recordId(stand)}`);
+    // From the profile's delete on: there as the set-aside place is looked at, and back as its own.
+    let armed = false;
+    let moves = 0;
+    between.beforeLstat = (path) => {
+      if (armed && path === programDir && moves === 0) {
+        renameSync(programDir, aside);
+        moves = 1;
+      } else if (armed && path === aside && moves === 1) {
+        renameSync(aside, programDir);
+        moves = 2;
+      }
+    };
+    const { outcome } = await remove(stand, false, {
+      beforeWrite: (path, at) => {
+        if (at === "delete" && basename(path).startsWith(".openclaw-clawtrate-removing-"))
+          armed = true;
+      },
+    });
+    expect(moves).toBe(2);
+    expect(outcome).toMatchObject({ phase: "failed", failure: "program" });
+    expect(existsSync(join(programDir, ".clawtrate-install.json"))).toBe(true);
+    expect(json(stand.place.recordFile).stage).toBe("removing");
+
+    between.beforeLstat = null;
+    expect((await remove(stand)).outcome).toMatchObject({ phase: "done" });
+  });
+
   it("F-514: a folder put in the profile's place after it was proved, before OpenClaw's uninstall runs, is never deleted", async () => {
     const stand = await installed();
     const { outcome } = await remove(stand, false, {
@@ -572,7 +671,8 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     expect(steps).toEqual([]);
     expect(inventory(stand.root)).toBe(before);
     const lock = join(dirname(stand.place.recordFile), "openclaw-install.lock");
-    const held = await takeLock(lock, process.platform, 0);
+    // As the app takes it: setup's last keeper lets go a moment after its command has ended.
+    const held = await takeLock(lock, process.platform);
     if (typeof held === "string") throw new Error(`not taken: ${held}`);
     try {
       const busy = await remove(stand);
@@ -634,7 +734,8 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
 
   it("F-514: the delete stays on the proved folder's own filesystem, and a folder it couldn't empty is left with the record", async () => {
     const stand = await installed();
-    // As a filesystem mounted inside the profile would: something the delete can't remove.
+    // Stands in for a folder of another filesystem inside the profile, which the delete doesn't
+    // descend into: something it can't remove. No real mount is made.
     const mounted = join(stand.place.stateDir, "mounted");
     mkdirSync(mounted);
     writeFileSync(join(mounted, "kept"), "someone's\n");
@@ -642,10 +743,10 @@ describe("F-514: removing the OpenClaw Clawtrate set up", () => {
     const requests: InstallRequest[] = [];
     try {
       const { outcome } = await remove(stand, false, {
-        run: (request, check) => {
+        run: (request, check, lock, unwatched, keeperFirst) => {
           requests.push(request);
           check(request);
-          return runner.run(request, check);
+          return runner.run(request, check, lock, unwatched, keeperFirst);
         },
       });
       const empty = requests.find((request) => request.args[2] === "clawtrate-empty");

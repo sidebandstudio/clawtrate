@@ -218,7 +218,10 @@ export type BridgeCommand =
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
   | { type: "setupInstalled" }
-  /** Remove it, after the page's confirmation; `keepData` keeps the profile's folder. */
+  /**
+   * Remove it, after the page's confirmation and then the host's own native one, which the host
+   * asks before anything starts; `keepData` keeps the profile's folder.
+   */
   | { type: "setupRemove"; keepData: boolean }
   /** Close the removal's report or refusal. */
   | { type: "setupCloseRemoval" }

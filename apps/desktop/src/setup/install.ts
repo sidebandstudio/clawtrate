@@ -598,9 +598,10 @@ const UNINSTALL_ARGS = [...PROFILE_ARGS, "uninstall", "--service", "--yes", "--n
  * Started in a folder a removal proved, to empty it: says which folder it holds (`heldIdentity`),
  * and deletes what is in it only once told `yes`. A working folder is the folder itself, not its
  * path, so a folder put at that path after it was proved is never what this deletes from. `find`
- * follows no link, and stays on the folder's own filesystem (`-x` in macOS's find, whose manual
- * calls `-xdev` deprecated; `-xdev` in GNU find): a filesystem mounted inside it is never entered,
- * its mount point can't be deleted, and the folder stays. Its programs are this computer's own.
+ * follows no link, and doesn't descend into a folder on another device than the one it starts on
+ * (`-x` in macOS's find, whose manual calls `-xdev` deprecated; `-xdev` in GNU find): that folder
+ * can't be deleted, so the folder stays. A mount of the same device, such as a Linux bind mount,
+ * isn't told apart and is walked. Its programs are this computer's own.
  */
 const emptyArgs = () => {
   const darwin = process.platform === "darwin";
@@ -1143,6 +1144,31 @@ export async function unlinkIfSame(path: string, made: Stats): Promise<boolean> 
     () => true,
     () => false,
   );
+}
+
+/**
+ * Moves the folder `from` to `to` only where nothing is at `to`, not even an empty folder, which a
+ * plain rename replaces. Node reaches no rename that refuses one (macOS's `renamex_np`, Linux's
+ * `renameat2`), so `to` is reserved first by making it, which fails on anything there; the rename
+ * then replaces only that empty reservation, and fails if anything was put in it. Left open:
+ * something that deletes the reservation and makes its own folder there in between. Rejects where
+ * it didn't move; the reservation goes again unless something was put in it.
+ */
+async function moveToFree(from: string, to: string): Promise<void> {
+  await mkdir(to, { mode: 0o700 });
+  const reserved = await lstat(to);
+  try {
+    await rename(from, to);
+  } catch (error) {
+    await rmdirIfSame(to, reserved);
+    throw error;
+  }
+}
+
+/** Whether every path is surely empty: each read on its own. */
+async function absent(...paths: string[]): Promise<boolean> {
+  for (const path of paths) if ((await presence(path)) !== "absent") return false;
+  return true;
 }
 
 /** Removes the folder at `path` only when it still is `made` and is empty. Resolves whether it is gone. */
@@ -3324,8 +3350,15 @@ export class Installer {
       );
       failure = program === "gone" ? null : program === "aside" ? "aside" : "program";
     }
-    // Kept, it is confirmed in its place again: the program's delete can take minutes.
-    if (!failure && keepData) failure = await this.profileBack(id, owned.profileId);
+    // The end state, read again before the record goes: the program's delete can take minutes,
+    // and each look was its own, so a folder moved between two of them was missed by both.
+    if (!failure)
+      failure = keepData
+        ? await this.profileBack(id, owned.profileId)
+        : (await absent(place.stateDir, this.profileAside(id)))
+          ? null
+          : "profile";
+    if (!failure && !(await absent(place.programDir, this.programAside(id)))) failure = "program";
     if (!failure) {
       progress(3);
       const record = await readOwn(place.recordFile);
@@ -3373,12 +3406,12 @@ export class Installer {
     if (!now && !held) return "gone";
     if (now) {
       try {
-        await rename(path, aside);
-      } catch {
-        return "left";
+        await moveToFree(path, aside);
+      } catch (error) {
+        return errorCode(error) === "EEXIST" ? "aside" : "left";
       }
       if (!isRecordedFolder(await look(aside), expected)) {
-        if ((await presence(path)) === "absent") await rename(aside, path).catch(() => {});
+        await moveToFree(aside, path).catch(() => {});
         return "left";
       }
     }
@@ -3414,8 +3447,7 @@ export class Installer {
     const aside = this.profileAside(id);
     const held = await look(aside);
     if (held === "unreadable") return "unconfirmed";
-    if (isRecordedFolder(held, expected) && (await presence(stateDir)) === "absent")
-      await rename(aside, stateDir).catch(() => {});
+    if (isRecordedFolder(held, expected)) await moveToFree(aside, stateDir).catch(() => {});
     if (isRecordedFolder(await look(stateDir), expected)) return null;
     return isRecordedFolder(await look(aside), expected) ? "restore" : "unconfirmed";
   }
