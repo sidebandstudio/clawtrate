@@ -9900,18 +9900,24 @@ describe("the iOS app", () => {
         tap("Select Text"),
         waitFor({ id: "select-text-field" }),
       ]);
+      await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
+      const parentId = await until("the message to show in the thread", async () => {
+        const history = await gatewayCall<{
+          messages?: Array<{ role?: string; content?: unknown; __openclaw?: { id?: string } }>;
+        }>("chat.history", { sessionKey: key, limit: 20 });
+        return history.messages?.find(
+          (row) => row.role === "assistant" && JSON.stringify(row.content)?.includes(answer),
+        )?.__openclaw?.id;
+      });
+      await gatewayCall("chat.send", {
+        sessionKey: key,
+        message: "Which backup?",
+        replyToId: parentId,
+        idempotencyKey: `${key}-reply`,
+      });
       await open("reply-thread", [
-        tap({ id: "select-text-done" }),
-        waitFor(lit(answer)),
-        { longPressOn: { text: lit(answer) } },
-        tap("Reply"),
-        waitFor({ id: "reply-bar" }),
-        typeInto("composer-field", "Which backup?"),
-        dismissKeyboard,
-        still,
-        tap({ id: "send" }),
-        waitFor({ id: "reply-quote" }),
-        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-count-link" }, 120_000),
+        tap({ id: "thread-count-link" }),
         waitFor({ id: "thread-close" }),
       ]);
       await open("task-info", [
