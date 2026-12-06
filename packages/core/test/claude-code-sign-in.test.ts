@@ -118,7 +118,7 @@ const entry = (fake: AccountsGateway, bot: string) =>
   ((fake.config.agents as Json).entries as Record<string, Json>)[bot]!;
 
 describe("Claude Code on the gateway's computer", () => {
-  it("F-676: reads the finder's Claude Code row, which no version words as signed in", () => {
+  it("F-679: reads the finder's Claude Code row, which no version words as signed in", () => {
     expect(readClaudeCode({ candidates: [CLAUDE_CODE_ROW] })).toBe("claude-cli/claude-opus-5-5");
     expect(readClaudeCode({ candidates: [{ ...CLAUDE_CODE_ROW, modelRef: "anthropic/x" }] })).toBe(
       null,
@@ -127,7 +127,7 @@ describe("Claude Code on the gateway's computer", () => {
       expect(readClaudeCode(answer)).toBeNull();
   });
 
-  it("F-676: is offered only where the hello lists activation, and only with admin", async () => {
+  it("F-679: is offered only where the hello lists activation, and only with admin", async () => {
     const listed = await found(claudeCodeGateway());
     expect(listed.accounts().found?.claudeCode).toBe("claude-cli/claude-opus-5-5");
     listed.client.stop();
@@ -142,7 +142,7 @@ describe("Claude Code on the gateway's computer", () => {
     below.client.stop();
   });
 
-  it("F-676: switches the bot through the gateway's activation and says what changed", async () => {
+  it("F-679: switches the bot through the gateway's activation and says what changed", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const result = await press(client, "pip");
@@ -157,7 +157,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: Put back restores the model and takes away only what the switch added", async () => {
+  it("F-679: Put back restores the model and takes away only what the switch added", async () => {
     const fake = claudeCodeGateway();
     (fake.config.agents as Json).defaults = {
       model: { primary: "acme/dev-1" },
@@ -172,7 +172,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: Put back keeps a bot's own entry for the model, with its runtime as it was", async () => {
+  it("F-679: Put back keeps a bot's own entry for the model, with its runtime as it was", async () => {
     const fake = claudeCodeGateway();
     entry(fake, "main").models = { [MODEL]: { params: { effort: "high" } } };
     const { client } = await found(fake);
@@ -185,7 +185,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: leaves a model changed since as it is", async () => {
+  it("F-679: leaves a model changed since as it is", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const { modelChange } = await press(client, "pip");
@@ -196,7 +196,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: an expired sign-in changes nothing, and says so without the gateway's command", async () => {
+  it("F-679: an expired sign-in changes nothing, and says so without the gateway's command", async () => {
     const fake = claudeCodeGateway({ ending: "auth" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -209,7 +209,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: a press on another connection than the one whose find showed the offer sends nothing", async () => {
+  it("F-679: a press on another connection than the one whose find showed the offer sends nothing", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const shownOn = client.state.connection.connectedAt! - 1;
@@ -220,7 +220,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: a switch whose read after fails is put back all the same", async () => {
+  it("F-679: a switch whose read after fails is put back all the same", async () => {
     const fake = claudeCodeGateway();
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -244,7 +244,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: a model another device set before the read is not the switch's to put back", async () => {
+  it("F-679: a model another device set before the read is not the switch's to put back", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const activation = fake.gateway.handlers[SETUP_ACTIVATE]!;
@@ -262,7 +262,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: each bot switched keeps its own Put back, and one with none says Undo couldn't run", async () => {
+  it("F-679: each bot switched keeps its own Put back, and one with none says Undo couldn't run", async () => {
     const fake = claudeCodeGateway();
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -277,7 +277,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: Put back keeps the runtime's settings added since", async () => {
+  it("F-679: Put back keeps the runtime's settings added since", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const { modelChange } = await press(client, "pip");
@@ -290,7 +290,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: an unanswered switch is unconfirmed, and a later press keeps its Put back", async () => {
+  it("F-679: an unanswered switch is unconfirmed, and a later press keeps its Put back", async () => {
     const fake = claudeCodeGateway({ ending: "lost" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -312,7 +312,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   }, 15_000);
 
-  it("F-676: an unanswered switch that lands after its read is put back from the bot's model before it", async () => {
+  it("F-679: an unanswered switch that lands after its read is put back from the bot's model before it", async () => {
     const fake = claudeCodeGateway({ ending: "lost-unwritten" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -334,7 +334,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   }, 15_000);
 
-  it("F-676: a connection lost just after the gateway confirms keeps the switch's Undo across the reconnect", async () => {
+  it("F-679: a connection lost just after the gateway confirms keeps the switch's Undo across the reconnect", async () => {
     const fake = claudeCodeGateway();
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -364,7 +364,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: an Undo of an earlier switch is refused, and the latest restores its own model before", async () => {
+  it("F-679: an Undo of an earlier switch is refused, and the latest restores its own model before", async () => {
     const fake = claudeCodeGateway();
     const { client } = await found(fake);
     const earlier = (await press(client, "pip")).modelChange!;
@@ -381,7 +381,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: Undo restores the model its record kept, whatever model the command names", async () => {
+  it("F-679: Undo restores the model its record kept, whatever model the command names", async () => {
     const fake = claudeCodeGateway();
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);
@@ -399,7 +399,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: with the setup token on, an Undo of a switch with no record sends nothing", async () => {
+  it("F-679: with the setup token on, an Undo of a switch with no record sends nothing", async () => {
     const fake = claudeCodeGateway();
     const harness = await accountsClient({ gateway: fake, setupTokenSignIn: true });
     await harness.client.findAccounts();
@@ -414,7 +414,7 @@ describe("Claude Code on the gateway's computer", () => {
     client.stop();
   });
 
-  it("F-676: a busy gateway changes nothing", async () => {
+  it("F-679: a busy gateway changes nothing", async () => {
     const fake = claudeCodeGateway({ ending: "busy" });
     const before = JSON.parse(JSON.stringify(fake.config)) as Json;
     const { client } = await found(fake);

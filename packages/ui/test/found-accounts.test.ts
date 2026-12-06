@@ -233,7 +233,7 @@ describe("Claude Code's sign-in on Claude's tile", () => {
     /<ul[^>]*aria-label="Ways to sign in to Claude"[^>]*>.*?<\/ul>/s.exec(html)?.[0];
   const forBot = { forBot: "main" };
 
-  it("F-676: is Claude's first way, for a bot, on an admin connection where the gateway found it", () => {
+  it("F-679: is Claude's first way, for a bot, on an admin connection where the gateway found it", () => {
     const list = ways(
       connect(state({ claudeCode: true }), admin, { ...forBot, claudeWays: true }),
     )!;
@@ -244,7 +244,7 @@ describe("Claude Code's sign-in on Claude's tile", () => {
     expect(text(list)).not.toMatch(/signed in|ready|connected/i);
   });
 
-  it("F-676: brings Claude's tile among the plans, where it isn't otherwise", () => {
+  it("F-679: brings Claude's tile among the plans, where it isn't otherwise", () => {
     const tile = /<button[^>]*data-tile="claude".*?<\/button>/s;
     const offered = tile.exec(connect(state({ claudeCode: true }), admin, forBot))?.[0];
     expect(offered).toBeDefined();
@@ -252,7 +252,7 @@ describe("Claude Code's sign-in on Claude's tile", () => {
     expect(connect(state(), admin, forBot)).not.toMatch(tile);
   });
 
-  it("F-676: isn't offered without admin, without a bot, unfound, or found on another connection", () => {
+  it("F-679: isn't offered without admin, without a bot, unfound, or found on another connection", () => {
     const offered = (accounts: AccountsState, connection = admin, bot: string | null = "main") =>
       connect(accounts, connection, { claudeWays: true, ...(bot ? { forBot: bot } : {}) }).includes(
         'data-method="claude-code"',
@@ -264,7 +264,7 @@ describe("Claude Code's sign-in on Claude's tile", () => {
     expect(offered(state({ claudeCode: true, on: { connectedAt: 99 } }))).toBe(false);
   });
 
-  it("F-676: the key's form says what a Claude plan needs behind its i, with no command to run", () => {
+  it("F-679: the key's form says what a Claude plan needs behind its i, with no command to run", () => {
     const html = connect(state(), admin, forBot);
     const card = /<p[^>]*id="b-claude-plan-note"[^>]*>(.*?)<\/p>/s.exec(html)?.[1];
     expect(html).toContain('aria-label="About a Claude plan"');
