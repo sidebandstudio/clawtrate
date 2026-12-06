@@ -3,9 +3,10 @@
 // reads them, and scrubbed from every string the host logs or a screen shows,
 // whatever the gateway sent back: a gateway that received a token can echo it in
 // an error, a hint or a message. Each is matched as written and as JSON text writes
-// it, a quote, backslash or control character escaped, longest first.
+// it, a quote, backslash or control character escaped, longest first, and also as the
+// gateway's own redaction shortens it around "…" (`scrubHeld`).
 
-import type { KeyValueStore } from "@clawtrate/core";
+import { scrubHeld, type KeyValueStore } from "@clawtrate/core";
 
 export const REDACTED = "•••";
 
@@ -75,7 +76,7 @@ export function createSecrets(): Secrets {
     ].sort((a, b) => b.length - a.length);
   const redact = (text: string) => {
     let out = text;
-    for (const form of forms()) if (out.includes(form)) out = out.split(form).join(REDACTED);
+    for (const form of forms()) out = scrubHeld(out, form, REDACTED);
     return out;
   };
   /** The longest piece of a credential, at least `PIECE_CHARS` long, that `fits` the edge. */

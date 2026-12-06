@@ -280,6 +280,8 @@ describe("F-653: what the gateway said is data", () => {
 
   it("F-653: the scrubber takes out held credentials, key prefixes, assignments, long runs and sign-in parts of addresses, and folds controls", () => {
     expect(gatewayWords(`held abcdefgh1234 here`, ["abcdefgh1234"])).toBe("held [removed] here");
+    // As the gateway's own redaction shortened it, around "…" (#1944).
+    expect(gatewayWords("held abcdefgh…1234 here", ["abcdefgh1234"])).toBe("held [removed] here");
     expect(gatewayWords("api_key: AIzaSyD-abcdef123")).not.toContain("AIza");
     expect(gatewayWords("password=hunter2!")).toBe("password=[removed]");
     // A quoted value with spaces goes whole, whatever its quotes, and to the end when unclosed.
