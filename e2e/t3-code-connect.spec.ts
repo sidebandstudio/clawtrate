@@ -381,8 +381,9 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
       await expect(part.getByRole("button", { name: "Open browser" })).toBeEnabled();
       await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
       await expect(part.locator(".t3-line")).toHaveText(LINE);
-      // The field shows T3 Code's page: the `/mcp` a press goes to is left out.
-      await expect(field).toHaveValue(address.replace(/\/mcp$/, ""));
+      // What the person typed stays as typed; an address only tried shows as T3 Code's page, the
+      // `/mcp` a press goes to left out.
+      await expect(field).toHaveValue(index === 0 ? address.replace(/\/mcp$/, "") : address);
       await expect(part).not.toContainText("MCP sign-in");
     }
   } finally {
