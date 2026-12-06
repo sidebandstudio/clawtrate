@@ -744,8 +744,8 @@ test("F-490: on OpenClaw 2026.11.10 the lock, the unlock and the clear are the g
   await expect(steps.getByRole("listitem")).toHaveText(
     [
       /^Stop the gateway, and wait until it has stopped; this can take a few minutes:\s*openclaw gateway stop$/,
-      /^Then run:openclaw models auth order set --provider openai --agent otto openai:work$/,
-      /^Start the gateway again, even if the command above failed:openclaw gateway start$/,
+      /^Then run:\s*openclaw models auth order set --provider openai --agent otto openai:work$/,
+      /^Start the gateway again, even if the command above failed:\s*openclaw gateway start$/,
     ],
     { useInnerText: true },
   );

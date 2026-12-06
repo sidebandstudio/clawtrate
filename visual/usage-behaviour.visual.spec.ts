@@ -55,6 +55,18 @@ test("F-232: a period with a missing price shows the cost as Partial, never a co
   );
 });
 
+test("the Usage row's one grey line: the budget when there is one, else the week's use; the cost and the time on the page (fixture)", async ({
+  page,
+}) => {
+  const line = page.getByTestId("usage-row").locator(".c-stack-value");
+  await openFixture(page, PANE, "light");
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week");
+  await openFixture(page, `${PANE}&budget=none`, "light");
+  await expect(line).toHaveText("1.64M tokens this week");
+  await expect(page.getByTestId("usage-row")).not.toContainText("$");
+  await expect(page.getByTestId("usage-row")).not.toContainText(/as of|PM|AM/);
+});
+
 test("F-232: cost unavailable is a state, not a zero, on the page; the row says only the tokens (fixture)", async ({
   page,
 }) => {
@@ -71,9 +83,10 @@ test("F-232: cost unavailable is a state, not a zero, on the page; the row says 
   // Usage page says the refresh failed).
   await openFixture(page, `${PANE}&usage=computing`, "light");
   const line = page.getByTestId("usage-row").locator(".c-stack-value");
-  await expect(line).toHaveText("1.64M tokens this week so far");
+  // The bot's budget, as its one grey line (the product desk's design).
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
   await answerReadsWith(page, "fail");
-  await expect(line).toHaveText("1.64M tokens this week so far");
+  await expect(line).toHaveText("1.64M of 2.5M tokens this week so far");
 });
 
 test("F-232: a figure still being counted says so, with its total marked so far (fixture)", async ({

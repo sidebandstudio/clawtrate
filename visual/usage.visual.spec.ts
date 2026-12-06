@@ -39,7 +39,8 @@ const SCENES: Scene[] = [
   {
     name: "usage-row",
     query: PANE,
-    ready: (page) => expect(page.getByTestId("usage-row")).toContainText("1.64M tokens this week"),
+    ready: (page) =>
+      expect(page.getByTestId("usage-row")).toContainText("1.64M of 2.5M tokens this week"),
   },
   { name: "usage-page", query: PAGE, ready: usagePage },
   { name: "usage-page-warned", query: `${PAGE}&budget=warn`, ready: usagePage },
