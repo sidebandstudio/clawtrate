@@ -10243,13 +10243,15 @@ describe("the iOS app", () => {
     };
 
     const front = await protectedFront(Number(new URL(env.gateway).port));
+    onTestFinished(() => front.close());
     const waiting = await gatewayTask("pip", "Route question");
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key: waiting.key, deleteTranscript: true }),
+    );
     const picture = await gatewayTask("pip", "Sent picture");
-    onTestFinished(async () => {
-      await front.close();
-      for (const { key } of [waiting, picture])
-        await gatewayCall("sessions.delete", { key, deleteTranscript: true });
-    });
+    onTestFinished(() =>
+      gatewayCall("sessions.delete", { key: picture.key, deleteTranscript: true }),
+    );
     const pictureWord = "Field map";
     await gatewayCall("chat.send", {
       sessionKey: picture.key,
