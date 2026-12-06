@@ -1773,13 +1773,17 @@ export { validateGatewayUrl };
 export const PROFILE_LINE =
   "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 
-export function defaultApprovalInstructions(url: string, requestId: string): ApprovalInstructions {
-  // OpenClaw's own page approves a device in one click at Settings › Devices (`/settings/devices`
-  // in 2026.10.6 and 2026.11.10, docs/web/urls.md), but only from a browser on the gateway's
-  // computer that its default local policy lets in; otherwise the page itself asks for a command
-  // to approve the browser. So the command stays, for where the page can't be used. Without a
-  // request id (a setup connection keeps none), the gateway's pending-devices list.
-  const where = `On the computer running OpenClaw, open ${pageAddress(url)}, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser,`;
+/**
+ * The address a person connected to says nothing about the gateway's own port or scheme on its
+ * computer: a port can be forwarded or proxied. So the words name no address. OpenClaw's
+ * `openclaw dashboard` opens the dashboard at the address its settings configure, with a one-time
+ * pairing for that browser (2026.10.6, docs/cli/dashboard.md), and the dashboard approves a device
+ * in one click at Settings › Devices (docs/web/urls.md). The command stays, for a computer with no
+ * browser. Without a request id (a setup connection keeps none), the gateway's pending-devices list.
+ */
+export function defaultApprovalInstructions(_url: string, requestId: string): ApprovalInstructions {
+  const where =
+    "On the computer running OpenClaw, run openclaw dashboard to open OpenClaw's dashboard at its configured address, then go to Settings › Devices and approve this device. If that computer has no browser,";
   if (requestId === "")
     return {
       command: "openclaw devices list",
@@ -1789,24 +1793,6 @@ export function defaultApprovalInstructions(url: string, requestId: string): App
     command: `openclaw devices approve ${requestId}`,
     note: `${where} run this there instead. ${PROFILE_LINE}`,
   };
-}
-
-/**
- * OpenClaw's page on the gateway's own computer. A `ws://` address's port is the gateway's. A
- * `wss://` address's explicit port is the gateway's only when the gateway serves TLS itself
- * (`gateway.tls`); behind a proxy or Tailscale Serve the gateway's local port is unknown here.
- */
-function pageAddress(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (parsed.protocol === "ws:" && parsed.port) return `http://127.0.0.1:${parsed.port}`;
-    // URL drops 443, wss's default, so a port here is one the address names.
-    if (parsed.protocol === "wss:" && parsed.port)
-      return `OpenClaw's page (https://127.0.0.1:${parsed.port}, or http://127.0.0.1 and the gateway's port if a proxy serves this address)`;
-  } catch {
-    // An address that doesn't parse names no port.
-  }
-  return "OpenClaw's page (http://127.0.0.1 and the gateway's port)";
 }
 
 export class GatewayNotAllowedError extends Error {

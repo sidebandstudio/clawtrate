@@ -69,7 +69,7 @@ describe("#1881: the token field", () => {
       }),
     );
 
-  it("F-493: an info tip beside it names OpenClaw's setting, its variable and the command that shows it", () => {
+  it("F-493: an info tip beside it, for a shared token you configured, names OpenClaw's setting, its variable and the command that shows it", () => {
     const html = form();
     expect(html).toMatch(/<input[^>]*aria-describedby="connect-token-info"[^>]*name="token"[^>]*>/);
     expect(html).toContain('aria-label="About the gateway token"');
@@ -81,7 +81,7 @@ describe("#1881: the token field", () => {
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">");
     expect(text).toBe(
-      `On the gateway's computer, OpenClaw keeps the token in the gateway.auth.token setting of its config file, or in the OPENCLAW_GATEWAY_TOKEN environment variable. To see it, run openclaw gateway auth-token --show in a terminal there. ${PROFILE_LINE}`,
+      `If you configured a shared token, OpenClaw keeps it on the gateway's computer, in the gateway.auth.token setting of its config file or in the OPENCLAW_GATEWAY_TOKEN environment variable. To see it, run openclaw gateway auth-token --show in a terminal there. ${PROFILE_LINE}`,
     );
   });
 });

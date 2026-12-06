@@ -408,10 +408,10 @@ function ConnectForm({
           <InfoTip id={TOKEN_INFO} about="the gateway token" />
         </div>
         <InfoCard id={TOKEN_INFO}>
-          On the gateway's computer, OpenClaw keeps the token in the <code>gateway.auth.token</code>{" "}
-          setting of its config file, or in the <code>OPENCLAW_GATEWAY_TOKEN</code> environment
-          variable. To see it, run <code>openclaw gateway auth-token --show</code> in a terminal
-          there. {PROFILE_LINE}
+          If you configured a shared token, OpenClaw keeps it on the gateway's computer, in the{" "}
+          <code>gateway.auth.token</code> setting of its config file or in the{" "}
+          <code>OPENCLAW_GATEWAY_TOKEN</code> environment variable. To see it, run{" "}
+          <code>openclaw gateway auth-token --show</code> in a terminal there. {PROFILE_LINE}
         </InfoCard>
         {error && (
           <div className="form-error" role="alert">

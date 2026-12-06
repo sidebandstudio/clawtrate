@@ -1,0 +1,23 @@
+- status
+- main:
+  - button "Back"
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your OpenClaw agents, orchestrated.
+  - region "Connect to your gateway":
+    - heading "Connect to your gateway" [level=2]
+    - text: Gateway address
+    - textbox "Gateway address"
+    - text: Gateway token, for pairing
+    - textbox "Gateway token, for pairing"
+    - button "About the gateway token" [expanded]
+    - note:
+      - text: If you configured a shared token, OpenClaw keeps it on the gateway's computer, in the
+      - code: gateway.auth.token
+      - text: setting of its config file or in the
+      - code: OPENCLAW_GATEWAY_TOKEN
+      - text: environment variable. To see it, run
+      - code: openclaw gateway auth-token --show
+      - text: in a terminal there. Add --profile <name> after openclaw if the gateway doesn't use the default profile.
+    - button "Connect a gateway"
+    - paragraph: Clawtrate works with an OpenClaw gateway you already run. This build of Clawtrate doesn't keep its credentials in the system's secure storage, so it asks for read access only.
+  - paragraph: This device a41c9e02 · Desktop 0.1.0
