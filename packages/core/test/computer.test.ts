@@ -18,6 +18,7 @@ import {
   type ComputerContext,
   type ComputerState,
   type StopAnswer,
+  proofPayload,
 } from "../src/computer.ts";
 import * as words from "../src/computer-words.ts";
 import type { WebSocketLike } from "../src/host.ts";
@@ -65,8 +66,13 @@ class Stream implements WebSocketLike {
   constructor(url: string) {
     this.url = url;
   }
-  send(): void {
-    throw new Error("a viewer sends nothing on the stream");
+  /** What the viewer sent: only its answer to the plugin's challenge, ever. */
+  readonly sent: Record<string, unknown>[] = [];
+  send(data: string): void {
+    const message = JSON.parse(data) as Record<string, unknown>;
+    if (message.type !== "proof")
+      throw new Error("a viewer sends nothing on the stream but its proof");
+    this.sent.push(message);
   }
   close(code = 1000): void {
     this.closed = code;
@@ -203,6 +209,7 @@ function harness(
     "clawtrate-computer.input": () => ({ ok: true }),
     ...handlers,
   };
+  const signed: string[] = [];
   const ctx: ComputerContext = {
     request: async (method, params) => {
       const p = (params ?? {}) as Record<string, unknown>;
@@ -215,6 +222,10 @@ function harness(
       const stream = new Stream(url);
       streams.push(stream);
       return stream;
+    },
+    sign: async (payload) => {
+      signed.push(payload);
+      return `signature of ${payload.length}`;
     },
     gatewayUrl: () => "ws://127.0.0.1:19999",
     canWrite: () => env.online && env.write,
@@ -249,6 +260,7 @@ function harness(
     requests,
     calls,
     streams,
+    signed,
     logs,
     env,
     answered,
@@ -1545,6 +1557,63 @@ describe("renewing within the plugin's own deadline", () => {
     const gaps = sent.slice(1).map((at, i) => at - sent[i]!);
     expect(Math.max(...gaps)).toBeLessThanOrEqual(1_500);
     expect(h.pane().view?.status).toBe("live");
+  });
+});
+
+describe("the plugin stream's challenge (#1737, 2)", () => {
+  const NONCE = "n".repeat(43);
+  it("answers the challenge once, with this device's signature over the view's id and the challenge", async () => {
+    const h = harness();
+    await ready(h);
+    await h.views.watch(h.viewer);
+    const stream = h.streams.at(-1)!;
+    stream.text({ type: "challenge", nonce: NONCE });
+    stream.text({ type: "challenge", nonce: "m".repeat(43) });
+    await flush();
+    expect(h.signed).toEqual([proofPayload("stream-1", NONCE)]);
+    expect(stream.sent).toEqual([
+      { type: "proof", signature: `signature of ${h.signed[0]!.length}` },
+    ]);
+    stream.frame();
+    expect(h.pane().view?.status).toBe("live");
+  });
+
+  it("answers no challenge that isn't one: a nonce of another shape is ignored", async () => {
+    const h = harness();
+    await ready(h);
+    await h.views.watch(h.viewer);
+    h.streams.at(-1)!.text({ type: "challenge", nonce: "short" });
+    await flush();
+    expect([h.signed, h.streams.at(-1)!.sent]).toEqual([[], []]);
+  });
+
+  it.each([4007, 4008])(
+    "a stream the plugin closes with %i says the picture wasn't confirmed for this device",
+    async (code) => {
+      const h = harness();
+      await ready(h);
+      await h.views.watch(h.viewer);
+      h.streams.at(-1)!.end(code);
+      expect(h.pane().view).toMatchObject({ status: "ended", end: "not-proved" });
+      expect(words.viewEndLine("Pip", "not-proved", null)).toBe(
+        "The view ended: the computer plugin couldn't confirm the picture was going to this device.",
+      );
+    },
+  );
+
+  it("a connection with no device identity says in one sentence that this device can't watch through the plugin", async () => {
+    const h = harness({
+      "clawtrate-computer.view.open": () => {
+        throw refused("FORBIDDEN", "device_identity_required");
+      },
+    });
+    await ready(h);
+    await h.views.watch(h.viewer);
+    expect(h.pane().view).toMatchObject({ status: "ended", end: "no-identity" });
+    expect(h.streams).toEqual([]);
+    expect(words.viewEndLine("Pip", "no-identity", null)).toBe(
+      "This device can't watch through the computer plugin yet.",
+    );
   });
 });
 

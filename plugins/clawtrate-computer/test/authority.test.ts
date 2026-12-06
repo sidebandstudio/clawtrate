@@ -205,7 +205,7 @@ describe("the stream", () => {
       const view = await h.call("view.open", tab, { access });
       h.browser.connectDelayMs = 80;
       const upgrade = h.upgrade(String(view.payload!.wsPath));
-      await until(() => h.browser.tabSockets.length > 0);
+      await until(() => h.browser.sockets.some((s) => s.url.includes("/devtools/browser/")));
       if (quiet) access.revoked = true;
       else access.revoke();
       const socket = await upgrade;
@@ -224,7 +224,7 @@ describe("the stream", () => {
     const view = await h.call("view.open", tab, { access });
     const socket = await h.upgrade(String(view.payload!.wsPath));
     await until(() => h.browser.sent("Page.startScreencast").length === 1);
-    const cdp = h.browser.tabSockets.at(-1)!;
+    const cdp = h.browser.page(ATLAS_TAB);
     expect(texts(socket)).toHaveLength(1);
     access.revoked = true;
     cdp.event("Page.frameNavigated", { frame: { id: "f", url: "http://127.0.0.1:9/after" } });
@@ -335,7 +335,7 @@ describe("no command to the browser, and no confirmation, once access has gone",
     const socket = await h.upgrade(String(view.payload!.wsPath));
     await until(() => h.browser.sent("Page.startScreencast").length === 1);
     access.revoked = true;
-    h.browser.tabSockets.at(-1)!.event("Page.screencastFrame", { data: "AA==", sessionId: 3 });
+    h.browser.page(ATLAS_TAB).event("Page.screencastFrame", { data: "AA==", sessionId: 3 });
     expect(h.browser.sent("Page.screencastFrameAck")).toEqual([]);
     expect(socket.closeCode()).toEqual({ code: 4006, reason: "authority_revoked" });
     await h.stop();

@@ -61,8 +61,9 @@ export function parseCdpUrl(raw) {
     typeof raw === "string" ? raw : "",
   );
   if (!match) {
+    // The rejected value is never repeated: it can be an address of the owner's (#1737, 3).
     throw new Error(
-      `cdpUrl must be http://127.0.0.1:<port> or http://[::1]:<port>, got ${JSON.stringify(raw)}`,
+      "cdpUrl must be the literal IPv4 or IPv6 loopback address over http, with a port",
     );
   }
   const port = Number(match[2]);

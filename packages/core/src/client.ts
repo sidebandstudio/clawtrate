@@ -2896,6 +2896,8 @@ export class ClawtrateClient {
       socket.binaryType = "arraybuffer";
       return socket;
     },
+    // The host's own device key answers the plugin stream's challenge; core never holds it.
+    sign: (payload) => this.host.signer.sign(payload),
     gatewayUrl: () => this.state.connection.gatewayUrl,
     canWrite: () =>
       this.state.connection.status === "connected" &&

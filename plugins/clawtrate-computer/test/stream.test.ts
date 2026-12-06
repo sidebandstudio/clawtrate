@@ -17,7 +17,7 @@ async function watching(h: ReturnType<typeof load>, caller = {}) {
   expect(view.ok).toBe(true);
   const socket = await h.upgrade(String(view.payload!.wsPath));
   await until(() => h.browser.sent("Page.startScreencast").length === started + 1);
-  const cdp = h.browser.tabSockets.at(-1)!;
+  const cdp = h.browser.page(ATLAS_TAB);
   return { view: view.payload!, socket, cdp };
 }
 
@@ -69,11 +69,12 @@ describe("view tickets", () => {
     expect(h.browser.sockets).toEqual([]);
   });
 
-  it("a ticket is a bearer capability: it opens the stream for whoever presents it, which still ends with the view's connection", async () => {
+  it("a ticket opens the stream for the device that opened the view, and the stream still ends with the view's connection", async () => {
     const h = load();
     const connection = new AbortController();
     const view = await h.call("view.open", tab, { connection });
-    // The upgrade carries nothing of the presenting connection: only the ticket.
+    // The upgrade carries only the ticket; the device answers the challenge on the socket
+    // (receiver.test.ts has who else gets nothing).
     const socket = await h.upgrade(String(view.payload!.wsPath));
     expect(socket.status).toBe("HTTP/1.1 101 Switching Protocols");
     connection.abort();
@@ -99,7 +100,7 @@ describe("view tickets", () => {
       "HTTP/1.1 401 Unauthorized",
     );
     expect(readFileSync(join(import.meta.dirname, "../README.md"), "utf8")).toContain(
-      "**The ticket is a bearer capability.**",
+      "**Only the device that opened the view gets the stream.**",
     );
   });
 

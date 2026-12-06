@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { browserProcesses, listProcesses } from "./cli.ts";
 import type { OperatorSession, GatewayEvent } from "./operator.ts";
+import { proofPayload } from "../../../packages/core/src/computer.ts";
 import { drainSessions } from "./scenario-check.ts";
 import { OTHER_LOOPBACK, OUTSIDE_ADDRESS } from "./scenarios.ts";
 import {
@@ -183,17 +184,34 @@ const controlStates = (op: OperatorSession, generation: string) =>
 
 type Stream = {
   socket: WebSocket;
+  /** The plugin's challenge, the first message on the stream. */
+  challenge: JsonRecord | null;
   texts: JsonRecord[];
   frames: { header: JsonRecord; jpeg: boolean }[];
   closed: Promise<{ code: number; reason: string }>;
 };
 
-/** Open a view's stream on the gateway and collect what it sends. */
-function openStream(ctx: ComputerContext, wsPath: string): Promise<Stream> {
+/**
+ * How a check answers a stream's challenge: as the device that opened the view (`as`), as
+ * another, with a given answer, or not at all.
+ */
+type Proof = { as: OperatorSession; streamId: unknown } | { text: string } | null;
+/** The answer of the device `op` to the challenge of the view `opened` (#1737, 2). */
+const asDevice = (op: OperatorSession, opened: JsonRecord): Proof => ({
+  as: op,
+  streamId: opened.streamId,
+});
+
+/**
+ * Open a view's stream on the gateway, answer its challenge as `answer` says, and collect what it
+ * sends after that. The challenge itself is kept apart, in `challenge`.
+ */
+function openStream(ctx: ComputerContext, wsPath: string, answer: Proof): Promise<Stream> {
   const socket = new WebSocket(`ws://127.0.0.1:${ctx.gatewayPort}${wsPath}`);
   socket.binaryType = "arraybuffer";
   const stream: Stream = {
     socket,
+    challenge: null,
     texts: [],
     frames: [],
     closed: new Promise((resolve) =>
@@ -204,7 +222,21 @@ function openStream(ctx: ComputerContext, wsPath: string): Promise<Stream> {
   };
   socket.addEventListener("message", (event) => {
     if (typeof event.data === "string") {
-      stream.texts.push(rec(JSON.parse(event.data)));
+      const message = rec(JSON.parse(event.data));
+      if (message.type === "challenge" && stream.challenge === null) {
+        stream.challenge = message;
+        const nonce = String(message.nonce);
+        if (answer && "as" in answer)
+          socket.send(
+            JSON.stringify({
+              type: "proof",
+              signature: answer.as.signPayload(proofPayload(String(answer.streamId), nonce)),
+            }),
+          );
+        else if (answer) socket.send(answer.text);
+        return;
+      }
+      stream.texts.push(message);
       return;
     }
     const bytes = Buffer.from(event.data as ArrayBuffer);
@@ -523,7 +555,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
       const ttl = Number(opened.expiresAtMs) - Date.now();
       expect(ttl > 0 && ttl <= 60_000, `the ticket lives ${ttl} ms`);
       same(opened.renewWithinMs, ctx.renewTimeoutMs, "renewWithinMs");
-      const stream = await openStream(ctx, wsPath);
+      const stream = await openStream(ctx, wsPath, asDevice(holder, opened));
       try {
         await until(
           "the ready message and a frame",
@@ -561,7 +593,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
           "what the renewal renewed",
         );
         // The ticket was used once; it never opens a second stream.
-        await openStream(ctx, wsPath).then(
+        await openStream(ctx, wsPath, asDevice(holder, opened)).then(
           (again) => {
             again.socket.close();
             throw new ComputerCheckFailure("a used ticket opened a second stream");
@@ -576,6 +608,66 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         1000,
         "the stream's close code",
       );
+    },
+  },
+  {
+    name: "a stream goes only to the device that opened its view: a ticket alone, another device, a replayed or a late answer gets nothing",
+    covers: [],
+    async run(ctx, world) {
+      const { holder } = ctx.clients;
+      const { key, targetId } = world.tabs.get(ctx.bots[0]!.id)!;
+      const open = async () =>
+        answered(await call(holder, "view.open", { sessionKey: key, targetId }), "view.open");
+      const nothingOfThePage = async (stream: Stream, code: number, what: string) => {
+        same((await withTimeout(stream.closed, 10_000, `${what}: the close`)).code, code, what);
+        same([stream.texts, stream.frames.length], [[], 0], `${what}: what was sent`);
+      };
+      // The ticket alone: no answer.
+      const alone = await openStream(ctx, String((await open()).wsPath), null);
+      await until("the challenge, first", () => alone.challenge !== null, 5_000);
+      await nothingOfThePage(alone, 4008, "a stream with no answer");
+      // Another device that has the ticket answers as itself.
+      const other = await ctx.openExtra("Clawtrate computer check (holds another's ticket)");
+      try {
+        const theirs = await open();
+        await nothingOfThePage(
+          await openStream(ctx, String(theirs.wsPath), asDevice(other, theirs)),
+          4007,
+          "another device's answer",
+        );
+      } finally {
+        await other.close();
+      }
+      // The right device's answer to an earlier challenge, sent again to a new one.
+      const first = await open();
+      const watched = await openStream(ctx, String(first.wsPath), asDevice(holder, first));
+      await until("the first view's ready message", () => watched.texts.length > 0, 15_000);
+      const earlier = JSON.stringify({
+        type: "proof",
+        signature: holder.signPayload(
+          proofPayload(String(first.streamId), String(watched.challenge!.nonce)),
+        ),
+      });
+      watched.socket.close();
+      await nothingOfThePage(
+        await openStream(ctx, String((await open()).wsPath), { text: earlier }),
+        4007,
+        "a replayed answer",
+      );
+      // The right device's answer, after the bound.
+      const late = await open();
+      const waiting = await openStream(ctx, String(late.wsPath), null);
+      await sleep(6000);
+      if (waiting.socket.readyState === WebSocket.OPEN)
+        waiting.socket.send(
+          JSON.stringify({
+            type: "proof",
+            signature: holder.signPayload(
+              proofPayload(String(late.streamId), String(waiting.challenge!.nonce)),
+            ),
+          }),
+        );
+      await nothingOfThePage(waiting, 4008, "a late answer");
     },
   },
   {
@@ -1028,7 +1120,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
           await call(leaver, "view.open", { sessionKey: key, targetId }),
           "the leaver's view.open",
         );
-        stream = await openStream(ctx, String(view.wsPath));
+        stream = await openStream(ctx, String(view.wsPath), asDevice(leaver, view));
         const from = holder.lastSeq;
         const readerFrom = reader.lastSeq;
         const running = botRun(holder, key, "#browse-slow");
@@ -1090,7 +1182,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         await call(holder, "view.open", { sessionKey: key, targetId }),
         "view.open",
       );
-      const stream = await openStream(ctx, String(view.wsPath));
+      const stream = await openStream(ctx, String(view.wsPath), asDevice(holder, view));
       try {
         await until("the ready message", () => stream.texts.length > 0, 15_000);
         const taken = answered(
@@ -1146,7 +1238,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         await call(holder, "view.open", { sessionKey: key, targetId }),
         "view.open in the tab's own task",
       );
-      const stream = await openStream(ctx, String(own.wsPath));
+      const stream = await openStream(ctx, String(own.wsPath), asDevice(holder, own));
       try {
         for (const [method, params] of [
           ["view.open", { targetId }],
@@ -1187,13 +1279,13 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
           await call(viewer, "view.open", { sessionKey: key, targetId }),
           "the viewer's second view.open",
         );
-        const stream = await openStream(ctx, String(watched.wsPath));
+        const stream = await openStream(ctx, String(watched.wsPath), asDevice(viewer, watched));
         streams.push(stream);
         const held = answered(
           await call(holder, "view.open", { sessionKey: key, targetId }),
           "the holder's view.open",
         );
-        const kept = await openStream(ctx, String(held.wsPath));
+        const kept = await openStream(ctx, String(held.wsPath), asDevice(holder, held));
         streams.push(kept);
         await until(
           "both ready messages",
@@ -1206,7 +1298,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
           4006,
           "the revoked viewer's stream's close code",
         );
-        await openStream(ctx, String(unused.wsPath)).then(
+        await openStream(ctx, String(unused.wsPath), asDevice(viewer, unused)).then(
           (again) => {
             again.socket.close();
             throw new ComputerCheckFailure("the revoked viewer's unused ticket opened a stream");
@@ -1237,7 +1329,7 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
           await call(viewer, "view.open", { sessionKey: key, targetId }),
           "the viewer's view.open",
         );
-        stream = await openStream(ctx, String(watched.wsPath));
+        stream = await openStream(ctx, String(watched.wsPath), asDevice(viewer, watched));
         await until("the viewer's ready message", () => stream!.texts.length > 0, 15_000);
         // Only the scope changes: the device keeps its pairing, with read access alone.
         await admin.request("device.token.rotate", {
@@ -1303,15 +1395,21 @@ export const COMPUTER_CHECKS: ComputerCheck[] = [
         await call(holder, "view.open", { sessionKey: key, targetId }),
         "view.open",
       );
-      const stream = await openStream(ctx, String(opened.wsPath));
+      const stream = await openStream(ctx, String(opened.wsPath), asDevice(holder, opened));
       try {
         await until("a first frame", () => stream.frames.length > 0, 15_000);
         const from = stream.frames.length;
+        const began = performance.now();
         await sleep(3000);
         const count = stream.frames.length - from;
+        // Over the sample's own elapsed time, which a late timer can stretch past three seconds.
+        const seconds = (performance.now() - began) / 1000;
         // Ten a second, with one interval of slack at each end.
-        expect(count <= 32, `${count} frames in 3 s`);
-        expect(count >= 5, `only ${count} frames in 3 s of a page that repaints`);
+        expect(count <= Math.floor(10 * seconds) + 2, `${count} frames in ${seconds.toFixed(2)} s`);
+        expect(
+          count >= 5,
+          `only ${count} frames in ${seconds.toFixed(2)} s of a page that repaints`,
+        );
       } finally {
         stream.socket.close();
       }
