@@ -3,7 +3,7 @@
 // the instance's own block (tools/dev-gateway/src/t3-code-http.ts). The preview host names only
 // that stand-in as T3 Code's address, so nothing here reaches T3 Code's own port.
 //
-// On OpenClaw 2026.12.1 and later: the person presses Connect T3 Code, the page asks to open the
+// On OpenClaw 2026.12.1 and later: the person presses Open browser, the page asks to open the
 // gateway's sign-in link (the test approves on the stand-in's page itself, as the person's browser
 // would), the app shows Connected, the server is switched off again with nothing else written, and
 // the sign-in is kept; Disconnect takes out exactly that entry. On an earlier gateway (the pin): the
@@ -249,7 +249,7 @@ test("F-482 F-487: one press connects T3 Code, switched off again with the sign-
     return;
   }
   await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
-  await part.getByRole("button", { name: "Connect T3 Code" }).click();
+  await part.getByRole("button", { name: "Open browser" }).click();
   await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you", {
     timeout: 30_000,
   });
@@ -375,13 +375,13 @@ test("F-482: a Connect the gateway couldn't start says so in one line, the same 
       if (index === 0) await hostCommand({ type: "connectT3Code", address }, true);
       else {
         await field.fill(address);
-        await part.getByRole("button", { name: "Connect T3 Code" }).click();
+        await part.getByRole("button", { name: "Open browser" }).click();
       }
       // This press's entry, switched off again, before anything shown is read as its answer.
       await expect
         .poll(t3Entry, { timeout: 30_000 })
         .toMatchObject({ enabled: false, url: address });
-      await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeEnabled();
+      await expect(part.getByRole("button", { name: "Open browser" })).toBeEnabled();
       await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
       await expect(part.locator(".t3-line")).toHaveText(LINE);
       await expect(field).toHaveValue(address);
@@ -406,7 +406,7 @@ test("F-482: a T3 Code server entry Clawtrate didn't write, one of exactly its s
   await expect(part.getByTestId("t3-url")).toHaveText(standIn);
   await expect(
     part.getByRole("button", {
-      name: /^(Connect T3 Code|Connect again|Disconnect|Turn off)$/,
+      name: /^(Open browser|Connect again|Disconnect|Turn off)$/,
     }),
   ).toHaveCount(0);
   expect(await t3Entry()).toEqual(ENTRY());

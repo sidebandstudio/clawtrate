@@ -3703,3 +3703,32 @@ test("the connect card: the sheet's title names the provider for every kind of s
     await expect(title()).toHaveText(`Sign in to ${name}`);
   }
 });
+
+// The code the gateway shows on the provider card: at the left of its block, the copy button at the
+// block's right end, and the copy button copies the code alone.
+test("the connect card: the shown code sits at the left, and its copy button copies the code alone", async ({
+  page,
+}) => {
+  await openFixture(page, ADMIN, "light");
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Connect another account" }).click();
+  await newBot(page)
+    .getByRole("button", { name: /^xAI\b/ })
+    .click();
+  const block = page.locator(".b-code");
+  const code = block.locator("code");
+  const copy = block.getByRole("button", { name: "Copy code" });
+  const [blockBox, codeBox, copyBox] = [
+    (await block.boundingBox())!,
+    (await code.boundingBox())!,
+    (await copy.boundingBox())!,
+  ];
+  expect(codeBox.x - blockBox.x).toBeLessThanOrEqual(20);
+  expect(blockBox.x + blockBox.width - (copyBox.x + copyBox.width)).toBeLessThanOrEqual(12);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await copy.click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await code.innerText());
+});

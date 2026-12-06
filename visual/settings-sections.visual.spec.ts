@@ -280,7 +280,7 @@ test.describe("settings sections, how they move and where they open", () => {
     const card = settings.getByTestId("t3-connect");
     await expect(card.getByTestId("t3-state")).toHaveText("Not connected");
     await expect(card.locator(".settings-card-dot")).toHaveCount(1);
-    await expect(card.getByRole("button", { name: "Connect T3 Code" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Open browser" })).toBeVisible();
     await settings.getByRole("button", { name: "Back to Gateway" }).click();
     await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
   });

@@ -10,8 +10,8 @@ import {
   hold,
   openFixture,
   OTTO_DISK,
+  picture,
   release,
-  settle,
   SIZES,
 } from "./fixture.ts";
 
@@ -43,6 +43,16 @@ async function t3Part(page: Page) {
   await expect(part.getByTestId("t3-state")).not.toHaveText("Reading…");
   await part.scrollIntoViewIfNeeded();
   return part;
+}
+
+/** The whole scrolled page in the picture at phone width: the view grows by what it holds past it. */
+async function whole(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
 }
 
 /** The commands the fixture was sent of these types, in order. */
@@ -90,15 +100,15 @@ const PICTURES = [
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
-    for (const picture of PICTURES)
-      test(`F-482: T3 Code ${picture.title ?? picture.state.toLowerCase()}`, async ({ page }) => {
+    for (const scene of PICTURES)
+      test(`F-482: T3 Code ${scene.title ?? scene.state.toLowerCase()}`, async ({ page }) => {
         await keepOpened(page);
-        await openFixture(page, picture.query, "dark");
+        await openFixture(page, scene.query, "dark");
         const part = await t3Part(page);
-        if (picture.press) await part.getByRole("button", { name: "Connect T3 Code" }).click();
-        await expect(part.getByTestId("t3-state")).toHaveText(picture.state);
-        await settle(page);
-        await expect(page).toHaveScreenshot(`t3-connect-${picture.name}-dark-${size.name}.png`);
+        if (scene.press) await part.getByRole("button", { name: "Open browser" }).click();
+        await expect(part.getByTestId("t3-state")).toHaveText(scene.state);
+        if (size.phone) await whole(page);
+        await picture(page, `t3-connect-${scene.name}-dark-${size.name}.png`);
       });
   });
 }
@@ -113,8 +123,7 @@ test.describe("1440 light", () => {
   test("F-482: T3 Code not connected, light", async ({ page }) => {
     await openFixture(page, ADMIN, "light");
     await t3Part(page);
-    await settle(page);
-    await expect(page).toHaveScreenshot("t3-connect-none-light-1440.png");
+    await picture(page, "t3-connect-none-light-1440.png");
   });
 });
 
@@ -137,7 +146,7 @@ test.describe("behaviour", () => {
     await expect(part.getByRole("textbox")).toHaveCount(0);
     expect(await sent(page, ["connectT3Code", "checkT3SignIn", "endT3SignIn"])).toEqual([]);
     expect(await opened(page)).toEqual([]);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await expect(part.getByTestId("t3-window")).toHaveText(
       "Choose Full access in T3 Code, then approve.",
@@ -157,7 +166,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, ADMIN, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await part.getByRole("button", { name: "Cancel" }).focus();
     await page.keyboard.down("Space");
@@ -182,7 +191,7 @@ test.describe("behaviour", () => {
     await hold(page);
     await row.click();
     const part = settings.getByTestId("t3-connect");
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByRole("button", { name: "Connecting…" })).toBeVisible();
     expect(await sent(page, ["connectT3Code"])).toEqual([]);
     await release(page);
@@ -197,7 +206,7 @@ test.describe("behaviour", () => {
   test("F-482: Cancel switches the server off again", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=pending`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await part.getByRole("button", { name: "Cancel" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
@@ -220,7 +229,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
     await expect(part.locator(".t3-line")).toHaveText(
       "The gateway couldn't start the sign-in at this address. Check that the address opens T3 Code on the gateway's computer.",
@@ -230,7 +239,7 @@ test.describe("behaviour", () => {
     });
     await expect(field).toHaveValue(ADDRESS);
     await field.fill("https://code.example.net/other/mcp?access_token=MADE-UP");
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByRole("alert")).toHaveText(
       "Use the address alone, with no name, password, ? or #.",
     );
@@ -243,7 +252,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=elsewhere`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Didn't start");
     const field = part.getByRole("textbox", {
       name: "Address of T3 Code on the gateway's computer",
@@ -257,7 +266,7 @@ test.describe("behaviour", () => {
     await expect(field).toHaveValue("https://gateway.example.net/mcp");
     expect(await opened(page)).toEqual([]);
     await field.fill(ADDRESS);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect.poll(() => opened(page)).toEqual([LINK]);
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
   });
@@ -265,14 +274,14 @@ test.describe("behaviour", () => {
   test("F-482: a Connect that fails keeps the address the person typed", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=unreachable`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     const field = part.getByRole("textbox", {
       name: "Address of T3 Code on the gateway's computer",
     });
     await expect(field).toHaveValue(ADDRESS);
     const typed = "https://code.example.net/other/mcp";
     await field.fill(typed);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByRole("alert")).toHaveText(
       "The gateway refused it: invalid config: mcp.servers.t3code.url. Nothing changed.",
     );
@@ -285,7 +294,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=notcompleted`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not finished", {
       timeout: 15_000,
     });
@@ -308,7 +317,7 @@ test.describe("behaviour", () => {
     });
     await openFixture(page, ADMIN, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Connected", { timeout: 15_000 });
     expect(outbound.filter((url) => url.includes("code.example.net"))).toEqual([]);
   });
@@ -318,7 +327,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, ADMIN, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
@@ -342,7 +351,7 @@ test.describe("behaviour", () => {
     await expect(part.getByTestId("t3-no-receipts")).toHaveText(
       "This connection keeps no preferences on the gateway, so Clawtrate can't connect T3 Code from here.",
     );
-    await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeDisabled();
+    await expect(part.getByRole("button", { name: "Open browser" })).toBeDisabled();
   });
 
   test("F-482: a T3 Code server Clawtrate didn't add is shown as it is and left alone", async ({
@@ -360,7 +369,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, `${ADMIN}&t3=stale`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
     expect(await sent(page, ["connectT3Code"])).toHaveLength(1);
     expect(await opened(page)).toEqual([]);
@@ -378,7 +387,7 @@ test.describe("behaviour", () => {
   test("F-482: a write the gateway refuses says so, and nothing changed", async ({ page }) => {
     await openFixture(page, `${ADMIN}&t3=refused`, "dark");
     const part = await t3Part(page);
-    await part.getByRole("button", { name: "Connect T3 Code" }).click();
+    await part.getByRole("button", { name: "Open browser" }).click();
     await expect(part.getByRole("alert")).toHaveText(
       "The gateway refused it: invalid config: mcp.servers.t3code.url. Nothing changed.",
     );
@@ -391,8 +400,94 @@ test.describe("behaviour", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "dark");
     const part = await t3Part(page);
     await expect(part.getByTestId("t3-state")).toHaveText("Not connected");
-    await expect(part.getByRole("button", { name: "Connect T3 Code" })).toBeDisabled();
+    await expect(part.getByRole("button", { name: "Open browser" })).toBeDisabled();
     await expect(part).toContainText("Connecting T3 Code needs admin access.");
     expect(await sent(page, ["connectT3Code", "checkT3SignIn", "endT3SignIn"])).toEqual([]);
+  });
+});
+
+// T3 Code in the same one card as a provider: step one says where T3 Code is, with Change; step two
+// opens the browser and says where T3 Code keeps a pairing code; the waiting line while the person
+// signs in; when connected, one row with its foot.
+test.describe("the card", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.name === "1440")!,
+      "dark",
+    ),
+  );
+  test.beforeEach(async ({ page }) => keepOpened(page));
+
+  test("F-482: step one shows where T3 Code is, and Open browser has focus", async ({ page }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    const steps = part.locator(".b-card-steps > li");
+    await expect(steps).toHaveCount(2);
+    await expect(steps.nth(0)).toContainText("T3 Code on the gateway's computer");
+    await expect(steps.nth(0)).toContainText("code.example.net");
+    await expect(steps.nth(1)).toContainText("Sign in with your browser");
+    await expect(steps.nth(1)).toContainText(
+      "If T3 Code asks for a pairing code, it is in T3 Code's Settings, Sharing & access.",
+    );
+    await expect(part.getByRole("button", { name: "Open browser" })).toBeFocused();
+    // What Clawtrate keeps is behind the "i".
+    await part.getByRole("button", { name: "About T3 Code" }).click();
+    await expect(part.locator("#t3-keeps-note")).toHaveText(
+      "Clawtrate keeps no T3 Code sign-in. The gateway does.",
+    );
+  });
+
+  test("F-482: Change opens the field with the address, and a typed address is the one used", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    await part.getByRole("button", { name: "Change" }).click();
+    const field = part.getByRole("textbox", {
+      name: "Address of T3 Code on the gateway's computer",
+    });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(ADDRESS);
+    await field.fill("https://other.example.net/mcp");
+    await part.getByRole("button", { name: "Open browser" }).click();
+    const [connected] = await sent(page, ["connectT3Code"]);
+    expect(connected).toMatchObject({ address: "https://other.example.net/mcp" });
+    expect(connected).not.toHaveProperty("remembered");
+  });
+
+  test("F-482: while the person signs in, step one is found, the link copies alone, and focus stays in the card", async ({
+    page,
+  }) => {
+    await openFixture(page, ADMIN, "dark");
+    const part = await t3Part(page);
+    await hold(page);
+    await part.getByRole("button", { name: "Open browser" }).click();
+    await release(page);
+    await expect(part.getByTestId("t3-state")).toHaveText("Waiting for you");
+    const steps = part.locator(".b-card-steps > li");
+    await expect(steps.nth(0)).toHaveAttribute("data-done", "true");
+    await expect(steps.nth(0)).toContainText("Found T3 Code on the gateway's computer");
+    await expect(part.locator(".b-connect-wait")).toHaveText(
+      "Open to every bot only while you sign in",
+    );
+    await expect(part.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await part.getByRole("button", { name: "Copy the sign-in link" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(LINK);
+  });
+
+  test("F-482: connected, the card is one row: T3 Code, its host, Connected; its foot the day and Disconnect", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&t3=saved`, "dark");
+    const part = await t3Part(page);
+    await expect(part.locator(".b-card-steps")).toHaveCount(0);
+    const head = part.locator(".b-connect-head");
+    await expect(head).toContainText("T3 Code");
+    await expect(head).toContainText("code.example.net");
+    await expect(part.getByTestId("t3-state")).toHaveText("Connected");
+    await expect(part.locator(".b-connect-key")).toContainText(/^Signed in /);
+    await expect(part.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
   });
 });
