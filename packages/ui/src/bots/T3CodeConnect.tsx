@@ -610,13 +610,18 @@ export function T3CodeConnect({
             )
           }
         >
-          {canConnect && (
-            <InfoCard id="t3-keeps-note">
-              Clawtrate keeps no T3 Code sign-in. The gateway does.
-            </InfoCard>
-          )}
-          {steps}
-          {!steps && under}
+          {/* A state with no steps and nothing gone wrong has no body: the card is its top row. */}
+          {steps || under ? (
+            <>
+              {canConnect && (
+                <InfoCard id="t3-keeps-note">
+                  Clawtrate keeps no T3 Code sign-in. The gateway does.
+                </InfoCard>
+              )}
+              {steps}
+              {!steps && under}
+            </>
+          ) : null}
         </ConnectCard>
       </form>
       {!admin && view?.entry !== "theirs" && (
