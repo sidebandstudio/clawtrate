@@ -108,6 +108,7 @@ import {
   duoPosture,
   duoTouchTool,
   foldTool,
+  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
@@ -4915,6 +4916,10 @@ describe("the iOS app", () => {
     const entry = { id: `task-${lit(task.key)}` };
     const line = { id: "looked-at", text: "Looked at 2 pictures" };
     const full = { id: "bot-picture", text: "A picture the bot handed over" };
+    const latest = { id: "jump-to-latest" };
+    const follow = {
+      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
+    };
     const thumbnail = (n: number) => ({
       id: "looked-at-thumbnail",
       text: `Looked at picture ${n}`,
@@ -4929,23 +4934,16 @@ describe("the iOS app", () => {
     const pictures = await shoot();
     const take = async (part: "closed" | "open") => {
       if (!pictures) return;
+      await steps(`looked-at-${part}-in-view`, [follow, still]);
       await shoot(`looked-at-${part}-${posture}`, "dark");
-      if (!canUnfold) return;
-      try {
-        for (const inner of ["upright", "wide"] as const) {
-          await duoPosture(inner);
-          await pause(1200);
-          await shoot(`looked-at-${part}-${inner}`, "dark");
-        }
-      } finally {
-        await duoPosture("folded");
-      }
     };
     if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
     await steps("looked-at-closed", [
+      waitFor({ id: "bot-pip" }, 120_000),
       ...openBotTasks("pip"),
       ...openTask,
       waitFor(full, 120_000),
+      follow,
       notSee(thumbnail(1)),
       notSee(thumbnail(2)),
     ]);
@@ -4962,6 +4960,7 @@ describe("the iOS app", () => {
     await take("closed");
 
     await steps("looked-at-open", [
+      follow,
       tap(line),
       waitFor(thumbnail(1), 120_000),
       waitFor(thumbnail(2), 120_000),
@@ -4977,16 +4976,40 @@ describe("the iOS app", () => {
 
     const viewer = { id: "picture-viewer-close" };
     await steps("looked-at-viewer", [
-      ...scrollToChat(thumbnail(1), "DOWN", TRANSCRIPT_SCROLL_MS),
+      follow,
       tap(thumbnail(1)),
       waitFor(viewer),
       tap(viewer),
       waitGone(viewer),
       tap({ id: "back" }),
       ...openTask,
+      follow,
       notSee(thumbnail(1)),
       notSee(thumbnail(2)),
     ]);
+    if (pictures && canUnfold && duoTouchTool) {
+      // Finish the cover-display check before switching displays. The inner display uses a
+      // different driver for taps, so the posture changes don't interrupt the cover-display driver.
+      const followDuo = () => {
+        if (hasDuoLabel(/Jump to latest/)) tapDuo(latest);
+      };
+      try {
+        for (const inner of ["upright", "wide"] as const) {
+          await duoPosture(inner);
+          await waitForDuoLabels(/^Looked at 2 pictures$/);
+          followDuo();
+          await shoot(`looked-at-closed-${inner}`, "dark");
+          tapDuo(line);
+          await waitForDuoLabels(/^Looked at picture 1$/, /^Looked at picture 2$/);
+          followDuo();
+          await shoot(`looked-at-open-${inner}`, "dark");
+          tapDuo(line);
+        }
+      } finally {
+        await duoPosture("folded");
+        stopDuoTouch();
+      }
+    }
   });
 
   it("F-557: on iPhone, a picture you sent from another device shows in your message when the gateway's address is protected, read back with this device's token in one header and no cookie, and a redirect isn't followed; at a loopback ws:// address the message says this connection can't load it and nothing is asked for", async ({
