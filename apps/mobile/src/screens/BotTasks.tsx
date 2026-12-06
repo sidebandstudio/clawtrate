@@ -12,7 +12,7 @@ import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { PriorityRow } from "../components/PriorityRow.tsx";
+import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
@@ -228,14 +228,7 @@ export function BotTasks({
                     {time}
                   </>
                 ) : (
-                  <PriorityRow
-                    name={name}
-                    nameKey={title}
-                    time={time}
-                    gap={S["space-3"]}
-                    alignTimeRight
-                    belowName={waiting}
-                  />
+                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} belowName={waiting} />
                 )}
               </View>
               <View style={{ width: 12, alignItems: "center" }}>
