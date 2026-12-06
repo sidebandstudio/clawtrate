@@ -190,6 +190,7 @@ export function App({
                   : "menu"
               }
               subject={helpSubject}
+              build={updated.snapshot?.build}
               onClose={() => setHelpOpen(false)}
             />
           )}
