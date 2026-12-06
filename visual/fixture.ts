@@ -28,6 +28,8 @@ export const expect = baseExpect.extend({
       pictureFailed = true;
       failures.push(error instanceof Error ? error.message : String(error));
     }
+    const breaks = await standardBreaks("goto" in target ? target : target.page());
+    if (breaks.length > 0) failures.push(breaks.join("\n"));
     try {
       await matchText("goto" in target ? target.locator("body") : target, name);
     } catch (error) {
@@ -49,6 +51,38 @@ export const expect = baseExpect.extend({
     };
   },
 });
+
+/**
+ * Breaks of the UI standard (docs/design/standard.md) that a picture can show and a page can
+ * measure, checked in every picture. Rule 6: inside a card a value that wraps goes under its
+ * name, left-aligned; beside its name it sits at the row's right end on one line.
+ */
+async function standardBreaks(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const values = document.querySelectorAll<HTMLElement>(
+      ".facts > div > dd.b-wrap-value, .b-open-body > .b-open-value",
+    );
+    for (const value of values) {
+      const box = value.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      const name = value.parentElement?.firstElementChild;
+      if (!name || name === value) continue;
+      const line = parseFloat(getComputedStyle(value).lineHeight) || 20;
+      const wraps = box.height > line * 1.5;
+      const beside = box.top < name.getBoundingClientRect().bottom - 1;
+      if (wraps && beside)
+        found.push(
+          `rule 6: "${value.textContent?.trim().slice(0, 60)}" wraps beside its name; a value that wraps goes under it, left-aligned`,
+        );
+      if (wraps && getComputedStyle(value).textAlign === "right")
+        found.push(
+          `rule 6: "${value.textContent?.trim().slice(0, 60)}" wraps right-aligned; it goes under its name, left-aligned`,
+        );
+    }
+    return found;
+  });
+}
 
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a
 // changed duration or count would still match. This keeps the snapshot verbatim.
