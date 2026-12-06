@@ -16,7 +16,7 @@
       - button "About read access" [expanded]
     - note:
       - paragraph: With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.
-      - paragraph: Over plain ws:// Clawtrate asks only to read, because the connection isn't protected. At a secure address (wss://) it can ask for full control.
+      - paragraph: For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected. At a secure address (wss://) it can ask for full control.
       - paragraph: "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:"
       - code: openclaw config set gateway.bind loopback && openclaw config set gateway.tailscale.mode serve && openclaw gateway restart
       - button "Copy command"

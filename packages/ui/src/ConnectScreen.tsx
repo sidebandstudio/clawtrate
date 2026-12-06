@@ -51,9 +51,12 @@ export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read a
 /** Behind the "i": what read access means. */
 export const READ_MEANS =
   "With read access this device can follow your bots. It can't send without another approval on the gateway, and can't make bots or connect accounts.";
-/** On a host that pairs with full control at a secure address: the rule, as Clawtrate applies it. */
+/**
+ * On a host that pairs with full control at a secure address: the rule, as Clawtrate applies it to
+ * a new pairing. A saved pairing can ask again for the scopes it holds.
+ */
 export const PLAIN_ASKS_WHY =
-  "Over plain ws:// Clawtrate asks only to read, because the connection isn't protected. At a secure address (wss://) it can ask for full control.";
+  "For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected. At a secure address (wss://) it can ask for full control.";
 /** From a Tailscale address, on such a host: the way to a secure address. */
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";

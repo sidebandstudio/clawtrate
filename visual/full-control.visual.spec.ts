@@ -79,6 +79,13 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page).toHaveScreenshot(`connect-plain-tailscale-${theme}-${size.name}.png`);
         await page.getByRole("button", { name: "About read access" }).click();
         await expect(page.getByTestId("tailscale-way")).toBeVisible();
+        // Whether this device saved a pairing here is unknown: the rule is a new pairing's only.
+        await expect(
+          page.getByText(
+            "For a new pairing over plain ws://, Clawtrate asks only for read access, because the connection isn't protected.",
+            { exact: false },
+          ),
+        ).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(
           `connect-plain-tailscale-open-${theme}-${size.name}.png`,
