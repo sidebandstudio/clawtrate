@@ -29,16 +29,16 @@
       - option "claude-sonnet-5.5 · Anthropic · Lab key"
     - text: If it can't answer
     - button "About If it can't answer"
-    - list "If it can't answer":
-      - listitem:
-        - text: gpt-5.5-mini, OpenAI
-        - button "Remove gpt-5.5-mini, OpenAI from the backups": Remove
     - combobox "Add a backup model":
       - option "Add another" [selected]
       - option "grok-4.7 · xAI"
       - option "grok-build-0.1 · xAI"
       - option "claude-sonnet-5.5 · Anthropic"
       - option "gpt-5.5 · GitHub Copilot"
+    - list "If it can't answer":
+      - listitem:
+        - text: gpt-5.5-mini, OpenAI
+        - button "Remove gpt-5.5-mini, OpenAI from the backups": Remove
     - text: Thinking
     - combobox "Thinking":
       - option "The model's own" [selected]
@@ -50,7 +50,7 @@
     - list:
       - listitem: Juniper gpt-5.5, OpenAI
       - listitem: Marlow gpt-5.5, on OpenAI · Work
-      - listitem: Otto gpt-5.5, on OpenAI · Work
+      - listitem: Otto Waiting for the gateway to apply a change
       - listitem: Pip gpt-5.5-mini, on OpenAI · Home
       - listitem: "Quartermaster of the Family Calendar and Errands The default: gpt-5.5, OpenAI"
   - status
