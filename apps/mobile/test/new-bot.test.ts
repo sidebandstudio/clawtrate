@@ -35,7 +35,11 @@ import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
 import {
   accountPlan,
   drawBotPicture,
+  newBotAccountParts,
   newBotSetup,
+  NO_ACCOUNTS_POINTER,
+  READ_ACCOUNTS_AGAIN,
+  READING_ACCOUNTS,
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -136,7 +140,11 @@ function setupState(): ClawtrateState {
   };
 }
 
-async function sheet(defaultModel: string, admin = true) {
+async function sheet(
+  defaultModel: string | null,
+  admin = true,
+  options?: { accounts?: GatewayAccount[]; labels?: boolean },
+) {
   let state: ClawtrateState = {
     ...initialState,
     connection: {
@@ -153,8 +161,11 @@ async function sheet(defaultModel: string, admin = true) {
       readOn: stamp,
       status: "ready",
       modelsStatus: "ready",
-      accounts: [account, { ...account, id: "openai:private", keptBy: "another-bot" }],
-      labels: true,
+      accounts: options?.accounts ?? [
+        account,
+        { ...account, id: "openai:private", keptBy: "another-bot" },
+      ],
+      labels: options?.labels ?? true,
       defaultModel,
       models: [
         {
@@ -173,9 +184,12 @@ async function sheet(defaultModel: string, admin = true) {
     botId: "test-bot",
     missing: [],
   });
-  const send = vi.fn(async (command: BridgeCommand) =>
-    command.type === "createBot" || command.type === "finishBot" ? creation : undefined,
-  );
+  let refreshResult: Promise<void> | null = null;
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "createBot" || command.type === "finishBot") return creation;
+    if (command.type === "refreshAccounts" && refreshResult) return refreshResult;
+    return undefined;
+  });
   const created = vi.fn();
   const focus = vi.fn();
   const runtime = {
@@ -251,6 +265,13 @@ async function sheet(defaultModel: string, admin = true) {
     coreCreation: (next: BotCreationState | null) => {
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
+    },
+    setAccounts: (next: GatewayAccount[]) => {
+      state = { ...state, accounts: { ...state.accounts, accounts: next } };
+      return revise();
+    },
+    refreshResult: (next: Promise<void> | null) => {
+      refreshResult = next;
     },
   };
 }
@@ -705,6 +726,91 @@ describe("New bot on iPhone", () => {
     expect(ui.send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
     await ui.press("new-bot-back");
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+  });
+
+  it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
+    const ui = await sheet(null, true, { accounts: [] });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("No accounts yet");
+    expect(ui.host("new-bot-no-accounts-pointer").props.children).toBe(NO_ACCOUNTS_POINTER);
+    expect(NO_ACCOUNTS_POINTER).toContain("Settings › Accounts");
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READ_ACCOUNTS_AGAIN);
+    expect(ui.radio("Let the gateway choose").props.accessibilityLabel).toContain(
+      "No fixed account. The gateway picks an account for each run, as its account order allows.",
+    );
+
+    ui.send.mockClear();
+    const reading = Promise.withResolvers<void>();
+    ui.refreshResult(reading.promise);
+    await ui.press("new-bot-refresh-accounts");
+    expect(ui.send).toHaveBeenCalledExactlyOnceWith({ type: "refreshAccounts" });
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READING_ACCOUNTS);
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    // A second press while reading sends nothing more.
+    await ui.press("new-bot-refresh-accounts");
+    expect(ui.send).toHaveBeenCalledOnce();
+
+    ui.refreshResult(null);
+    await act(async () => reading.resolve());
+    expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READ_ACCOUNTS_AGAIN);
+
+    await ui.setAccounts([account]);
+    expect(ui.text()).not.toContain("No accounts yet");
+    expect(ui.text()).not.toContain(NO_ACCOUNTS_POINTER);
+    expect(ui.radio("OpenAI · Work").props.accessibilityLabel).not.toContain("openai:work");
+  });
+
+  it("F-692: keeps account ids off the first level unless two shown rows read the same", async () => {
+    const unlabelled: GatewayAccount = { ...account, id: "openai:default", label: null };
+    const anthropic: GatewayAccount = {
+      ...account,
+      id: "anthropic:default",
+      provider: "anthropic",
+      label: null,
+    };
+    expect(newBotAccountParts(unlabelled, [unlabelled, anthropic], false)).toEqual({
+      label: null,
+      id: null,
+    });
+    expect(
+      newBotAccountParts(
+        unlabelled,
+        [unlabelled, { ...unlabelled, id: "openai-codex:work", provider: "openai-codex" }],
+        false,
+      ),
+    ).toEqual({ label: null, id: "openai:default" });
+    expect(
+      newBotAccountParts(
+        account,
+        [account, { ...account, id: "openai:other", label: "work" }],
+        true,
+      ),
+    ).toEqual({ label: "Work", id: "openai:work" });
+
+    // Below admin with one account per provider: no id on the first level.
+    const distinct = await sheet("openai/model", false, {
+      accounts: [unlabelled, anthropic],
+      labels: false,
+    });
+    await distinct.job();
+    await distinct.press("new-bot-next");
+    expect(distinct.text()).not.toContain("openai:default");
+    expect(distinct.text()).not.toContain("anthropic:default");
+
+    // Two unlabelled accounts of one provider: ids tell them apart.
+    const twin = await sheet("openai/model", true, {
+      accounts: [unlabelled, { ...unlabelled, id: "openai:second" }],
+      labels: true,
+    });
+    await twin.job();
+    await twin.press("new-bot-next");
+    expect(twin.text()).toContain("openai:default");
+    expect(twin.text()).toContain("openai:second");
   });
 });
 

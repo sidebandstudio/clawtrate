@@ -22,7 +22,6 @@ import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src
 import {
   accountGroups,
   accountLine,
-  accountParts,
   defaultRef,
   firstNewBotAccount,
   GATEWAY_CHOICE,
@@ -46,9 +45,13 @@ import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
   drawBotPicture,
+  newBotAccountParts,
   newBotFoot,
   newBotSetup,
+  NO_ACCOUNTS_POINTER,
   PICTURE_FAILED,
+  READ_ACCOUNTS_AGAIN,
+  READING_ACCOUNTS,
   STARTER,
   type NewBotDraft,
   type useNewBotDraft,
@@ -122,7 +125,19 @@ function NewBot({
   const [granted, setGranted] = useState(false);
   const hadAdmin = useRef(connection.canAdmin);
   const connectedAt = connection.connectedAt;
-  const refresh = () => void send({ type: "refreshAccounts" }).catch(() => {});
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        if (active.current) setReadingAccounts(false);
+      });
+  };
   useEffect(() => {
     active.current = true;
     return () => {
@@ -381,7 +396,21 @@ function NewBot({
                       Loading accounts…
                     </Txt>
                   ) : shared.length === 0 ? (
-                    <Txt color="text-muted">No accounts yet</Txt>
+                    <>
+                      <View style={{ gap: 4 }}>
+                        <Txt color="text-muted">No accounts yet</Txt>
+                        <Txt size={13} color="text-muted" testID="new-bot-no-accounts-pointer">
+                          {NO_ACCOUNTS_POINTER}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="new-bot-refresh-accounts"
+                        label={readingAccounts ? READING_ACCOUNTS : READ_ACCOUNTS_AGAIN}
+                        disabled={readingAccounts || foot.busy}
+                        busy={readingAccounts}
+                        onPress={refresh}
+                      />
+                    </>
                   ) : null}
                   {accountGroups(shared, false).map((group) => (
                     <View key={group.title} style={{ gap: 4 }}>
@@ -389,7 +418,7 @@ function NewBot({
                         {group.title}
                       </Txt>
                       {group.accounts.map((account) => {
-                        const { label, id } = accountParts(account, accounts);
+                        const { label, id } = newBotAccountParts(account, shared, accounts.labels);
                         const line = accountLine(account, accounts, bots, Date.now());
                         return radio(
                           account.id,

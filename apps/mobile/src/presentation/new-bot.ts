@@ -1,24 +1,52 @@
 import {
   firstChoice,
+  labelKey,
   pictureWithChoice,
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
   type BridgeCommand,
+  type GatewayAccount,
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useState } from "react";
 import { CREATE_AND_SET_UP, setupAskFor } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  accountParts,
   defaultRef,
   firstEffort,
   firstModel,
   GATEWAY_CHOICE,
+  providerName,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
+export const NO_ACCOUNTS_POINTER =
+  "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
+export const READ_ACCOUNTS_AGAIN = "Read again";
+export const READING_ACCOUNTS = "Reading…";
+
+/**
+ * An account row's label and, only when another shown row would read the same without it, its id
+ * on the gateway (UI standard rule 18).
+ */
+export function newBotAccountParts(
+  account: GatewayAccount,
+  shown: readonly GatewayAccount[],
+  labels: boolean,
+): { label: string | null; id: string | null } {
+  const list = [...shown];
+  const { label } = accountParts(account, { labels, accounts: list });
+  const reads = (each: GatewayAccount) => {
+    const own = accountParts(each, { labels, accounts: list }).label;
+    return `${labelKey(providerName(each.provider))}\0${own ? labelKey(own) : ""}`;
+  };
+  const mine = reads(account);
+  const twin = shown.some((other) => other.id !== account.id && reads(other) === mine);
+  return { label, id: twin ? account.id : null };
+}
 
 export type NewBotDraft = {
   step: "look" | "account";
