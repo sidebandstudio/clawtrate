@@ -23,7 +23,11 @@ export type Call = {
 };
 
 /** One thing the run did: a call at the top level, or a cell and the calls its code made. */
-export type Done = { call: Call } | { cell: string; calls: Call[]; text?: string };
+export type Done =
+  | { call: Call }
+  | { cell: string; calls: Call[]; text?: string }
+  /** Calls an earlier cell's code made after it yielded (`wait`), kept where they ran. */
+  | { later: string; calls: Call[] };
 
 const meta = (runId: string, n: number) => ({ id: `r-${runId}-${n}`, seq: n, runId });
 
@@ -64,7 +68,54 @@ export function codeModeRun(
       __openclaw: { idempotencyKey: `${runId}:user`, senderIsOwner: true, runId: undefined },
     }),
   ];
+  const nested = (cell: string, call: Call) => {
+    const startedAt = at();
+    return row({
+      role: "custom",
+      customType: NESTED_TOOL_ROW,
+      display: true,
+      excludeFromContext: true,
+      runId,
+      details: {
+        runId,
+        scopeId: `scope-${runId}`,
+        afterEntryId: null,
+        startOrder: n,
+        parentToolCallId: cell,
+        toolCallId: call.id,
+        toolName: call.name,
+        isError: call.isError === true,
+        startedAt,
+        timestamp: startedAt,
+      },
+      content: [
+        {
+          type: "toolCall",
+          id: call.id,
+          runId,
+          name: call.name,
+          arguments: call.args,
+          parentToolCallId: cell,
+          timestamp: startedAt,
+        },
+        {
+          type: "toolResult",
+          role: "toolResult",
+          runId,
+          scopeId: `scope-${runId}`,
+          parentToolCallId: cell,
+          startedAt,
+          timestamp: startedAt,
+          ...result(call),
+        },
+      ],
+    });
+  };
   for (const each of done) {
+    if ("later" in each) {
+      for (const call of each.calls) rows.push(nested(each.later, call));
+      continue;
+    }
     if ("call" in each) {
       rows.push(
         row({
@@ -92,51 +143,7 @@ export function codeModeRun(
         stopReason: "toolUse",
       }),
     );
-    for (const call of each.calls) {
-      const startedAt = at();
-      rows.push(
-        row({
-          role: "custom",
-          customType: NESTED_TOOL_ROW,
-          display: true,
-          excludeFromContext: true,
-          runId,
-          details: {
-            runId,
-            scopeId: `scope-${runId}`,
-            afterEntryId: null,
-            startOrder: n,
-            parentToolCallId: each.cell,
-            toolCallId: call.id,
-            toolName: call.name,
-            isError: call.isError === true,
-            startedAt,
-            timestamp: startedAt,
-          },
-          content: [
-            {
-              type: "toolCall",
-              id: call.id,
-              runId,
-              name: call.name,
-              arguments: call.args,
-              parentToolCallId: each.cell,
-              timestamp: startedAt,
-            },
-            {
-              type: "toolResult",
-              role: "toolResult",
-              runId,
-              scopeId: `scope-${runId}`,
-              parentToolCallId: each.cell,
-              startedAt,
-              timestamp: startedAt,
-              ...result(call),
-            },
-          ],
-        }),
-      );
-    }
+    for (const call of each.calls) rows.push(nested(each.cell, call));
     rows.push(
       row({
         role: "toolResult",

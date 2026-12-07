@@ -38,5 +38,5 @@
   - button "Attach files"
   - textbox "Message Johnny"
   - button "Send" [disabled]
-  - status
+  - status: Renamed to Johnny
 - status

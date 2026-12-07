@@ -226,10 +226,20 @@ export type RunStepFacts = {
  */
 export const NESTED_TOOL_ROW = "openclaw.nested-tool.v1";
 
-/** A call a Code Mode cell made, as the rename reads it: its run, its cell, its own id, the step. */
-export type NestedCall = { run: string; cell: string; id: string; step: RunStepFacts };
+/**
+ * A call a Code Mode cell made, as the rename reads it: its run, its cell, its own id, the step,
+ * and whether history shows its cell whole (`nestedCalls`): only a whole cell is replaced by its
+ * calls.
+ */
+export type NestedCall = {
+  run: string;
+  cell: string;
+  id: string;
+  step: RunStepFacts;
+  whole: boolean;
+};
 
-/** The most cells' calls kept for one task: the newest. */
+/** The most cells' calls kept for one task: the newest, cut by whole cells. */
 export const MAX_NESTED_CALLS = 32;
 /** The longest arguments of a cell's write kept: an edit of the Name line, or a short file. */
 export const MAX_NESTED_ARGS_CHARS = 4_096;
@@ -239,23 +249,61 @@ const MAX_NESTED_ID_CHARS = 1_024;
 /**
  * The calls Code Mode cells made, from a page of history's rows, for the rename alone: each with
  * its tool, whether its own result succeeded (a call with no result didn't), and the text of its
- * arguments for a write of a file (another tool's aren't needed, only that it ran), at most
- * `MAX_NESTED_CALLS`, the newest kept. Arguments longer than `MAX_NESTED_ARGS_CHARS` are not kept,
- * so that call names nothing; a row whose ids or tool are longer than an id is not read.
+ * arguments for a write of a file (another tool's aren't needed, only that it ran). Arguments
+ * longer than `MAX_NESTED_ARGS_CHARS` are not kept, so that call names nothing.
+ *
+ * A cell is whole, and so replaced by its calls, only when history provably holds all it did in
+ * one stretch: every row naming it was read (a row that can't be read marks its cell, or when its
+ * cell can't be told its run, or when neither can every cell, as not whole); its own call is on
+ * the page; no top-level call comes between its call and its last row, or beside it in its own
+ * message; and no `wait` follows it
+ * in its run (a cell that yielded did its work around others). At most `MAX_NESTED_CALLS` calls
+ * are kept, the newest cells whole: a cell the cap cuts keeps its newest calls and isn't whole.
  */
 export function nestedCalls(messages: unknown): NestedCall[] {
-  const out: NestedCall[] = [];
-  for (const entry of Array.isArray(messages) ? messages : []) {
+  type Group = { run: string; cell: string; at: number; last: number; calls: NestedCall[] };
+  const groups = new Map<string, Group>();
+  /** Top-level calls in the page's order: their run, id, tool and row. */
+  const calls: Array<{ run: string | null; id: string; name: string | null; at: number }> = [];
+  const brokenCells = new Set<string>();
+  const brokenRuns = new Set<string>();
+  let brokenAll = false;
+  const rows = Array.isArray(messages) ? messages : [];
+  const short = (value: unknown): value is string =>
+    typeof value === "string" && value.length <= MAX_NESTED_ID_CHARS;
+  rows.forEach((entry, at) => {
     const row = asRecord(entry);
-    if (row?.role !== "custom" || row.customType !== NESTED_TOOL_ROW) continue;
-    const run = asRecord(row.__openclaw)?.runId ?? row.runId;
+    const run = asRecord(row?.__openclaw)?.runId ?? row?.runId;
+    if (row?.role === "assistant" && Array.isArray(row.content))
+      for (const part of row.content.map(asRecord))
+        if (part?.type === "toolCall" && typeof part.id === "string")
+          calls.push({
+            run: typeof run === "string" ? run : null,
+            id: part.id,
+            name: typeof part.name === "string" ? part.name : null,
+            at,
+          });
+    if (row?.role !== "custom" || row.customType !== NESTED_TOOL_ROW) return;
     const [call, result] = Array.isArray(row.content) ? row.content.map(asRecord) : [];
     const cell = call?.parentToolCallId;
-    if (call?.type !== "toolCall" || typeof run !== "string" || typeof cell !== "string") continue;
-    if (typeof call.id !== "string" || typeof call.name !== "string") continue;
-    if ([run, cell, call.id, call.name].some((each) => each.length > MAX_NESTED_ID_CHARS)) continue;
+    if (
+      call?.type !== "toolCall" ||
+      !short(run) ||
+      !short(cell) ||
+      !short(call.id) ||
+      !short(call.name)
+    ) {
+      // Unread, it may have read anything: its cell, its run, or failing both every cell, isn't whole.
+      if (short(cell)) brokenCells.add(cell);
+      else if (short(run)) brokenRuns.add(run);
+      else brokenAll = true;
+      return;
+    }
+    const key = `${run}\n${cell}`;
+    const group = groups.get(key) ?? { run, cell, at, last: at, calls: [] };
+    group.last = at;
     const text = NAME_WRITES.has(call.name) ? JSON.stringify(call.arguments ?? null) : null;
-    out.push({
+    group.calls.push({
       run,
       cell,
       id: call.id,
@@ -268,17 +316,41 @@ export function nestedCalls(messages: unknown): NestedCall[] {
           result.isError === false,
         id: call.id,
       },
+      whole: true,
     });
+    groups.set(key, group);
+  });
+  const kept: NestedCall[][] = [];
+  let room = MAX_NESTED_CALLS;
+  for (const group of [...groups.values()].reverse()) {
+    if (room === 0) break;
+    const start = calls.find((each) => each.id === group.cell && each.at < group.at);
+    const whole =
+      !brokenAll &&
+      !brokenRuns.has(group.run) &&
+      !brokenCells.has(group.cell) &&
+      start !== undefined &&
+      group.calls.length <= room &&
+      // Nothing else at the top level between the cell's call and its last row; a call beside it
+      // in its own message ran in an order history doesn't give.
+      !calls.some(
+        (each) => each.at >= start.at && each.at < group.last && each.id !== group.cell,
+      ) &&
+      // No wait after it in its run: a cell that yielded went on around other steps.
+      !calls.some((each) => each.at > start.at && each.name === "wait" && each.run === group.run);
+    const taken = group.calls.slice(-room);
+    room -= taken.length;
+    kept.unshift(taken.map((each) => ({ ...each, whole })));
   }
-  return out.slice(-MAX_NESTED_CALLS);
+  return kept.flat();
 }
 
 /**
- * A run's steps as the rename reads them: each Code Mode cell whose calls history kept is replaced
- * by those calls, in its place, each read as the same call at the top level would be (a read of
- * outside content counts, before a nested or a top-level write alike). A cell whose calls aren't
- * kept stays, still a tool read. A live step of one of those calls is dropped, so none counts
- * twice.
+ * A run's steps as the rename reads them. A Code Mode cell that history shows whole is replaced by
+ * its calls, in its place, each read as the same call at the top level would be (a read of outside
+ * content counts, before a nested or a top-level write alike). Any other cell stays where it is, a
+ * tool read, followed by the calls kept of it; so does a cell a `wait` among the steps comes after.
+ * A live step of one of those calls is dropped, so none counts twice.
  */
 export function withNestedCalls(
   steps: RunStepFacts[] | null,
@@ -286,10 +358,13 @@ export function withNestedCalls(
 ): RunStepFacts[] | null {
   if (steps === null || nested.length === 0) return steps;
   const made = new Set(nested.map((each) => each.id));
-  return steps.flatMap((step) => {
+  return steps.flatMap((step, index) => {
     if (step.id && made.has(step.id)) return [];
     const calls = step.id ? nested.filter((each) => each.cell === step.id) : [];
-    return calls.length > 0 ? calls.map((each) => each.step) : [step];
+    if (calls.length === 0) return [step];
+    const waited = steps.slice(index + 1).some((each) => each.toolName === "wait");
+    const whole = !waited && calls.every((each) => each.whole);
+    return [...(whole ? [] : [step]), ...calls.map((each) => each.step)];
   });
 }
 
@@ -413,12 +488,19 @@ export function ownFile(
     typeof path === "string" &&
     (path.trim().replace(/^\.\//, "") === name || (root !== null && path === `${root}/${name}`));
   if (tool === "apply_patch") {
+    // A move names the file it moves to as well: a move of the file elsewhere isn't its own.
     const files: unknown[] = [
       ...String(parsed?.input ?? parsed?.patch ?? "").matchAll(
-        /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm,
+        /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm,
       ),
     ].map((match) => match[1]);
-    for (const change of patchChanges(parsed) ?? []) files.push(change?.path);
+    for (const change of patchChanges(parsed) ?? []) {
+      files.push(change?.path);
+      // An ordinary update says `move_path: null`.
+      const kind = asRecord(change?.kind);
+      const moved = kind?.move_path ?? kind?.movePath;
+      if (moved !== undefined && moved !== null) files.push(moved);
+    }
     return files.length > 0 && files.every(isOwn);
   }
   return isOwn(parsed?.path ?? parsed?.file_path);
@@ -1930,7 +2012,7 @@ export class BotNames {
 
   /**
    * After a run, the bot's identity file names it `name` but nothing shows the run wrote it: one
-   * line, "‹from›'s identity file now names it ‹name›.", with Rename to ‹name› (a rename by hand).
+   * line, "‹from› now calls itself ‹name›.", with Rename to ‹name› (a rename by hand).
    * Once per name on this device; never for a name the person undid or declined (an Undo's
    * decline in the record, or an earlier build's Not now), nor over a change under way. It closes
    * when pressed, when the bot is renamed otherwise, or when the file's name goes back.

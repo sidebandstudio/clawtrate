@@ -2901,7 +2901,7 @@ describe("F-552: through the client", () => {
       // Nothing renamed: the one line offers the name the file gives (never silent).
       await until(() => client.state.botNames?.[0]?.status === "found");
       expect(client.state.botNames!.map((each) => each.status)).toEqual(["found"]);
-      expect(gw.calls("config.patch")).toEqual([]);
+      expect(gw.calls("agents.update")).toEqual([]);
     } finally {
       client.stop();
     }
@@ -3752,6 +3752,24 @@ describe("F-552: a bot's own edit of its IDENTITY.md, from every runtime", () =>
   it("F-552: a list of changes with the bare IDENTITY.md renames it, with or without the folder known", async () => {
     expect(await renamed([changes({ path: "IDENTITY.md" })])).toBe(true);
     expect(await renamed([changes({ path: "IDENTITY.md" })], null)).toBe(true);
+  });
+
+  it("F-552: a change that moves IDENTITY.md elsewhere is not the bot's own write; an update with no move is", async () => {
+    const moved = (kind: unknown): RunStepFacts => ({
+      toolName: "apply_patch",
+      args: JSON.stringify({
+        changes: [{ path: `${ROOT}/IDENTITY.md`, kind, diff: DIFF }],
+      }),
+      ok: true,
+    });
+    expect(await renamed([moved({ type: "update", move_path: `${ROOT}/OLD.md` })])).toBe(false);
+    expect(await renamed([moved({ type: "update", movePath: `${ROOT}/OLD.md` })])).toBe(false);
+    expect(await renamed([moved({ type: "update", move_path: null })])).toBe(true);
+    // In a patch's text too.
+    const text = `*** Begin Patch\n*** Update File: IDENTITY.md\n*** Move to: OLD.md\n@@\n-- **Name:** Pip\n+- **Name:** Juniper\n*** End Patch`;
+    expect(
+      await renamed([{ toolName: "apply_patch", args: JSON.stringify({ input: text }), ok: true }]),
+    ).toBe(false);
   });
 
   it("F-552: an absolute path is the bot's own file only as exactly its folder and /IDENTITY.md", async () => {

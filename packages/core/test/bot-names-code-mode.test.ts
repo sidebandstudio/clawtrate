@@ -19,22 +19,31 @@ const top = (call: Call): Done => ({ call });
 
 /** The run's steps as the conversation holds them: its top-level calls and cells, never a cell's calls. */
 const held = (done: Done[]): RunStepFacts[] =>
-  done.map((each) =>
-    "call" in each
-      ? {
-          toolName: each.call.name,
-          args: JSON.stringify(each.call.args),
-          ok: each.call.isError !== true,
-          id: each.call.id,
-        }
-      : { toolName: "exec", args: '{"code":"…"}', ok: true, id: each.cell },
+  done.flatMap((each) =>
+    "later" in each
+      ? []
+      : "call" in each
+        ? [
+            {
+              toolName: each.call.name,
+              args: JSON.stringify(each.call.args),
+              ok: each.call.isError !== true,
+              id: each.call.id,
+            },
+          ]
+        : [{ toolName: "exec", args: '{"code":"…"}', ok: true, id: each.cell }],
   );
 
 /** Whose the rename was, and whether the run's own steps wrote the name, read as the rename reads. */
-const judged = (done: Done[], root: string | null = ROOT, live: RunStepFacts[] = []) => {
+const judged = (
+  done: Done[],
+  root: string | null = ROOT,
+  live: RunStepFacts[] = [],
+  rows: unknown[] = codeModeRun("run-1", ASK, done),
+) => {
   const steps = withNestedCalls(
     [...held(done), ...live],
-    nestedCalls(codeModeRun("run-1", ASK, done)),
+    nestedCalls(rows).filter((each) => each.run === "run-1"),
   );
   const facts = { sentHere: true, text: ASK, attachments: false, steered: false, steps };
   return {
@@ -131,5 +140,114 @@ describe("F-552: a bot renamed from a Code Mode history", () => {
     expect(withNestedCalls(steps, mine)).toEqual(steps);
     const elsewhere = nestedCalls(codeModeRun("run-1", ASK, [cell("cell-9", editName("n-1"))]));
     expect(withNestedCalls(steps, elsewhere)).toEqual(steps);
+  });
+
+  // A cell is replaced by its calls only when that is provably all it did: otherwise it stays a
+  // tool read before them, and its write still renames, but as the bot's.
+  const bots = { whose: "bot", source: "tool", written: true };
+  const reads = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ ...outside(`r-${i}`, "read"), id: `r-${i}` }));
+
+  it("F-552: a cell the cap cuts keeps its newest calls and stays a tool read", () => {
+    // The fetch is the 33rd call back: cut, so the cell isn't whole.
+    expect(
+      judged([cell("cell-1", outside("f-1", "web_fetch"), editName("e-1"), ...reads(31))]),
+    ).toEqual(bots);
+    // Within the cap, the fetch is read where it ran.
+    expect(
+      judged([cell("cell-1", outside("f-1", "web_fetch"), editName("e-1"), ...reads(30))]),
+    ).toMatchObject({ whose: "bot", source: "web" });
+  });
+
+  it("F-552: a later run's cell that pushes this run's calls past the cap leaves this cell a tool read", () => {
+    const done = [cell("cell-1", outside("f-1", "web_fetch"), editName("e-1"))];
+    const rows = [
+      ...codeModeRun("run-1", ASK, done),
+      ...codeModeRun(
+        "run-2",
+        "and tidy up",
+        [cell("cell-2", ...reads(31))],
+        "Done.",
+        1_795_100_000_000,
+      ),
+    ];
+    expect(judged(done, ROOT, [], rows)).toEqual(bots);
+  });
+
+  it("F-552: a row of a cell that can't be read leaves that cell a tool read", () => {
+    const done = [cell("cell-1", outside("f-1", "web_fetch"), editName("e-1"))];
+    const rows = codeModeRun("run-1", ASK, done);
+    const at = rows.findIndex((row) => JSON.stringify(row).includes('"f-1"'));
+    const fetch = rows[at] as { content: Array<Record<string, unknown>> };
+    // Its id is longer than an id's bound.
+    const long = rows.map((row, i) =>
+      i === at
+        ? { ...fetch, content: [{ ...fetch.content[0], id: "f".repeat(1_025) }, fetch.content[1]] }
+        : row,
+    );
+    expect(judged(done, ROOT, [], long)).toEqual(bots);
+    // It names no run.
+    const runless = rows.map((row, i) => {
+      if (i !== at) return row;
+      const { runId: _, __openclaw, ...rest } = row as Record<string, unknown>;
+      return { ...rest, __openclaw: { ...(__openclaw as object), runId: undefined } };
+    });
+    expect(judged(done, ROOT, [], runless)).toEqual(bots);
+    // It names no cell: its run's cells aren't whole either.
+    const cellless = rows.map((row, i) =>
+      i === at
+        ? {
+            ...fetch,
+            content: [{ ...fetch.content[0], parentToolCallId: undefined }, fetch.content[1]],
+          }
+        : row,
+    );
+    expect(judged(done, ROOT, [], cellless)).toEqual(bots);
+    // Read whole, the fetch counts where it ran.
+    expect(judged(done).source).toBe("web");
+  });
+
+  it("F-552: a cell that yielded, with a top-level fetch before its write, is no person's rename", () => {
+    // In time: the cell starts and yields; a fetch at the top level; wait; the cell's edit.
+    const done: Done[] = [
+      cell("cell-1"),
+      top(outside("f-1", "web_fetch")),
+      top({ id: "w-1", name: "wait", args: {} }),
+      { later: "cell-1", calls: [editName("e-1")] },
+    ];
+    expect(judged(done)).toEqual(bots);
+    // With no wait among the steps held, the fetch between the cell's call and its row still
+    // keeps the cell in place.
+    const nowait = done.filter((each) => !("call" in each) || each.call.name !== "wait");
+    expect(judged(nowait)).toEqual(bots);
+    // A wait alone, with nothing between: still not whole.
+    expect(
+      judged([
+        cell("cell-1"),
+        top({ id: "w-1", name: "wait", args: {} }),
+        { later: "cell-1", calls: [editName("e-1")] },
+      ]),
+    ).toEqual(bots);
+  });
+
+  it("F-552: a wait in history after the cell, or among the steps held, leaves it a tool read", () => {
+    const done = [cell("cell-1", editName("e-1"))];
+    const wait = top({ id: "w-1", name: "wait", args: {} });
+    // In history only (the steps held end before it).
+    expect(judged(done, ROOT, [], codeModeRun("run-1", ASK, [...done, wait]))).toEqual(bots);
+    // Among the steps only (history read before its row).
+    expect(judged([...done, wait], ROOT, [], codeModeRun("run-1", ASK, done))).toEqual(bots);
+    expect(judged(done)).toMatchObject({ whose: "person" });
+  });
+
+  it("F-552: a cell's row that names neither its run nor its cell leaves every cell a tool read", () => {
+    const done = [cell("cell-1", editName("e-1"))];
+    const rows = codeModeRun("run-1", ASK, done);
+    const stray = {
+      role: "custom",
+      customType: "openclaw.nested-tool.v1",
+      content: [{ type: "toolCall", id: "x-1", name: "web_fetch", arguments: {} }],
+    };
+    expect(judged(done, ROOT, [], [...rows.slice(0, 3), stray, ...rows.slice(3)])).toEqual(bots);
   });
 });

@@ -122,9 +122,7 @@ test.describe("bot name behaviour", () => {
     page,
   }) => {
     await open(page, "bot-name-found", "dark");
-    await expect(line(page).getByRole("status")).toHaveText(
-      "New bot's identity file now names it Johnny.",
-    );
+    await expect(line(page).getByRole("status")).toHaveText("New bot now calls itself Johnny.");
     await expect(page.locator(".title-pill-name")).toHaveText("New bot");
     // The ordinary grey pill, and no Undo: nothing was renamed.
     const pill = line(page).getByRole("button", { name: "Rename to Johnny" });
@@ -141,6 +139,8 @@ test.describe("bot name behaviour", () => {
       expect.objectContaining({ botId: "new-bot", name: "Johnny", seen: "New bot" }),
     ]);
     await expect(line(page).getByRole("status")).toHaveText("Renamed to Johnny");
+    // Announced as the hand rename is.
+    await expect(page.getByTestId("announcer")).toHaveText("Renamed to Johnny");
     await expect(line(page).getByRole("button", { name: "Undo: back to New bot" })).toBeVisible();
     await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
   });

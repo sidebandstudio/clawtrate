@@ -76,7 +76,7 @@ function words(line: Line) {
     case "found":
       return (
         <>
-          {from}'s identity file now names it {to}.
+          {from} now calls itself {to}.
         </>
       );
     case "undone":
@@ -159,6 +159,8 @@ export function NameLine({ bot, onAnnounce }: { bot: Bot; onAnnounce: (text: str
         seen: line.from,
         stamp: line.stamp,
       });
+      // Said as the hand rename says it.
+      onAnnounce(`Renamed to ${line.to}`);
     } catch (error) {
       // The hand rename's own refusal, in its words.
       const text = error instanceof Error ? error.message : String(error);

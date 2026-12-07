@@ -50,7 +50,7 @@
       - button "More"
     - status
   - region "New bot's name":
-    - status: New bot's identity file now names it Johnny.
+    - status: New bot now calls itself Johnny.
     - button "Rename to Johnny"
     - button "Close"
   - region "What New bot is for":
