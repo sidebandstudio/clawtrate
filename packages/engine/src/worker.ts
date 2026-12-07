@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   claim,
   hasUnsettled,
-  nextPending,
+  laneHeads,
+  laneOf,
   recoverRunning,
   retryOrFail,
   settle,
@@ -29,7 +30,7 @@ export interface WorkerOptions {
 export interface Worker {
   /** Resolves when no effect is pending or running; rejects with a database error that stopped a round. */
   drain(): Promise<void>;
-  /** Lets the effect in hand finish, then runs no more. */
+  /** Lets the effects in hand finish, then runs no more. */
   stop(): Promise<void>;
   /** The last database error the worker met; the next wake tries again. */
   readonly lastError: unknown;
@@ -47,6 +48,11 @@ export const REPORT_ID_PREFIX = "effect:";
 export const reportCommandId = (effectId: string): string => `${REPORT_ID_PREFIX}${effectId}`;
 /** After a database error, the worker tries again this much later. */
 export const ERROR_RETRY_MS = 5000;
+/**
+ * At most this many lanes run an effect at once. A lane is a task's (its effects run in order, one
+ * at a time) or, for an effect with no task, the effect's own.
+ */
+export const MAX_LANES = 8;
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -61,6 +67,29 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let pump: Promise<unknown> = Promise.resolve(undefined);
   /** How effects whose work is done must end, kept until the database takes it. */
   const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
+  /** The effect each busy lane is running. */
+  const busy = new Map<string, Promise<void>>();
+  /** A database error met in a lane, raised by the round. */
+  let laneError: unknown;
+  /** Set when something may have changed since the round last looked. */
+  let poked = false;
+  let resumeRound: (() => void) | undefined;
+  let retryTimer = false;
+
+  const poke = (): void => {
+    poked = true;
+    const resume = resumeRound;
+    resumeRound = undefined;
+    resume?.();
+    wake();
+  };
+
+  const raiseLaneError = (): void => {
+    if (laneError === undefined) return;
+    const error = laneError;
+    laneError = undefined;
+    throw error;
+  };
 
   const writeMarks = (): void => {
     for (const [effectId, { status, error }] of marks) {
@@ -111,6 +140,17 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
+  const start = (effect: Effect): void => {
+    const lane = laneOf(effect);
+    const done = run(effect)
+      .catch((error: unknown) => void (laneError ??= error))
+      .finally(() => {
+        busy.delete(lane);
+        poke();
+      });
+    busy.set(lane, done);
+  };
+
   const wake = (): void => {
     if (running || stopped) return;
     running = true;
@@ -119,17 +159,31 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         // Never inside the committing caller's own call.
         await Promise.resolve();
         while (!stopped) {
+          poked = false;
+          raiseLaneError();
           writeMarks();
-          const next = nextPending(db);
-          if (next === undefined) break;
-          const delay = next.availableAt - now();
-          if (delay > 0) {
-            await wait(delay);
-            continue;
+          let delay = Infinity;
+          for (const next of laneHeads(db)) {
+            if (busy.has(laneOf(next))) continue;
+            const due = next.availableAt - now();
+            if (due > 0) delay = Math.min(delay, due);
+            else if (busy.size < MAX_LANES) {
+              const effect = transaction(db, () => claim(db, next.effectId, now()));
+              if (effect !== undefined) start(effect);
+            }
           }
-          const effect = transaction(db, () => claim(db, next.effectId, now()));
-          if (effect !== undefined) await run(effect);
+          if (delay !== Infinity && !retryTimer) {
+            retryTimer = true;
+            void wait(delay).then(() => {
+              retryTimer = false;
+              poke();
+            });
+          }
+          if (busy.size === 0 && !retryTimer) break;
+          if (!poked) await new Promise<void>((resolve) => (resumeRound = resolve));
         }
+        await Promise.all(busy.values());
+        raiseLaneError();
         return undefined;
       } catch (error) {
         // A database error (busy, or the record closed under a handler): kept, never thrown,
@@ -145,7 +199,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   };
 
   transaction(db, () => recoverRunning(db, now()));
-  const unsubscribe = host.onQueued(wake);
+  const unsubscribe = host.onQueued(poke);
   wake();
 
   return {
@@ -161,6 +215,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     async stop() {
       stopped = true;
       unsubscribe();
+      poke();
       await pump;
     },
     get lastError() {
