@@ -3877,7 +3877,11 @@ export class ClawtrateClient {
           // Open, but not answering: the same route, opened again.
           this.quietReconnect = true;
           this.reopen();
-        } else await this.retryNow();
+        } else {
+          // Stamped with Help's target: a Disconnect or Connect queued ahead of it moves the
+          // target, so this retry clears no suspension and opens nothing (#1738).
+          await this.retryNow({ target: origin.target, gatewayId: null });
+        }
         await this.helpGreeting(before, origin.target);
       }
     } catch {
@@ -3897,12 +3901,14 @@ export class ClawtrateClient {
     this.showHelpChecks(
       origin,
       read,
-      repairOutcome({
-        connection: this.state.connection,
-        origin,
-        read,
-        setup: this.state.setup,
-      }),
+      this.settings?.suspended
+        ? "disconnected"
+        : repairOutcome({
+            connection: this.state.connection,
+            origin,
+            read,
+            setup: this.state.setup,
+          }),
       desktop,
       attempts,
     );
