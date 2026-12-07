@@ -6632,9 +6632,17 @@ describe("the iOS app", () => {
       expect([...(admin.scopes ?? [])].sort()).toEqual([...ADMIN_SCOPES].sort());
       devGateway("approve");
       await readSteps(
-        "new-bot-create",
+        "new-bot-account",
         [
           waitFor({ id: "new-bot-create" }, 120_000),
+          waitFor({ id: "new-bot-refresh-accounts" }, 30_000),
+        ],
+        front.rpcReport,
+      );
+      await shoot("new-bot-account");
+      await readSteps(
+        "new-bot-create",
+        [
           scrollTo({ id: "new-bot-gateway-choice" }, "DOWN"),
           tap({ id: "new-bot-gateway-choice" }),
           tap({ id: "new-bot-create", text: "Create and set up" }),
