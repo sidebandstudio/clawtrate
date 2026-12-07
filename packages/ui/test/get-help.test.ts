@@ -267,9 +267,7 @@ describe("F-654: Get help on a bot's failure", () => {
         return answer(params);
       };
 
-      let open = true;
-      const reading = readHelpAgain(bridge, started, () => open);
-      open = false;
+      const reading = readHelpAgain(bridge);
       await bridge.send({ type: "helpClose" });
       expect(client.state.help).toBeNull();
 
@@ -288,8 +286,8 @@ describe("F-654: Get help on a bot's failure", () => {
     }
   });
 
-  it("#1761: Read again drops a late answer after another check starts, and re-checks while the same check stays open", async () => {
-    const { client, fake } = await accountsClient({ read: true });
+  it("#1761: Read again while Help stays open checks again, about the same bot", async () => {
+    const { client } = await accountsClient({ read: true });
     try {
       const session = createBridgeSession(client);
       const sent: BridgeCommand[] = [];
@@ -301,44 +299,8 @@ describe("F-654: Get help on a bot's failure", () => {
         },
       };
       await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
-      const first = bridge.getState().help!;
-
-      const answer = fake.gateway.handlers["models.authStatus"]!;
-      const holdFirst = deferred<void>();
-      fake.gateway.handlers["models.authStatus"] = async (params) => {
-        await holdFirst.promise;
-        return answer(params);
-      };
-
-      let turn = 1;
-      const stale = readHelpAgain(bridge, first, () => turn === 1);
-      // Starting Check again supersedes the earlier Read again even while Help stays open.
-      turn = 2;
-      await bridge.send({ type: "helpCheck" });
-      holdFirst.resolve();
-      await stale;
-      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(2);
-
-      // Closing Help via the bridge alone (even before a component unmounts) also drops it.
-      const beforeClose = bridge.getState().help!;
-      const holdClosed = deferred<void>();
-      fake.gateway.handlers["models.authStatus"] = async (params) => {
-        await holdClosed.promise;
-        return answer(params);
-      };
-      const afterClose = readHelpAgain(bridge, beforeClose);
-      await bridge.send({ type: "helpClose" });
-      holdClosed.resolve();
-      await afterClose;
-      expect(client.state.help).toBeNull();
-      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(2);
-
-      // Still open on the current check: Read again finishes by checking the same subject again.
-      fake.gateway.handlers["models.authStatus"] = answer;
-      await bridge.send({ type: "helpCheck", subject: { botId: "otto" } });
-      const current = bridge.getState().help!;
-      await readHelpAgain(bridge, current, () => true);
-      expect(sent.filter((each) => each.type === "helpCheck")).toHaveLength(4);
+      await readHelpAgain(bridge);
+      expect(sent.map((each) => each.type)).toEqual(["helpCheck", "refreshAccounts", "helpCheck"]);
       expect(client.state.help?.subject).toEqual({ botId: "otto" });
     } finally {
       client.stop();

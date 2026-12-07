@@ -137,43 +137,13 @@ function CheckRow({
   );
 }
 
-/** Whether two Help subjects name the same failure (or both are the menu's panel). */
-function sameHelpSubject(a: HelpSubject | null, b: HelpSubject | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.botId === b.botId &&
-    a.routine === b.routine &&
-    a.desktop === b.desktop &&
-    a.run?.key === b.run?.key &&
-    a.run?.runId === b.run?.runId
-  );
-}
-
-/** Whether `now` is still the ready check that Read again started from. */
-function sameHelpCheck(started: HelpState, now: HelpState | null): boolean {
-  if (!now || now.status !== "ready") return false;
-  return (
-    now.checkedAt === started.checkedAt &&
-    now.origin.gatewayId === started.origin.gatewayId &&
-    now.origin.target === started.origin.target &&
-    sameHelpSubject(now.subject, started.subject)
-  );
-}
-
 /**
- * Read the bot's accounts again, then re-run Help's checks only while the panel and check that
- * started the refresh are still current (#1761): a late answer after Help closed or after another
- * check started sends nothing.
+ * Read the bot's accounts again, then check again while Help is open (#1761). A check sent once Help
+ * has closed would open it again with no subject, and the next failure's panel would inherit that.
  */
-export async function readHelpAgain(
-  bridge: Pick<ClawtrateBridge, "getState" | "send">,
-  started: HelpState,
-  stillCurrent: () => boolean = () => true,
-): Promise<void> {
+export async function readHelpAgain(bridge: Pick<ClawtrateBridge, "getState" | "send">) {
   await bridge.send({ type: "refreshAccounts" }).catch(() => {});
-  if (!stillCurrent() || !sameHelpCheck(started, bridge.getState().help ?? null)) return;
-  await bridge.send({ type: "helpCheck" }).catch(() => {});
+  if (bridge.getState().help) await bridge.send({ type: "helpCheck" }).catch(() => {});
 }
 
 /** The panel itself, over either screen. Opening it checks; closing it drops what it found. */
@@ -188,24 +158,18 @@ export function GetHelp({
   build?: HelpPromptFacts["build"];
 }) {
   const send = useCommand();
-  const open = useRef(true);
   useEffect(() => {
-    open.current = true;
     void send(subject ? { type: "helpCheck", subject } : { type: "helpCheck" }).catch(() => {});
-    return () => {
-      open.current = false;
-    };
     // The subject is the one the panel opened with: a later one opens a new panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [send]);
   const close = () => {
-    open.current = false;
     void send({ type: "helpClose" }).catch(() => {});
     onClose();
   };
   return (
     <Dialog kind="confirm" labelledBy="help-title" onClose={close} testId="get-help-panel">
-      <HelpSheet onClose={close} build={build} isOpen={() => open.current} />
+      <HelpSheet onClose={close} build={build} />
     </Dialog>
   );
 }
@@ -214,16 +178,13 @@ export function GetHelp({
 export function HelpSheet({
   onClose,
   build,
-  isOpen,
 }: {
   onClose: () => void;
   build?: HelpPromptFacts["build"];
-  /** Whether the enclosing GetHelp panel is still open (guards a late Read again). */
-  isOpen?: () => boolean;
 }) {
   const bridge = useBridge();
-  const { info } = bridge;
   const send = useCommand();
+  const { info } = bridge;
   const state = useClawtrateState();
   const help = state.help ?? null;
   // The prompt as it was when the person asked for it: what the preview shows is what is copied.
@@ -236,40 +197,19 @@ export function HelpSheet({
     back.current = false;
     promptButton.current?.focus();
   }, [prompt]);
-  // A Read again refresh belongs to this open panel and the check that started it (#1761):
-  // closing Help, unmounting, or starting another check drops a late answer.
-  const live = useRef(true);
-  const turn = useRef(0);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-      turn.current += 1;
-    };
-  }, []);
-  const close = () => {
-    live.current = false;
-    turn.current += 1;
-    onClose();
-  };
   const busy = !help || help.status !== "ready";
   const said = statusWords(help);
   const botId = help?.subject?.botId ?? null;
   // A picker opens in the bot's settings, once the panel is out of the way; reading again reads
   // the bot's accounts with the app's own read, then checks.
   const onFix = (fix: HelpFix) => {
-    if (busy || !help) return;
+    if (busy) return;
     if (fix === "read-again") {
-      const started = (turn.current += 1);
-      void readHelpAgain(
-        bridge,
-        help,
-        () => live.current && (isOpen?.() ?? true) && turn.current === started,
-      );
+      void readHelpAgain(bridge);
       return;
     }
     if (botId === null) return;
-    close();
+    onClose();
     requestBotSettings(botId, fix);
   };
   if (prompt !== null)
@@ -280,7 +220,7 @@ export function HelpSheet({
           back.current = true;
           setPrompt(null);
         }}
-        onClose={close}
+        onClose={onClose}
       />
     );
   const openPrompt = () => {
@@ -308,7 +248,7 @@ export function HelpSheet({
           className="icon-button b-close"
           aria-label="Close"
           title="Close (Esc)"
-          onClick={close}
+          onClick={onClose}
         >
           <CloseIcon />
         </button>
@@ -361,9 +301,7 @@ export function HelpSheet({
             aria-disabled={busy || undefined}
             data-testid="help-repair"
             onClick={() => {
-              if (busy) return;
-              turn.current += 1;
-              void send({ type: "helpRepair" }).catch(() => {});
+              if (!busy) void send({ type: "helpRepair" }).catch(() => {});
             }}
           >
             Reconnect and check again
@@ -375,9 +313,7 @@ export function HelpSheet({
           aria-disabled={busy || undefined}
           data-testid="help-check"
           onClick={() => {
-            if (busy) return;
-            turn.current += 1;
-            void send({ type: "helpCheck" }).catch(() => {});
+            if (!busy) void send({ type: "helpCheck" }).catch(() => {});
           }}
         >
           Check again
