@@ -39,6 +39,7 @@ import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
 import { checkInsCount } from "./check-ins/words.ts";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
+import { RemoveOpenClaw } from "./setup/RemoveOpenClaw.tsx";
 import { useSkillsSection } from "./skills/SkillsSection.tsx";
 import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
@@ -225,6 +226,7 @@ function OpenRow({
   page,
   onOpen,
   testId,
+  whole = false,
 }: {
   name: string;
   value?: ReactNode;
@@ -232,8 +234,23 @@ function OpenRow({
   page?: SettingsPage;
   onOpen: () => void;
   testId?: string;
+  /** A value shown whole, never cut: under its name, left-aligned, when it doesn't fit beside. */
+  whole?: boolean;
 }) {
   const id = useId();
+  const main = line ? (
+    <span className="b-row-main">
+      <span id={`${id}-name`}>{name}</span>
+      <small id={`${id}-line`}>{line}</small>
+    </span>
+  ) : (
+    <span>{name}</span>
+  );
+  const shown = value && (
+    <span className="b-open-value">
+      <span id={`${id}-value`}>{value}</span>
+    </span>
+  );
   return (
     <div>
       <button
@@ -245,18 +262,16 @@ function OpenRow({
         aria-describedby={line ? `${id}-line` : undefined}
         onClick={onOpen}
       >
-        {line ? (
-          <span className="b-row-main">
-            <span id={`${id}-name`}>{name}</span>
-            <small id={`${id}-line`}>{line}</small>
+        {whole ? (
+          <span className="b-open-body">
+            {main}
+            {shown}
           </span>
         ) : (
-          <span>{name}</span>
-        )}
-        {value && (
-          <span className="b-open-value">
-            <span id={`${id}-value`}>{value}</span>
-          </span>
+          <>
+            {main}
+            {shown}
+          </>
         )}
         <ChevronIcon />
       </button>
@@ -1471,6 +1486,8 @@ export function Settings({
           </div>
         </>
       )}
+      {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
+      <RemoveOpenClaw info={info} onRemoved={onClose} />
       <h4 className="b-group">Advanced</h4>
       <div className="facts settings-card">
         <div>
@@ -1657,6 +1674,7 @@ export function Settings({
                   value={defaultModelName(accounts)}
                   line="A new bot starts on this unless you choose another."
                   page="models"
+                  whole
                   onOpen={() => openPage("models")}
                 />
               </dl>

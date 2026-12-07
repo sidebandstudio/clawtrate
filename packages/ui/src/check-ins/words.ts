@@ -71,6 +71,15 @@ export function summary(job: CheckInJob | undefined): string {
   return job.everyMs === DAY ? "Checks in daily" : `Checks in every ${cadence(job.everyMs)}`;
 }
 
+/**
+ * A bot's check-ins as its row's state: how often, or "Off"; "Off" for every bot while the
+ * gateway's scheduler is off, since nothing runs then.
+ */
+export function stateWords(job: CheckInJob | undefined, schedulerOff: boolean): string {
+  if (schedulerOff || !checksIn(job)) return "Off";
+  return job.everyMs === DAY ? "Daily" : `Every ${cadence(job.everyMs)}`;
+}
+
 /** The block's sentence. */
 export function sentence(
   name: string,

@@ -617,14 +617,53 @@ describe("pinning and hiding a bot on Home, on a connection that writes", () => 
     expect(native.sheets).toEqual([]);
   });
 
+  it("F-266 F-624: a reconnect to the same gateway keeps an open bot sheet so Move down still works", async () => {
+    const made = await phone();
+    const drawn = await draw(made.client);
+    const sheet = (await hold(drawn, "bot-otto"))!;
+    expect(sheet.options.options).toContain("Move down");
+    const identify = made.gateway.handlers["gateway.identity.get"]!;
+    const named = later();
+    made.gateway.handlers["gateway.identity.get"] = async (params) => {
+      await named.promise;
+      return identify(params);
+    };
+    made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.status === "connected" &&
+        made.client.state.connection.gatewayId === null,
+    );
+    expect(native.dismissed).toBe(0);
+    named.release();
+    await settle(() => made.client.state.connection.gatewayId === "gateway-a");
+    expect(native.dismissed).toBe(0);
+    await choose(sheet, "Move down");
+    await settle(() => prefsSet(made).length === 1);
+    expect(where(drawn)).toEqual({ pinned: [], rows: ["pip", "otto"] });
+  });
+
   it("a choice offered before another gateway answered at the address acts on nothing there: its sheet goes, and a swipe's action says why", async () => {
     const made = await phone();
     const drawn = await draw(made.client);
     const sheet = (await hold(drawn, "bot-otto"))!;
     await swipe(drawn, "pip", -120);
     const pin = one(drawn, "swipe-pin-pip").props.onPress as (event: unknown) => void;
+    const identify = made.gateway.handlers["gateway.identity.get"]!;
+    const named = later();
+    made.gateway.handlers["gateway.identity.get"] = async (params) => {
+      await named.promise;
+      return identify(params);
+    };
     made.id.value = "gateway-b";
     made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.status === "connected" &&
+        made.client.state.connection.gatewayId === null,
+    );
+    expect(native.dismissed).toBe(0);
+    named.release();
     await settle(() => made.client.state.connection.gatewayId === "gateway-b");
     expect(native.dismissed).toBe(1);
     await choose(sheet, "Pin");

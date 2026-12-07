@@ -44,7 +44,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { AccessBar } from "./AccessBar.tsx";
+import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
@@ -666,6 +668,15 @@ function TranscriptView({
     setSeenActivity(activity);
   }, [activity, toEnd]);
 
+  // A question asked from the reading view lands here: the latest message, the question in view.
+  useEffect(
+    () =>
+      onReadingSent((key) => {
+        if (key === task.key) jumpToLatest();
+      }),
+    [task.key, jumpToLatest],
+  );
+
   // Follow new output while the reader is at the end.
   useLayoutEffect(() => {
     if (atEnd) follow();
@@ -1130,12 +1141,7 @@ export function buildLive(
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
             {bot.name} is waiting for an approval or an answer. This device can't see it on a
-            read-only connection.{" "}
-            {options.onRequestAccess && (
-              <button type="button" className="link-button" onClick={options.onRequestAccess}>
-                Request access
-              </button>
-            )}
+            read-only connection.
           </p>
         </div>,
       );
@@ -1278,7 +1284,42 @@ export function Conversation({
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
+  // A file of this task in the reading view: its composer floats over the view (rule 6). The
+  // composer is drawn once, into an element of its own that moves between its place here and the
+  // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
+  const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
+  const [composerHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "composer-host";
+    return host;
+  });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const composerPlace = useRef<HTMLDivElement>(null);
+  // After a question from the view, the composer has focus once it is back in its place here.
+  const focusAfterAsk = useRef(false);
+  useEffect(
+    () =>
+      onReadingSent((key) => {
+        if (key === task?.key) focusAfterAsk.current = true;
+      }),
+    [task?.key],
+  );
+  useLayoutEffect(() => {
+    const into = readingSlot ?? composerPlace.current;
+    if (!into) return;
+    if (composerHost.parentElement !== into) {
+      const focused = composerHost.contains(document.activeElement)
+        ? (document.activeElement as HTMLElement)
+        : null;
+      into.appendChild(composerHost);
+      // Moving an element takes focus from it: what had it has it again.
+      focused?.focus({ preventScroll: true });
+    }
+    if (focusAfterAsk.current && !readingSlot) {
+      focusAfterAsk.current = false;
+      fieldRef.current?.focus({ preventScroll: true });
+    }
+  });
   // Each notice belongs to the task it was raised in, and shows only there.
   const [notices, setNotices] = useState<Array<Notice & { task: string }>>([]);
   const [dismissedStops, setDismissedStops] = useState<Set<string>>(() => new Set());
@@ -1702,43 +1743,52 @@ export function Conversation({
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && interactive && (
-        <Composer
-          key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
-          bot={bot}
-          gateway={connection.gatewayUrl}
-          gatewayId={connection.gatewayId}
-          taskKey={task.key}
-          transcript={transcript}
-          connected={online}
-          limits={connection.sendLimits}
-          notices={[
-            ...stopNotices.map((notice) => ({
-              ...notice,
-              retry: () => {
-                const run = transcript?.runs.find((each) => notice.id.startsWith(`${each.id}:`));
-                if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
-              },
-            })),
-            ...notices.filter((notice) => notice.task === task.key),
-          ]}
-          needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
-          onReview={review}
-          onNotice={addNotice}
-          onDismissNotice={(id) => {
-            setNotices((current) => current.filter((notice) => notice.id !== id));
-            setDismissedStops((current) => new Set(current).add(id));
-          }}
-          onClearNotices={() => {
-            setNotices((current) => current.filter((notice) => notice.task !== task.key));
-            setDismissedStops((current) => {
-              const next = new Set(current);
-              for (const notice of stopNotices) next.add(notice.id);
-              return next;
-            });
-          }}
-          onAnnounce={onAnnounce}
-          focusRef={fieldRef}
-        />
+        <>
+          {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
+          <div className="composer-place" ref={composerPlace} />
+          {createPortal(
+            <Composer
+              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              bot={bot}
+              gateway={connection.gatewayUrl}
+              gatewayId={connection.gatewayId}
+              taskKey={task.key}
+              transcript={transcript}
+              connected={online}
+              limits={connection.sendLimits}
+              notices={[
+                ...stopNotices.map((notice) => ({
+                  ...notice,
+                  retry: () => {
+                    const run = transcript?.runs.find((each) =>
+                      notice.id.startsWith(`${each.id}:`),
+                    );
+                    if (run && task) void send({ type: "stopRun", key: task.key, runId: run.id });
+                  },
+                })),
+                ...notices.filter((notice) => notice.task === task.key),
+              ]}
+              needsYou={needsYouOf(bot, transcript, { canApprove, canAnswer })}
+              onReview={review}
+              onNotice={addNotice}
+              onDismissNotice={(id) => {
+                setNotices((current) => current.filter((notice) => notice.id !== id));
+                setDismissedStops((current) => new Set(current).add(id));
+              }}
+              onClearNotices={() => {
+                setNotices((current) => current.filter((notice) => notice.task !== task.key));
+                setDismissedStops((current) => {
+                  const next = new Set(current);
+                  for (const notice of stopNotices) next.add(notice.id);
+                  return next;
+                });
+              }}
+              onAnnounce={onAnnounce}
+              focusRef={fieldRef}
+            />,
+            composerHost,
+          )}
+        </>
       )}
       {task && !firstRun && bot && !interactive && (
         <AccessBar bot={bot.name} connection={connection} info={info} />

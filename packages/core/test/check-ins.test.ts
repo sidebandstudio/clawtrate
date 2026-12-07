@@ -1352,6 +1352,21 @@ describe("F-201 a save across a real connection change", () => {
     kept: [{ botId: "main", every: "30m" }],
   });
 
+  it("F-201: check-ins read on this connection are read again on the scheduler's event and when the settings change", async () => {
+    const { client, gateway } = await adminClient();
+    try {
+      const reads = () => gateway.calls("cron.list").length;
+      const before = reads();
+      gateway.emit("cron", { action: "finished", jobId: "heartbeat:main" });
+      await until(() => reads() > before);
+      const afterCron = reads();
+      gateway.emit("config.changed", {});
+      await until(() => reads() > afterCron);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("F-201: suspending invalidates a snapshot before reconnect reads it again", async () => {
     const { client } = await adminClient();
     try {

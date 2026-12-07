@@ -29,22 +29,28 @@
 // - then the gateway's status until it answers.
 //
 // Every program is one of the exact commands `commands` builds for this
-// place, started without a shell for any value. The one thing it removes is
-// an attempt whose files it can prove it made, with no service left to use them.
+// place, started without a shell for any value. It removes an attempt whose files it can prove it
+// made, with no service left to use them, and, from Settings, the install it finished, once it
+// proves that install is still its own (`remove`, F-514).
 
 import type {
   InstallAction,
+  InstalledOpenClaw,
   InstallCleanup,
   InstallFailure,
   InstallFailureKind,
   InstallLocation,
   InstallRecovery,
   OnboardClassification,
+  RemovalFailure,
+  RemovalItemState,
+  RemovalRefusal,
   SetupInstall,
+  SetupRemoval,
 } from "@clawtrate/core";
 import { INSTALL_MACOS_MINIMUM, INSTALL_OPENCLAW_VERSIONS, macOSSetsUp } from "@clawtrate/core";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createWriteStream, realpathSync, type Stats } from "node:fs";
+import { constants, createWriteStream, realpathSync, statSync, type Stats } from "node:fs";
 import {
   link,
   lstat,
@@ -74,6 +80,7 @@ import {
   takeLock,
   testLock,
   type HeldLock,
+  type LockState,
 } from "./attempt-lock.ts";
 
 /**
@@ -579,6 +586,34 @@ export const QUIET_DISCOVERY_ARGS = [
   ]),
 ];
 
+/**
+ * OpenClaw's own uninstall for the profile (research §6.8): its service only. `--state` and
+ * `--workspace` delete folders by paths the CLI resolves after Clawtrate proved them, and
+ * `--workspace` every workspace the profile's settings name, wherever it is, so the removal
+ * deletes the profile's folder itself, by the identity it recorded (`deleteRecorded`).
+ */
+const UNINSTALL_ARGS = [...PROFILE_ARGS, "uninstall", "--service", "--yes", "--non-interactive"];
+
+/**
+ * Started in a folder a removal proved, to empty it: says which folder it holds (`heldIdentity`),
+ * and deletes what is in it only once told `yes`. A working folder is the folder itself, not its
+ * path, so a folder put at that path after it was proved is never what this deletes from. `find`
+ * follows no link, and doesn't descend into a folder on another device than the one it starts on
+ * (`-x` in macOS's find, whose manual calls `-xdev` deprecated; `-xdev` in GNU find): that folder
+ * can't be deleted, so the folder stays. A mount of the same device, such as a Linux bind mount,
+ * isn't told apart and is walked. Its programs are this computer's own.
+ */
+const emptyArgs = () => {
+  const darwin = process.platform === "darwin";
+  return [
+    "-c",
+    `${darwin ? "/usr/bin/stat -f '%d %i %FB' ." : "echo ready"} && ` +
+      `read -r ok && [ "$ok" = yes ] && ` +
+      `exec /usr/bin/find ${darwin ? "-x ." : ". -xdev"} -mindepth 1 -delete; exit 75`,
+    "clawtrate-empty",
+  ];
+};
+
 /** The profile's service, installed on its own, never replacing one (no `--force`). */
 export function serviceInstallArgs(port: number): string[] {
   return [...PROFILE_ARGS, "gateway", "install", "--port", String(port), "--json"];
@@ -668,6 +703,8 @@ export function commands(
       ],
     },
     { program: at.openclaw, args: [...PROFILE_ARGS, "gateway", "status", "--json"] },
+    { program: at.openclaw, args: UNINSTALL_ARGS },
+    { program: place.bash, args: emptyArgs() },
   ];
   if (port !== null) {
     list.push({ program: at.openclaw, args: onboardArgs(port) });
@@ -1109,6 +1146,31 @@ export async function unlinkIfSame(path: string, made: Stats): Promise<boolean> 
   );
 }
 
+/**
+ * Moves the folder `from` to `to` only where nothing is at `to`, not even an empty folder, which a
+ * plain rename replaces. Node reaches no rename that refuses one (macOS's `renamex_np`, Linux's
+ * `renameat2`), so `to` is reserved first by making it, which fails on anything there; the rename
+ * then replaces only that empty reservation, and fails if anything was put in it. Left open:
+ * something that deletes the reservation and makes its own folder there in between. Rejects where
+ * it didn't move; the reservation goes again unless something was put in it.
+ */
+async function moveToFree(from: string, to: string): Promise<void> {
+  await mkdir(to, { mode: 0o700 });
+  const reserved = await lstat(to);
+  try {
+    await rename(from, to);
+  } catch (error) {
+    await rmdirIfSame(to, reserved);
+    throw error;
+  }
+}
+
+/** Whether every path is surely empty: each read on its own. */
+async function absent(...paths: string[]): Promise<boolean> {
+  for (const path of paths) if ((await presence(path)) !== "absent") return false;
+  return true;
+}
+
 /** Removes the folder at `path` only when it still is `made` and is empty. Resolves whether it is gone. */
 export async function rmdirIfSame(path: string, made: Stats): Promise<boolean> {
   let now: Stats;
@@ -1124,7 +1186,8 @@ export async function rmdirIfSame(path: string, made: Stats): Promise<boolean> {
   );
 }
 
-type Stage = "installing" | "onboarding" | "onboarded" | "installed";
+/** `removing`: Settings' removal of an install that was `installed` has begun (F-514). */
+type Stage = "installing" | "onboarding" | "onboarded" | "installed" | "removing";
 
 /**
  * Clawtrate's own record of an install (§10): one id, its folders, its
@@ -1139,8 +1202,11 @@ export type InstallRecord = {
   stateDir: string;
   service: string;
   port: number | null;
+  /** The profile folder's device and inode; from a removal's start, its `removalIdentity`. */
   profileIdentity?: string;
   ownerIdentity?: string;
+  /** From a removal's start: the program folder's `removalIdentity`, which only it may delete (F-514). */
+  programIdentity?: string;
   /** A later attempt can clear only an early leftover. The active attempt can prove its own profile. */
   stage: Stage;
   /** Written by a build whose commands hold the attempt's lock: a record without it is older. */
@@ -1154,6 +1220,58 @@ type FolderRecord = { id: string; version: string; profile: string };
 type ProfileProof = { dir: Stats; owner: Stats };
 
 const identity = (stat: Stats) => `${stat.dev}:${stat.ino}`;
+
+/**
+ * What a removal proves a folder by (F-514): its device, inode and birth time, since a filesystem
+ * such as ext4 gives a folder made in another's place the inode just freed. Null where the
+ * platform reports no birth time: such a folder is never deleted.
+ */
+const removalIdentity = (stat: Stats) =>
+  stat.birthtimeMs > 0 ? `${identity(stat)}:${stat.birthtimeMs}` : null;
+
+/** Whether a folder is the one a removal recorded: never without a birth time on both. */
+const isRecorded = (stat: Stats, recorded: string | null | undefined) =>
+  !!recorded && removalIdentity(stat) === recorded;
+
+/** A path's own entry, null where there is none, or `unreadable` where that can't be told. */
+const look = (path: string) =>
+  lstat(path).catch((error: unknown) =>
+    errorCode(error) === "ENOENT" ? null : ("unreadable" as const),
+  );
+
+/** Whether a look found the folder a removal recorded. */
+const isRecordedFolder = (stat: Stats | null | "unreadable", recorded: string | null) =>
+  typeof stat === "object" && !!stat?.isDirectory() && isRecorded(stat, recorded);
+
+/**
+ * The identity of the working folder of the shell `pid` started to empty a folder, as
+ * `removalIdentity` writes it; null where it can't be read or has no birth time. Linux: read
+ * through `/proc/<pid>/cwd`, which names the folder the process holds, whatever is at its path
+ * now, so no `stat` program's format counts (GNU's and uutils' differ). macOS, which has no
+ * `/proc`: the line its base system's `stat -f` printed (`printedIdentity`).
+ */
+function heldIdentity(line: string, pid: number): string | null {
+  if (process.platform === "darwin") return printedIdentity(line);
+  if (line !== "ready") return null;
+  try {
+    return removalIdentity(statSync(`/proc/${pid}/cwd`));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The identity a shell printed of its working folder (device, inode, and birth time in seconds and
+ * nanoseconds), as `removalIdentity` writes it from Node's `Stats`, which keeps each as a number
+ * and the birth time in milliseconds the same way; null where it can't be read or has no birth time.
+ */
+function printedIdentity(line: string): string | null {
+  const match = /^(\d+) (\d+) (\d+)\.(\d{9})$/.exec(line);
+  if (!match) return null;
+  const [, dev, ino, sec, nsec] = match as unknown as [string, string, string, string, string];
+  const birthtimeMs = Number(sec) * 1000 + Number(nsec) / 1e6;
+  return birthtimeMs > 0 ? `${Number(dev)}:${Number(ino)}:${birthtimeMs}` : null;
+}
 
 type PendingInstall = {
   id: string;
@@ -1201,6 +1319,40 @@ export type InstallRecoveryFound = {
 
 export type InstallSite = "clear" | "leftover" | "exists" | "unreadable";
 
+/** How a removal ended (F-514), with the port of the gateway it removed once it began. */
+export type RemovalOutcome = Pick<SetupRemoval, "refusal" | "failure" | "report"> & {
+  phase: "refused" | "failed" | "done";
+  port: number | null;
+};
+
+/** The install Clawtrate finished here, proved its own before a removal (`Installer.owned`). */
+type OwnedInstall = {
+  id: string;
+  version: string;
+  port: number;
+  /** The record says a removal began and stopped part way: each item may be gone already. */
+  removing: boolean;
+  /** The program folder, or null once a removal took it. */
+  dir: Stats | null;
+  /** The program folder's identity as the record has it, or will once the removal starts. */
+  program: string | null;
+  /** The profile's folder and, before a removal, its owner file; null once gone. */
+  profile: Stats | null;
+  owner: Stats | null;
+  /** The profile folder's identity as the record has it, or will once the removal starts. */
+  profileId: string | null;
+  /** The profile's service file runs this install. */
+  service: boolean;
+};
+
+/** A port an install's record may name: unprivileged, and never one OpenClaw or a dev gateway uses. */
+const ownPort = (port: unknown): port is number =>
+  typeof port === "number" &&
+  Number.isInteger(port) &&
+  port >= 1024 &&
+  port <= 65535 &&
+  !RESERVED_PORTS.has(port);
+
 export type InstallOptions = {
   place: InstallPlace;
   pins: InstallPins;
@@ -1211,6 +1363,8 @@ export type InstallOptions = {
     lock?: string,
     /** Called at once, while the command runs, when its keeper didn't start. */
     unwatched?: () => void,
+    /** Whether it may run only once its keeper holds `lock`, and never unwatched. */
+    keeperFirst?: boolean,
   ) => Promise<InstallResult>;
   /**
    * Whether the runner keeps each command of the attempt under a keeper that holds the lock
@@ -1249,8 +1403,11 @@ export type InstallOptions = {
    * attempt's own steps count.
    */
   programsLeft?: () => boolean;
-  /** For the host's tests: asked before each file the install makes is opened, then before it is written; may throw. */
-  beforeWrite?: (path: string, at: "open" | "write") => void | Promise<void>;
+  /**
+   * For the host's tests: asked before each file the install makes is opened, then before it is
+   * written, and before a removal deletes a folder it proved; may throw.
+   */
+  beforeWrite?: (path: string, at: "open" | "write" | "delete") => void | Promise<void>;
   log?: (line: string) => void;
 };
 
@@ -1302,6 +1459,7 @@ export class Installer {
     stage: Stage;
     port: number | null;
     profile?: ProfileProof;
+    program?: Stats;
   } | null = null;
   /** While a look reads (`recovery`): its commands take no lock, so a look makes no file. */
   private reading = false;
@@ -1311,6 +1469,8 @@ export class Installer {
   private attemptVersion: string | null = null;
   /** While this run holds the attempt's lock whole: how deep (`withLock`). */
   private holding = 0;
+  /** Whether that lock was taken, not passed over where it can't be had: a removal needs it. */
+  private locked = false;
   /** Whether Clawtrate's app data is on this computer's own disk, once asked. */
   private local: Promise<boolean> | null = null;
   /** The id whose staging folder this run created itself: the only staging folder it may remove as its own. */
@@ -1367,11 +1527,16 @@ export class Installer {
     const id = this.stepId(request);
     const started = Date.now();
     // Off this computer's own disk the lock can't be trusted: commands run without a keeper.
-    // A look's own checks (`recovery`) take no lock either: a look makes nothing.
+    // A look's own checks (`recovery`) take no lock either: a look makes nothing. A command run
+    // while this run holds the lock whole can outlive that hold if the app ends abruptly, so its
+    // keeper holds a lock of its own that a later app process tries too (`lockHeld`), and it
+    // starts only once that keeper holds it.
     const lock =
-      !watch || this.holding > 0 || this.reading || !(await this.onLocalDisk())
+      !watch || this.reading || !(await this.onLocalDisk())
         ? undefined
-        : this.lockFile;
+        : this.holding > 0
+          ? this.innerLockFile
+          : this.lockFile;
     return this.options
       .run(
         request,
@@ -1384,7 +1549,6 @@ export class Installer {
           );
           if (!known) throw new Error("refusing a command the install doesn't run");
         },
-        // While this run holds the lock whole, its own command runs under that hold.
         lock,
         // A command of the attempt whose keeper didn't start: the record stops saying its
         // commands hold the lock straight away, while it runs, so a later app process (this one
@@ -1394,6 +1558,7 @@ export class Installer {
           this.unwatched = true;
           void this.rewriteStage();
         },
+        lock !== undefined && lock === this.innerLockFile,
       )
       .then(async (result) => {
         if (result.lingering) {
@@ -1429,13 +1594,18 @@ export class Installer {
       if (request.args.includes("onboard")) return "onboard";
       if (request.args.includes("status")) return "status";
       if (same(QUIET_DISCOVERY_ARGS)) return "discovery";
+      if (request.args.includes("uninstall")) return "uninstall";
       if (request.args.includes("install")) return "service-install";
       return "openclaw";
     }
     if (request.program === place.tar)
       return request.args.includes(this.at.nodeTarball) ? "unpack-node" : "unpack-openclaw";
     if (request.program === place.bash)
-      return request.args[0] === "-c" ? "node-check" : "installer";
+      return request.args[0] !== "-c"
+        ? "installer"
+        : request.args[2] === "clawtrate-empty"
+          ? "empty"
+          : "node-check";
     return "other";
   }
 
@@ -1629,6 +1799,20 @@ export class Installer {
     return join(dirname(this.options.place.recordFile), "openclaw-install.lock");
   }
 
+  /** Held by the keeper of a command run while the attempt's lock is held whole (`exec`). */
+  private get innerLockFile(): string {
+    return join(dirname(this.options.place.recordFile), "openclaw-install-inner.lock");
+  }
+
+  /** Both locks tried without keeping them: held while either is, and unknown while either is. */
+  private async testLocks(): Promise<LockState> {
+    const states = [
+      await testLock(this.lockFile, this.lockPlatform),
+      await testLock(this.innerLockFile, this.lockPlatform),
+    ];
+    return states.includes("held") ? "held" : states.includes("unknown") ? "unknown" : "free";
+  }
+
   private get lockPlatform(): NodeJS.Platform {
     return this.options.lockPlatform ?? process.platform;
   }
@@ -1666,11 +1850,11 @@ export class Installer {
     // its own have; without it, a held lock is tried again, bounded, before it counts.
     const known = this.options.keepersLetGo;
     if (known) await this.ownKeepersLetGo();
-    let state = await testLock(this.lockFile, this.lockPlatform);
+    let state = await this.testLocks();
     const until = Date.now() + KEEPER_LET_GO_MS;
     while (!known && state === "held" && Date.now() < until) {
       await new Promise((done) => setTimeout(done, 50));
-      state = await testLock(this.lockFile, this.lockPlatform);
+      state = await this.testLocks();
     }
     if (state === "held") return true;
     // A lock that can't be tried (Linux without `flock`) tells nothing either.
@@ -1732,15 +1916,26 @@ export class Installer {
     await this.ownKeepersLetGo();
     const lock: HeldLock | string = (await this.onLocalDisk())
       ? await takeLock(this.lockFile, this.lockPlatform)
-      : { release: async () => {} };
+      : "unknown";
     if (lock === "held") return "held";
+    // An app process that took the lock after the check above can have ended since, leaving a
+    // command it ran under that hold still running.
+    if (
+      typeof lock !== "string" &&
+      (await testLock(this.innerLockFile, this.lockPlatform)) !== "free"
+    ) {
+      await lock.release();
+      return "held";
+    }
     this.holding = 1;
+    this.locked = typeof lock !== "string";
     try {
       return await moves();
     } finally {
       this.holding = 0;
-      // A lock that couldn't be taken at all ("unknown") holds nothing: past the check above,
-      // the moves went on as on `main`.
+      this.locked = false;
+      // A lock that couldn't be taken at all ("unknown"), or off this computer's own disk, holds
+      // nothing: past the check above, the moves went on as on `main`.
       if (typeof lock !== "string") {
         // Nothing of the attempt is left: its lock file goes too, while it is held whole, so
         // nothing of the install stays in Clawtrate's app data.
@@ -1750,6 +1945,9 @@ export class Installer {
           } catch {
             // left for the next clean-up
           }
+          // Only a command run under a whole hold takes it, and none of this one's still runs.
+          if ((await testLock(this.innerLockFile, this.lockPlatform)) === "free")
+            await unlink(this.innerLockFile).catch(() => {});
         }
         await lock.release();
       }
@@ -2141,8 +2339,12 @@ export class Installer {
     stage: Stage,
     port: number | null,
     profile?: ProfileProof,
+    program?: Stats,
   ): InstallRecord {
     const { place, pins } = this.options;
+    const profileIdentity =
+      profile && (stage === "removing" ? removalIdentity(profile.dir) : identity(profile.dir));
+    const programIdentity = program && removalIdentity(program);
     return {
       id,
       version: this.attemptVersion ?? pins.version,
@@ -2152,9 +2354,9 @@ export class Installer {
       service: place.service,
       port,
       stage,
-      ...(profile
-        ? { profileIdentity: identity(profile.dir), ownerIdentity: identity(profile.owner) }
-        : {}),
+      ...(profileIdentity ? { profileIdentity } : {}),
+      ...(profile ? { ownerIdentity: identity(profile.owner) } : {}),
+      ...(programIdentity ? { programIdentity } : {}),
       // Only a run whose commands are kept under keepers says so (`watched`).
       ...(this.options.watched !== false && !this.unwatched ? { lock: 1 as const } : {}),
     };
@@ -2166,23 +2368,35 @@ export class Installer {
     stage: Stage,
     port: number | null,
     profile?: ProfileProof,
+    program?: Stats,
   ): Promise<void> {
-    const next = this.scratch(id, stage);
-    const made = await this.writeNew(next, JSON.stringify(this.record(id, stage, port, profile)));
+    // A fresh name each time: a run stopped before the rename leaves its file behind, and the
+    // next write must not fail on it.
+    const next = `${this.scratch(id, stage)}.${randomUUID()}`;
+    const made = await this.writeNew(
+      next,
+      JSON.stringify(this.record(id, stage, port, profile, program)),
+    );
     try {
       await rename(next, this.options.place.recordFile);
     } catch (error) {
       await unlinkIfSame(next, made);
       throw error;
     }
-    this.stageAt = { id, stage, port, ...(profile ? { profile } : {}) };
+    this.stageAt = {
+      id,
+      stage,
+      port,
+      ...(profile ? { profile } : {}),
+      ...(program ? { program } : {}),
+    };
   }
 
   /** The record written again as it stands, its flags brought up to date; a failure leaves it. */
   private rewriteStage(): Promise<void> {
     const at = this.stageAt;
     if (!at) return Promise.resolve();
-    this.rewriting = this.writeStage(at.id, at.stage, at.port, at.profile).catch(() =>
+    this.rewriting = this.writeStage(at.id, at.stage, at.port, at.profile, at.program).catch(() =>
       this.log("the record couldn't be written again"),
     );
     return this.rewriting;
@@ -2256,14 +2470,7 @@ export class Installer {
     if (!proof || proof.staging) return null;
     const record = parsed(proof.record.text);
     const port = record?.port;
-    if (
-      typeof port !== "number" ||
-      !Number.isInteger(port) ||
-      port < 1024 ||
-      port > 65535 ||
-      RESERVED_PORTS.has(port)
-    )
-      return null;
+    if (!ownPort(port)) return null;
     const dir = await lstat(place.stateDir).catch(() => null);
     const owner = await readOwn(this.at.owner);
     if (
@@ -2347,7 +2554,12 @@ export class Installer {
         action: pending.canRemove ? "replace" : "continue",
         version: pending.version,
       };
-    if ((await this.prove("installed")) || (await this.leftoverProgram())) return null;
+    if (
+      (await this.prove("installed")) ||
+      (await this.prove("removing")) ||
+      (await this.leftoverProgram())
+    )
+      return null;
     const locations = [
       ["profile", place.stateDir],
       ["program", place.programDir],
@@ -2898,6 +3110,393 @@ export class Installer {
     }
     publish({ step: 2 });
     return { ok: true };
+  }
+
+  /** Clawtrate's record of an install it finished, or of that install's removal, for this place. */
+  private finished(record: Owned | null) {
+    const { place } = this.options;
+    const own = record ? parsed(record.text) : null;
+    if (
+      !own ||
+      typeof own.id !== "string" ||
+      !ATTEMPT_ID.test(own.id) ||
+      (own.stage !== "installed" && own.stage !== "removing") ||
+      !this.ownVersion(own.version) ||
+      own.profile !== INSTALL_PROFILE ||
+      own.programDir !== place.programDir ||
+      own.stateDir !== place.stateDir ||
+      own.service !== place.service ||
+      !ownPort(own.port)
+    )
+      return null;
+    return {
+      id: own.id,
+      version: own.version,
+      port: own.port,
+      removing: own.stage === "removing",
+      profileIdentity: typeof own.profileIdentity === "string" ? own.profileIdentity : null,
+      programIdentity: typeof own.programIdentity === "string" ? own.programIdentity : null,
+    };
+  }
+
+  /**
+   * The OpenClaw this install finished here, by Clawtrate's record alone (F-514), or null: what
+   * Settings offers to remove. Reads the record and, after a removal that stopped, whether the
+   * profile's folder is the one the record names by identity. `remove` proves the rest before it
+   * changes anything.
+   */
+  async installed(): Promise<InstalledOpenClaw | null> {
+    const { place } = this.options;
+    const own = this.finished(await readOwn(place.recordFile));
+    if (!own) return null;
+    const profile = own.removing ? await lstat(place.stateDir).catch(() => null) : null;
+    return {
+      version: own.version,
+      unfinished: own.removing,
+      profileLeft: !!profile?.isDirectory() && isRecorded(profile, own.profileIdentity),
+    };
+  }
+
+  /** The id of the install `installed` names: the one a removal is confirmed for. */
+  async installedId(): Promise<string | null> {
+    return this.finished(await readOwn(this.options.place.recordFile))?.id ?? null;
+  }
+
+  /**
+   * Proves the install Clawtrate finished here is still its own (§11, F-514), reading files and
+   * asking the service manager only: its record says `installed`; the program folder's record and
+   * the profile's owner file carry the record's id; and the profile's service file runs this
+   * install's program on the recorded port. After a removal that stopped part way (`removing`),
+   * each item may be gone: the profile and the program folder are proved by the identities the
+   * record wrote before anything went, and the program folder may be gone only once the service
+   * is. Another install than `id`, the one the person confirmed, is `replaced`.
+   */
+  private async owned(id: string): Promise<OwnedInstall | RemovalRefusal> {
+    const { place } = this.options;
+    const record = await readOwn(place.recordFile);
+    const own = this.finished(record);
+    if (!own) return (await presence(place.recordFile)) === "unreadable" ? "unreadable" : "record";
+    if (own.id !== id) return "replaced";
+    const { removing } = own;
+    const folder = (path: string) =>
+      lstat(path).then(
+        (stat) => stat,
+        (error: unknown) => (errorCode(error) === "ENOENT" ? null : ("unreadable" as const)),
+      );
+    const dir = await folder(place.programDir);
+    if (dir === "unreadable") return dir;
+    if (dir === null && !removing) return "program";
+    if (dir !== null) {
+      const marker = parsed((await readOwn(this.at.record))?.text ?? "");
+      if (
+        !dir.isDirectory() ||
+        !marker ||
+        Object.keys(marker).sort().join(",") !== "id,profile,version" ||
+        marker.id !== own.id ||
+        marker.version !== own.version ||
+        marker.profile !== INSTALL_PROFILE ||
+        (removing && !isRecorded(dir, own.programIdentity))
+      )
+        return "program";
+    }
+    const profile = await folder(place.stateDir);
+    if (profile === "unreadable") return profile;
+    let owner: Stats | null = null;
+    if (removing) {
+      if (profile && (!profile.isDirectory() || !isRecorded(profile, own.profileIdentity)))
+        return "profile";
+    } else {
+      const file = await readOwn(this.at.owner);
+      if (!profile?.isDirectory() || !file || file.text !== JSON.stringify({ id: own.id }))
+        return "profile";
+      owner = file.stat;
+    }
+    const program = removing ? own.programIdentity : removalIdentity(dir!);
+    const profileId = removing ? own.profileIdentity : removalIdentity(profile!);
+    // Before anything is written or run: the removal deletes, and a stopped one is taken up, by these.
+    if (!removing && (program === null || profileId === null)) return "unreadable";
+    const written = await this.writtenService(own.port);
+    if (written === "unreadable") return written;
+    if (written === "other") return "service";
+    if (written === "absent") {
+      // A job of the profile's loaded with no file of this install's is someone else's.
+      if (!removing) return "service";
+      const loaded = await this.supervisor();
+      if (loaded !== "absent") return loaded === "there" ? "service" : "unreadable";
+    }
+    return {
+      id: own.id,
+      version: own.version,
+      port: own.port,
+      removing,
+      dir,
+      program,
+      profile,
+      owner,
+      profileId,
+      service: written === "ours",
+    };
+  }
+
+  /** Where a removal sets the program folder aside before deleting it: named by the install's id. */
+  private programAside(id: string): string {
+    return join(dirname(this.options.place.programDir), `.openclaw-uninstalling-${id}`);
+  }
+
+  /** Where a removal sets the profile's folder aside before deleting it, beside it: by the id. */
+  private profileAside(id: string): string {
+    return join(dirname(this.options.place.stateDir), `.openclaw-clawtrate-removing-${id}`);
+  }
+
+  /**
+   * Removes the OpenClaw install `id` (§11, F-514), the one the person confirmed, holding the
+   * attempt's lock, or nothing when the lock can't be taken: proves it is still Clawtrate's own,
+   * records that a removal began, runs OpenClaw's uninstall of the profile's service, deletes the
+   * profile's folder unless it is kept, removes the program folder, then Clawtrate's record. A
+   * removal that stopped part way is taken up by the next. Resolves what is left, item by item.
+   */
+  async remove(
+    id: string,
+    keepData: boolean,
+    progress: (step: number) => void,
+  ): Promise<RemovalOutcome> {
+    const { place, pins } = this.options;
+    await assertMayInstall(place, pins, {
+      personsApp: this.options.personsApp,
+      accountHome: this.options.accountHome,
+      env: this.options.env ?? process.env,
+      // Setup's macOS minimum: an install made here is removed on any macOS.
+      macOSVersion: undefined,
+    });
+    // Proved first without the lock, whose taking makes its file: a refusal changes nothing.
+    const owned = await this.owned(id);
+    if (typeof owned === "string") return this.refusedRemoval(owned);
+    const outcome = await this.withLock(() => this.removeHeld(id, keepData, progress));
+    return outcome === "held" ? this.refusedRemoval("busy") : outcome;
+  }
+
+  private refusedRemoval(refusal: RemovalRefusal): RemovalOutcome {
+    this.log(`removal refused: ${refusal}`);
+    return { phase: "refused", refusal, failure: null, report: [], port: null };
+  }
+
+  private async removeHeld(
+    id: string,
+    keepData: boolean,
+    progress: (step: number) => void,
+  ): Promise<RemovalOutcome> {
+    const { place } = this.options;
+    if (!this.locked) return this.refusedRemoval("lock");
+    // Proved again under the lock: nothing may have changed since.
+    const owned = await this.owned(id);
+    if (typeof owned === "string") return this.refusedRemoval(owned);
+    const { port } = owned;
+    // Written again under the version its records name, not this build's pin.
+    this.attemptVersion = owned.version;
+    let failure: RemovalFailure | null = null;
+    let trashed = false;
+    if (!owned.removing) {
+      try {
+        // Before anything goes: the next removal proves the profile and the program by these.
+        await this.writeStage(
+          id,
+          "removing",
+          port,
+          { dir: owned.profile!, owner: owned.owner! },
+          owned.dir!,
+        );
+      } catch {
+        failure = "record";
+      }
+    }
+    if (!failure) {
+      progress(1);
+      // Without the program folder there is no uninstall to run; the service is gone by then.
+      if (owned.dir && owned.service) {
+        const ran = await this.exec(
+          {
+            program: this.at.openclaw,
+            args: UNINSTALL_ARGS,
+            env: this.env(),
+            cwd: place.home,
+            timeoutMs: 3 * 60_000,
+            maxBytes: 1024 * 1024,
+          },
+          port,
+        );
+        trashed = /^\s*Moved LaunchAgent to Trash: /m.test(ran.stdout);
+        if (!ok(ran)) {
+          this.log(`the uninstall failed: exit=${ran.exitCode} timedOut=${ran.timedOut}`);
+          failure = "uninstall";
+        }
+      }
+      if (!failure && !(await this.serviceAbsent())) failure = "service";
+      // Never said removed while the profile is there. Kept, one an earlier removal set aside to
+      // delete goes back where it was.
+      if (!failure)
+        failure = keepData
+          ? await this.profileBack(id, owned.profileId)
+          : (await this.deleteRecorded(place.stateDir, this.profileAside(id), owned.profileId)) ===
+              "gone"
+            ? null
+            : "profile";
+    }
+    if (!failure) {
+      progress(2);
+      const program = await this.deleteRecorded(
+        place.programDir,
+        this.programAside(id),
+        owned.program,
+      );
+      failure = program === "gone" ? null : program === "aside" ? "aside" : "program";
+    }
+    // The end state, read again before the record goes: the program's delete can take minutes,
+    // and each look was its own, so a folder moved between two of them was missed by both.
+    if (!failure)
+      failure = keepData
+        ? await this.profileBack(id, owned.profileId)
+        : (await absent(place.stateDir, this.profileAside(id)))
+          ? null
+          : "profile";
+    if (!failure && !(await absent(place.programDir, this.programAside(id)))) failure = "program";
+    if (!failure) {
+      progress(3);
+      const record = await readOwn(place.recordFile);
+      if (
+        !record ||
+        parsed(record.text)?.id !== id ||
+        !(await unlinkIfSame(place.recordFile, record.stat))
+      )
+        failure = "record";
+    }
+    this.log(failure ? `removal stopped: ${failure}` : "removed");
+    return {
+      phase: failure ? "failed" : "done",
+      refusal: null,
+      failure,
+      // After a failure, or a removal that stopped part way, a kept profile is only still there:
+      // what of it survived isn't known.
+      report: await this.removalReport(
+        id,
+        keepData,
+        keepData && !failure && !owned.removing,
+        trashed,
+      ),
+      port,
+    };
+  }
+
+  /**
+   * Deletes the folder a removal recorded by its identity (`expected`), at `path` or set aside at
+   * `aside` by an earlier run: moved aside by name in one rename, proved there, and only then
+   * deleted, so nothing is deleted by a path that wasn't proved, and nothing where nothing matched.
+   * A folder that isn't the recorded one is left where it is: at `path` it isn't moved, and one
+   * found set aside stays there (`aside`); one that takes `path` just before the move goes back
+   * while its place is free. Resolves `gone`, or that something is left.
+   */
+  private async deleteRecorded(
+    path: string,
+    aside: string,
+    expected: string | null,
+  ): Promise<"gone" | "aside" | "left"> {
+    const [now, held] = [await look(path), await look(aside)];
+    if (now === "unreadable" || held === "unreadable") return "left";
+    if (held && !isRecordedFolder(held, expected)) return "aside";
+    if (now && !isRecordedFolder(now, expected)) return "left";
+    if (!now && !held) return "gone";
+    if (now) {
+      try {
+        await moveToFree(path, aside);
+      } catch (error) {
+        return errorCode(error) === "EEXIST" ? "aside" : "left";
+      }
+      if (!isRecordedFolder(await look(aside), expected)) {
+        await moveToFree(aside, path).catch(() => {});
+        return "left";
+      }
+    }
+    await this.options.beforeWrite?.(aside, "delete");
+    // Under the inner lock's keeper, like the uninstall: a later app process waits for it to end.
+    const emptied = await this.exec(
+      {
+        program: this.options.place.bash,
+        args: emptyArgs(),
+        env: {},
+        cwd: aside,
+        timeoutMs: 3 * 60_000,
+        maxBytes: 64 * 1024,
+        confirm: (line, pid) => expected !== null && heldIdentity(line, pid) === expected,
+      },
+      null,
+    );
+    // Only an empty folder goes by its path: one put there since holds nothing to lose.
+    if (ok(emptied)) await rmdir(aside).catch(() => {});
+    return (await presence(path)) === "absent" && (await presence(aside)) === "absent"
+      ? "gone"
+      : "left";
+  }
+
+  /**
+   * Kept: the profile, put back from where an earlier removal set it aside while its place is
+   * free. Done only once the folder the record names is confirmed in the profile's place;
+   * `restore` while it is confirmed still set aside, and `unconfirmed` otherwise, or while where
+   * it would be set aside can't be read, so the record stays and nothing says it is there.
+   */
+  private async profileBack(id: string, expected: string | null): Promise<RemovalFailure | null> {
+    const { stateDir } = this.options.place;
+    const aside = this.profileAside(id);
+    const held = await look(aside);
+    if (held === "unreadable") return "unconfirmed";
+    if (isRecordedFolder(held, expected)) await moveToFree(aside, stateDir).catch(() => {});
+    if (isRecordedFolder(await look(stateDir), expected)) return null;
+    return isRecordedFolder(await look(aside), expected) ? "restore" : "unconfirmed";
+  }
+
+  /**
+   * What is left after a removal, item by item, as checked now. macOS moves the service's file to
+   * the Trash, as the uninstall says; the service's log file belongs to nothing the removal proves.
+   */
+  private async removalReport(
+    id: string,
+    keepData: boolean,
+    kept: boolean,
+    trashed: boolean,
+  ): Promise<SetupRemoval["report"]> {
+    const { place } = this.options;
+    // Seen at any of its places is there; gone only when every place is surely empty; otherwise
+    // a look failed and nothing is said either way.
+    const state = (looks: Presence[], left: RemovalItemState = "left"): RemovalItemState =>
+      looks.includes("there")
+        ? left
+        : looks.every((look) => look === "absent")
+          ? "removed"
+          : "unknown";
+    const report: SetupRemoval["report"] = [
+      {
+        item: "service",
+        state: state([await presence(place.serviceFile), await this.supervisor()]),
+      },
+    ];
+    if (trashed) report.push({ item: "service-file", state: "trash" });
+    const profile = state(
+      [await presence(place.stateDir), await presence(this.profileAside(id))],
+      kept ? "kept" : "left",
+    );
+    report.push(
+      // Kept, Clawtrate deleted none of it: one found nowhere was moved, not deleted.
+      { item: "profile", state: keepData && profile === "removed" ? "unknown" : profile },
+      {
+        item: "program",
+        state: state([await presence(place.programDir), await presence(this.programAside(id))]),
+      },
+      { item: "record", state: state([await presence(place.recordFile)]) },
+    );
+    const log = await presence(
+      join(place.home, "Library/Logs/openclaw", `gateway-${INSTALL_PROFILE}.log`),
+    );
+    if (place.platform === "darwin" && log !== "absent")
+      report.push({ item: "log", state: state([log]) });
+    return report;
   }
 
   /**

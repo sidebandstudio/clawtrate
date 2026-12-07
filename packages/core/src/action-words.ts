@@ -177,6 +177,7 @@ export const FORMS = {
   itsLimit: (seconds: number | null) => (seconds ? `its ${seconds}s limit` : "its time limit"),
   runLimit: "the run's time limit",
   wouldDo: (effect: string) => `would ${effect}`,
+  noScreenControl: "This gateway can't control its computer's screen yet",
   pagesAsked: (pages: string) => `pages ${pages}`,
   ofDone: (done: number, all: number) => `${done} of ${all} done`,
   exit: (code: number) => `exit ${code}`,

@@ -64,6 +64,7 @@ import {
   initialSetupState,
   notRunCause,
   type BotFacts,
+  type ConnectAttempt,
   repairOutcome,
   type HelpRead,
   type SetupState,
@@ -141,6 +142,7 @@ import {
   SETUP_STATES,
   SETUP_STEPS,
 } from "./setup.ts";
+import { removalFixture, type RemovalParam } from "./removal.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
 import { voiceCommands, type VoiceParams } from "./voice.ts";
@@ -210,6 +212,7 @@ export const SCENES = [
   "offline-unreachable",
   "offline-down",
   "help-refused",
+  "help-attempts",
   "connect-full",
   "pairing-full",
   "access-narrowed",
@@ -391,6 +394,29 @@ const UNREACHABLE = {
   message: "Nothing answered at 127.0.0.1:18789.",
   hint: "Check that the gateway is running and that the address is right.",
 };
+
+/**
+ * The failed attempts the client keeps, as `help-attempts` (F-688) has them: a
+ * forward that stopped today, after a rejected pairing, a timeout and a refused token.
+ */
+const helpAttempts = (now: number): ConnectAttempt[] => [
+  { at: now - 60_000, stage: "socket", kind: "not-listening", code: "ECONNREFUSED", close: 1006 },
+  {
+    at: now - 3 * 60_000,
+    stage: "asked",
+    kind: "refused",
+    code: "PAIRING_REJECTED",
+    close: 1000,
+  },
+  { at: now - 26 * 3_600_000, stage: "open", kind: "no-answer", code: null, close: 1008 },
+  {
+    at: now - 74 * 3_600_000,
+    stage: "asked",
+    kind: "credentials",
+    code: "AUTH_DEVICE_TOKEN_MISMATCH",
+    close: 1000,
+  },
+];
 
 const withConnection = (state: ClawtrateState, change: Partial<ConnectionState>) => ({
   ...state,
@@ -821,6 +847,15 @@ function scene(name: SceneName, now: number): { initial: ClawtrateState; steps: 
         initial: withConnection(reconnecting(base), { error: UNREACHABLE }),
         steps: [],
       };
+    case "help-attempts":
+      // Greeted ten minutes ago, before the attempts that failed since (`helpAttempts`).
+      return {
+        initial: withConnection(reconnecting(base), {
+          error: UNREACHABLE,
+          connectedAt: now - 10 * 60_000,
+        }),
+        steps: [],
+      };
     case "help-refused":
       return {
         initial: withConnection(reconnecting(base), {
@@ -947,6 +982,8 @@ export function createFixtureBridge(
     code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
+    /** The OpenClaw Clawtrate set up on this Mac, and how removing it goes (`?removal=`, `removal.ts`). */
+    removal?: RemovalParam | null;
     /**
      * "Show the gateway's own bot" (F-562). Off, as a person starts, so the gateway's own bot
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
@@ -973,6 +1010,8 @@ export function createFixtureBridge(
   endClaudeSignIn(ended: "found" | "changed" | "unfinished" | "stopped"): void;
   /** Ends the install under way (#1657): found, Claude Code is there and signed out. */
   endClaudeSetUp(ended: "found" | "failed"): void;
+  /** The next read of the install's state fails, as one the host couldn't answer. */
+  failClaudeSetUpRead(): void;
   /** The gateway can't be proven on this Mac now (F-681), or it is again (the plan found). */
   setClaudeElsewhere(on: boolean): void;
   claudeSetUps(): number;
@@ -1344,6 +1383,14 @@ export function createFixtureBridge(
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
     deferred(() => set(change(state)), ms);
+  const removal = options.removal
+    ? removalFixture(
+        options.removal,
+        () => state,
+        set,
+        (ms, run) => deferred(run, ms),
+      )
+    : null;
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
@@ -1526,6 +1573,7 @@ export function createFixtureBridge(
         !sameStamp(command.stamp, gatewayStamp(state.connection))
       )
         throw new Error("This change was made for another gateway, so nothing was sent.");
+      if (accountParams.firstmsg === "waits") return new Promise<never>(() => {});
       return apply({
         type: "sendMessage",
         key: command.key,
@@ -1740,6 +1788,7 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
+    if (removal?.command(command)) return;
     if (
       command.type === "connect" ||
       command.type === "connectDevGateway" ||
@@ -1847,44 +1896,57 @@ export function createFixtureBridge(
         const routine = subject?.routine
           ? state.routines.routines.find((each) => each.id === subject.routine)
           : undefined;
-        const bot: BotFacts | undefined = subject
-          ? {
-              botId: subject.botId,
-              accounts: state.accounts,
-              attempt:
-                subject.run && run
+        const bot: BotFacts | undefined =
+          subject && !subject.desktop
+            ? {
+                botId: subject.botId,
+                accounts: state.accounts,
+                attempt:
+                  subject.run && run
+                    ? {
+                        state:
+                          run.state === "completed" ||
+                          run.state === "failed" ||
+                          run.state === "stopped"
+                            ? run.state
+                            : "running",
+                        beforeReply: run.error?.beforeReply === true,
+                        cause:
+                          run.state === "failed"
+                            ? (notRunCause(run.error?.message)?.kind ?? null)
+                            : null,
+                        reason: run.error?.reason ?? null,
+                        timedOut: Boolean(run.ending?.timeoutPhase),
+                        words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      }
+                    : null,
+                ...(subject.routine
                   ? {
-                      state:
-                        run.state === "completed" ||
-                        run.state === "failed" ||
-                        run.state === "stopped"
-                          ? run.state
-                          : "running",
-                      beforeReply: run.error?.beforeReply === true,
-                      cause:
-                        run.state === "failed"
-                          ? (notRunCause(run.error?.message)?.kind ?? null)
-                          : null,
-                      reason: run.error?.reason ?? null,
-                      timedOut: Boolean(run.ending?.timeoutPhase),
-                      words: run.state === "failed" ? (run.error?.message ?? null) : null,
+                      routine: routine
+                        ? { status: routine.lastStatus, error: routine.lastError }
+                        : null,
                     }
-                  : null,
-              ...(subject.routine
-                ? {
-                    routine: routine
-                      ? { status: routine.lastStatus, error: routine.lastError }
-                      : null,
-                  }
-                : {}),
-            }
-          : undefined;
+                  : {}),
+              }
+            : undefined;
+        const attempts = name === "help-attempts" ? helpAttempts(now) : [];
+        // Opened from a refused attempt at a screen (#1780): a made-up gateway with no machine
+        // that offers screen control and no desktop of its own.
         const input = {
           connection: state.connection,
           origin,
           read,
           setup,
+          lastConnectFailure: attempts[0]?.kind ?? null,
           ...(bot ? { bot } : {}),
+          ...(subject?.desktop
+            ? {
+                desktop: {
+                  nodes: { connected: 0, away: 0 },
+                  own: { configured: false, available: false, error: null },
+                },
+              }
+            : {}),
         };
         set({
           ...state,
@@ -1895,6 +1957,7 @@ export function createFixtureBridge(
             repair: command.type === "helpRepair" ? repairOutcome(input) : null,
             checkedAt: Date.now(),
             subject,
+            attempts,
           },
         });
         return;
@@ -2422,6 +2485,8 @@ export function createFixtureBridge(
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
       }
+      case "setupInstalled":
+        return (removal?.installed() ?? null) as BridgeResultFor<C>;
       case "setupReadCode": {
         // Recorded without its text: what was pasted is kept nowhere.
         sent.push({ type: "setupReadCode", text: "" });
@@ -2513,17 +2578,23 @@ export function createFixtureBridge(
         }
       : setupName
         ? setupInfo(FIXTURE_INFO, setupName)
-        : name === "access-pinned"
-          ? { ...FIXTURE_INFO, readOnly: true }
-          : name === "connect-full" ||
-              name === "pairing-full" ||
-              name === "access-narrowed" ||
-              name === "access-offer" ||
-              name === "access-plain" ||
-              name === "access-plain-tailscale" ||
-              options.fullPairing
-            ? { ...FIXTURE_INFO, fullControl: true }
-            : FIXTURE_INFO,
+        : options.removal
+          ? {
+              ...FIXTURE_INFO,
+              kind: "desktop",
+              setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
+            }
+          : name === "access-pinned"
+            ? { ...FIXTURE_INFO, readOnly: true }
+            : name === "connect-full" ||
+                name === "pairing-full" ||
+                name === "access-narrowed" ||
+                name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
+                options.fullPairing
+              ? { ...FIXTURE_INFO, fullControl: true }
+              : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
@@ -2571,6 +2642,7 @@ export function createFixtureBridge(
     endClaudeSignIn: (ended) => claudeCode.endSignIn(ended),
     claudeSignIns: () => claudeCode.signIns(),
     endClaudeSetUp: (ended) => claudeCode.endSetUp(ended),
+    failClaudeSetUpRead: () => claudeCode.failSetUpRead(),
     setClaudeElsewhere: (on) => claudeCode.setElsewhere(on),
     claudeSetUps: () => claudeCode.setUps(),
     sent,

@@ -54,7 +54,14 @@ function transcript(extra: Partial<Transcript>): Transcript {
 function project(t: Transcript, open = false) {
   const base = chatRows(TASK, t, "Otto", 41_000, LINK, undefined, { showThinking: true });
   const rows = withQuestions(withOutgoing(base, t, true, "Otto"), t, { canAnswer: true });
-  return withRunActivity(rows, t, true, callFromStep, undefined, () => open);
+  return withRunActivity(
+    rows,
+    t,
+    true,
+    (step, run) => ({ ...callFromStep(step, run), readOnly: true }),
+    undefined,
+    () => open,
+  );
 }
 
 const event = (stream: string, data: object, ts: number) => ({
@@ -166,12 +173,14 @@ it.each(["lifecycle", "record"])(
       ...applyApprovalRequested(state, approval),
     });
     const intermediate = first === "lifecycle" ? feed(initial, wait) : addRecord(initial);
-    expect(project(intermediate).filter((row) => row.kind === "approval")).toHaveLength(1);
+    expect(project(intermediate).filter((row) => row.kind === "approval")).toHaveLength(
+      first === "lifecycle" ? 1 : 0,
+    );
     expect(project(intermediate).some((row) => row.kind === "action")).toBe(first === "record");
 
     const linked = first === "lifecycle" ? addRecord(intermediate) : feed(intermediate, wait);
     const rows = project(linked);
-    expect(rows.filter((row) => row.kind === "approval")).toHaveLength(1);
+    expect(rows.filter((row) => row.kind === "approval")).toHaveLength(0);
     expect(rows.find((row) => row.kind === "action")).toMatchObject({
       id: "command",
       calls: [{ id: "command", status: "waiting", args: { command: "pwd" } }],

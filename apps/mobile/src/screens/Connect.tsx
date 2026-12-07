@@ -51,7 +51,6 @@ import {
 } from "react-native";
 
 import MARK from "../../assets/logo-mark.png";
-import { SettingsRow } from "../components/SettingsRows.tsx";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
 import { BackIcon, ChevronIcon, EyeIcon } from "../components/icons.tsx";
@@ -339,7 +338,7 @@ export function UseAnotherGateway({
   onForgotten,
   label = W.useAnother,
   testID = "use-another",
-  rowTone,
+  destructive = false,
   confirm,
   disabled = false,
   pill = false,
@@ -348,7 +347,7 @@ export function UseAnotherGateway({
   onForgotten: () => void;
   label?: string;
   testID?: string;
-  rowTone?: "text" | "danger";
+  destructive?: boolean;
   confirm?: GatewayStamp;
   disabled?: boolean;
   pill?: boolean;
@@ -418,17 +417,14 @@ export function UseAnotherGateway({
       {status === "failed" && (
         <Failure testID="forget-error" title={W.forgetFailed} message={W.forgetAgain(label)} />
       )}
-      {rowTone ? (
-        <SettingsRow {...action} tone={rowTone} />
-      ) : (
-        <Button
-          {...action}
-          variant={pill ? "default" : "quiet"}
-          large={!pill}
-          small={pill}
-          style={pill && { alignSelf: "stretch" }}
-        />
-      )}
+      <Button
+        {...action}
+        variant={pill || destructive ? "default" : "quiet"}
+        {...(destructive && { labelColor: "danger" })}
+        large={!pill && !destructive}
+        small={pill}
+        style={pill && { alignSelf: "stretch" }}
+      />
     </View>
   );
 }
@@ -462,6 +458,7 @@ export function Welcome({
   gatewayLink?: ReactNode;
   connection: ConnectionState;
 }) {
+  const { c } = useTheme();
   const { send, redact } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
@@ -475,7 +472,17 @@ export function Welcome({
     />
   );
   return (
-    <Column testID={onBack ? "add-gateway-choices" : "welcome"} onAccessibilityEscape={onBack}>
+    <Column
+      testID={onBack ? "add-gateway-choices" : "welcome"}
+      onAccessibilityEscape={onBack}
+      header={
+        onBack && (
+          <RoundButton label="Back" onPress={onBack} testID="add-gateway-back">
+            <BackIcon color={c.text} />
+          </RoundButton>
+        )
+      }
+    >
       <Brand />
       <Txt accessibilityRole="header" weight="medium" style={{ textAlign: "center" }}>
         {onBack ? "Add a gateway" : C.title}
@@ -499,9 +506,6 @@ export function Welcome({
           onPress={() => void send({ type: "retry" })}
           testID="reconnect-saved"
         />
-      )}
-      {onBack && (
-        <Button label="Back" variant="quiet" large onPress={onBack} testID="add-gateway-back" />
       )}
       {gatewayLink}
       {onSample && (

@@ -33,6 +33,7 @@ import {
   type HelpState,
 } from "./diagnostics.ts";
 import type { HelpSubject } from "./diagnostics-bot.ts";
+import { MAX_CONNECT_ATTEMPTS, type ConnectAttempt } from "./connect-errors.ts";
 import { MAX_OPEN_QUESTIONS, type OpenQuestion } from "./open-questions.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import {
@@ -198,11 +199,13 @@ import type { ThisMacPane } from "./this-mac.ts";
 import {
   MAX_LOOK_OTHER_CHARS,
   MAX_LOOK_OTHERS,
+  MAX_REMOVAL_ITEMS,
   MAX_SETUP_CODE_HOST_CHARS,
   type InstallFailure,
   type SetupFailure,
   type SetupCodeUse,
   type SetupInstall,
+  type SetupRemoval,
   type SetupLook,
   type SetupState,
 } from "./setup.ts";
@@ -995,6 +998,7 @@ const bot = flagged<Bot>()({
   model: NAME,
   isDefault: FLAG,
   ownerless: FLAG,
+  createdAt: NUMBER,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1777,6 +1781,19 @@ const setup = object<SetupState>()({
     host: text(MAX_SETUP_CODE_HOST_CHARS),
     failure: ENUM,
   }),
+  // Removing the OpenClaw Clawtrate set up: fixed words only, and one line per item it reports.
+  removal: object<SetupRemoval>()({
+    phase: ENUM,
+    step: NUMBER,
+    keepData: FLAG,
+    refusal: ENUM,
+    failure: ENUM,
+    report: list(
+      MAX_REMOVAL_ITEMS,
+      object<SetupRemoval["report"][number]>()({ item: ENUM, state: ENUM }),
+    ),
+    forget: text(MAX_GATEWAY_URL_CHARS),
+  }),
 });
 
 // Check-ins (check-ins.ts): one job and one setting per bot, the default and the one save under way.
@@ -1885,6 +1902,7 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),
   repair: ENUM,
@@ -1893,7 +1911,12 @@ export const HELP: Bound = object<HelpState>()({
     botId: ID,
     run: object<NonNullable<HelpSubject["run"]>>()({ key: ID, runId: ID }),
     routine: ID,
+    desktop: ENUM,
   }),
+  attempts: list(
+    MAX_CONNECT_ATTEMPTS,
+    object<ConnectAttempt>()({ at: NUMBER, stage: ENUM, kind: ENUM, code: NAME, close: NUMBER }),
+  ),
 });
 
 /**

@@ -311,10 +311,10 @@ describe("the keyboard and the app's appearance", () => {
       (node) => (node.type as unknown) === "Pressable" && node.props.testID,
     );
     expect(buttons.map((button) => button.props.testID)).toEqual([
+      "add-gateway-back",
       "scan-setup-code",
       "paste-setup-code",
       "connect-a-gateway",
-      "add-gateway-back",
     ]);
     const foot = (drawn: ReactTestRenderer) =>
       drawn.root.find(

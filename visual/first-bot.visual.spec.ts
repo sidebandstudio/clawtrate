@@ -614,6 +614,78 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     });
 
+    test("F-676: starters ticked before a Create that failed outright stay ticked, and the next Create makes each once", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=failed-once`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await starters.getByRole("checkbox", { name: /^Keeper/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog.getByTestId("create-failed")).toBeVisible();
+      await expect(starters.getByRole("checkbox", { name: /^Sol/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Keeper/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Scout/ })).not.toBeChecked();
+      await expect(dialog.getByRole("button", { name: "Create 3 bots" })).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-starters-create-failed-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // The first Juniper is the Create the gateway refused.
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Juniper", "Sol", "Keeper"],
+        finished: [],
+      });
+    });
+
+    test("F-676: after an account check that didn't finish, Create counts the ticked starters and makes each once", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=account-unchecked-once`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Scout/ }).check();
+      await starters.getByRole("checkbox", { name: /^Patch/ }).check();
+      await dialog.getByRole("button", { name: "Create 3 bots" }).click();
+      await expect(dialog.getByText("Clawtrate couldn’t check this account.")).toBeVisible();
+      await expect(starters.getByRole("checkbox", { name: /^Scout/ })).toBeChecked();
+      await expect(starters.getByRole("checkbox", { name: /^Patch/ })).toBeChecked();
+      const create = dialog.getByTestId("create");
+      await expect(create).toHaveText("Create 3 bots");
+      await expect(create).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(
+        `first-bot-starters-account-unchecked-dark-${size.name}.png`,
+      );
+      await create.click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // The first Juniper is the Create whose account check didn't finish.
+      expect(await madeAndFinished(page)).toEqual({
+        made: ["Juniper", "Juniper", "Scout", "Patch"],
+        finished: [],
+      });
+    });
+
+    test("F-676: starters are not offered while a Create the gateway left in doubt is checked again", async ({
+      page,
+    }) => {
+      await openFixture(page, `${FIRST}&signin=connected&create=uncertain`);
+      const dialog = await signIn(page);
+      const starters = dialog.getByRole("group", { name: "Add starter bots too" });
+      await starters.getByRole("checkbox", { name: /^Sol/ }).check();
+      await dialog.getByRole("button", { name: "Create 2 bots" }).click();
+      await expect(
+        dialog.getByText(
+          "The gateway didn’t confirm whether it made your bot. Create bot checks before trying again.",
+        ),
+      ).toBeVisible();
+      await expect(starters).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+    });
+
     test("F-676: a connection without admin access is offered no starter bots", async ({
       page,
     }) => {

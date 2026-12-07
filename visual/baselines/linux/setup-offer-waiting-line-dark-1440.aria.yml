@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Marlow. Show details.": Marlow
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Marlow" [level=1]
+    - text: Today 4:56 PM
+    - paragraph: Can you tighten the intro of the newsletter draft?
+    - paragraph: Tightened the intro and cut about 80 words.
+    - status
+  - region "Setting Marlow up":
+    - paragraph: Marlow hasn't been asked to set itself up yet.
+    - button "Ask Marlow to set up" [disabled]
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
+  - status
+- status

@@ -196,6 +196,7 @@ type Row = Record<string, unknown> & { key: string };
 async function phone(
   options: {
     question?: boolean;
+    empty?: boolean;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
@@ -256,7 +257,9 @@ async function phone(
           { ...HISTORY[0], content: options.links.sent },
           { ...HISTORY[1], content: [{ type: "text", text: options.links.reply }] },
         ]
-      : HISTORY,
+      : options.empty
+        ? []
+        : HISTORY,
     hasMore: false,
   });
   gateway.handlers["question.list"] = () => ({ questions: options.question ? [record] : [] });
@@ -503,6 +506,31 @@ it("F-671: chips in both messages open through task selection and unavailable th
   }
 });
 
+it.each([true, false])(
+  "F-071: Jump to latest appears only with messages (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+        transcript().props.onContentSizeChange(390, 540);
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 0 },
+            contentSize: { height: 540 },
+            layoutMeasurement: { height: 280 },
+          },
+        });
+      });
+      expect(all(drawn, "jump-to-latest")).toHaveLength(empty ? 0 : 1);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
   const { client, gateway } = await phone();
   try {
@@ -565,20 +593,20 @@ it("F-059: Task details needs both context counts of its own and follows later r
     const window = (128_000).toLocaleString();
     await report(KEY, 24, { totalTokens: 0 });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(0).toLocaleString()} of ${window} tokens`,
+      `${(0).toLocaleString()} of ${window} tokens`,
     ]);
     await report(KEY, 25, { totalTokens: 1_234 });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(1_234).toLocaleString()} of ${window} tokens`,
+      `${(1_234).toLocaleString()} of ${window} tokens`,
     ]);
     await report(KEY, 26, { totalTokens: 2_345, totalTokensFresh: false });
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: about ${(2_345).toLocaleString()} of ${window} tokens`,
+      `about ${(2_345).toLocaleString()} of ${window} tokens`,
     ]);
     await act(async () => one(drawn, `task-${BACKUPS}`).props.onPress({ nativeEvent: {} }));
     await openDetails();
     expect(one(drawn, "task-context").children).toEqual([
-      `Context: ${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
+      `${(400).toLocaleString()} of ${(32_000).toLocaleString()} tokens`,
     ]);
   } finally {
     await act(async () => client.stop());
