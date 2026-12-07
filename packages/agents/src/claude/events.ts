@@ -14,6 +14,7 @@ import type {
   WorkItemEvent,
   WorkItemKind,
 } from "../adapter.ts";
+import { isoFromSeconds } from "../codex/failure.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
 /** The tool whose call is a question to the person; it is shown as a request, not a work item. */
@@ -149,17 +150,22 @@ function resultText(content: unknown): string {
     .join("\n");
 }
 
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
 /**
- * The window a rate limit event tells of, with what it gave: none when it names no window. Claude
- * Code gives the share used from 0 to 1.
+ * The window a rate limit event tells of, with what it gave: none when it names no window. A value
+ * that is null, missing or not a number is left out. Claude Code gives the share used from 0 to 1.
  */
 export function limitWindow(info: SDKRateLimitInfo): LimitWindow | undefined {
-  const { rateLimitType: id, utilization, resetsAt } = info;
-  if (id === undefined) return undefined;
+  // Read as the program may send it, whatever the SDK's types say.
+  const { rateLimitType: id, utilization, resetsAt } = info as unknown as Record<string, unknown>;
+  if (typeof id !== "string" || id === "") return undefined;
+  const reset = isoFromSeconds(resetsAt);
   return {
     id,
-    ...(utilization === undefined ? {} : { usedPercent: Math.round(utilization * 10_000) / 100 }),
-    ...(resetsAt === undefined ? {} : { resetsAt: new Date(resetsAt * 1000).toISOString() }),
+    ...(finite(utilization) ? { usedPercent: Math.round(utilization * 10_000) / 100 } : {}),
+    ...(reset === undefined ? {} : { resetsAt: reset }),
   };
 }
 

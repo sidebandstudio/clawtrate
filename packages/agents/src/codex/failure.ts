@@ -30,6 +30,13 @@ export function mergeLimits(
   return { ...known, ...Object.fromEntries(kept) };
 }
 
+/** A time in seconds since the epoch as ISO 8601; undefined for what is not a time. */
+export function isoFromSeconds(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const time = new Date(value * 1000);
+  return Number.isNaN(time.getTime()) ? undefined : time.toISOString();
+}
+
 /**
  * Codex's limits as the session reports them: its two windows and its plan, as it gave them;
  * undefined when it gave none of them.
@@ -39,13 +46,13 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined 
   for (const id of ["primary", "secondary"] as const) {
     const window = limits[id];
     if (window == null) continue;
+    const { usedPercent, windowDurationMins: windowMinutes } = window;
+    const resetsAt = isoFromSeconds(window.resetsAt);
     windows.push({
       id,
-      usedPercent: window.usedPercent,
-      ...(window.resetsAt == null
-        ? {}
-        : { resetsAt: new Date(window.resetsAt * 1000).toISOString() }),
-      ...(window.windowDurationMins == null ? {} : { windowMinutes: window.windowDurationMins }),
+      ...(Number.isFinite(usedPercent) ? { usedPercent } : {}),
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(windowMinutes == null ? {} : { windowMinutes }),
     });
   }
   if (windows.length === 0 && limits.planType == null) return undefined;
