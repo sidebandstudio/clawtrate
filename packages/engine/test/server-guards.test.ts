@@ -21,14 +21,28 @@ import {
   type Peer,
 } from "./socket.ts";
 
-const upgradeHeaders = (host: string) =>
+const upgradeHeaders = (host: string, extra: string[] = []) =>
   [
     `Host: ${host}`,
+    ...extra,
     "Upgrade: websocket",
     "Connection: Upgrade",
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
     "Sec-WebSocket-Version: 13",
   ].join("\r\n");
+
+/** The status line of the answer to an upgrade, then the socket is dropped. */
+const upgrade = (port: number, host: string, options: { path?: string; extra?: string[] } = {}) =>
+  new Promise<string>((resolve, reject) => {
+    const { path = "/ws", extra } = options;
+    const request = `GET ${path} HTTP/1.1\r\n${upgradeHeaders(host, extra)}\r\n\r\n`;
+    const socket = connectTcp(port, "127.0.0.1", () => socket.write(request));
+    onTestFinished(() => void socket.destroy());
+    socket.once("data", (data) => resolve(String(data).split("\r\n")[0] ?? ""));
+    socket.on("error", reject);
+  });
+const OK = /^HTTP\/1\.1 101 /;
+const FORBIDDEN = /^HTTP\/1\.1 403 /;
 
 const wrongHello = (peer: Peer) =>
   peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: "not-the-secret" });
@@ -43,19 +57,10 @@ describe("the engine's server, against what a peer may send", () => {
   });
 
   it("answers only to the host names it was told, before anything else", async () => {
-    // The status line of the answer to an upgrade, then the socket is dropped.
-    const upgrade = (port: number, host: string, path = "/ws") =>
-      new Promise<string>((resolve, reject) => {
-        const request = `GET ${path} HTTP/1.1\r\n${upgradeHeaders(host)}\r\n\r\n`;
-        const socket = connectTcp(port, "127.0.0.1", () => socket.write(request));
-        onTestFinished(() => void socket.destroy());
-        socket.once("data", (data) => resolve(String(data).split("\r\n")[0] ?? ""));
-        socket.on("error", reject);
-      });
     const { port } = await serve(testRecord());
     // A page on a name that resolves to this computer sends its own name, origin and host alike.
     for (const host of ["rebound.example:" + port, "127.0.0.1", `127.0.0.1:${port + 1}`, ""]) {
-      expect(await upgrade(port, host, "/elsewhere")).toMatch(/^HTTP\/1\.1 403 /);
+      expect(await upgrade(port, host, { path: "/elsewhere" })).toMatch(FORBIDDEN);
     }
     for (const host of [`127.0.0.1:${port}`, `LOCALHOST:${port}`, `[::1]:${port}`]) {
       expect(await upgrade(port, host)).toMatch(/^HTTP\/1\.1 101 /);
@@ -63,6 +68,68 @@ describe("the engine's server, against what a peer may send", () => {
     const told = await serve(testRecord(), { allowedHosts: ["engine.example:443"] });
     expect(await upgrade(told.port, "engine.example:443")).toMatch(/^HTTP\/1\.1 101 /);
     expect(await upgrade(told.port, `127.0.0.1:${told.port}`)).toMatch(/^HTTP\/1\.1 403 /);
+  });
+
+  it("refuses an upgrade with a second Host or Origin behind the first", async () => {
+    const { port } = await serve(testRecord());
+    const host = `127.0.0.1:${port}`;
+    const origin = `Origin: http://${host}`;
+    expect(await upgrade(port, host, { extra: [origin] })).toMatch(OK);
+    expect(await upgrade(port, host, { extra: ["Host: rebound.example"] })).toMatch(FORBIDDEN);
+    const twice = [origin, "Origin: http://elsewhere.example"];
+    expect(await upgrade(port, host, { extra: twice })).toMatch(FORBIDDEN);
+  });
+
+  it("compares origins by scheme, name and port, the default port written, http and https only", async () => {
+    const { port } = await serve(testRecord(), { allowedOrigins: ["https://App.example"] });
+    const host = `127.0.0.1:${port}`;
+    const withOrigin = (origin: string) => upgrade(port, host, { extra: [`Origin: ${origin}`] });
+    expect(await withOrigin(`HTTP://127.0.0.1:${port}`)).toMatch(OK);
+    expect(await withOrigin("https://app.example:443")).toMatch(OK);
+    expect(await withOrigin(`foo://127.0.0.1:${port}`)).toMatch(FORBIDDEN);
+    expect(await withOrigin(`ws://127.0.0.1:${port}`)).toMatch(FORBIDDEN);
+
+    const told = await serve(testRecord(), { allowedHosts: ["engine.example:443"] });
+    const named = (origin: string) =>
+      upgrade(told.port, "engine.example:443", { extra: [`Origin: ${origin}`] });
+    expect(await named("https://engine.example")).toMatch(OK);
+    expect(await named("http://engine.example")).toMatch(FORBIDDEN);
+  });
+
+  it("refuses a secret with too few different characters, without saying it", async () => {
+    const record = testRecord();
+    for (const secret of ["a".repeat(40), "abcdefghijklmno".repeat(3)]) {
+      const started = startEngineServer({ record, ownerSecret: secret });
+      await expect(started).rejects.toThrow("at least 16 different characters");
+      await expect(started).rejects.not.toThrow(secret);
+    }
+  });
+
+  it("frees a refused socket's place at once, though it never answers the close", async () => {
+    const { port } = await serve(testRecord());
+    // A client that says a wrong hello, reads the refusal and never answers anything.
+    const silent = () =>
+      new Promise<void>((resolve, reject) => {
+        const hello = Buffer.from(
+          JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: "not-the-secret" }),
+        );
+        const mask = Buffer.from([1, 2, 3, 4]);
+        const masked = hello.map((byte, index) => byte ^ (mask[index % 4] as number));
+        const frame = Buffer.concat([Buffer.from([0x81, 0x80 | hello.length]), mask, masked]);
+        const socket = connectTcp(port, "127.0.0.1", () =>
+          socket.write(`GET /ws HTTP/1.1\r\n${upgradeHeaders(`127.0.0.1:${port}`)}\r\n\r\n`),
+        );
+        onTestFinished(() => void socket.destroy());
+        let seen = "";
+        socket.on("data", (data) => {
+          if (seen === "" && String(data).startsWith("HTTP/1.1 101")) socket.write(frame);
+          seen += String(data);
+          if (seen.includes('"refused"')) resolve();
+        });
+        socket.on("error", reject);
+      });
+    for (let n = 0; n < MAX_PENDING_SOCKETS; n++) await silent();
+    await owner(port);
   });
 
   it("refuses to start on a host that is not named or with a short secret", async () => {
