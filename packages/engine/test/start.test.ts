@@ -29,6 +29,7 @@ import {
   RESTARTED_LINE,
   SESSION_OPEN_WAIT_MS,
   startEngine,
+  TICK_MS,
   TOOLS_RULES,
   type StartEngineOptions,
 } from "../src/index.ts";
@@ -471,6 +472,57 @@ describe("starting the engine", () => {
     mkdirSync(other);
     symlinkSync(join(home, "bots"), join(other, "bots"));
     await expect(start(other, scripted([]).agents)).rejects.toThrow("is a link");
+  });
+});
+
+describe("check-ins in a running engine", () => {
+  it("fires a check-in due after start once, as a turn; nothing after the close, and no slot twice on the next start", async () => {
+    const home = newHome();
+    const first = scripted([say("Inbox checked")]);
+    const { engine, clock } = await start(home, first.agents);
+    let peer = await owner(engine.port);
+    const { botId } = await botAndTask(peer);
+    const { made } = await command(peer, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: 60_000, anchor: 0 },
+    });
+    const checkInId = (made as string[])[0];
+    /** Moves the clock a tick at a time, as time passes. */
+    const pass = (clock: { advance(ms: number): void }, ms: number) => {
+      for (let gone = 0; gone < ms; gone += TICK_MS) clock.advance(TICK_MS);
+    };
+    const runs = async () => {
+      peer.send({ t: "read", id: `runs-${++ids}`, kind: "checkin.runs", payload: { checkInId } });
+      const answer = await until(peer, (frame) => frame.t === "answer");
+      return (answer.value as { runs: { slot: number; status: string; taskId: string }[] }).runs;
+    };
+
+    pass(clock, 55_000);
+    expect(await runs()).toEqual([]);
+    pass(clock, 5000);
+    const [run] = await runs();
+    expect(run).toMatchObject({ slot: 60_000, status: "sent" });
+    const shown = await snapshotWhen(peer, String(run?.taskId), replied("Inbox checked"));
+    expect(shown.messages.map((message) => [message.role, message.text])).toEqual([
+      ["person", "Check the inbox."],
+      ["bot", "Inbox checked"],
+    ]);
+    expect(first.counts.started).toBe(1);
+
+    await engine.close();
+    // The closed engine's clock moves past the next slot: nothing fires.
+    pass(clock, 120_000);
+    const second = scripted([say("Again")]);
+    const again = await start(home, second.agents);
+    peer = await owner(again.engine.port);
+    // The new clock starts before the slot that fired: it is not fired again.
+    pass(again.clock, 65_000);
+    expect((await runs()).map((each) => each.slot)).toEqual([60_000]);
+    pass(again.clock, 55_000);
+    expect((await runs()).map((each) => each.slot)).toEqual([120_000, 60_000]);
+    expect(first.counts.started).toBe(1);
   });
 });
 

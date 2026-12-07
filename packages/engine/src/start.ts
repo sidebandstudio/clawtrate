@@ -7,6 +7,7 @@ import {
   checkBots,
   createBotResolver,
 } from "./bots/work.ts";
+import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -94,9 +95,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let worker: Worker | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
+  let scheduler: CheckInScheduler | undefined;
 
   const shutDown = async (): Promise<void> => {
     try {
+      // No check-in fires once the close has begun.
+      scheduler?.stop();
       // All begin at once, so nothing new starts once the close has begun.
       const serverClosed = server?.close();
       // Every token ends with the engine.
@@ -164,6 +168,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       now: clock.now,
       wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
     });
+    // The check-ins that come due from now on.
+    scheduler = createCheckInScheduler({ record, clock });
+    scheduler.start();
   } catch (error) {
     await shutDown();
     throw error;
