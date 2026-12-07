@@ -5914,10 +5914,11 @@ describe("the iOS app", () => {
     const change = { id: "profile-change-effort" };
     const high = { id: "profile-effort-choice", text: "High" };
     // The model is already in the roster. Scrolling to Change while settings load can
-    // carry the model above the fixed header before the change button appears.
+    // carry the model above the fixed header before the change button appears. The row shows
+    // the catalogue's name, or the model's own id, never the provider with it (#1943).
     const showModel = {
       scrollUntilVisible: {
-        element: { text: lit(modelRef) },
+        element: { id: "profile-model-value" },
         direction: "DOWN",
         timeout: 30_000,
         centerElement: true,
