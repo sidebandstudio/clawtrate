@@ -1,4 +1,5 @@
 import {
+  botIdFromSessionKey,
   ClawtrateClient,
   createStore,
   gatewayStamp,
@@ -125,9 +126,18 @@ export function createSampleBots(now = Date.now, rowProof = false) {
           sampleMessage(id, "user", words, at),
           sampleMessage(`${id}:reply`, "assistant", SAMPLE_REPLY, at),
         ];
+        const listedAs = { updatedAt: at, preview: SAMPLE_REPLY };
+        const botId = botIdFromSessionKey(key)!;
         client.store.update((state) => ({
           ...state,
-          transcripts: { ...state.transcripts, [key]: { ...transcript, items } },
+          // As a gateway lists a task after its reply, so Home and the task list show it.
+          tasksByBot: {
+            ...state.tasksByBot,
+            [botId]: state.tasksByBot[botId]!.map((task) =>
+              task.key === key ? { ...task, ...listedAs } : task,
+            ).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),
+          },
+          transcripts: { ...state.transcripts, [key]: { ...transcript, items, listedAs } },
         }));
         return { messageId: id };
       }

@@ -2,6 +2,7 @@ import { botMainConversation, callFromStep, splitDrafts } from "@clawtrate/core"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { DRAFTS_KEY } from "../src/drafts.ts";
+import { homeModel, taskRows } from "../src/lists.ts";
 import { withQuestions } from "../src/presentation/questions.ts";
 import { withRunActivity } from "../src/presentation/run-activity.ts";
 import { createSampleBots, SAMPLE_READ_ONLY, SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -44,14 +45,14 @@ describe("sample bots", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("F-675: sends exactly one fixed reply per message and changes only that chat", async () => {
+  it("F-675: sends exactly one fixed reply per message and changes only that chat and its row", async () => {
     const sample = createSampleBots();
     const before = structuredClone(sample.client.state);
     const key = main(sample);
     const { messageId } = await sendText(sample, key, "Water the herbs.");
     await sendText(sample, key, "/anything");
     const after = sample.client.state;
-    const { items, ...unchanged } = after.transcripts[key]!;
+    const { items, listedAs, ...unchanged } = after.transcripts[key]!;
     expect(items.slice(0, -4)).toEqual(before.transcripts[key]!.items);
     expect(items.slice(-4).map((item) => [item.role, item.blocks[0]])).toEqual([
       ["user", { kind: "text", text: "Water the herbs." }],
@@ -60,12 +61,13 @@ describe("sample bots", () => {
       ["assistant", { kind: "text", text: SAMPLE_REPLY }],
     ]);
     expect(items.at(-4)?.messageId).toBe(messageId);
-    expect({ ...unchanged, items: before.transcripts[key]!.items }).toEqual(
-      before.transcripts[key],
-    );
+    expect(listedAs).toEqual({ updatedAt: items.at(-1)!.timestamp, preview: SAMPLE_REPLY });
+    const was = before.transcripts[key]!;
+    expect({ ...unchanged, items: was.items, listedAs: was.listedAs }).toEqual(was);
     expect({
       ...after,
-      transcripts: { ...after.transcripts, [key]: before.transcripts[key]! },
+      tasksByBot: { ...after.tasksByBot, otto: before.tasksByBot.otto! },
+      transcripts: { ...after.transcripts, [key]: was },
     }).toEqual(before);
     await expect(
       sample.send({ type: "createTask", botId: "otto", text: "New", label: null }),
@@ -74,6 +76,26 @@ describe("sample bots", () => {
       SAMPLE_READ_ONLY,
     );
     expect(sample.client.state).toBe(after);
+  });
+
+  it("F-675: a sent message's reply and time show on Home and in the bot's tasks, as a real bot's do", async () => {
+    let clock = new Date(2026, 11, 6, 9, 0).getTime();
+    const sample = createSampleBots(() => clock);
+    const home = () => homeModel(sample.client.state, {}, clock).rows;
+    const pip = () => home().find((row) => row.bot.id === "pip")!;
+    const errands = sample.client.state.tasksByBot.pip!.find(
+      (task) => task.title === "Saturday errands",
+    )!;
+    const before = pip();
+    clock += 30 * 60_000;
+    await sendText(sample, errands.key, "Add the post office.");
+    const after = pip();
+    expect(before.preview).not.toBe(SAMPLE_REPLY);
+    expect(after.preview).toBe(SAMPLE_REPLY);
+    expect(after.time).not.toBe(before.time);
+    expect(home()[0]!.bot.id).toBe("pip");
+    const [first] = taskRows(sample.client.state.tasksByBot.pip!, {}, clock);
+    expect(first).toMatchObject({ title: "Saturday errands", time: after.time });
   });
 
   it("F-675: drops sent and unsent messages on exit and keeps no saved gateway", async () => {
