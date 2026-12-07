@@ -45,7 +45,8 @@ export const isRealFolder = (path: string): boolean => entryAt(path)?.isDirector
 export function ensureFolder(path: string): void {
   const entry = entryAt(path);
   if (entry === undefined) mkdirSync(path);
-  else if (!entry.isDirectory()) throw new BotError("invalid", "a folder in the way is not a folder");
+  else if (!entry.isDirectory())
+    throw new BotError("invalid", "a folder in the way is not a folder");
 }
 
 /** The text of the plain file at `path`, or undefined when there is none. A link is refused. */

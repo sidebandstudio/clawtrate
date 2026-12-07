@@ -45,7 +45,11 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 const isText = (value: unknown, max: number): value is string =>
-  typeof value === "string" && value.trim() === value && value.length > 0 && value.length <= max && !CONTROL.test(value);
+  typeof value === "string" &&
+  value.trim() === value &&
+  value.length > 0 &&
+  value.length <= max &&
+  !CONTROL.test(value);
 
 const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
   list.includes(value as T);
@@ -59,7 +63,8 @@ const isPicture = (value: unknown): value is BotPicture =>
 
 export function checkName(name: unknown): string {
   const trimmed = typeof name === "string" ? name.trim() : name;
-  if (!isText(trimmed, NAME_MAX_CHARS)) throw new BotError("invalid", "a bot's name is one line of text");
+  if (!isText(trimmed, NAME_MAX_CHARS))
+    throw new BotError("invalid", "a bot's name is one line of text");
   return trimmed;
 }
 
@@ -77,14 +82,18 @@ export function checkOneOf<T extends string>(list: readonly T[], value: unknown,
 export function checkPicture(input: PictureInput): { picture: BotPicture; bytes?: Uint8Array } {
   if ("bytes" in input) {
     const { bytes } = input;
-    if (!(bytes instanceof Uint8Array)) throw new BotError("invalid", "a picture's bytes are a Uint8Array");
-    if (bytes.byteLength > PICTURE_MAX_BYTES) throw new BotError("invalid", "the picture is too large");
+    if (!(bytes instanceof Uint8Array))
+      throw new BotError("invalid", "a picture's bytes are a Uint8Array");
+    if (bytes.byteLength > PICTURE_MAX_BYTES)
+      throw new BotError("invalid", "the picture is too large");
     const picture = pictureFileFor(bytes);
-    if (picture === undefined) throw new BotError("invalid", "a picture is a PNG, JPEG or WebP file");
+    if (picture === undefined)
+      throw new BotError("invalid", "a picture is a PNG, JPEG or WebP file");
     return { picture, bytes };
   }
   const picture = { creature: input.creature, colour: input.colour };
-  if (!isPicture(picture)) throw new BotError("invalid", "a picture's creature and colour are short lines of text");
+  if (!isPicture(picture))
+    throw new BotError("invalid", "a picture's creature and colour are short lines of text");
   return { picture };
 }
 
@@ -96,7 +105,10 @@ function pictureFileFor(bytes: Uint8Array): PictureFile | undefined {
   if (startsWith(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "picture.png";
   if (startsWith(bytes, 0, [0xff, 0xd8, 0xff])) return "picture.jpg";
   // "RIFF", four bytes of length, "WEBP".
-  if (startsWith(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes, 8, [0x57, 0x45, 0x42, 0x50])) {
+  if (
+    startsWith(bytes, 0, [0x52, 0x49, 0x46, 0x46]) &&
+    startsWith(bytes, 8, [0x57, 0x45, 0x42, 0x50])
+  ) {
     return "picture.webp";
   }
   return undefined;
@@ -142,7 +154,16 @@ export function parseBot(text: string, folder: string): Bot | undefined {
   ) {
     return undefined;
   }
-  return { id: folder, name, picture, agent, model, effort, permissions, createdAt: createdAt as number };
+  return {
+    id: folder,
+    name,
+    picture,
+    agent,
+    model,
+    effort,
+    permissions,
+    createdAt: createdAt as number,
+  };
 }
 
 /** `bot.json` as the engine writes it. */

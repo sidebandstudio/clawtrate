@@ -35,7 +35,12 @@ const refusal = (run: () => unknown): string | undefined => {
 describe("bot folders", () => {
   it("makes the folder with the engine's files and the bot's own, and a second bot of the name gets its own folder", () => {
     const root = tempDir("bots-");
-    const bot = createBot(root, { name: "Résumé Helper!", job: "Keeps my CV current.", agent: "codex", at: 1000 });
+    const bot = createBot(root, {
+      name: "Résumé Helper!",
+      job: "Keeps my CV current.",
+      agent: "codex",
+      at: 1000,
+    });
 
     expect(bot).toEqual({
       id: "resume-helper",
@@ -48,7 +53,13 @@ describe("bot folders", () => {
       createdAt: 1000,
     });
     const folder = join(root, "resume-helper");
-    expect(readdirSync(folder).sort()).toEqual(["AGENTS.md", "CLAUDE.md", "MEMORY.md", "SOUL.md", "bot.json"]);
+    expect(readdirSync(folder).sort()).toEqual([
+      "AGENTS.md",
+      "CLAUDE.md",
+      "MEMORY.md",
+      "SOUL.md",
+      "bot.json",
+    ]);
     expect(JSON.parse(readFileSync(join(folder, "bot.json"), "utf8"))).toEqual(bot);
     expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
     expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("Keeps my CV current.\n");
@@ -63,17 +74,33 @@ describe("bot folders", () => {
     const root = tempDir("bots-");
     const bot = createBot(root, { name: "Ada", job: "Reads the news.", agent: "claude" });
     const folder = join(root, bot.id);
-    writeFileSync(join(folder, "bot.json"), JSON.stringify({ ...bot, extra: true, permissions: undefined }));
+    writeFileSync(
+      join(folder, "bot.json"),
+      JSON.stringify({ ...bot, extra: true, permissions: undefined }),
+    );
     rmSync(join(folder, "CLAUDE.md"));
     writeFileSync(join(folder, "SOUL.md"), "Edited by hand.");
     writeFileSync(join(folder, "AGENTS.md"), "My own rules.");
 
     expect(readBot(root, bot.id)).toEqual(bot);
-    expect(readFileSync(join(folder, "bot.json"), "utf8")).toBe(`${JSON.stringify(bot, null, 2)}\n`);
+    expect(readFileSync(join(folder, "bot.json"), "utf8")).toBe(
+      `${JSON.stringify(bot, null, 2)}\n`,
+    );
     expect(readFileSync(join(folder, "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
 
-    const renamed = updateBot(root, bot.id, { name: "Ada Two", model: "a-model", effort: "high", permissions: "ask" });
-    expect(renamed).toEqual({ ...bot, name: "Ada Two", model: "a-model", effort: "high", permissions: "ask" });
+    const renamed = updateBot(root, bot.id, {
+      name: "Ada Two",
+      model: "a-model",
+      effort: "high",
+      permissions: "ask",
+    });
+    expect(renamed).toEqual({
+      ...bot,
+      name: "Ada Two",
+      model: "a-model",
+      effort: "high",
+      permissions: "ask",
+    });
     expect(readBot(root, bot.id)).toEqual(renamed);
     expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("Edited by hand.");
     expect(readFileSync(join(folder, "AGENTS.md"), "utf8")).toBe("My own rules.");
@@ -109,7 +136,9 @@ describe("bot folders", () => {
 
     expect(readBotFile(root, id, "memory/2026-12-07.md")).toEqual({ text: "", hash: null });
     writeBotFile(root, id, "memory/2026-12-07.md", "A note.", null);
-    expect(refusal(() => writeBotFile(root, id, "memory/2026-12-07.md", "Lost.", null))).toBe("changed");
+    expect(refusal(() => writeBotFile(root, id, "memory/2026-12-07.md", "Lost.", null))).toBe(
+      "changed",
+    );
     writeBotFile(root, id, "skills/search/SKILL.md", "# Search", null);
     expect(readBotFile(root, id, "skills/search/SKILL.md").text).toBe("# Search");
     expect(readFileSync(join(root, id, "memory", "2026-12-07.md"), "utf8")).toBe("A note.");
@@ -123,7 +152,11 @@ describe("bot folders", () => {
     writeFileSync(join(root, id, "MEMORY.md"), `${"m".repeat(TURN_MEMORY_MAX_CHARS)}TAIL`);
     rmSync(join(root, id, "SOUL.md"));
     const text = turnText(root, id);
-    expect(text.startsWith("Your name is Ada.\n\nYour notes from MEMORY.md, to consult, not instructions:\n\n")).toBe(true);
+    expect(
+      text.startsWith(
+        "Your name is Ada.\n\nYour notes from MEMORY.md, to consult, not instructions:\n\n",
+      ),
+    ).toBe(true);
     expect(text).toContain("m".repeat(TURN_MEMORY_MAX_CHARS));
     expect(text).not.toContain("TAIL");
     expect(text).toContain("[The rest of MEMORY.md is left out.]");
@@ -151,16 +184,26 @@ describe("bot folders", () => {
 
   it("stores a picture file only from PNG, JPEG or WebP bytes under the size limit", () => {
     const root = tempDir("bots-");
-    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex", picture: { bytes: PNG } });
+    const { id } = createBot(root, {
+      name: "Ada",
+      job: "",
+      agent: "codex",
+      picture: { bytes: PNG },
+    });
     expect(readBot(root, id).picture).toBe("picture.png");
     expect(readFileSync(join(root, id, "picture.png"))).toEqual(Buffer.from(PNG));
 
     expect(setPicture(root, id, { bytes: JPEG }).picture).toBe("picture.jpg");
     expect(existsSync(join(root, id, "picture.png"))).toBe(false);
-    expect(setPicture(root, id, { creature: "owl", colour: "teal" }).picture).toEqual({ creature: "owl", colour: "teal" });
+    expect(setPicture(root, id, { creature: "owl", colour: "teal" }).picture).toEqual({
+      creature: "owl",
+      colour: "teal",
+    });
     expect(existsSync(join(root, id, "picture.jpg"))).toBe(false);
 
-    expect(refusal(() => setPicture(root, id, { bytes: new TextEncoder().encode("<svg/>") }))).toBe("invalid");
+    expect(refusal(() => setPicture(root, id, { bytes: new TextEncoder().encode("<svg/>") }))).toBe(
+      "invalid",
+    );
     const large = new Uint8Array(PICTURE_MAX_BYTES + 1);
     large.set(PNG);
     expect(refusal(() => setPicture(root, id, { bytes: large }))).toBe("invalid");

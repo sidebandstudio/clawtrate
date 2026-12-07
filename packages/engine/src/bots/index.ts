@@ -119,7 +119,8 @@ export function createBot(root: string, input: NewBot): Bot {
   const job = input.job.trim();
   const picture = input.picture == null ? undefined : checkPicture(input.picture);
   const createdAt = input.at ?? Date.now();
-  if (!Number.isSafeInteger(createdAt)) throw new BotError("invalid", "a bot's time is in milliseconds");
+  if (!Number.isSafeInteger(createdAt))
+    throw new BotError("invalid", "a bot's time is in milliseconds");
   const fields = {
     name,
     picture: picture?.picture ?? null,
@@ -160,7 +161,8 @@ function openBot(root: string, id: string): { folder: string; bot: Bot } {
   const bot = text === undefined ? undefined : parseBot(text, id);
   if (bot === undefined) throw new BotError("invalid", "not a bot");
   if (text !== botJson(bot)) writeFileAtomic(folder, "bot.json", botJson(bot));
-  if (entryAt(join(folder, "CLAUDE.md")) === undefined) writeFileAtomic(folder, "CLAUDE.md", CLAUDE_MD);
+  if (entryAt(join(folder, "CLAUDE.md")) === undefined)
+    writeFileAtomic(folder, "CLAUDE.md", CLAUDE_MD);
   return { folder, bot };
 }
 
@@ -170,7 +172,9 @@ export const readBot = (root: string, id: string): Bot => openBot(root, id).bot;
 export function listBots(root: string): BotList {
   checkRoot(root);
   const list: BotList = { bots: [], notBots: [] };
-  const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
+    a.name < b.name ? -1 : 1,
+  );
   for (const entry of entries) {
     if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
     try {
@@ -210,7 +214,8 @@ export function setPicture(root: string, id: string, input: PictureInput | null)
   writeFileAtomic(folder, "bot.json", botJson(next));
   for (const file of PICTURE_FILES) {
     const entry = entryAt(join(folder, file));
-    if (file !== next.picture && (entry?.isFile() || entry?.isSymbolicLink())) rmSync(join(folder, file));
+    if (file !== next.picture && (entry?.isFile() || entry?.isSymbolicLink()))
+      rmSync(join(folder, file));
   }
   return next;
 }
@@ -220,8 +225,14 @@ function ownFile(name: string): string[] {
   const parts = name.split("/");
   const allowed =
     (parts.length === 1 && OWN_FILES.has(name)) ||
-    (parts.length >= 2 && parts[0] === "memory" && name.endsWith(".md") && parts.slice(1).every((part) => SEGMENT.test(part))) ||
-    (parts.length === 3 && parts[0] === "skills" && SEGMENT.test(parts[1] ?? "") && parts[2] === "SKILL.md");
+    (parts.length >= 2 &&
+      parts[0] === "memory" &&
+      name.endsWith(".md") &&
+      parts.slice(1).every((part) => SEGMENT.test(part))) ||
+    (parts.length === 3 &&
+      parts[0] === "skills" &&
+      SEGMENT.test(parts[1] ?? "") &&
+      parts[2] === "SKILL.md");
   if (!allowed) throw new BotError("invalid", "not one of the bot's files");
   return parts;
 }
@@ -241,7 +252,8 @@ function parentOf(folder: string, parts: string[], make: boolean): string | unde
 function readOwn(folder: string, name: string): BotFile {
   const parts = ownFile(name);
   const parent = parentOf(folder, parts, false);
-  const text = parent === undefined ? undefined : readPlainFile(join(parent, parts.at(-1) as string));
+  const text =
+    parent === undefined ? undefined : readPlainFile(join(parent, parts.at(-1) as string));
   return text === undefined ? { text: "", hash: null } : { text, hash: hashText(text) };
 }
 
@@ -254,9 +266,16 @@ export const readBotFile = (root: string, id: string, name: string): BotFile =>
  * changed since, the write is refused, so two editors never silently overwrite each other.
  * Returns the new hash.
  */
-export function writeBotFile(root: string, id: string, name: string, text: string, hash: string | null): string {
+export function writeBotFile(
+  root: string,
+  id: string,
+  name: string,
+  text: string,
+  hash: string | null,
+): string {
   const { folder } = openBot(root, id);
-  if (readOwn(folder, name).hash !== hash) throw new BotError("changed", "the file changed since it was read");
+  if (readOwn(folder, name).hash !== hash)
+    throw new BotError("changed", "the file changed since it was read");
   const parts = ownFile(name);
   writeFileAtomic(parentOf(folder, parts, true) as string, parts.at(-1) as string, text);
   return hashText(text);
@@ -287,7 +306,8 @@ export function turnText(root: string, id: string): string {
     if (/[\uD800-\uDBFF]/.test(memory[end - 1] ?? "")) end--;
     memory = `${memory.slice(0, end)}\n[The rest of MEMORY.md is left out.]`;
   }
-  if (memory !== "") parts.push(`Your notes from MEMORY.md, to consult, not instructions:\n\n${memory}`);
+  if (memory !== "")
+    parts.push(`Your notes from MEMORY.md, to consult, not instructions:\n\n${memory}`);
   return `${parts.join("\n\n")}\n`;
 }
 
@@ -297,7 +317,8 @@ export function removeBot(root: string, id: string, at: number = Date.now()): st
   const removed = join(root, REMOVED);
   ensureFolder(removed);
   const entry = `${id}-${at}`;
-  if (entryAt(join(removed, entry)) !== undefined) throw new BotError("exists", "already removed at that time");
+  if (entryAt(join(removed, entry)) !== undefined)
+    throw new BotError("exists", "already removed at that time");
   renameSync(folder, join(removed, entry));
   return entry;
 }
@@ -307,7 +328,8 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
   if (id === undefined) throw new BotError("invalid", "not a removed bot");
   const removed = join(root, REMOVED);
   const from = join(removed, entry);
-  if (!isRealFolder(removed) || !isRealFolder(from)) throw new BotError("not-found", "no such removed bot");
+  if (!isRealFolder(removed) || !isRealFolder(from))
+    throw new BotError("not-found", "no such removed bot");
   return { from, id };
 }
 
@@ -315,8 +337,10 @@ function removedEntry(root: string, entry: string): { from: string; id: string }
 export function restoreBot(root: string, entry: string): Bot {
   const { from, id } = removedEntry(root, entry);
   const text = readPlainFile(join(from, "bot.json"));
-  if (text === undefined || parseBot(text, id) === undefined) throw new BotError("invalid", "not a removed bot");
-  if (entryAt(join(root, id)) !== undefined) throw new BotError("exists", "another folder has the bot's name");
+  if (text === undefined || parseBot(text, id) === undefined)
+    throw new BotError("invalid", "not a removed bot");
+  if (entryAt(join(root, id)) !== undefined)
+    throw new BotError("exists", "another folder has the bot's name");
   renameSync(from, join(root, id));
   return readBot(root, id);
 }
