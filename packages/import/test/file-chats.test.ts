@@ -262,13 +262,13 @@ describe("an older chat list beside the database", () => {
 
   it("matches keys with keys and ids with ids: an id that is another chat's key is its own chat", async () => {
     const home = bothHome(
-      "agent:main:work",
+      "work",
       "s-1",
       { "agent:main:notes": { sessionId: "work" } },
       { "work.jsonl": said("Notes") },
     );
     expect(await texts(home)).toEqual([
-      ["agent:main:work", "database", ["From the database"]],
+      ["work", "database", ["From the database"]],
       ["agent:main:notes", "file", ["Notes"]],
     ]);
   });

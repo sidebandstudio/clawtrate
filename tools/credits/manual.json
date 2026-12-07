@@ -62,7 +62,17 @@
         },
         {
           "repoPath": "packages/import/src/cold-archive.ts",
-          "upstream": "src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout and checks, commit 82cdef4)",
+          "upstream": "src/config/sessions/session-cold-storage-codec.ts, session-cold-storage-chunks.ts, paths.ts (cold archive layout, chunk list and record checks, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/chats.ts",
+          "upstream": "src/config/sessions/session-cold-storage-records.ts (where restored archive events go, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/session-key.ts",
+          "upstream": "src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)",
           "shipsIn": []
         },
         {
