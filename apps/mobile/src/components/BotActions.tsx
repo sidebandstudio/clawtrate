@@ -47,7 +47,7 @@ import {
   type PendingChange,
 } from "../presentation/bot-actions.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
-import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { stillOn, TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
@@ -104,25 +104,34 @@ export function useBotActions({
     groups: OrderGroup[];
     offer: Offer;
   } | null>(null);
+  // Keep open while a same-gateway reconnect reads `gateway.identity.get` (`gatewayId` is briefly null).
+  const editingPlace = editing
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? editing.offer.at.gatewayId)
+    : place;
   if (
     editing &&
     (!writes ||
-      !place.editable ||
-      !sameStamp(editing.offer.at, stamp) ||
-      editing.offer.synced !== place.synced)
+      !editingPlace.editable ||
+      !stillOn(editing.offer.at, stamp) ||
+      editing.offer.synced !== editingPlace.synced)
   )
     setEditing(null);
   const [moving, setMoving] = useState<{ bot: Bot; offer: Offer } | null>(null);
+  const movingPlace = moving
+    ? arrangementPlace(state.sidebar, writes, stamp.gatewayId ?? moving.offer.at.gatewayId)
+    : place;
   if (
     moving &&
-    (!sameStamp(moving.offer.at, stamp) ||
-      moving.offer.synced !== place.synced ||
+    (!stillOn(moving.offer.at, stamp) ||
+      moving.offer.synced !== movingPlace.synced ||
+      !movingPlace.editable ||
       !state.bots.some((bot) => bot.id === moving.bot.id) ||
-      !botActions({
-        writes,
-        editable: place.editable,
-        ...placeOf(arrangement, moving.bot.id),
-      }).includes("section"))
+      (stamp.gatewayId !== null &&
+        !botActions({
+          writes,
+          editable: place.editable,
+          ...placeOf(arrangement, moving.bot.id),
+        }).includes("section")))
   )
     setMoving(null);
   const [notice, setNotice] = useState<{ text: string; tone: "danger" } | null>(null);

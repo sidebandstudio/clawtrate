@@ -969,6 +969,78 @@ describe("moving bots on Home", () => {
     },
   );
 
+  it("F-417: Edit order stays open and keeps its draft across a same-gateway reconnect, and closes when another gateway answers", async () => {
+    const made = await phone({ prefs: { order: ["otto", "pip"] } });
+    const drawn = await draw(made.client);
+    await editOrder(drawn);
+    await adjust(drawn, "pip", "decrement");
+    const hellosBefore = made.client.state.connection.hello;
+    // Hold the identity reply briefly so the render with `gatewayId: null` definitely runs.
+    const identity = made.gateway.handlers["gateway.identity.get"]!;
+    let releaseIdentity!: () => void;
+    made.gateway.handlers["gateway.identity.get"] = (params) =>
+      new Promise((resolve) => {
+        releaseIdentity = () => {
+          made.gateway.handlers["gateway.identity.get"] = identity;
+          resolve(identity(params));
+        };
+      });
+    made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.hello > hellosBefore &&
+        made.client.state.connection.gatewayId === null,
+    );
+    expect(has(drawn, "order-editor")).toBe(true);
+    await act(async () => releaseIdentity());
+    await settle(() => made.client.state.connection.gatewayId === "gateway-a");
+    expect(has(drawn, "order-editor")).toBe(true);
+    await press(one(drawn, "order-done"));
+    await settle(() => made.client.state.sidebar?.prefs?.rev === 1);
+    expect(where(drawn).rows).toEqual(["pip", "otto"]);
+    expect(made.kept.prefs).toMatchObject({ order: ["pip", "otto"], rev: 1 });
+
+    // When another gateway answers at the same address, the open editor closes.
+    await editOrder(drawn);
+    expect(has(drawn, "order-editor")).toBe(true);
+    made.id.value = "gateway-b";
+    made.gateway.dropAll();
+    await settle(() => made.client.state.connection.gatewayId === "gateway-b");
+    expect(has(drawn, "order-editor")).toBe(false);
+  });
+
+  it("F-016: Move to section stays open across a same-gateway reconnect and closes when another gateway answers", async () => {
+    const made = await phone({ prefs: { sections: [{ name: "Planning", bots: [] }] } });
+    const drawn = await draw(made.client);
+    await choose((await hold(drawn, "bot-otto"))!, "Move to…");
+    expect(has(drawn, "section-name")).toBe(true);
+    const hellosBefore = made.client.state.connection.hello;
+    const identity = made.gateway.handlers["gateway.identity.get"]!;
+    let releaseIdentity!: () => void;
+    made.gateway.handlers["gateway.identity.get"] = (params) =>
+      new Promise((resolve) => {
+        releaseIdentity = () => {
+          made.gateway.handlers["gateway.identity.get"] = identity;
+          resolve(identity(params));
+        };
+      });
+    made.gateway.dropAll();
+    await settle(
+      () =>
+        made.client.state.connection.hello > hellosBefore &&
+        made.client.state.connection.gatewayId === null,
+    );
+    expect(has(drawn, "section-name")).toBe(true);
+    await act(async () => releaseIdentity());
+    await settle(() => made.client.state.connection.gatewayId === "gateway-a");
+    expect(has(drawn, "section-name")).toBe(true);
+
+    made.id.value = "gateway-b";
+    made.gateway.dropAll();
+    await settle(() => made.client.state.connection.gatewayId === "gateway-b");
+    expect(has(drawn, "section-name")).toBe(false);
+  });
+
   it("F-624: a VoiceOver move retries a conflict without losing another device's changes", async () => {
     const made = await phone({ prefs: { pins: [], sections: [], hidden: [], order: [] } });
     const set = made.gateway.handlers["users.prefs.set"]!;
