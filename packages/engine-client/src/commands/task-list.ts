@@ -13,6 +13,7 @@ import type { Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
+import { titleOf } from "../fold/shell.ts";
 import { heldTo } from "./bots.ts";
 
 /** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
@@ -44,7 +45,7 @@ function archived(task: Task): ArchivedTask {
     key: task.id,
     botId: task.botId,
     sessionId: null,
-    title: task.title,
+    title: titleOf(task.title),
     preview: null,
     archivedAt: task.archivedAt,
     updatedAt: task.updatedAt,
@@ -134,7 +135,7 @@ export const TASK_LIST_COMMANDS = {
           timestamp: hit.createdAt,
           snippet: hit.excerpt,
         });
-        found.titles[hit.taskId] = hit.title;
+        found.titles[hit.taskId] = titleOf(hit.title);
       }
       if (next === null) break;
       // Each read scans a bounded run of messages: read on, up to `SEARCH_PAGES` of them.

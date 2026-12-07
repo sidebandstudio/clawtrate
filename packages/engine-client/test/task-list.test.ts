@@ -198,6 +198,14 @@ describe("the task list on the engine", () => {
     expect(reader.client.state.transcripts[key]).toBe(joined);
   });
 
+  it("calls a new task with no title what the list calls one made empty", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    expect(row(me, botId, key)?.title).toBe("New task");
+  });
+
   it("gives a bot a new task after its only one is archived", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);
