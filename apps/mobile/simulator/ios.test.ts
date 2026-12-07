@@ -1784,9 +1784,39 @@ describe("the iOS app", () => {
     ]);
   });
 
-  it("on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it", async ({
-    annotate,
-  }) => {
+  const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
+  const searchCheck = searchOnDuo
+    ? "F-622 F-693: Search opens on iPhone Duo"
+    : "on iPhone, Search opens from Home's top right with its field ready, asks the gateway once typing pauses, opens a message's chat, and Back returns to the same results; Cancel empties it";
+  it(searchCheck, async ({ annotate }) => {
+    if (await shoot()) {
+      const task = {
+        id: "search-option-task:.*",
+        text: "Task Disk almost full on the media box,.*",
+      };
+      await steps("search-task-title", [
+        waitFor({ id: "home" }),
+        tap({ id: "search-button", text: "Search" }),
+        waitFor({ id: "search-field" }),
+        typeInto("search-field", "full"),
+        waitFor(task),
+      ]);
+      const postures = canUnfold ? (["folded", "upright", "wide"] as const) : (["folded"] as const);
+      try {
+        for (const posture of postures) {
+          if (canUnfold) await duoPosture(posture);
+          const name = searchOnDuo ? `search-task-title-${posture}` : "search-task-title";
+          await steps(`${name}-visible`, [waitFor(task), still]);
+          await shoot(name);
+        }
+      } finally {
+        if (canUnfold) await duoPosture("folded");
+      }
+      await steps("close-task-title-search", [
+        tap({ id: "search-cancel" }),
+        waitFor({ id: "home" }),
+      ]);
+    }
     // The person's message in the seeded disk task, as VoiceOver reads its row.
     const message = {
       id: "search-option-message:.*",

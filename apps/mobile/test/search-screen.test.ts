@@ -30,7 +30,7 @@ import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat, RING_MS } from "../src/screens/Chat.tsx";
 import { Search, type SearchTarget } from "../src/screens/Search.tsx";
-import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
@@ -374,6 +374,24 @@ describe("the search screen", () => {
     await settle(() => native.announced.length > 0);
     expect(native.announced).toEqual(["2 results: 1 task, 1 message."]);
     expect(all(renderer, "search-status")).toEqual([]);
+  });
+
+  it("F-693: draws matched task title text heavier than the rest of the title", async () => {
+    const { client } = await phone();
+    const { renderer } = await searchOn(client);
+    await type(renderer, "full");
+
+    const row = option(renderer, `task:${DISK}`);
+    expect(row.props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: expect.stringMatching(/^Task Disk almost full, Otto(?:,|$)/),
+    });
+    const title = row.find(
+      (node) => String(node.type) === "Text" && textOf(node) === "Disk almost full",
+    );
+    const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "full");
+    expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.medium);
+    expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.strong);
   });
 
   it("Bots asks the gateway nothing, and shows only bots", async () => {
