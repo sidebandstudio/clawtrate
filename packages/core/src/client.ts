@@ -4020,6 +4020,7 @@ export class ClawtrateClient {
       this.endAttempt(url);
       // The connection stops: writes waiting for access fail, as on any lost connection.
       // Runs are kept as they are and reconciled with history after Reconnect.
+      const clearUpgrade = this.upgradeInFlight();
       this.abandonAccessRequest("Disconnected from the gateway.");
       this.close();
       this.target += 1;
@@ -4029,6 +4030,7 @@ export class ClawtrateClient {
         error: null,
         pairing: null,
         target: this.target,
+        ...(clearUpgrade ? { upgrade: initialScopeUpgrade } : {}),
       });
     });
   }
@@ -5114,9 +5116,34 @@ export class ClawtrateClient {
     return this.loads.get(key)?.done ?? Promise.resolve();
   }
 
-  /** Reject every operation waiting for access, without changing what is being asked for. */
+  private upgradeInFlight(): boolean {
+    const { status } = this.state.connection.upgrade;
+    return (
+      status === "requesting" ||
+      status === "pending" ||
+      (status === "approved" && this.quietReconnect)
+    );
+  }
+
+  /** End an in-flight access upgrade when the connection stops for good. */
+  private stoppedUpgrade(reason: string): Partial<ConnectionState> {
+    if (!this.upgradeInFlight()) return {};
+    return {
+      upgrade: {
+        ...this.state.connection.upgrade,
+        status: "error",
+        requestId: null,
+        approveCommand: null,
+        approveNote: null,
+        error: reason,
+      },
+    };
+  }
+
+  /** Reject every operation waiting for access when the connection stops. */
   private rejectAccessWaiters(error: Error): void {
     this.upgradeWanted = false;
+    this.pairingWanted = false;
     // An accept of full control ends here unanswered, so a later one asks again. A request
     // still under way keeps blocking a second one (`scopeUpgrade`).
     this.fullAttempt = null;
@@ -13576,12 +13603,14 @@ export class ClawtrateClient {
         // throwing here ends the retries.
         if (!this.isAllowed(settings.url)) {
           if (generation === this.generation) {
+            const disallowed = new GatewayNotAllowedError(settings.url).message;
             this.setConnection({
               status: "error",
               retryAt: null,
+              ...this.stoppedUpgrade(disallowed),
               error: {
                 code: "GATEWAY_NOT_ALLOWED",
-                message: new GatewayNotAllowedError(settings.url).message,
+                message: disallowed,
                 hint: null,
               },
             });
@@ -13613,16 +13642,19 @@ export class ClawtrateClient {
         const fromRoute = own ? null : route;
         // A gateway set up through local connect opens no socket the host can't prove.
         if (fromRoute === false) {
-          if (generation === this.generation)
+          if (generation === this.generation) {
+            const unverified = `Clawtrate couldn't verify what is listening at ${hostOf(settings.url)}.`;
             this.setConnection({
               status: "error",
               retryAt: null,
+              ...this.stoppedUpgrade(unverified),
               error: {
                 code: "LOCAL_UNVERIFIED",
-                message: `Clawtrate couldn't verify what is listening at ${hostOf(settings.url)}.`,
+                message: unverified,
                 hint: LOCAL_WAY_ON,
               },
             });
+          }
           throw new Error("this gateway's sockets can't be proved");
         }
         try {
@@ -14208,6 +14240,7 @@ export class ClawtrateClient {
         if (hello.protocol !== PROTOCOL_VERSION) {
           // Outside this client's range: nothing else is asked of this gateway.
           const protocol = { gateway: hello.protocol, client: PROTOCOL_VERSION };
+          const mismatchMessage = protocolMessage(protocol);
           this.close();
           this.setConnection({
             status: "error",
@@ -14216,13 +14249,15 @@ export class ClawtrateClient {
             serverVersion: this.isSetup(settings.url)
               ? setupVersion(hello.server.version)
               : hello.server.version,
+            ...this.stoppedUpgrade(mismatchMessage),
             error: {
               code: "PROTOCOL_MISMATCH",
-              message: protocolMessage(protocol),
+              message: mismatchMessage,
               hint: null,
               protocol,
             },
           });
+          this.rejectAccessWaiters(new Error(mismatchMessage));
           return;
         }
         this.handleHello(hello, generation);
@@ -14278,8 +14313,10 @@ export class ClawtrateClient {
           this.setConnection({
             status: "error",
             retryAt: null,
+            ...this.stoppedUpgrade(refused),
             error: { code: "LOCAL_UNVERIFIED", message: refused, hint: LOCAL_WAY_ON },
           });
+          this.rejectAccessWaiters(new Error(refused));
           return;
         }
         if (status !== "pairing" && this.tokenGate?.generation === generation) {
@@ -14330,17 +14367,22 @@ export class ClawtrateClient {
       },
       onReconnectStopped: (error) => {
         if (generation !== this.generation) return;
+        const message = gatewayWords(error.message, this.secrets()) ?? "The connection stopped.";
         this.rejectAccessWaiters(new Error(`The connection stopped: ${error.message}`));
         if (this.state.connection.status !== "error") {
           this.setConnection({
             status: "error",
             retryAt: null,
+            ...this.stoppedUpgrade(message),
             error: {
               code: "STOPPED",
-              message: gatewayWords(error.message, this.secrets()) ?? "The connection stopped.",
+              message,
               hint: null,
             },
           });
+        } else {
+          const stopped = this.stoppedUpgrade(message);
+          if (stopped.upgrade) this.setUpgrade(stopped.upgrade);
         }
       },
       onConnectError: (error) => {
@@ -14540,17 +14582,20 @@ export class ClawtrateClient {
     const mismatch = protocolMismatch(details);
     if (mismatch) {
       if (setup) this.dropSetupCredentials();
+      const mismatchMessage = protocolMessage(mismatch);
       this.setConnection({
         status: "error",
         pairing: null,
         retryAt: null,
+        ...this.stoppedUpgrade(mismatchMessage),
         error: {
           code: "PROTOCOL_MISMATCH",
-          message: protocolMessage(mismatch),
+          message: mismatchMessage,
           hint,
           protocol: mismatch,
         },
       });
+      this.rejectAccessWaiters(new Error(mismatchMessage));
       return { closeCode: 1000, closeReason: "protocol mismatch", stop: true };
     }
 
@@ -14567,8 +14612,10 @@ export class ClawtrateClient {
           status: "error",
           pairing: null,
           retryAt: null,
+          ...this.stoppedUpgrade(PAIRING_ENDED.message),
           error: { ...PAIRING_ENDED, hint: null },
         });
+        this.rejectAccessWaiters(new Error(PAIRING_ENDED.message));
         this.endTypedAttempt(url);
         return { closeCode: 1000, closeReason: "pairing request ended", stop: true };
       }
@@ -14594,12 +14641,15 @@ export class ClawtrateClient {
         url,
         setup ? "" : requestId,
       );
+      const nextStep = details.recommendedNextStep;
+      const terminal = nextStep !== undefined && nextStep !== "wait_then_retry";
       // The gateway is back and answering: it is no longer restarting.
       clearTimeout(this.restartTimer);
       this.setConnection({
         status: "pairing",
         error: null,
         restart: null,
+        ...(terminal && !setup ? this.stoppedUpgrade("The connection stopped.") : {}),
         pairing: {
           requestId: setup ? "" : requestId,
           deviceId: !setup && typeof details.deviceId === "string" ? details.deviceId : deviceId,
@@ -14613,8 +14663,6 @@ export class ClawtrateClient {
       });
       // The request id stays the same while we retry, so keep trying quietly
       // and connect as soon as an operator approves it.
-      const nextStep = details.recommendedNextStep;
-      const terminal = nextStep !== undefined && nextStep !== "wait_then_retry";
       if (terminal) this.endTypedAttempt(url);
       if (terminal && setup) {
         // Its code is gone and nothing retries: an approval wait that can't end is not shown.
@@ -14624,10 +14672,13 @@ export class ClawtrateClient {
           status: "error",
           pairing: null,
           retryAt: null,
+          ...this.stoppedUpgrade(PAIRING_ENDED.message),
           error: { ...PAIRING_ENDED, hint: null },
         });
+        this.rejectAccessWaiters(new Error(PAIRING_ENDED.message));
         return { closeCode: 1000, closeReason: "pairing request ended", stop: true };
       }
+      if (terminal) this.rejectAccessWaiters(new Error("The connection stopped."));
       return {
         closeCode: 1000,
         closeReason: "awaiting pairing approval",
@@ -14658,12 +14709,13 @@ export class ClawtrateClient {
     const pause = setup || shouldPauseGatewayReconnect({ details: error.details });
     // Nothing retries after a pause, so no restart is waited for.
     if (pause) clearTimeout(this.restartTimer);
+    const upgradeReason = refused ? "Pair this device again." : "The connection stopped.";
     this.setConnection({
       status: pause ? "error" : this.everConnected ? "reconnecting" : "connecting",
       pairing: null,
       error: { code, message, hint },
       ...(refused ? { paired: false } : {}),
-      ...(pause ? { restart: null } : {}),
+      ...(pause ? { restart: null, ...this.stoppedUpgrade(upgradeReason) } : {}),
     });
     // The gateway stopped accepting this device: work waiting for access will not get it on this connection.
     if (pause) {
@@ -15017,6 +15069,7 @@ export class ClawtrateClient {
     this.setConnection({
       status: "error",
       retryAt: null,
+      ...this.stoppedUpgrade("Pair this device again."),
       error: {
         code: ROUTE_IDENTITY_CHANGED,
         message:
@@ -15024,6 +15077,7 @@ export class ClawtrateClient {
         hint: null,
       },
     });
+    this.rejectAccessWaiters(new Error("The gateway on this route changed."));
   }
 
   /**
@@ -18303,6 +18357,12 @@ export class ClawtrateClient {
         message: this.scrub(next.pairing.message),
         approveNote:
           next.pairing.approveNote === null ? null : this.scrub(next.pairing.approveNote),
+      };
+    }
+    if (next.upgrade) {
+      next.upgrade = {
+        ...next.upgrade,
+        ...this.scrubUpgrade(next.upgrade),
       };
     }
     return next;
