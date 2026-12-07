@@ -97,6 +97,8 @@ interface Running {
   readonly asking: Set<string>;
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
+  /** Messages stored whole: final, so later pieces for them are dropped. */
+  readonly whole: Set<string>;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -117,6 +119,7 @@ function newRunning(id: string, taskId: string): Running {
     markEnded,
     asking: new Set(),
     written: new Map(),
+    whole: new Set(),
   };
 }
 
@@ -176,6 +179,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const onMessage = (turn: Running, event: MessageEvent): void => {
     const messageId = `${turn.id}/${event.id}`;
+    if (turn.whole.has(messageId)) return;
     if (event.streaming) {
       live.publish({ taskId: turn.taskId, turnId: turn.id, messageId, text: event.text });
       // Stored now and then, so the log grows with a reply's duration, not its pieces.
@@ -183,6 +187,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (last !== undefined && clock.now() - last < STREAM_WRITE_MS) return;
     }
     turn.written.set(messageId, clock.now());
+    if (!event.streaming) turn.whole.add(messageId);
     report(turn, "turn.message", { messageId, text: event.text, whole: !event.streaming });
   };
 

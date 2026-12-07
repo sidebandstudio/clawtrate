@@ -5,6 +5,7 @@ export { MAX_ATTEMPTS, RETRY_BASE_MS } from "./effects.ts";
 export {
   ERROR_RETRY_MS,
   MAX_LANES,
+  MAX_TASKLESS_LANES,
   REPORT_ID_PREFIX,
   reportCommandId,
   type EffectHandler,

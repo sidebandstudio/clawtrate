@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createTurnRunner,
   Live,
+  MAX_LANES,
   RESTARTED_LINE,
   STREAM_WRITE_MS,
   type BotSetup,
@@ -403,5 +404,128 @@ describe("turns", () => {
       text: "Hello",
       status: "whole",
     });
+  });
+
+  it("answers, stops and steers turns while every lane holds a waiting turn", async () => {
+    const agent = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      turns: [
+        [
+          { type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, handled } = engine(agent);
+    const waiting: { taskId: string; turnId: string }[] = [];
+    for (let lane = 0; lane < MAX_LANES; lane++) {
+      const taskId = taskIdOf(createTask(record, `create-${lane}`));
+      const turnAsked = asked(record, taskId);
+      waiting.push({ taskId, turnId: turnOf(send(record, taskId)) });
+      await turnAsked;
+    }
+    const [answered, stopped, steered] = waiting as [
+      (typeof waiting)[0],
+      (typeof waiting)[0],
+      (typeof waiting)[0],
+    ];
+    const ended = (turnId: string) =>
+      until(record, (event) => event.kind === "turn.ended" && event.payload.turnId === turnId);
+    const answeredEnded = ended(answered.turnId);
+    const stoppedEnded = ended(stopped.turnId);
+    const steering = handled("turn.steer");
+    answer(record, answered.turnId, "q1");
+    command(record, "turn.stop", { turnId: stopped.turnId });
+    send(record, steered.taskId, "Faster");
+    expect((await answeredEnded).payload.status).toBe("finished");
+    expect((await stoppedEnded).payload.status).toBe("stopped");
+    await steering;
+    expect(agent.steered).toEqual(["Faster"]);
+  });
+
+  it("never sends an approval's answer as a message once its turn is gone; a question's it does", async () => {
+    const ask = (kind: "approval" | "question") =>
+      new ScriptedAgent({
+        turns: [[{ type: "ask", id: "r1", kind, prompt: "Delete the database?", options: YES_NO }]],
+      });
+    const thanks = () => new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Thanks"] }]] });
+    /** Answers the request, then closes the record before the answer reaches the agent. */
+    const answerThenRestart = async (kind: "approval" | "question") => {
+      const path = recordPath();
+      const before = engine(ask(kind), path);
+      const taskId = taskIdOf(createTask(before.record));
+      const waiting = asked(before.record, taskId);
+      const turnId = turnOf(send(before.record, taskId));
+      await waiting;
+      answer(before.record, turnId, "r1");
+      before.record.close();
+      const after = engine(thanks(), path);
+      await after.worker.drain();
+      return after.record.snapshot(taskId);
+    };
+
+    let shown = await answerThenRestart("approval");
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
+    expect(shown.requests).toMatchObject([{ status: "closed", answer: { optionId: "yes" } }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "system"]);
+
+    // The person answered the question, so their answer is sent, though the turn is gone.
+    shown = await answerThenRestart("question");
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+    expect(shown.messages.slice(-2)).toMatchObject([
+      { role: "person", text: 'Answer to "Delete the database?": Yes' },
+      { role: "bot", text: "Thanks" },
+    ]);
+
+    // Without a restart: the turn is stopped just as the answer goes out.
+    const { record, worker } = engine(ask("approval"));
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    command(record, "turn.stop", { turnId });
+    answer(record, turnId, "r1");
+    await worker.drain();
+    shown = record.snapshot(taskId);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
+    expect(shown.requests).toMatchObject([{ status: "closed", answer: { optionId: "yes" } }]);
+    expect(shown.messages).toHaveLength(1);
+  });
+
+  it("keeps a whole message final: later pieces for it are neither sent nor stored", async () => {
+    const { record, live, worker } = engine(
+      new ScriptedAgent({
+        turns: [
+          [
+            { type: "say", id: "m1", pieces: ["Fin", "al"] },
+            { type: "say", id: "m1", pieces: ["Lat", "er"] },
+          ],
+        ],
+      }),
+    );
+    const taskId = taskIdOf(createTask(record));
+    const heard: string[] = [];
+    live.follow(taskId, (piece) => heard.push(piece.text));
+    send(record, taskId);
+    await worker.drain();
+    expect(heard).toEqual(["Fin"]);
+    const replies = record.snapshot(taskId).messages.filter((message) => message.role === "bot");
+    expect(replies).toMatchObject([{ text: "Final", status: "whole" }]);
+  });
+
+  it("removes a stopped queued turn with its message; the task keeps its last turn's status", async () => {
+    const { record, worker } = engine(
+      new ScriptedAgent({ turns: [[{ type: "say", pieces: ["One"] }]] }),
+    );
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const queued = send(record, taskId, "Never mind");
+    command(record, "turn.stop", { turnId: turnOf(queued) });
+    await worker.drain();
+    const shown = record.snapshot(taskId);
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One"]);
+    expect(shown.task?.status).toBe("done");
   });
 });

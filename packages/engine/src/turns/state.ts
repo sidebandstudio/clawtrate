@@ -116,7 +116,8 @@ export function refreshTask(db: DatabaseSync, event: StoredEvent): void {
   else {
     const last = db
       .prepare(
-        "SELECT status FROM turns WHERE task_id = ? ORDER BY COALESCE(ended_at, 0) DESC, rowid DESC",
+        `SELECT status FROM turns WHERE task_id = ? AND status IN ('finished', 'failed', 'stopped')
+         ORDER BY rowid DESC`,
       )
       .get(taskId);
     status = last === undefined ? "idle" : (ENDED[String(last.status)] ?? "idle");
@@ -208,7 +209,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
        VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status`,
+       ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
+         WHERE messages.status <> 'whole'`,
     ).run(
       value(event, "messageId"),
       event.taskId,
@@ -264,6 +266,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       "UPDATE requests SET status = 'answered', answer_json = ? WHERE turn_id = ? AND id = ?",
     ).run(JSON.stringify(event.payload.answer), value(event, "turnId"), value(event, "requestId"));
+  },
+  "request.closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET status = 'closed'
+       WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
   },
   "request.skipped"(db, event) {
     db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(

@@ -59,6 +59,22 @@ function answerAsMessage(
   return sendToTask(state, request.taskId, `Answer to "${request.prompt}": ${said}`, newId);
 }
 
+/**
+ * A request answered once its turn is gone. A question's answer is the person's own message, so it
+ * is sent to the task and starts a turn, even after a restart. An approval was for that turn's
+ * action alone: it is closed with its answer kept, and nothing is sent.
+ */
+function afterTurnEnded(
+  state: StateView,
+  request: AgentRequest,
+  answer: Answer,
+  newId: () => string,
+): Decided {
+  if (request.kind === "question") return answerAsMessage(state, request, answer, newId);
+  const payload = { turnId: request.turnId, requestId: request.id };
+  return { events: [{ kind: "request.closed", taskId: request.taskId, payload }], effects: [] };
+}
+
 const requestOf = (state: StateView, command: Command): AgentRequest | undefined => {
   const turnId = text(command, "turnId");
   const requestId = text(command, "requestId");
@@ -119,11 +135,11 @@ const PERSON: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
     const { id: turnId, taskId } = turn;
+    // A turn that has not started is removed with its message, as a cancel does: the agent never
+    // had it, so it is not part of the conversation.
     if (turn.status === "queued") {
-      return {
-        events: [{ kind: "turn.ended", taskId, payload: { turnId, status: "stopped" } }],
-        effects: [],
-      };
+      const payload = { turnId, messageId: turn.messageId };
+      return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
     }
     if (turn.status !== "running" || turn.stopRequested) return NOTHING;
     return {
@@ -153,8 +169,8 @@ const PERSON: Record<string, Decider> = {
     if (state.turn(request.turnId)?.status === "running") {
       return { events: [answered], effects: [respond(request, answer)] };
     }
-    const sent = answerAsMessage(state, request, answer, newId);
-    return { events: [answered, ...sent.events], effects: sent.effects };
+    const after = afterTurnEnded(state, request, answer, newId);
+    return { events: [answered, ...after.events], effects: after.effects };
   },
 
   "request.skip"(state, command) {
@@ -210,6 +226,8 @@ const RUNNER: Record<string, Decider> = {
     const messageId = text(command, "messageId");
     if (turn?.status !== "running" || messageId === undefined) return NOTHING;
     const known = state.message(messageId);
+    // A whole message is final.
+    if (known?.status === "whole") return NOTHING;
     const payload = {
       messageId,
       turnId: turn.id,
@@ -267,12 +285,12 @@ const RUNNER: Record<string, Decider> = {
     return queueTurn(message.taskId, message.id, newId);
   },
 
-  /** An answer the turn was no longer waiting for, sent as a new message. */
+  /** An answer the turn was no longer there to take. */
   "request.forward"(state, command, newId) {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
-    return answerAsMessage(state, request, answer, newId);
+    return afterTurnEnded(state, request, answer, newId);
   },
 
   /** At start: what the last process left running is stopped, with a line in its task. */

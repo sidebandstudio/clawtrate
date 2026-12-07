@@ -49,10 +49,18 @@ export const reportCommandId = (effectId: string): string => `${REPORT_ID_PREFIX
 /** After a database error, the worker tries again this much later. */
 export const ERROR_RETRY_MS = 5000;
 /**
- * At most this many lanes run an effect at once. A lane is a task's (its effects run in order, one
- * at a time) or, for an effect with no task, the effect's own.
+ * At most this many tasks' lanes run an effect at once. A task's lane runs its effects in order,
+ * one at a time; a turn holds its lane until it ends, however long that is.
  */
 export const MAX_LANES = 8;
+/**
+ * An effect with no task is in a lane of its own, and at most this many run at once, apart from
+ * the tasks' lanes. What only reaches a running turn (an answer, a stop, steering) has no task, so
+ * it never waits behind turns: those it serves may hold every task lane. Nor can these lanes fill
+ * up for good: an effect with no task never waits on an effect still queued (steering waits at
+ * most for a turn already running to start), so each one ends and frees its lane.
+ */
+export const MAX_TASKLESS_LANES = 8;
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -69,6 +77,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
+  /** How many busy lanes are of effects with no task. */
+  let taskless = 0;
   /** A database error met in a lane, raised by the round. */
   let laneError: unknown;
   /** Set when something may have changed since the round last looked. */
@@ -140,12 +150,17 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
+  const hasRoom = (effect: Effect): boolean =>
+    effect.taskId === null ? taskless < MAX_TASKLESS_LANES : busy.size - taskless < MAX_LANES;
+
   const start = (effect: Effect): void => {
     const lane = laneOf(effect);
+    if (effect.taskId === null) taskless += 1;
     const done = run(effect)
       .catch((error: unknown) => void (laneError ??= error))
       .finally(() => {
         busy.delete(lane);
+        if (effect.taskId === null) taskless -= 1;
         poke();
       });
     busy.set(lane, done);
@@ -167,7 +182,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
             if (busy.has(laneOf(next))) continue;
             const due = next.availableAt - now();
             if (due > 0) delay = Math.min(delay, due);
-            else if (busy.size < MAX_LANES) {
+            else if (hasRoom(next)) {
               const effect = transaction(db, () => claim(db, next.effectId, now()));
               if (effect !== undefined) start(effect);
             }
@@ -179,10 +194,15 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
               poke();
             });
           }
-          if (busy.size === 0 && !retryTimer) break;
+          if (busy.size === 0 && !retryTimer) {
+            // Something was queued while this round looked: look again.
+            if (poked) continue;
+            // Nothing is awaited from here until `running` is false, so no wake falls between.
+            break;
+          }
           if (!poked) await new Promise<void>((resolve) => (resumeRound = resolve));
         }
-        await Promise.all(busy.values());
+        if (stopped) await Promise.all(busy.values());
         raiseLaneError();
         return undefined;
       } catch (error) {
