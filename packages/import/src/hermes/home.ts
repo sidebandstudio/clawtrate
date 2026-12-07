@@ -170,7 +170,11 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
       if (kept.includes(entry.name)) continue;
       const path = join(folder.path, entry.name);
       const what = entry.isDirectory() ? "folder" : "file";
-      const why = rel === "cron" && entry.name === "output" ? WHY.neverRead : WHY.notTaken;
+      const why = entry.isSymbolicLink()
+        ? WHY.link
+        : rel === "cron" && entry.name === "output"
+          ? WHY.neverRead
+          : WHY.notTaken;
       skipped.push({ what, where: path, why });
     }
   }
