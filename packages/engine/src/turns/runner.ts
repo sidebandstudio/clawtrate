@@ -10,6 +10,7 @@ import type {
   TurnFailure,
 } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
+import { ownFolder, SUBSCRIPTION_HOME_CHANGED } from "../subscriptions/record.ts";
 import type { CommitResult, FailureKind, Payload, Task } from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import type { Live } from "./live.ts";
@@ -342,6 +343,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
     const subscription = bot.subscription ?? bot.agent;
+    // The program never starts on a home that is no longer the folder that was added.
+    if (bot.home !== undefined && ownFolder(bot.home) === undefined) {
+      throw new Error(SUBSCRIPTION_HOME_CHANGED);
+    }
     const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
     // A conversation made under one home cannot be carried on under another.
     const moved = earlier !== null && task.agentSubscription !== subscription;

@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -20,6 +29,7 @@ import {
   Live,
   SCHEMA_VERSION,
   SESSION_IDLE_MS,
+  SUBSCRIPTION_HOME_CHANGED,
   subscriptionDeciders,
   type EngineRecord,
   type Payload,
@@ -27,6 +37,16 @@ import {
 } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
+
+/** A folder this test owns, as the system names it: its links resolved and its true case. */
+const folder = (prefix: string): string => realpathSync.native(tempDir(prefix));
+/** The same path with the case of its last part flipped. */
+const flipped = (path: string): string => {
+  const at = path.lastIndexOf("/") + 1;
+  const last = path.slice(at);
+  const swapped = [...last].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
+  return path.slice(0, at) + swapped.join("");
+};
 
 let ids = 0;
 const commit = (record: EngineRecord, kind: string, payload: Payload, at = 5000) =>
@@ -60,7 +80,7 @@ describe("subscriptions in the record", () => {
   it("lists the defaults first, always, and refuses to change them", () => {
     const { record } = setUp();
     expect(subscriptionsOf(record)).toEqual(DEFAULTS);
-    const home = tempDir("codex-work-");
+    const home = folder("codex-work-");
     const work = madeId(add(record, { home }));
     expect(subscriptionsOf(record)).toEqual([
       ...DEFAULTS,
@@ -78,7 +98,7 @@ describe("subscriptions in the record", () => {
 
   it("adds one only with a free name and an existing folder of its own", () => {
     const { record, engineHome } = setUp();
-    const home = tempDir("codex-work-");
+    const home = folder("codex-work-");
     const file = join(home, "notes.txt");
     writeFileSync(file, "");
     const refused = (payload: Payload) => refusal(add(record, payload));
@@ -99,7 +119,7 @@ describe("subscriptions in the record", () => {
     expect(subscriptionsOf(record)).toEqual(DEFAULTS);
 
     expect(refused({ home: `${home}/` })).toBeNull();
-    expect(refused({ name: "WORK", home: tempDir("codex-other-") })).toBe(
+    expect(refused({ name: "WORK", home: folder("codex-other-") })).toBe(
       "Another subscription of that agent has that name.",
     );
     expect(refused({ name: "Other", home })).toBe(
@@ -115,10 +135,57 @@ describe("subscriptions in the record", () => {
     ]);
   });
 
+  it("checks the folder the system resolves the home to, links and case included", () => {
+    const { record, engineHome } = setUp();
+    const links = folder("links-");
+    const link = (name: string, target: string) => {
+      const path = join(links, name);
+      symlinkSync(target, path);
+      return path;
+    };
+    mkdirSync(join(engineHome, "bots"));
+    const refused = (home: string, name = "Other") => refusal(add(record, { name, home }));
+    const inEngine = "The home cannot be in the app's own folder.";
+    expect(refused(link("engine", engineHome))).toBe(inEngine);
+    expect(refused(link("bots", join(engineHome, "bots")))).toBe(inEngine);
+    const caseless = existsSync(flipped(engineHome));
+    expect(refused(flipped(engineHome))).toBe(caseless ? inEngine : "That folder does not exist.");
+
+    const home = folder("codex-work-");
+    // Stored as the system names it, not as typed.
+    const work = madeId(add(record, { home: link("work", home) }));
+    expect(record.shell().subscriptions.find((each) => each.id === work)?.home).toBe(home);
+    const shared = "Another subscription of that agent has that home.";
+    expect(refused(home)).toBe(shared);
+    expect(refused(link("again", home))).toBe(shared);
+    if (existsSync(flipped(home))) expect(refused(flipped(home))).toBe(shared);
+  });
+
+  it("refuses, with a sentence, a home the system cannot resolve", () => {
+    const { record } = setUp();
+    const base = folder("odd-");
+    const refused = (home: string) => {
+      const result = add(record, { home });
+      expect(result.receipt.status).toBe("refused");
+      return refusal(result);
+    };
+    const cannot = "That folder cannot be opened.";
+    expect(refused(join(base, "x".repeat(5000)))).toBe(cannot);
+    symlinkSync(join(base, "loop-b"), join(base, "loop-a"));
+    symlinkSync(join(base, "loop-a"), join(base, "loop-b"));
+    expect(refused(join(base, "loop-a"))).toBe(cannot);
+    const closed = join(base, "closed");
+    mkdirSync(join(closed, "inner"), { recursive: true });
+    chmodSync(closed, 0o000);
+    onTestFinished(() => chmodSync(closed, 0o700));
+    // Nothing is closed to the superuser.
+    if (process.getuid?.() !== 0) expect(refused(join(closed, "inner"))).toBe(cannot);
+  });
+
   it("renames one to a free name", () => {
     const { record } = setUp();
-    const work = madeId(add(record, { home: tempDir("codex-work-") }));
-    madeId(add(record, { name: "Home", home: tempDir("codex-home-") }));
+    const work = madeId(add(record, { home: folder("codex-work-") }));
+    madeId(add(record, { name: "Home", home: folder("codex-home-") }));
     const rename = (name: string) =>
       refusal(commit(record, "subscription.rename", { subscriptionId: work, name }));
     expect(rename("home")).toBe("Another subscription of that agent has that name.");
@@ -134,7 +201,7 @@ describe("subscriptions in the record", () => {
     const { record } = setUp();
     const root = tempDir("bots-");
     const worker = record.startWorker({ handlers: botEffectHandlers(root) });
-    const work = madeId(add(record, { home: tempDir("codex-work-") }));
+    const work = madeId(add(record, { home: folder("codex-work-") }));
     const create = (subscription: unknown, agent = "codex") =>
       commit(record, "bot.create", { name: "Ada", job: "Helps.", agent, subscription });
     expect(refusal(create("nope"))).toBe("That subscription does not exist.");
@@ -159,8 +226,8 @@ describe("subscriptions in the record", () => {
     const { record } = setUp();
     const root = tempDir("bots-");
     const worker = record.startWorker({ handlers: botEffectHandlers(root) });
-    const work = madeId(add(record, { home: tempDir("codex-work-") }));
-    const claudeWork = madeId(add(record, { agent: "claude", home: tempDir("claude-work-") }));
+    const work = madeId(add(record, { home: folder("codex-work-") }));
+    const claudeWork = madeId(add(record, { agent: "claude", home: folder("claude-work-") }));
     const ada = madeId(
       commit(record, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" }),
     );
@@ -194,7 +261,7 @@ describe("subscriptions in the record", () => {
     const { record } = setUp();
     const server = await serve(record);
     const peer = await owner(server.port);
-    const home = tempDir("codex-work-");
+    const home = folder("codex-work-");
     for (const kind of ["subscription.limits", "subscription.out", "subscription.back"]) {
       peer.send({ t: "command", id: `x-${kind}`, kind, payload: { subscriptionId: "codex" } });
       expect(await peer.next()).toMatchObject({ ok: false, reason: "unknown command" });
@@ -261,7 +328,7 @@ function engine(scripts: Scripts = {}) {
     now: clock.now,
   });
   const subscription = (name: string) => {
-    const home = tempDir(`codex-${name.toLowerCase()}-`);
+    const home = folder(`codex-${name.toLowerCase()}-`);
     return { id: madeId(commit(record, "subscription.add", { agent: "codex", name, home })), home };
   };
   const bot = async (name: string, subscription?: string) => {
@@ -294,6 +361,23 @@ const limits = (usedPercent: number, plan?: string): AgentLimits => ({
 });
 
 describe("a bot behind a subscription", () => {
+  it("fails the turn, starting nothing, when the subscription's folder has moved or changed", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    renameSync(work.home, `${work.home}-moved`);
+    onTestFinished(() => rmSync(`${work.home}-moved`, { recursive: true, force: true }));
+    await e.turn(taskId);
+    const failed = { status: "failed", failureMessage: SUBSCRIPTION_HOME_CHANGED };
+    expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
+    // A link where the folder was is not the folder it was.
+    symlinkSync(`${work.home}-moved`, work.home);
+    await e.turn(taskId);
+    expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
+    expect(e.opened).toEqual([]);
+  });
+
   it("starts its agent with that subscription's home, and one on the default with none", async () => {
     const e = engine({ default: [[SAY]] });
     const work = e.subscription("Work");
@@ -391,7 +475,7 @@ describe("limits", () => {
     const asking: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Go on?" };
     const one = { type: "limits", limits: limits(10) } as const;
     const two = { type: "limits", limits: limits(90) } as const;
-    const homes = { a: tempDir("codex-a-"), b: tempDir("codex-b-") };
+    const homes = { a: folder("codex-a-"), b: folder("codex-b-") };
     const e = engine({ [homes.a]: [[one, asking]], [homes.b]: [[two, asking]] });
     const a = madeId(
       commit(e.record, "subscription.add", { agent: "codex", name: "A", home: homes.a }),
@@ -425,7 +509,7 @@ describe("limits", () => {
       outcome: "failed",
       failure: { kind: "usage_limit", resetsAt },
     };
-    const homes = { work: tempDir("codex-work-") };
+    const homes = { work: folder("codex-work-") };
     const e = engine({
       default: [[SAY]],
       [homes.work]: [

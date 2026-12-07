@@ -82,6 +82,7 @@ export {
 export * from "./checkins/index.ts";
 export {
   DEFAULT_SUBSCRIPTION_NAME,
+  SUBSCRIPTION_HOME_CHANGED,
   SUBSCRIPTION_NAME_MAX_CHARS,
   subscriptionDeciders,
   type Subscription,

@@ -2,7 +2,7 @@
 // own, signed in by the person outside the app. The engine only starts the program with that home;
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
-import { statSync } from "node:fs";
+import { realpathSync, statSync, type Stats } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { AGENTS, type BotAgent } from "../bots/bot.ts";
@@ -10,6 +10,8 @@ import type { Command, Decider, Decision, Payload, Projector } from "../types.ts
 import type { ShellSubscription, SubscriptionLimits } from "../wire/frames.ts";
 
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
+/** Why a turn on a subscription could not start: its home is no longer the folder it was. */
+export const SUBSCRIPTION_HOME_CHANGED = "This subscription's folder has moved or changed.";
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
 export interface Subscription {
@@ -160,17 +162,56 @@ const NOTHING: Decision = { events: [], effects: [] };
 const isInside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
+/**
+ * The folder at `path` as the system names it, every link followed and in its true case, when it
+ * is a folder still named so: undefined otherwise.
+ */
+export function ownFolder(path: string): string | undefined {
+  try {
+    const real = realpathSync.native(path);
+    return real === path && statSync(real).isDirectory() ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folder a home names, as the system resolves it, or why it cannot be one. */
+function resolvedFolder(home: string): string {
+  let real: string;
+  let found: Stats;
+  try {
+    real = realpathSync.native(home);
+    found = statSync(real);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const missing = code === "ENOENT" || code === "ENOTDIR";
+    throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
+  }
+  if (!found.isDirectory()) throw new Refusal("That is not a folder.");
+  return real;
+}
+
+/** The engine's own home as the system names it; as given when it cannot be resolved. */
+function realOrGiven(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 export interface SubscriptionOptions {
   /** The engine's own home: no subscription's home may be it or inside it. */
   engineHome?: string;
 }
 
 /**
- * The subscription commands. `subscription.add` looks at the home with one `stat`, the one thing
- * here that reads outside the record; it opens nothing inside the folder.
+ * The subscription commands. `subscription.add` resolves the home as the system does and looks at
+ * what it names, the one thing here that reads outside the record; it opens nothing inside the
+ * folder. Every check is on that resolved folder, which is what is stored.
  */
 export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
-  const engineHome = options.engineHome === undefined ? undefined : resolve(options.engineHome);
+  const { engineHome } = options;
   return {
     "subscription.add": (state, command, newId) =>
       decide(() => {
@@ -184,16 +225,13 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
           throw new Refusal("The home is the full path of a folder.");
         }
-        const folder = resolve(home);
+        const folder = resolvedFolder(home);
+        if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
+          throw new Refusal("The home cannot be in the app's own folder.");
+        }
         if (all.some((each) => each.agent === agent && each.home === folder)) {
           throw new Refusal("Another subscription of that agent has that home.");
         }
-        if (engineHome !== undefined && isInside(folder, engineHome)) {
-          throw new Refusal("The home cannot be in the app's own folder.");
-        }
-        const found = statSync(folder, { throwIfNoEntry: false });
-        if (found === undefined) throw new Refusal("That folder does not exist.");
-        if (!found.isDirectory()) throw new Refusal("That is not a folder.");
         const subscription = { id: newId(), agent, name, home: folder, createdAt: command.at };
         return { events: [{ kind: "subscription.added", payload: { subscription } }], effects: [] };
       }),
